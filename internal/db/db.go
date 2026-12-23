@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -69,15 +70,33 @@ func (d *DB) Snapshot(ctx context.Context, fn func(context.Context, pgx.Tx) erro
 
 func (d *DB) WithSpaceLock(ctx context.Context, spaceID uuid.UUID, fn func(context.Context, pgx.Tx, int64) error) error {
 	return d.Transaction(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(ctx context.Context, tx pgx.Tx) error {
-		var revision int64
-		if err := tx.QueryRow(ctx, "SELECT revision FROM shelf.spaces WHERE id = $1 FOR UPDATE", spaceID).Scan(&revision); err != nil {
+		revision, err := LockSpace(ctx, tx, spaceID)
+		if err != nil {
 			return err
 		}
 		return fn(ctx, tx, revision)
 	})
 }
 
+func LockSpace(ctx context.Context, tx pgx.Tx, spaceID uuid.UUID) (int64, error) {
+	var revision int64
+	err := tx.QueryRow(ctx, "SELECT revision FROM shelf.spaces WHERE id = $1 FOR UPDATE", spaceID).Scan(&revision)
+	return revision, err
+}
+
 func BumpRevision(ctx context.Context, tx pgx.Tx, spaceID uuid.UUID) error {
 	_, err := tx.Exec(ctx, "UPDATE shelf.spaces SET revision = revision + 1 WHERE id = $1", spaceID)
 	return err
+}
+
+// UUIDArray supplies pgx's registered array type in transaction pooler mode.
+func UUIDArray(ids []uuid.UUID) []pgtype.UUID {
+	if ids == nil {
+		return nil
+	}
+	values := make([]pgtype.UUID, len(ids))
+	for i, id := range ids {
+		values[i] = pgtype.UUID{Bytes: id, Valid: true}
+	}
+	return values
 }

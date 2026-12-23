@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -32,6 +33,8 @@ func TestProxyAllowlistAndCookieRewrite(t *testing.T) {
 			}
 		}
 		w.Header().Set("Cache-Control", "public")
+		w.Header().Add("Cache-Control", "max-age=300")
+		w.Header().Set("Referrer-Policy", "unsafe-url")
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/neondb/auth/get-session":
@@ -125,7 +128,8 @@ func TestProxyAllowlistAndCookieRewrite(t *testing.T) {
 	r.Header.Set("Cookie", "__Secure-neon-auth.session_challenge=opaque; unrelated=skip")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
-	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
+	if w.Code != 200 || !slices.Equal(w.Header().Values("Cache-Control"), []string{"no-store"}) ||
+		!slices.Equal(w.Header().Values("Referrer-Policy"), []string{"no-referrer"}) {
 		t.Fatalf("status %d, response %s", w.Code, w.Body)
 	}
 	cookies := w.Result().Cookies()

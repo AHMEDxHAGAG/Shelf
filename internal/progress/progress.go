@@ -41,13 +41,21 @@ func percent(done, total int) *int {
 }
 
 func ListReaders(ctx context.Context, q db.Queryer, spaceID uuid.UUID, bookID *uuid.UUID) (map[uuid.UUID][]Reader, error) {
+	var ids []uuid.UUID
+	if bookID != nil {
+		ids = []uuid.UUID{*bookID}
+	}
+	return ListReadersForBooks(ctx, q, spaceID, ids)
+}
+
+func ListReadersForBooks(ctx context.Context, q db.Queryer, spaceID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID][]Reader, error) {
 	rows, err := q.Query(ctx, `
 		WITH active_tracking AS (
 			SELECT t.space_id, t.book_id, t.user_id, t.edition_id
 			FROM shelf.tracking t
 			JOIN shelf.members m USING (space_id, user_id)
 			JOIN shelf.books b ON (b.space_id, b.id) = (t.space_id, t.book_id)
-			WHERE t.space_id = $1 AND ($2::uuid IS NULL OR t.book_id = $2)
+			WHERE t.space_id = $1 AND ($2::uuid[] IS NULL OR t.book_id = ANY($2))
 				AND b.active AND m.left_at IS NULL
 		), totals AS (
 			SELECT c.edition_id, count(*) AS total
@@ -64,7 +72,7 @@ func ListReaders(ctx context.Context, q db.Queryer, spaceID uuid.UUID, bookID *u
 		SELECT t.book_id, t.user_id, t.edition_id, coalesce(k.done, 0), coalesce(c.total, 0)
 		FROM active_tracking t LEFT JOIN totals c USING (edition_id)
 		LEFT JOIN checked k USING (book_id, user_id)
-		ORDER BY t.book_id, t.user_id`, spaceID, bookID)
+		ORDER BY t.book_id, t.user_id`, spaceID, db.UUIDArray(ids))
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +117,7 @@ func getMine(ctx context.Context, q db.Queryer, spaceID, bookID uuid.UUID, sub s
 
 type routes struct{ database *db.DB }
 
-func Register(mux *http.ServeMux, database *db.DB) {
+func Register(mux policy.Registrar, database *db.DB) {
 	r := routes{database}
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/books/{bookId}/progress", r.get)
 	mux.HandleFunc("PUT /api/v1/spaces/{spaceId}/books/{bookId}/progress/me", r.selectEdition)
@@ -134,7 +142,7 @@ func (r routes) get(w http.ResponseWriter, req *http.Request) {
 	var result Progress
 	sub := auth.Subject(req.Context())
 	err = r.database.Snapshot(req.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := policy.Require(ctx, tx, spaceID, sub, policy.Membership); err != nil {
+		if _, err := policy.RequireRoute(ctx, tx, spaceID, sub, req); err != nil {
 			return err
 		}
 		var exists int
@@ -302,7 +310,7 @@ func (r routes) write(w http.ResponseWriter, req *http.Request, spaceID, bookID 
 	sub := auth.Subject(req.Context())
 	var mine *Mine
 	err := r.database.WithSpaceLock(req.Context(), spaceID, func(ctx context.Context, tx pgx.Tx, _ int64) error {
-		if _, err := policy.Require(ctx, tx, spaceID, sub, policy.TrackProgress); err != nil {
+		if _, err := policy.RequireRoute(ctx, tx, spaceID, sub, req); err != nil {
 			return err
 		}
 		changed, err := change(ctx, tx, sub)

@@ -13,7 +13,7 @@ import (
 	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
 )
 
-func RegisterProfiles(mux *http.ServeMux, database *db.DB, proxy *Proxy) {
+func RegisterProfiles(mux policy.Registrar, database *db.DB, proxy *Proxy) {
 	mux.HandleFunc("GET /api/v1/me", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), db.Timeout)
 		defer cancel()

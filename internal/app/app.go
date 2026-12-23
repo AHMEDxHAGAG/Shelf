@@ -12,6 +12,8 @@ import (
 	"github.com/AHMEDxHAGAG/Shelf/internal/books"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
+	"github.com/AHMEDxHAGAG/Shelf/internal/invites"
+	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
 	"github.com/AHMEDxHAGAG/Shelf/internal/progress"
 	"github.com/AHMEDxHAGAG/Shelf/internal/spaces"
 )
@@ -20,7 +22,16 @@ type verifyFunc func(context.Context, string) (string, error)
 
 func (f verifyFunc) Verify(ctx context.Context, raw string) (string, error) { return f(ctx, raw) }
 
+type Handlers struct {
+	ProvidersHandler http.Handler
+	CoversHandler    http.Handler
+}
+
 func NewHandler() http.Handler {
+	return NewHandlerWith(Handlers{})
+}
+
+func NewHandlerWith(handlers Handlers) http.Handler {
 	ctx := context.Background()
 	client := auth.UpstreamClient()
 	base, baseErr := auth.BaseURL(os.Getenv("NEON_AUTH_BASE_URL"))
@@ -49,17 +60,37 @@ func NewHandler() http.Handler {
 	if err != nil {
 		log.Print("Shelf database configuration is unavailable")
 	}
-	return newHandler(database, proxy, verifier)
+	return newHandlerWith(database, proxy, verifier, handlers)
 }
 
 func newHandler(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerifier) http.Handler {
+	return newHandlerWith(database, proxy, verifier, Handlers{})
+}
+
+func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerifier, handlers Handlers) http.Handler {
 	api := http.NewServeMux()
 	if database != nil {
-		spaces.Register(api, database)
-		books.Register(api, database)
-		progress.Register(api, database)
+		router := policy.Router{Mux: api, DB: database, Subject: auth.Subject}
+		spaces.Register(router, database)
+		books.Register(router, database)
+		progress.Register(router, database)
+		origin := func(r *http.Request) string {
+			if proxy == nil {
+				return ""
+			}
+			return proxy.Origin(r)
+		}
+		invites.Register(router, database, origin)
 		if proxy != nil {
-			auth.RegisterProfiles(api, database, proxy)
+			auth.RegisterProfiles(router, database, proxy)
+		}
+		if handlers.ProvidersHandler != nil {
+			router.HandleFunc("GET /api/v1/spaces/{spaceId}/search", handlers.ProvidersHandler.ServeHTTP)
+			router.HandleFunc("GET /api/v1/spaces/{spaceId}/providers/{provider}/{providerId}", handlers.ProvidersHandler.ServeHTTP)
+		}
+		if handlers.CoversHandler != nil {
+			router.HandleFunc("POST /api/v1/spaces/{spaceId}/covers/upload", handlers.CoversHandler.ServeHTTP)
+			router.HandleFunc("POST /api/v1/spaces/{spaceId}/covers/copy", handlers.CoversHandler.ServeHTTP)
 		}
 	}
 	api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

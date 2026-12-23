@@ -22,12 +22,16 @@ type Space struct {
 
 type routes struct{ database *db.DB }
 
-func Register(mux *http.ServeMux, database *db.DB) {
+func Register(mux policy.Registrar, database *db.DB) {
 	r := routes{database}
 	mux.HandleFunc("GET /api/v1/spaces", r.list)
 	mux.HandleFunc("POST /api/v1/spaces", r.create)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}", r.get)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/members", r.members)
+	mux.HandleFunc("PATCH /api/v1/spaces/{spaceId}", r.rename)
+	mux.HandleFunc("PATCH /api/v1/spaces/{spaceId}/members/{userId}", r.updateMember)
+	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/members/{userId}", r.removeMember)
+	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/leave", r.leave)
 }
 
 func (r routes) list(w http.ResponseWriter, req *http.Request) {
@@ -100,13 +104,12 @@ func (r routes) get(w http.ResponseWriter, req *http.Request) {
 	}
 	space := Space{ID: id}
 	err = r.database.Snapshot(req.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		var err error
-		space.Membership, err = policy.Require(ctx, tx, id, auth.Subject(ctx), policy.Membership)
+		member, err := policy.RequireRoute(ctx, tx, id, auth.Subject(ctx), req)
 		if err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, "SELECT name, revision::text FROM shelf.spaces WHERE id = $1", id).
-			Scan(&space.Name, &space.Revision)
+		space, err = Load(ctx, tx, id, member)
+		return err
 	})
 	if err != nil {
 		httpx.WriteError(w, req, policy.Missing(err))
@@ -123,7 +126,7 @@ func (r routes) members(w http.ResponseWriter, req *http.Request) {
 	}
 	var members []policy.Member
 	err = r.database.Snapshot(req.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := policy.Require(ctx, tx, id, auth.Subject(ctx), policy.Membership); err != nil {
+		if _, err := policy.RequireRoute(ctx, tx, id, auth.Subject(ctx), req); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `SELECT `+policy.MemberColumns+`
@@ -145,4 +148,11 @@ func (r routes) members(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, members)
+}
+
+func Load(ctx context.Context, q db.Queryer, id uuid.UUID, member policy.Member) (Space, error) {
+	space := Space{ID: id, Membership: member}
+	err := q.QueryRow(ctx, "SELECT name, revision::text FROM shelf.spaces WHERE id = $1", id).
+		Scan(&space.Name, &space.Revision)
+	return space, err
 }

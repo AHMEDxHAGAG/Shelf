@@ -65,10 +65,18 @@ type Snapshot struct {
 
 type routes struct{ database *db.DB }
 
-func Register(mux *http.ServeMux, database *db.DB) {
+func Register(mux policy.Registrar, database *db.DB) {
 	r := routes{database}
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/shelf", r.shelf)
+	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/books", r.list)
 	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/books", r.create)
+	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/trash", r.trash)
+	mux.HandleFunc("PATCH /api/v1/spaces/{spaceId}/books/{bookId}", r.update)
+	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/books/{bookId}/delete", r.delete)
+	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/books/{bookId}/restore", r.restore)
+	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/books/{bookId}/editions", r.createEdition)
+	mux.HandleFunc("PATCH /api/v1/spaces/{spaceId}/books/{bookId}/editions/{editionId}", r.updateEdition)
+	mux.HandleFunc("PUT /api/v1/spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters", r.replaceChapters)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/books/{bookId}", r.get)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/books/{bookId}/editions/{editionId}", r.getEdition)
 }
@@ -136,7 +144,7 @@ func (r routes) shelf(w http.ResponseWriter, req *http.Request) {
 	var tag string
 	var unchanged bool
 	err = r.database.Snapshot(req.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := policy.Require(ctx, tx, spaceID, sub, policy.Membership); err != nil {
+		if _, err := policy.RequireRoute(ctx, tx, spaceID, sub, req); err != nil {
 			return err
 		}
 		if err := tx.QueryRow(ctx, "SELECT revision::text FROM shelf.spaces WHERE id = $1", spaceID).
@@ -220,7 +228,7 @@ func (r routes) get(w http.ResponseWriter, req *http.Request) {
 	}
 	var book Book
 	err = r.database.Snapshot(req.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := policy.Require(ctx, tx, spaceID, auth.Subject(ctx), policy.Membership); err != nil {
+		if _, err := policy.RequireRoute(ctx, tx, spaceID, auth.Subject(ctx), req); err != nil {
 			return err
 		}
 		book, err = loadBook(ctx, tx, spaceID, bookID, true)
@@ -246,25 +254,10 @@ func (r routes) getEdition(w http.ResponseWriter, req *http.Request) {
 	}
 	var edition Edition
 	err = r.database.Snapshot(req.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := policy.Require(ctx, tx, spaceID, auth.Subject(ctx), policy.Membership); err != nil {
+		if _, err := policy.RequireRoute(ctx, tx, spaceID, auth.Subject(ctx), req); err != nil {
 			return err
 		}
-		err := tx.QueryRow(ctx, "SELECT "+editionColumns+` FROM shelf.editions e
-			WHERE e.space_id = $1 AND e.book_id = $2 AND e.id = $3 AND e.book_active`, spaceID, bookID, editionID).
-			Scan(edition.scanTargets()...)
-		if err != nil {
-			return err
-		}
-		rows, err := tx.Query(ctx, `SELECT id, title, position FROM shelf.chapters
-			WHERE edition_id = $1 AND retired_at IS NULL ORDER BY position`, editionID)
-		if err != nil {
-			return err
-		}
-		edition.Chapters, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Chapter, error) {
-			var chapter Chapter
-			err := row.Scan(&chapter.ID, &chapter.Title, &chapter.Position)
-			return chapter, err
-		})
+		edition, err = loadEdition(ctx, tx, spaceID, bookID, editionID)
 		return err
 	})
 	if err != nil {
@@ -272,4 +265,25 @@ func (r routes) getEdition(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, edition)
+}
+
+func loadEdition(ctx context.Context, q db.Queryer, spaceID, bookID, editionID uuid.UUID) (Edition, error) {
+	var edition Edition
+	err := q.QueryRow(ctx, "SELECT "+editionColumns+` FROM shelf.editions e
+		WHERE e.space_id = $1 AND e.book_id = $2 AND e.id = $3 AND e.book_active`, spaceID, bookID, editionID).
+		Scan(edition.scanTargets()...)
+	if err != nil {
+		return edition, err
+	}
+	rows, err := q.Query(ctx, `SELECT id, title, position FROM shelf.chapters
+		WHERE edition_id = $1 AND retired_at IS NULL ORDER BY position`, editionID)
+	if err != nil {
+		return edition, err
+	}
+	edition.Chapters, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Chapter, error) {
+		var chapter Chapter
+		err := row.Scan(&chapter.ID, &chapter.Title, &chapter.Position)
+		return chapter, err
+	})
+	return edition, err
 }

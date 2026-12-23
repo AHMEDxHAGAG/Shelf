@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
+	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
 )
 
 const (
@@ -92,8 +93,12 @@ func loopbackHost(host string) bool {
 	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
+func (p *Proxy) Origin(r *http.Request) string {
+	return p.origins[strings.ToLower(r.Host)]
+}
+
 func (p *Proxy) checkOrigin(r *http.Request) (string, error) {
-	origin := p.origins[strings.ToLower(r.Host)]
+	origin := p.Origin(r)
 	if origin == "" {
 		return "", httpx.Forbidden
 	}
@@ -154,8 +159,31 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if policy.Permission(r.Method+" "+r.URL.Path) == "session" && !hasSessionToken(r) {
+		httpx.WriteError(w, r, httpx.Unauthenticated)
+		return
+	}
 	// Never forward a caller's scheme, forwarding metadata, or upstream credentials.
-	p.handler.ServeHTTP(w, r)
+	p.handler.ServeHTTP(proxyWriter{w}, r)
+}
+
+type proxyWriter struct{ http.ResponseWriter }
+
+func (w proxyWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w proxyWriter) WriteHeader(status int) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func hasSessionToken(r *http.Request) bool {
+	for _, cookie := range r.Cookies() {
+		if cookie.Value != "" && isAuthCookie(cookie.Name) && strings.Contains(cookie.Name, ".session_token") {
+			return true
+		}
+	}
+	return false
 }
 
 func validSessionQuery(path string, query url.Values) bool {
@@ -261,12 +289,9 @@ func copyCookies(headers http.Header, from *http.Request) {
 }
 
 func (p *Proxy) modifyResponse(res *http.Response) error {
-	res.Header.Set("Cache-Control", "no-store")
-	res.Header.Set("Referrer-Policy", "no-referrer")
 	for key := range res.Header {
 		switch http.CanonicalHeaderKey(key) {
-		case "Content-Type", "Content-Encoding", "Content-Length", "Location", "Retry-After", "Set-Cookie",
-			"Cache-Control", "Referrer-Policy":
+		case "Content-Type", "Content-Encoding", "Content-Length", "Location", "Retry-After", "Set-Cookie":
 		default:
 			res.Header.Del(key)
 		}

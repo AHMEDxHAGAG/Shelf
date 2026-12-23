@@ -3,6 +3,7 @@ package books
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -11,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
-	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
 	"github.com/google/uuid"
@@ -125,7 +125,7 @@ func isbn13Digit(first12 string) int {
 	return (10 - sum%10) % 10
 }
 
-func (b *bookDraft) validate() error {
+func (b *bookDraft) validateMetadata() error {
 	var fields []string
 	b.normTitle, b.normAuthor = identityKey(b.Title), identityKey(b.Author)
 	if !httpx.ValidText(b.Title, 300) || !httpx.ValidText(b.normTitle, 300) {
@@ -151,40 +151,82 @@ func (b *bookDraft) validate() error {
 			fields = append(fields, "cover_id")
 		}
 	}
-	e := &b.Edition
-	if !httpx.ValidText(e.Label, 200) {
-		fields = append(fields, "edition.label")
-	}
-	if !e.ISBN.present || !canonicalISBN(e.ISBN.value) {
-		fields = append(fields, "edition.isbn13")
-	}
-	if !e.OLEditionID.present || !canonicalOL(e.OLEditionID.value, "/books/", editionPattern) {
-		fields = append(fields, "edition.ol_edition_id")
-	}
-	if !e.Pages.present || e.Pages.value != nil && (*e.Pages.value < 1 || *e.Pages.value > 100000) {
-		fields = append(fields, "edition.pages")
-	}
-	switch e.TOCSource {
-	case "manual", "paste", "ol":
-	default:
-		fields = append(fields, "edition.toc_source")
-	}
-	if e.Chapters == nil || len(e.Chapters) > 1000 {
-		fields = append(fields, "edition.chapters")
-	} else {
-		for i, chapter := range e.Chapters {
-			if !httpx.ValidText(chapter.Title, 500) {
-				fields = append(fields, fmt.Sprintf("edition.chapters[%d].title", i))
-			}
-		}
-	}
-	if b.Decision != nil && (b.Decision.Digest == "" || b.Decision.Distinct && b.Decision.NewAfterDelete) {
+	if b.Decision != nil && !b.Decision.valid() {
 		fields = append(fields, "decision")
 	}
 	if len(fields) > 0 {
 		return httpx.Invalid(fields...)
 	}
 	return nil
+}
+
+func (d decision) valid() bool {
+	return d.Digest != "" && !(d.Distinct && d.NewAfterDelete)
+}
+
+func validTOCSource(source string) bool {
+	return source == "manual" || source == "paste" || source == "ol"
+}
+
+func (e *editionDraft) validate(prefix string) error {
+	var fields []string
+	if !httpx.ValidText(e.Label, 200) {
+		fields = append(fields, prefix+"label")
+	}
+	if !e.ISBN.present || !canonicalISBN(e.ISBN.value) {
+		fields = append(fields, prefix+"isbn13")
+	}
+	if !e.OLEditionID.present || !canonicalOL(e.OLEditionID.value, "/books/", editionPattern) {
+		fields = append(fields, prefix+"ol_edition_id")
+	}
+	if !e.Pages.present || e.Pages.value != nil && (*e.Pages.value < 1 || *e.Pages.value > 100000) {
+		fields = append(fields, prefix+"pages")
+	}
+	if !validTOCSource(e.TOCSource) {
+		fields = append(fields, prefix+"toc_source")
+	}
+	if e.Chapters == nil || len(e.Chapters) > 1000 {
+		fields = append(fields, prefix+"chapters")
+	} else {
+		for i, chapter := range e.Chapters {
+			if !httpx.ValidText(chapter.Title, 500) {
+				fields = append(fields, fmt.Sprintf("%schapters[%d].title", prefix, i))
+			}
+		}
+	}
+	if len(fields) > 0 {
+		return httpx.Invalid(fields...)
+	}
+	return nil
+}
+
+func validateCover(ctx context.Context, tx pgx.Tx, spaceID uuid.UUID, id *uuid.UUID) error {
+	if id == nil {
+		return nil
+	}
+	var ready bool
+	err := tx.QueryRow(ctx, `SELECT retiring_at IS NULL FROM shelf.covers
+		WHERE space_id=$1 AND id=$2 FOR UPDATE`, spaceID, id).Scan(&ready)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !ready {
+		return httpx.Invalid("cover_id")
+	}
+	return err
+}
+
+func insertEdition(ctx context.Context, tx pgx.Tx, spaceID, bookID, editionID uuid.UUID, e editionDraft) error {
+	_, err := tx.Exec(ctx, `INSERT INTO shelf.editions (id, space_id, book_id, label, isbn13, ol_edition_id, pages, toc_source)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, editionID, spaceID, bookID, strings.TrimSpace(e.Label),
+		e.ISBN.value, e.OLEditionID.value, e.Pages.value, e.TOCSource)
+	if err != nil || len(e.Chapters) == 0 {
+		return err
+	}
+	titles := make([]string, len(e.Chapters))
+	for i, chapter := range e.Chapters {
+		titles[i] = strings.TrimSpace(chapter.Title)
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO shelf.chapters (edition_id, title, position)
+		SELECT $1, title, position - 1 FROM unnest($2::text[]) WITH ORDINALITY AS list(title, position)`, editionID, titles)
+	return err
 }
 
 func (r routes) create(w http.ResponseWriter, req *http.Request) {
@@ -198,27 +240,21 @@ func (r routes) create(w http.ResponseWriter, req *http.Request) {
 		httpx.WriteError(w, req, err)
 		return
 	}
-	if err := draft.validate(); err != nil {
+	if err := draft.validateMetadata(); err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	if err := draft.Edition.validate("edition."); err != nil {
 		httpx.WriteError(w, req, err)
 		return
 	}
 	var book Book
-	sub := auth.Subject(req.Context())
-	err = r.database.WithSpaceLock(req.Context(), spaceID, func(ctx context.Context, tx pgx.Tx, _ int64) error {
-		member, err := policy.Require(ctx, tx, spaceID, sub, policy.AddBooks)
-		if err != nil {
+	id, editionID := uuid.New(), uuid.New()
+	err = r.write(req, spaceID, func(ctx context.Context, tx pgx.Tx, member policy.Member) error {
+		if err := validateCover(ctx, tx, spaceID, draft.coverID); err != nil {
 			return err
 		}
-		if draft.coverID != nil {
-			var exists int
-			err := tx.QueryRow(ctx, `SELECT 1 FROM shelf.covers
-				WHERE space_id = $1 AND id = $2 AND retiring_at IS NULL`, spaceID, draft.coverID).Scan(&exists)
-			if err != nil {
-				return err
-			}
-		}
-		id := uuid.New()
-		distinct, err := checkMatches(ctx, tx, spaceID, member, draft)
+		distinct, err := checkMatches(ctx, tx, spaceID, member, draft.identity(), uuid.Nil, draft.Decision, true, false)
 		if err != nil {
 			return err
 		}
@@ -230,31 +266,11 @@ func (r routes) create(w http.ResponseWriter, req *http.Request) {
 			(id, space_id, title, author, norm_title, norm_author, description, ol_work_id, cover_id, distinct_slot, created_by)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, id, spaceID, strings.TrimSpace(draft.Title),
 			strings.TrimSpace(draft.Author), draft.normTitle, draft.normAuthor, draft.Description.value,
-			draft.OLWorkID.value, draft.coverID, slot, sub)
+			draft.OLWorkID.value, draft.coverID, slot, auth.Subject(ctx))
 		if err != nil {
 			return err
 		}
-		editionID := uuid.New()
-		e := draft.Edition
-		_, err = tx.Exec(ctx, `INSERT INTO shelf.editions (id, space_id, book_id, label, isbn13, ol_edition_id, pages, toc_source)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, editionID, spaceID, id, strings.TrimSpace(e.Label),
-			e.ISBN.value, e.OLEditionID.value, e.Pages.value, e.TOCSource)
-		if err != nil {
-			return err
-		}
-		if len(e.Chapters) > 0 {
-			titles := make([]string, len(e.Chapters))
-			for i, chapter := range e.Chapters {
-				titles[i] = strings.TrimSpace(chapter.Title)
-			}
-			_, err = tx.Exec(ctx, `INSERT INTO shelf.chapters (edition_id, title, position)
-				SELECT $1, title, position - 1 FROM unnest($2::text[]) WITH ORDINALITY AS list(title, position)`,
-				editionID, titles)
-			if err != nil {
-				return err
-			}
-		}
-		if err := db.BumpRevision(ctx, tx, spaceID); err != nil {
+		if err := insertEdition(ctx, tx, spaceID, id, editionID, draft.Edition); err != nil {
 			return err
 		}
 		book, err = loadBook(ctx, tx, spaceID, id, true)

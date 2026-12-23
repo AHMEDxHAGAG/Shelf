@@ -1,0 +1,240 @@
+package invites
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
+	"github.com/AHMEDxHAGAG/Shelf/internal/db"
+	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
+	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
+	"github.com/AHMEDxHAGAG/Shelf/internal/spaces"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+type Invite struct {
+	ID        uuid.UUID  `json:"id"`
+	Creator   string     `json:"creator"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	RevokedAt *time.Time `json:"revoked_at"`
+	MaxUses   int        `json:"max_uses"`
+	Uses      int        `json:"uses"`
+	CreatedAt time.Time  `json:"created_at"`
+}
+
+const columns = "id, creator, expires_at, revoked_at, max_uses, uses, created_at"
+
+var unavailable = &httpx.Error{Status: 404, Code: "invite_unavailable", Message: "The invite is unavailable."}
+
+func scan(row pgx.Row) (Invite, error) {
+	var item Invite
+	err := row.Scan(&item.ID, &item.Creator, &item.ExpiresAt, &item.RevokedAt, &item.MaxUses, &item.Uses, &item.CreatedAt)
+	item.ExpiresAt, item.CreatedAt = item.ExpiresAt.UTC(), item.CreatedAt.UTC()
+	if item.RevokedAt != nil {
+		stamp := item.RevokedAt.UTC()
+		item.RevokedAt = &stamp
+	}
+	return item, err
+}
+
+type routes struct {
+	database *db.DB
+	origin   func(*http.Request) string
+}
+
+func Register(mux policy.Registrar, database *db.DB, origin func(*http.Request) string) {
+	r := routes{database, origin}
+	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/invites", r.list)
+	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/invites", r.create)
+	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/invites/{inviteId}", r.revoke)
+	mux.HandleFunc("POST /api/v1/invites/accept", r.accept)
+}
+
+func (r routes) list(w http.ResponseWriter, req *http.Request) {
+	id, err := httpx.PathUUID(req, "spaceId")
+	if err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	sub := auth.Subject(req.Context())
+	var items []Invite
+	err = r.database.Snapshot(req.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		member, err := policy.RequireRoute(ctx, tx, id, sub, req)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, "SELECT "+columns+` FROM shelf.invites
+			WHERE space_id=$1 AND ($2::boolean OR creator=$3) ORDER BY created_at DESC, id DESC`, id, member.Owner, sub)
+		if err != nil {
+			return err
+		}
+		items, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Invite, error) { return scan(row) })
+		return err
+	})
+	if err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, items)
+}
+
+func (r routes) create(w http.ResponseWriter, req *http.Request) {
+	id, _ := httpx.PathUUID(req, "spaceId")
+	maxUses, hours := 1, 72
+	input := struct {
+		MaxUses *int `json:"max_uses"`
+		Hours   *int `json:"hours"`
+	}{&maxUses, &hours}
+	if err := httpx.DecodeJSON(w, req, &input); err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	if input.MaxUses == nil || input.Hours == nil || *input.MaxUses < 1 || *input.MaxUses > 100 || *input.Hours < 1 || *input.Hours > 720 {
+		httpx.WriteError(w, req, httpx.Invalid("max_uses", "hours"))
+		return
+	}
+	origin := r.origin(req)
+	if origin == "" {
+		httpx.WriteError(w, req, httpx.Forbidden)
+		return
+	}
+	var secret [32]byte
+	rand.Read(secret[:])
+	token := base64.RawURLEncoding.EncodeToString(secret[:])
+	hash := sha256.Sum256([]byte(token))
+	sub := auth.Subject(req.Context())
+	var invite Invite
+	err := r.database.WithSpaceLock(req.Context(), id, func(ctx context.Context, tx pgx.Tx, _ int64) error {
+		if _, err := policy.RequireRoute(ctx, tx, id, sub, req); err != nil {
+			return err
+		}
+		var err error
+		invite, err = scan(tx.QueryRow(ctx, `INSERT INTO shelf.invites (space_id, creator, token_hash, expires_at, max_uses)
+			SELECT $1, $2, $3, now() + make_interval(hours => $4), $5 RETURNING `+columns, id, sub, hash[:], *input.Hours, *input.MaxUses))
+		return err
+	})
+	if err != nil {
+		httpx.WriteError(w, req, policy.Missing(err))
+		return
+	}
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	httpx.JSON(w, http.StatusCreated, struct {
+		Invite  Invite `json:"invite"`
+		JoinURL string `json:"join_url"`
+	}{invite, origin + "/join#token=" + token})
+}
+
+func (r routes) revoke(w http.ResponseWriter, req *http.Request) {
+	id, _ := httpx.PathUUID(req, "spaceId")
+	inviteID, err := httpx.PathUUID(req, "inviteId")
+	if err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	sub := auth.Subject(req.Context())
+	err = r.database.WithSpaceLock(req.Context(), id, func(ctx context.Context, tx pgx.Tx, _ int64) error {
+		member, err := policy.RequireRoute(ctx, tx, id, sub, req)
+		if err != nil {
+			return err
+		}
+		var creator string
+		if err := tx.QueryRow(ctx, "SELECT creator FROM shelf.invites WHERE space_id=$1 AND id=$2 FOR UPDATE",
+			id, inviteID).Scan(&creator); err != nil {
+			return err
+		}
+		if !member.Owner && creator != sub {
+			return httpx.Forbidden
+		}
+		_, err = tx.Exec(ctx, "UPDATE shelf.invites SET revoked_at=COALESCE(revoked_at,now()) WHERE id=$1", inviteID)
+		return err
+	})
+	if err != nil {
+		httpx.WriteError(w, req, policy.Missing(err))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (r routes) accept(w http.ResponseWriter, req *http.Request) {
+	var input struct {
+		Token string `json:"token"`
+	}
+	if err := httpx.DecodeJSON(w, req, &input); err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(input.Token)
+	if len(input.Token) != 43 || err != nil || len(raw) != 32 {
+		httpx.WriteError(w, req, unavailable)
+		return
+	}
+	hash := sha256.Sum256([]byte(input.Token))
+	sub := auth.Subject(req.Context())
+	var result spaces.Space
+	err = r.database.Transaction(req.Context(), pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
+		var id, inviteID uuid.UUID
+		if err := tx.QueryRow(ctx, "SELECT space_id, id FROM shelf.invites WHERE token_hash=$1", hash[:]).Scan(&id, &inviteID); err != nil {
+			return err
+		}
+		if _, err := db.LockSpace(ctx, tx, id); err != nil {
+			return err
+		}
+		var lockedID uuid.UUID
+		if err := tx.QueryRow(ctx, "SELECT id FROM shelf.invites WHERE space_id=$1 AND id=$2 FOR UPDATE", id, inviteID).
+			Scan(&lockedID); err != nil {
+			return err
+		}
+		var valid bool
+		if err := tx.QueryRow(ctx, `SELECT i.token_hash=$3 AND i.revoked_at IS NULL
+			AND i.uses<i.max_uses AND clock_timestamp()<i.expires_at
+			AND EXISTS (SELECT 1 FROM shelf.members m WHERE m.space_id=i.space_id AND m.user_id=i.creator
+				AND m.left_at IS NULL AND m.can_invite)
+			FROM shelf.invites i WHERE i.space_id=$1 AND i.id=$2`, id, lockedID, hash[:]).Scan(&valid); err != nil {
+			return err
+		}
+		if !valid {
+			return unavailable
+		}
+		member, err := policy.Require(ctx, tx, id, sub, policy.Membership)
+		if errors.Is(err, httpx.Unavailable) {
+			// A bearer subject may accept before syncing their display profile.
+			// Profile sync replaces this default without affecting membership.
+			if _, err := tx.Exec(ctx, `INSERT INTO shelf.profiles (id,display_name)
+				VALUES ($1,'Shelf reader') ON CONFLICT (id) DO NOTHING`, sub); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO shelf.members (space_id,user_id,can_track_progress)
+				VALUES ($1,$2,true) ON CONFLICT (space_id,user_id) DO UPDATE SET left_at=NULL,
+				is_owner=false, can_add_books=false, can_edit_books=false, can_delete_books=false,
+				can_invite=false, can_track_progress=true, version=shelf.members.version+1`, id, sub); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "UPDATE shelf.invites SET uses=uses+1 WHERE id=$1", inviteID); err != nil {
+				return err
+			}
+			if err := db.BumpRevision(ctx, tx, id); err != nil {
+				return err
+			}
+			member, err = policy.Require(ctx, tx, id, sub, policy.Membership)
+		}
+		if err != nil {
+			return err
+		}
+		result, err = spaces.Load(ctx, tx, id, member)
+		return err
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = unavailable
+		}
+		httpx.WriteError(w, req, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, result)
+}

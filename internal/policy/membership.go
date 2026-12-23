@@ -44,13 +44,16 @@ func (m *Member) ScanTargets() []any {
 type Capability int
 
 const (
-	Membership Capability = iota
+	NoMembership Capability = iota
+	Membership
 	AddBooks
 	EditBooks
 	DeleteBooks
 	Invite
 	TrackProgress
 	Manage
+	AddOrEdit
+	InviteOrManage
 )
 
 func Require(ctx context.Context, q db.Queryer, spaceID uuid.UUID, sub string, capability Capability) (Member, error) {
@@ -80,6 +83,10 @@ func Require(ctx context.Context, q db.Queryer, spaceID uuid.UUID, sub string, c
 		allowed = member.Flags.Track
 	case Manage:
 		allowed = member.Owner
+	case AddOrEdit:
+		allowed = member.Flags.Add || member.Flags.Edit
+	case InviteOrManage:
+		allowed = member.Flags.Invite || member.Owner
 	}
 	if !allowed {
 		return Member{}, httpx.Forbidden

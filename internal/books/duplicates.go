@@ -14,28 +14,52 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+type identity struct {
+	Title, Author   string
+	Work            *string
+	ISBNs, Editions []string
+	excludedEdition uuid.UUID
+	TargetVersion   int64
+}
+
+func (id *identity) addEdition(isbn, olID *string) {
+	if isbn != nil {
+		id.ISBNs = append(id.ISBNs, *isbn)
+	}
+	if olID != nil {
+		id.Editions = append(id.Editions, *olID)
+	}
+}
+
+func (b bookDraft) identity() identity {
+	id := identity{Title: b.normTitle, Author: b.normAuthor, Work: b.OLWorkID.value}
+	id.addEdition(b.Edition.ISBN.value, b.Edition.OLEditionID.value)
+	return id
+}
+
 type candidate struct {
 	Book     Card             `json:"book"`
 	Editions []EditionSummary `json:"editions"`
 }
 
 type match struct {
-	id            uuid.UUID
-	workID        *string
-	work, isbn    bool
-	edition, name bool
+	id                  uuid.UUID
+	workID              *string
+	work, isbn, edition bool
 }
 
-func (m match) by() string {
+var matchKinds = [...]string{"ol_work_id", "isbn13", "ol_edition_id", "title_author"}
+
+func (m match) rank() int {
 	switch {
 	case m.work:
-		return "ol_work_id"
+		return 0
 	case m.isbn:
-		return "isbn13"
+		return 1
 	case m.edition:
-		return "ol_edition_id"
+		return 2
 	default:
-		return "title_author"
+		return 3
 	}
 }
 
@@ -46,25 +70,24 @@ type conflictDetails struct {
 	Digest     string      `json:"digest,omitempty"`
 }
 
-func matchingBooks(ctx context.Context, q db.Queryer, spaceID uuid.UUID, draft bookDraft, active bool) ([]match, error) {
+func matchingBooks(ctx context.Context, q db.Queryer, spaceID, excludedBook uuid.UUID, id identity, active bool) ([]match, error) {
 	rows, err := q.Query(ctx, `
-		SELECT id, ol_work_id, work_match, isbn_match, edition_match, name_match FROM (
+		SELECT id, ol_work_id, work_match, isbn_match, edition_match FROM (
 			SELECT b.id, b.ol_work_id, coalesce(b.ol_work_id = $2, false) AS work_match,
-				EXISTS (SELECT 1 FROM shelf.editions e WHERE e.space_id = b.space_id
-					AND e.book_id = b.id AND e.isbn13 = $3) AS isbn_match,
-				EXISTS (SELECT 1 FROM shelf.editions e WHERE e.space_id = b.space_id
-					AND e.book_id = b.id AND e.ol_edition_id = $4) AS edition_match,
+				EXISTS (SELECT 1 FROM shelf.editions e WHERE (e.space_id,e.book_id)=(b.space_id,b.id)
+					AND e.id<>$9 AND e.isbn13=ANY($3::text[])) AS isbn_match,
+				EXISTS (SELECT 1 FROM shelf.editions e WHERE (e.space_id,e.book_id)=(b.space_id,b.id)
+					AND e.id<>$9 AND e.ol_edition_id=ANY($4::text[])) AS edition_match,
 				b.norm_title = $5 AND b.norm_author = $6 AS name_match
-			FROM shelf.books b WHERE b.space_id = $1 AND b.active = $7
+			FROM shelf.books b WHERE b.space_id = $1 AND b.active = $7 AND b.id<>$8
 		) matches WHERE work_match OR isbn_match OR edition_match OR name_match ORDER BY id`,
-		spaceID, draft.OLWorkID.value, draft.Edition.ISBN.value, draft.Edition.OLEditionID.value,
-		draft.normTitle, draft.normAuthor, active)
+		spaceID, id.Work, id.ISBNs, id.Editions, id.Title, id.Author, active, excludedBook, id.excludedEdition)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (match, error) {
 		var m match
-		err := row.Scan(&m.id, &m.workID, &m.work, &m.isbn, &m.edition, &m.name)
+		err := row.Scan(&m.id, &m.workID, &m.work, &m.isbn, &m.edition)
 		return m, err
 	})
 }
@@ -81,71 +104,103 @@ func loadCandidates(ctx context.Context, q db.Queryer, spaceID uuid.UUID, matche
 	return items, nil
 }
 
-func freshnessDigest(spaceID uuid.UUID, draft bookDraft, items []candidate, matchKind string) string {
-	parts := []string{spaceID.String(), draft.normTitle, draft.normAuthor, matchKind}
-	for _, id := range []*string{draft.OLWorkID.value, draft.Edition.ISBN.value, draft.Edition.OLEditionID.value} {
-		if id == nil {
-			parts = append(parts, "")
-		} else {
-			parts = append(parts, *id)
-		}
-	}
-	for _, item := range items {
-		parts = append(parts, item.Book.ID.String(), item.Book.Version)
-	}
+func digest(parts ...any) string {
 	encoded, _ := json.Marshal(parts)
 	sum := sha256.Sum256(encoded)
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-func checkMatches(ctx context.Context, tx pgx.Tx, spaceID uuid.UUID, member policy.Member, draft bookDraft) (bool, error) {
-	hits, err := matchingBooks(ctx, tx, spaceID, draft, true)
+func freshnessDigest(spaceID, target uuid.UUID, id identity, items []candidate, kind string) string {
+	versions := make([][2]string, len(items))
+	for i, item := range items {
+		versions[i] = [2]string{item.Book.ID.String(), item.Book.Version}
+	}
+	// Candidates are read in ID order. Sort the incoming IDs so the digest
+	// reflects identity regardless of the order its edition rows were read.
+	id.ISBNs, id.Editions = slices.Clone(id.ISBNs), slices.Clone(id.Editions)
+	slices.Sort(id.ISBNs)
+	slices.Sort(id.Editions)
+	return digest(kind, spaceID, target, id, versions)
+}
+
+func duplicateActions(member policy.Member) []string {
+	actions := []string{}
+	if member.Flags.Track {
+		actions = append(actions, "track_existing")
+	}
+	if member.Flags.Add || member.Flags.Edit {
+		actions = append(actions, "add_edition")
+	}
+	return actions
+}
+
+func strongConflict(ctx context.Context, tx pgx.Tx, spaceID uuid.UUID, member policy.Member,
+	work *string, strong []match, restoring bool) error {
+	slices.SortStableFunc(strong, func(a, b match) int { return a.rank() - b.rank() })
+	kind := matchKinds[strong[0].rank()]
+	disagree := len(strong) > 1 || work != nil && strong[0].workID != nil && *work != *strong[0].workID
+	report := strong
+	if disagree && !restoring {
+		report = report[:min(2, len(report))]
+	}
+	items, err := loadCandidates(ctx, tx, spaceID, report, true)
+	if err != nil {
+		return err
+	}
+	details := conflictDetails{MatchedBy: kind, Candidates: items}
+	if disagree && !restoring {
+		return &httpx.Error{Status: 409, Code: "identity_conflict", Message: "The supplied identifiers conflict.",
+			Details: conflictDetails{Candidates: items}}
+	}
+	actions := duplicateActions(member)
+	details.Actions = &actions
+	if restoring {
+		return &httpx.Error{Status: 409, Code: "restore_conflict", Message: "An active book conflicts with this restoration.", Details: details}
+	}
+	return &httpx.Error{Status: 409, Code: "duplicate_book", Message: "This book is already on the shelf.", Details: details}
+}
+
+func checkMatches(ctx context.Context, tx pgx.Tx, spaceID uuid.UUID, member policy.Member, id identity,
+	excludedBook uuid.UUID, choice *decision, checkTrash, restoring bool) (bool, error) {
+	hits, err := matchingBooks(ctx, tx, spaceID, excludedBook, id, true)
 	if err != nil {
 		return false, err
 	}
 	var strong []match
 	for _, hit := range hits {
-		if hit.work || hit.isbn || hit.edition {
+		if hit.rank() < 3 {
 			strong = append(strong, hit)
 		}
 	}
-	actions := []string{}
-	if member.Flags.Track {
-		actions = append(actions, "track_existing")
-	}
 	if len(strong) > 0 {
-		// The wire contract reports at most two candidates for conflicting identifiers.
-		items, err := loadCandidates(ctx, tx, spaceID, strong[:min(2, len(strong))], true)
-		if err != nil {
-			return false, err
-		}
-		hit := strong[0]
-		workConflict := draft.OLWorkID.value != nil && hit.workID != nil && *draft.OLWorkID.value != *hit.workID
-		if len(strong) > 1 || workConflict {
-			return false, &httpx.Error{Status: 409, Code: "identity_conflict", Message: "The supplied identifiers conflict.",
-				Details: conflictDetails{Candidates: items}}
-		}
-		actions = append(actions, "add_edition")
-		return false, &httpx.Error{Status: 409, Code: "duplicate_book", Message: "This book is already on the shelf.",
-			Details: conflictDetails{MatchedBy: hit.by(), Candidates: items, Actions: &actions}}
+		return false, strongConflict(ctx, tx, spaceID, member, id.Work, strong, restoring)
 	}
 	if len(hits) > 0 {
 		items, err := loadCandidates(ctx, tx, spaceID, hits, true)
 		if err != nil {
 			return false, err
 		}
-		digest := freshnessDigest(spaceID, draft, items, "title_author")
-		if draft.Decision != nil && draft.Decision.Distinct && draft.Decision.Digest == digest {
+		kind := "title_author"
+		digestKind := kind
+		if restoring {
+			digestKind = "restore:" + kind
+		}
+		hash := freshnessDigest(spaceID, excludedBook, id, items, digestKind)
+		if choice != nil && choice.Distinct && choice.Digest == hash {
 			return true, nil
+		}
+		actions := []string{}
+		if member.Flags.Track {
+			actions = append(actions, "track_existing")
 		}
 		actions = append(actions, "confirm_distinct")
 		return false, &httpx.Error{Status: 409, Code: "possible_duplicate", Message: "A book with this title and author is already on the shelf.",
-			Details: conflictDetails{MatchedBy: "title_author", Candidates: items, Actions: &actions, Digest: digest}}
+			Details: conflictDetails{MatchedBy: kind, Candidates: items, Actions: &actions, Digest: hash}}
 	}
-	if !member.Flags.Trash {
+	if !checkTrash || !member.Flags.Trash {
 		return false, nil
 	}
-	hits, err = matchingBooks(ctx, tx, spaceID, draft, false)
+	hits, err = matchingBooks(ctx, tx, spaceID, excludedBook, id, false)
 	if err != nil || len(hits) == 0 {
 		return false, err
 	}
@@ -153,17 +208,16 @@ func checkMatches(ctx context.Context, tx pgx.Tx, spaceID uuid.UUID, member poli
 	if err != nil {
 		return false, err
 	}
-	matchKinds := []string{"ol_work_id", "isbn13", "ol_edition_id", "title_author"}
-	best := len(matchKinds) - 1
+	best := 3
 	for _, hit := range hits {
-		best = min(best, slices.Index(matchKinds, hit.by()))
+		best = min(best, hit.rank())
 	}
 	kind := matchKinds[best]
-	digest := freshnessDigest(spaceID, draft, items, "deleted:"+kind)
-	if draft.Decision != nil && draft.Decision.NewAfterDelete && draft.Decision.Digest == digest {
+	hash := freshnessDigest(spaceID, excludedBook, id, items, "deleted:"+kind)
+	if choice != nil && choice.NewAfterDelete && choice.Digest == hash {
 		return false, nil
 	}
-	actions = []string{"restore", "create_new_after_delete"}
+	actions := []string{"restore", "create_new_after_delete"}
 	return false, &httpx.Error{Status: 409, Code: "deleted_match", Message: "A matching book is in the trash.",
-		Details: conflictDetails{MatchedBy: kind, Candidates: items, Actions: &actions, Digest: digest}}
+		Details: conflictDetails{MatchedBy: kind, Candidates: items, Actions: &actions, Digest: hash}}
 }

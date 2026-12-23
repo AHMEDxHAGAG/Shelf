@@ -1,0 +1,111 @@
+package policy
+
+import (
+	"context"
+	"net/http"
+	"strings"
+
+	"github.com/AHMEDxHAGAG/Shelf/internal/db"
+	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
+	"github.com/google/uuid"
+)
+
+const (
+	space   = "/api/v1/spaces/{spaceId}"
+	book    = space + "/books/{bookId}"
+	edition = book + "/editions/{editionId}"
+)
+
+type routeRule struct {
+	wire string
+	gate Capability
+}
+
+// routeRules mirrors x-shelf-permission. Session verification, token validation,
+// and creator checks are performed by their owning handlers.
+var routeRules = map[string]routeRule{
+	"GET /api/v1/health":                                  {"public", NoMembership},
+	"GET /api/v1/me":                                      {"U", NoMembership},
+	"POST /api/v1/me/sync":                                {"U + matching session", NoMembership},
+	"GET /api/v1/spaces":                                  {"U", NoMembership},
+	"POST /api/v1/spaces":                                 {"U", NoMembership},
+	"GET " + space:                                        {"M", Membership},
+	"PATCH " + space:                                      {"O", Manage},
+	"GET " + space + "/members":                           {"M", Membership},
+	"PATCH " + space + "/members/{userId}":                {"O", Manage},
+	"DELETE " + space + "/members/{userId}":               {"O", Manage},
+	"POST " + space + "/leave":                            {"M", Membership},
+	"GET " + space + "/invites":                           {"I (own) | O", InviteOrManage},
+	"POST " + space + "/invites":                          {"I", Invite},
+	"DELETE " + space + "/invites/{inviteId}":             {"(I & creator) | O", InviteOrManage},
+	"POST /api/v1/invites/accept":                         {"U + valid token", NoMembership},
+	"GET " + space + "/search":                            {"A|E", AddOrEdit},
+	"GET " + space + "/providers/{provider}/{providerId}": {"A|E", AddOrEdit},
+	"POST " + space + "/covers/upload":                    {"A|E", AddOrEdit},
+	"POST " + space + "/covers/copy":                      {"A|E", AddOrEdit},
+	"GET " + space + "/shelf":                             {"M", Membership},
+	"GET " + space + "/books":                             {"M", Membership},
+	"POST " + space + "/books":                            {"A", AddBooks},
+	"GET " + book:                                         {"M", Membership},
+	"PATCH " + book:                                       {"E", EditBooks},
+	"POST " + book + "/delete":                            {"D", DeleteBooks},
+	"GET " + space + "/trash":                             {"D", DeleteBooks},
+	"POST " + book + "/restore":                           {"D", DeleteBooks},
+	"POST " + book + "/editions":                          {"A|E", AddOrEdit},
+	"GET " + edition:                                      {"M", Membership},
+	"PATCH " + edition:                                    {"E", EditBooks},
+	"PUT " + edition + "/chapters":                        {"E", EditBooks},
+	"GET " + book + "/progress":                           {"M", Membership},
+	"PUT " + book + "/progress/me":                        {"T", TrackProgress},
+	"PUT " + edition + "/chapters/{chapterId}/check":      {"T", TrackProgress},
+	"POST /api/auth/sign-in/social":                       {"public", NoMembership},
+	"GET /api/auth/get-session":                           {"public", NoMembership},
+	"GET /api/auth/token":                                 {"session", NoMembership},
+	"POST /api/auth/sign-out":                             {"session", NoMembership},
+}
+
+func Permission(pattern string) string { return routeRules[pattern].wire }
+
+func RequireRoute(ctx context.Context, q db.Queryer, spaceID uuid.UUID, sub string, req *http.Request) (Member, error) {
+	rule, ok := routeRules[req.Pattern]
+	if !ok || rule.gate == NoMembership {
+		return Member{}, httpx.Forbidden
+	}
+	return Require(ctx, q, spaceID, sub, rule.gate)
+}
+
+type Registrar interface {
+	HandleFunc(string, func(http.ResponseWriter, *http.Request))
+}
+
+// Router checks scoped mutations before decoding their payloads. The handlers
+// recheck the same policy inside the transaction that owns the space lock.
+type Router struct {
+	Mux     *http.ServeMux
+	DB      *db.DB
+	Subject func(context.Context) string
+}
+
+func (r Router) HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request)) {
+	rule, ok := routeRules[pattern]
+	if !ok {
+		panic("missing permission for " + pattern)
+	}
+	if rule.gate == NoMembership || rule.gate != AddOrEdit && strings.HasPrefix(pattern, "GET ") {
+		r.Mux.HandleFunc(pattern, handler)
+		return
+	}
+	r.Mux.HandleFunc(pattern, func(w http.ResponseWriter, req *http.Request) {
+		id, err := httpx.PathUUID(req, "spaceId")
+		if err == nil {
+			ctx, cancel := context.WithTimeout(req.Context(), db.Timeout)
+			_, err = Require(ctx, r.DB, id, r.Subject(ctx), rule.gate)
+			cancel()
+		}
+		if err != nil {
+			httpx.WriteError(w, req, err)
+			return
+		}
+		handler(w, req)
+	})
+}
