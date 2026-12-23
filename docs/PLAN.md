@@ -1,7 +1,8 @@
 # Shelf — Engineering Plan (Phase 2)
 
-> **Status:** Design complete (based on Phase 1 discovery and Astra Architecture Call #1). No application code or live cloud resources have been provisioned yet.  
-> **Companion docs:** [DECISIONS.md](file:///home/ahmed/Projects/Shelf/docs/DECISIONS.md) (ADR-001 to ADR-012) · `docs/openapi.yaml` (OpenAPI 3.1.0 contract, created by Sol).
+> **Status:** Phase 5 security remediation is implemented. Migration `0002_cover_attempts` has been rehearsed on Neon `preview-dev`.
+>
+> **Companion docs:** [DECISIONS.md](./DECISIONS.md) (ADR-001 to ADR-013) · `docs/openapi.yaml` (OpenAPI 3.1.0 contract, created by Sol).
 
 ---
 
@@ -50,7 +51,7 @@ Copy only reviewed snippets into owned source files and retain all required copy
 
 ## 3. PostgreSQL Data Model
 
-Use a dedicated `shelf` schema, pooled Neon connection URL for runtime, and direct migration URL for versioned SQL (`db/migrations/0001_shelf.{up,down}.sql`). Runtime role receives DML privileges only on app tables. Use UTC `timestamptz`, random UUIDs, explicit transactions, and parameterized SQL with schema-qualified names.
+Use a dedicated `shelf` schema, pooled Neon connection URL for runtime, and direct migration URL for versioned SQL in `db/migrations/`. Runtime role receives DML privileges only on app tables. Use UTC `timestamptz`, random UUIDs, explicit transactions, and parameterized SQL with schema-qualified names.
 
 The cyclic `spaces.owner_witness` ↔ `members` foreign key is intentional and guarantees every space retains at least one active owner at commit time.
 
@@ -414,6 +415,7 @@ Live Phase 1 discovery probed 20 English books across 6 categories on Open Libra
 /internal/{app,auth,policy,db,httpx,spaces,invites,books,progress,providers,covers}/
 /cmd/{migrate,maintenance,dev}/main.go
 /db/migrations/0001_shelf.{up,down}.sql
+/db/migrations/0002_cover_attempts.{up,down}.sql
 /docs/{PLAN.md,DECISIONS.md,openapi.yaml}
 /src/main.tsx  /src/App.tsx  /src/styles.css
 /src/api/{generated/,client.ts}
@@ -463,6 +465,8 @@ Each wave starts only after the prior integration gate passes.
 | **4D — Rendering** | **Scale 3D shelf (`src/features/shelf/`)** for multi-row 100+ books, `IntersectionObserver` lazy textures, member progress rings/indicators & mobile tuning; batch queries, ETags, route integration | `lib/audio`, plain list parity, `THIRD_PARTY_NOTICES.md`, mobile/Safari QA fixtures | 100+ books on mid-range phone & Safari, two devices polling, focus refresh, revoked rights, keyboard & touch |
 
 ### Phase 5 — Release & AQE Plan
+
+Astra Call #2 required account-bound refresh and retry, shared cover admission, and deploy-time verification of the managed OAuth verifier. It also called for durable cleanup, short invite-token retention, and creator-scoped revocation. The cover ledger in `0002_cover_attempts` passed up, down, and up on `preview-dev` with `0001_shelf` preserved. Findings #6 and #7 remain tracked as deferred HEAD contract parity and the production OAuth verification gate, respectively.
 Follow the Agentic QE workflow (`fleet_init` before AQE MCP tools) and run real tests recording exact commands and outputs:
 - **Sol:** Branch migration rehearsal, race & authorization suites, contract drift CI check, query plan inspection, Blob/Neon quota monitoring, secret review, and deployment rollback verification.
 - **Helium:** Accessibility audit, reduced-motion checks, TOC parser golden fixtures, realistic mobile performance testing, and cross-browser e2e flow evidence.
@@ -484,5 +488,5 @@ Follow the Agentic QE workflow (`fleet_init` before AQE MCP tools) and run real 
 | --- | --- | --- | --- |
 | Phase 0 Startup Check | `gpt-6.3-astra` (medium) | Preflight verification only | Completed |
 | Planned Call #1 | `gpt-6.3-astra` (medium) | Phase 2 architecture, PostgreSQL data model, permissions, duplicate protocol, and task graph | Completed |
-| Planned Call #2 | `gpt-6.3-astra` | Security verdict on Sol reviewer's findings for auth, invites, and permissions | Upcoming |
+| Call #2 | `gpt-6.3-astra` | Security verdict for session binding, cover budgets and cleanup, and invites | Completed |
 | Planned Call #3 | `gpt-6.3-astra` | Go/no-go review before production launch | Upcoming |

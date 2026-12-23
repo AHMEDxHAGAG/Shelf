@@ -33,7 +33,7 @@
 
 - **Status:** Accepted
 - **Context:** User-uploaded covers (browser-resized `<500 KB`) and provider-fetched covers (OL/Google) need durable storage within Vercel Blob Hobby limits (1 GB storage, 10k simple ops, 2k advanced ops, 10 GB transfer; hard cap). Vercel has no official Go SDK.
-- **Decision:** Implement a small isolated `internal/covers` client performing direct HTTP `PUT` to `https://blob.vercel-storage.com/{random-path}` with `Authorization: Bearer <BLOB_READ_WRITE_TOKEN>`, `x-api-version: 13`, `x-content-type`, `x-add-random-suffix: 1`, and `x-vercel-blob-access: public`. Model covers as staged space-scoped rows in `shelf.covers` before attaching to a book; re-encode and validate all images in Go; enforce SSRF-safe pinned-IP downloads for provider covers; clean orphans (>24 h unattached, including trash check) via `cmd/maintenance`.
+- **Decision:** Implement a small isolated `internal/covers` client performing direct HTTP `PUT` to `https://blob.vercel-storage.com/?pathname=<cover-key>` with `Authorization: Bearer <BLOB_READ_WRITE_TOKEN>`, `x-api-version: 13`, `x-content-type`, `x-add-random-suffix: 0`, and `x-vercel-blob-access: public`. Model covers as staged space-scoped rows in `shelf.covers` before attaching to a book; re-encode and validate all images in Go; enforce SSRF-safe pinned-IP downloads for provider covers; clean orphans (>24 h unattached, including trash check) via `cmd/maintenance`.
 - **Alternatives Rejected:**
   - *JS `@vercel/blob/client` token exchange:* Requires a separate Node/TS serverless function duplicating Neon Auth JWT verification, async webhooks (needing ngrok locally), and a second upload codepath for provider covers.
   - *Storing images in Postgres:* Quickly exhausts Neon's 1 GB storage and 5 GB egress limits.
@@ -133,7 +133,7 @@
 
 - **Status:** Accepted
 - **Context:** Shareable invite links can leak via browser history, `Referer` headers, analytics, or chat previews, and allowing arbitrary role grants on invite links enables delegated privilege escalation.
-- **Decision:** Generate 32-byte `crypto/rand` tokens (base64url encoded), persist only their SHA-256 `token_hash`, and reveal the link once as `/join#token=...` with referrers/analytics suppressed. Strip the URL fragment immediately with `replaceState`, hold it only in tab `sessionStorage` across login, and send it in the JSON body of `POST /invites/accept`. Default to 1 use / 72 h (max 100 uses / 720 h). Always join as **Reader** (`T` only); owners promote afterwards. Return uniform `404 invite_unavailable` for invalid, expired, exhausted, and revoked tokens. Revoke invites if the creator loses `I` or leaves.
+- **Decision:** Generate 32-byte `crypto/rand` tokens (base64url encoded), persist only their SHA-256 `token_hash`, and reveal the link once as `/join#token=...` with referrers/analytics suppressed. Strip the URL fragment immediately with `replaceState`, hold it in memory until sign-in begins and use tab `sessionStorage` during the OAuth redirect, and send it in the JSON body of `POST /invites/accept`. Default to 1 use / 72 h (max 100 uses / 720 h). Always join as **Reader** (`T` only); owners promote afterwards. Return uniform `404 invite_unavailable` for invalid, expired, exhausted, and revoked tokens. Revoke invites if the creator loses `I` or leaves.
 - **Alternatives Rejected:**
   - *Query-string tokens (`?token=...`):* Sent to servers, logged in HTTP access logs, and leaked in `Referer` headers.
   - *Storing plaintext tokens:* Database leak exposes all active invite links.
@@ -151,3 +151,15 @@
   - *Hand-maintained TS interfaces:* High drift risk during parallel Waves 4A–4D.
   - *Go-struct codegen only:* Couples internal DB/domain structs to wire DTOs and loses OpenAPI security/header/error precision.
 - **Consequences:** Enables safe parallel waves between Sol and Helium from frozen DTOs, catches contract drift automatically in CI, and documents auth/error/ETag behavior explicitly. Small upfront discipline cost to update YAML and regenerate before UI changes.
+
+
+---
+
+## ADR-013: Phase 5 Session Binding, Cover Admission, and Invite Lifecycle
+
+- **Status:** Accepted in Astra Call #2.
+- **Session binding:** The client compares each refreshed JWT subject to the synchronized profile and invalidates the current generation on a subject mismatch. Pending requests abort and late results are discarded. The new account must complete `POST /me/sync` before its shelf loads. Existing requests cannot transfer to the new account.
+- **Cover admission:** `0002_cover_attempts` serializes admission with a Postgres transaction advisory lock. Each subject gets ten attempts per rolling minute, two concurrent leases, and five unattached or pending covers across all spaces. The project reserves bytes against an 800 MB ceiling and writes against 1,500 operations per rolling 30 days. The attempt records its exact Blob key before upload. Finalization inserts the cover and commits the intent together inside the lease.
+- **Cover cleanup:** Maintenance claims expired intents, checks for committed cover and book references including trash, and retries deletion by exact key. Ambiguous uploads get the remaining lease as a grace period before deletion. Failed deletions keep their reservation. Settled attempts expire from accounting after 30 days.
+- **Invites:** The client consumes the tab-stored token on OAuth return and clears it on cancellation, terminal errors, and invite settlement. Revocation uses the same creator visibility rule as invite listing for members with invite permission. Owners retain space-wide invite access.
+- **Release gate:** The version-scoped Preview rehearsal preserved `0001_shelf`. Production still requires deployment evidence for the managed OAuth challenge, one-time verifier redemption, Safari support, and credential redaction in application and platform logs. HEAD routing parity is deferred.

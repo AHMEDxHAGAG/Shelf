@@ -38,9 +38,10 @@ func run(ctx context.Context) error {
 	if !blob.Ready() {
 		return errors.New("configure BLOB_READ_WRITE_TOKEN and a valid BLOB_PUBLIC_HOST if specified")
 	}
-	removed, err := cleanOrphanCovers(ctx, database, blob)
-	log.Printf("Removed %d orphaned cover(s)", removed)
-	return err
+	reconciled, reconcileErr := cleanCoverAttempts(ctx, database, blob)
+	removed, orphanErr := cleanOrphanCovers(ctx, database, blob)
+	log.Printf("Reconciled %d cover upload intent(s) and removed %d orphaned cover(s)", reconciled, removed)
+	return errors.Join(reconcileErr, orphanErr)
 }
 
 type blobDeleter interface {
@@ -53,6 +54,62 @@ type orphanCover struct {
 }
 
 const candidatePageSize = 100
+
+type expiredAttempt struct {
+	id        uuid.UUID
+	expiresAt time.Time
+}
+
+func cleanCoverAttempts(ctx context.Context, database *db.DB, blob *covers.BlobClient) (int, error) {
+	var cursor expiredAttempt
+	var cleaned int
+	var failures error
+	for {
+		candidates, err := expiredAttempts(ctx, database, cursor)
+		if err != nil {
+			return cleaned, errors.Join(failures, err)
+		}
+		for _, candidate := range candidates {
+			removed, err := covers.CleanupAttempt(ctx, database, blob, candidate.id)
+			if err != nil {
+				failures = errors.Join(failures, fmt.Errorf("cover upload intent %s: %w", candidate.id, err))
+			}
+			if removed {
+				cleaned++
+			}
+			if ctx.Err() != nil {
+				return cleaned, errors.Join(failures, ctx.Err())
+			}
+			cursor = candidate
+		}
+		if len(candidates) < candidatePageSize {
+			break
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, db.Timeout)
+	defer cancel()
+	_, err := database.Exec(ctx, `DELETE FROM shelf.cover_attempts
+		WHERE started_at<=clock_timestamp()-interval '30 days' AND state IN ('failed','cleaned','committed')`)
+	return cleaned, errors.Join(failures, err)
+}
+
+func expiredAttempts(ctx context.Context, database *db.DB, cursor expiredAttempt) ([]expiredAttempt, error) {
+	ctx, cancel := context.WithTimeout(ctx, db.Timeout)
+	defer cancel()
+	rows, err := database.Query(ctx, `SELECT id,lease_expires_at FROM shelf.cover_attempts
+		WHERE state IN ('pending','cleanup_needed') AND lease_expires_at<=statement_timestamp()
+		  AND (lease_expires_at,id)>($1,$2)
+		ORDER BY lease_expires_at,id LIMIT $3`, cursor.expiresAt, cursor.id, candidatePageSize)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (expiredAttempt, error) {
+		var attempt expiredAttempt
+		err := row.Scan(&attempt.id, &attempt.expiresAt)
+		return attempt, err
+	})
+}
 
 func cleanOrphanCovers(ctx context.Context, database *db.DB, blob blobDeleter) (int, error) {
 	var cursor orphanCover

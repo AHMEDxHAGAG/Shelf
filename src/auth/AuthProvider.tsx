@@ -2,13 +2,15 @@ import {
   createContext,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
-import { ApiError, api, clearAccessToken, onUnauthorized, setAccessToken } from "@/api/client";
+import { ApiError, api, clearAccessToken, confirmSession, onSessionInvalidated, setAccessToken } from "@/api/client";
 import type { components } from "@/api/generated/schema";
+import { clearInviteToken } from "@/features/invites/inviteStorage";
 import { Button, ErrorBanner, cx } from "@/ui";
 import { useAuth } from "./useAuth";
 
@@ -24,7 +26,8 @@ export interface AuthContextValue {
   profile: Profile | null;
   error: string | null;
   isSigningIn: boolean;
-  signInWithGoogle: (callbackURL?: string) => Promise<void>;
+  sessionGeneration: number;
+  signInWithGoogle: (callbackURL?: string, signal?: AbortSignal) => Promise<boolean>;
   signOut: () => Promise<void>;
   retryAuth: () => Promise<void>;
   clearError: () => void;
@@ -106,12 +109,9 @@ function stripVerifierFromURL(): void {
   window.history.replaceState(window.history.state, "", url);
 }
 
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === "AbortError";
-}
-
 export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderProps) {
   const [status, setStatus] = useState<AuthStatus>("loading");
+  const [sessionGeneration, setSessionGeneration] = useState(0);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
@@ -129,16 +129,15 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
 
   const endSession = useCallback(() => {
     activeAbortRef.current?.abort();
-    clearAccessToken();
+    setSessionGeneration(clearAccessToken());
+    clearInviteToken();
     setProfile(null);
     setStatus("unauthenticated");
     setIsSigningIn(false);
     onSignOutRef.current?.();
   }, []);
 
-  useEffect(() => onUnauthorized(endSession), [endSession]);
-
-  const hydrateSession = useCallback(async (signal?: AbortSignal) => {
+  const hydrateSession = useCallback(async (signal?: AbortSignal, retryOnSubjectMismatch = true) => {
     const controller = new AbortController();
     const linkedAbort = () => controller.abort(signal?.reason);
     if (signal) {
@@ -152,12 +151,21 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
     activeAbortRef.current?.abort();
     activeAbortRef.current = controller;
 
+    setSessionGeneration(clearAccessToken());
+    setProfile(null);
     setStatus("loading");
     setError(null);
 
     const currentURL = typeof window !== "undefined" ? new URL(window.location.href) : null;
     const verifier = currentURL?.searchParams.get(VERIFIER_PARAM) ?? null;
     try {
+      if (currentURL?.pathname === "/join" && currentURL.searchParams.has("error")) {
+        currentURL.searchParams.delete("error");
+        currentURL.searchParams.delete("error_description");
+        currentURL.searchParams.delete(VERIFIER_PARAM);
+        window.history.replaceState(window.history.state, "", currentURL);
+        throw new Error("Google sign-in did not complete. Open the original invite link to try again.");
+      }
       const sessionResponse = await getSession(verifier, controller.signal);
 
       if (controller.signal.aborted) return;
@@ -169,7 +177,8 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       }
 
       if (sessionResponse.status === 401) {
-        clearAccessToken();
+        if (verifier) throw new Error("Google sign-in did not complete. Open the original invite link to try again.");
+        setSessionGeneration(clearAccessToken());
         setProfile(null);
         setStatus("unauthenticated");
         return;
@@ -183,7 +192,8 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       if (controller.signal.aborted) return;
 
       if (!sessionData || !sessionData.session || !sessionData.user) {
-        clearAccessToken();
+        if (verifier) throw new Error("Google sign-in did not complete. Open the original invite link to try again.");
+        setSessionGeneration(clearAccessToken());
         setProfile(null);
         setStatus("unauthenticated");
         return;
@@ -202,7 +212,8 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       if (controller.signal.aborted) return;
 
       if (tokenResponse.status === 401) {
-        clearAccessToken();
+        if (verifier) throw new Error("Google sign-in did not complete. Open the original invite link to try again.");
+        setSessionGeneration(clearAccessToken());
         setProfile(null);
         setStatus("unauthenticated");
         return;
@@ -218,7 +229,11 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
         throw new Error("Auth token response is missing a token");
       }
 
-      setAccessToken(tokenData.token);
+      const expectedSubject = sessionData.user.id;
+      if (!expectedSubject || sessionData.session.userId !== expectedSubject) {
+        throw new Error("Sign-in session is missing a consistent user ID.");
+      }
+      const generation = setAccessToken(tokenData.token, expectedSubject, retryOnSubjectMismatch);
 
       const { data: syncedProfile } = await api.POST("/me/sync", {
         signal: controller.signal,
@@ -230,11 +245,16 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
         throw new Error("Profile sync returned an empty response");
       }
 
+      if (syncedProfile.id !== expectedSubject) {
+        confirmSession(syncedProfile.id, generation, retryOnSubjectMismatch);
+      }
+      setSessionGeneration(generation);
       setProfile(syncedProfile);
       setStatus("authenticated");
     } catch (err: unknown) {
-      if (controller.signal.aborted || isAbortError(err)) return;
-      clearAccessToken();
+      if (controller.signal.aborted) return;
+      clearInviteToken();
+      setSessionGeneration(clearAccessToken());
       setProfile(null);
       setStatus("unauthenticated");
       if (!(err instanceof ApiError && err.status === 401)) {
@@ -248,6 +268,16 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
     }
   }, []);
 
+  useEffect(() => onSessionInvalidated((reason) => {
+    if (reason === "subject_changed") {
+      clearInviteToken();
+      onSignOutRef.current?.();
+      void hydrateSession(undefined, false);
+    } else {
+      endSession();
+    }
+  }), [endSession, hydrateSession]);
+
   useEffect(() => {
     const controller = new AbortController();
     void hydrateSession(controller.signal);
@@ -257,7 +287,19 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
     };
   }, [hydrateSession]);
 
-  const signInWithGoogle = useCallback(async (callbackURL?: string) => {
+  useLayoutEffect(() => {
+    if (status === "authenticated" && profile) confirmSession(profile.id, sessionGeneration);
+  }, [status, profile, sessionGeneration]);
+
+  useEffect(() => {
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) setIsSigningIn(false);
+    };
+    window.addEventListener("pageshow", restore);
+    return () => window.removeEventListener("pageshow", restore);
+  }, []);
+
+  const signInWithGoogle = useCallback(async (callbackURL?: string, signal?: AbortSignal) => {
     setError(null);
     setIsSigningIn(true);
     try {
@@ -267,6 +309,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
         cache: "no-store",
         referrerPolicy: "no-referrer",
         redirect: "error",
+        signal: AbortSignal.any(signal ? [signal, AbortSignal.timeout(12_000)] : [AbortSignal.timeout(12_000)]),
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
@@ -287,14 +330,20 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
         throw new Error("Sign-in response did not include a valid redirect URL.");
       }
 
+      signal?.throwIfAborted();
       if (onNavigateRef.current) {
         onNavigateRef.current(result.url);
       } else {
         window.location.assign(result.url);
       }
+      return true;
     } catch (err: unknown) {
       setIsSigningIn(false);
-      setError(getErrorMessage(err, "Could not start Google sign-in."));
+      if (!signal?.aborted) {
+        if (callbackURL === "/join") clearInviteToken();
+        setError(getErrorMessage(err, "Could not start Google sign-in."));
+      }
+      return false;
     }
   }, []);
 
@@ -338,6 +387,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
     () => ({
       status,
       profile,
+      sessionGeneration,
       error,
       isSigningIn,
       signInWithGoogle,
@@ -345,7 +395,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       retryAuth,
       clearError,
     }),
-    [status, profile, error, isSigningIn, signInWithGoogle, signOut, retryAuth, clearError],
+    [status, profile, sessionGeneration, error, isSigningIn, signInWithGoogle, signOut, retryAuth, clearError],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

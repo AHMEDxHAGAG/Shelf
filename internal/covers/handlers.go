@@ -7,14 +7,12 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 type ThumbnailCache interface {
@@ -60,12 +58,19 @@ func (h *Handler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 			Message: "Upload a static JPEG or WebP image."})
 		return
 	}
+	a, ok := h.startAttempt(w, r, spaceID, sub)
+	if !ok {
+		return
+	}
+	ctx, cancel := coverWorkContext(w, r, a)
+	defer cancel()
 	jpeg, err := processImage(r.Body, mediaType, maxUploadBytes)
 	if err != nil {
+		_, _ = finishAttempt(ctx, h.database, a, "", false)
 		httpx.WriteError(w, r, err)
 		return
 	}
-	h.stage(w, r, spaceID, sub, jpeg)
+	h.stage(w, r.WithContext(ctx), a, jpeg)
 }
 
 var googleCoverID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
@@ -84,7 +89,6 @@ func (h *Handler) HandleCopy(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	ctx := r.Context()
 	var source string
 	switch input.Provider {
 	case "ol":
@@ -100,7 +104,7 @@ func (h *Handler) HandleCopy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if h.google != nil {
-			source, err = h.google.CachedGoogleThumbnail(ctx, input.CoverRef)
+			source, err = h.google.CachedGoogleThumbnail(r.Context(), input.CoverRef)
 			if err != nil {
 				httpx.WriteError(w, r, err)
 				return
@@ -114,16 +118,19 @@ func (h *Handler) HandleCopy(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.Invalid("provider"))
 		return
 	}
-	if !h.blob.Ready() {
-		httpx.WriteError(w, r, httpx.Temporary)
+	a, ok := h.startAttempt(w, r, spaceID, sub)
+	if !ok {
 		return
 	}
+	ctx, cancel := coverWorkContext(w, r, a)
+	defer cancel()
 	jpeg, err := h.downloadImage(ctx, source, input.Provider == "ol")
 	if err != nil {
+		_, _ = finishAttempt(ctx, h.database, a, "", false)
 		httpx.WriteError(w, r, err)
 		return
 	}
-	h.stage(w, r, spaceID, sub, jpeg)
+	h.stage(w, r.WithContext(ctx), a, jpeg)
 }
 
 func (h *Handler) actor(r *http.Request) (uuid.UUID, string, error) {
@@ -148,49 +155,41 @@ func requireCoverAccess(ctx context.Context, query db.Queryer, spaceID uuid.UUID
 	return nil
 }
 
-func (h *Handler) stage(w http.ResponseWriter, r *http.Request, spaceID uuid.UUID, sub string, jpeg []byte) {
+func coverWorkContext(w http.ResponseWriter, r *http.Request, a attempt) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithDeadline(r.Context(), a.workUntil)
+	// net/http body reads do not observe request context deadlines on their own.
+	_ = http.NewResponseController(w).SetReadDeadline(a.workUntil)
+	return ctx, cancel
+}
+
+func (h *Handler) stage(w http.ResponseWriter, r *http.Request, a attempt, jpeg []byte) {
 	ctx := r.Context()
-	if !h.blob.Ready() {
-		httpx.WriteError(w, r, httpx.Temporary)
-		return
-	}
-	if err := requireCoverAccess(ctx, h.database, spaceID, sub); err != nil {
+	if err := requireCoverAccess(ctx, h.database, a.spaceID, a.subject); err != nil {
+		_, _ = finishAttempt(ctx, h.database, a, "", false)
 		httpx.WriteError(w, r, err)
 		return
 	}
-	id := uuid.New()
-	pathname := "covers/" + spaceID.String() + "/" + id.String() + ".jpg"
-	object, err := h.blob.put(ctx, pathname, jpeg)
+	if ctx.Err() != nil {
+		_, _ = finishAttempt(ctx, h.database, a, "", false)
+		httpx.WriteError(w, r, httpx.Temporary)
+		return
+	}
+	object, err := h.blob.put(ctx, a.path, jpeg)
 	if err != nil {
+		// The PUT may have reached storage. Leave the exact key for maintenance
+		// after the lease in case the remote write is still finishing.
+		_, _ = finishAttempt(ctx, h.database, a, "", true)
 		httpx.WriteError(w, r, httpx.Temporary)
 		return
 	}
 
-	inserted := false
-	err = h.database.WithSpaceLock(ctx, spaceID, func(ctx context.Context, tx pgx.Tx, _ int64) error {
-		if err := requireCoverAccess(ctx, tx, spaceID, sub); err != nil {
-			return err
+	if err := finalize(ctx, h.database, a, object, len(jpeg)); err != nil {
+		marked, _ := finishAttempt(ctx, h.database, a, object.URL, true)
+		if marked {
+			_, _ = cleanupAttempt(context.WithoutCancel(ctx), h.database, h.blob, a.id, true)
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO shelf.covers (id,space_id,uploader,blob_path,public_url,mime,bytes)
-			VALUES ($1,$2,$3,$4,$5,'image/jpeg',$6)`, id, spaceID, sub, object.Pathname, object.URL, len(jpeg))
-		inserted = err == nil
-		return err
-	})
-	if err != nil {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if inserted {
-			// The server may have committed before a client-side connection failure.
-			var exists bool
-			queryErr := h.database.QueryRow(cleanup, "SELECT EXISTS (SELECT 1 FROM shelf.covers WHERE id=$1)", id).Scan(&exists)
-			if queryErr != nil || exists {
-				httpx.WriteError(w, r, err)
-				return
-			}
-		}
-		_ = h.blob.Delete(cleanup, object.URL)
 		httpx.WriteError(w, r, policy.Missing(err))
 		return
 	}
-	httpx.JSON(w, http.StatusCreated, Cover{ID: id, PublicURL: object.URL})
+	httpx.JSON(w, http.StatusCreated, Cover{ID: a.id, PublicURL: object.URL})
 }

@@ -1,5 +1,5 @@
 import "./setup-jest-dom";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { components } from "../src/api/generated/schema";
 import { ShelfListView } from "../src/features/shelf/ShelfListView";
@@ -232,9 +232,13 @@ describe("ShelfListView (Phase 4D upgrades)", () => {
     );
 
     expect(screen.getByText("120 books")).toBeInTheDocument();
-    const first = screen.getByRole("button", { name: /volume 1\b/i });
-    const second = screen.getByRole("button", { name: /volume 2\b/i });
-    const last = screen.getByRole("button", { name: /volume 120\b/i });
+    // Scope accessible-name computation to a single row at a time. Querying
+    // the full jsdom tree by accessible name for each book is expensive here.
+    const rows = screen.getAllByRole("listitem", { hidden: true });
+    expect(rows).toHaveLength(120);
+    const first = within(rows[0]!).getByRole("button", { name: /volume 1\b/i });
+    const second = within(rows[1]!).getByRole("button", { name: /volume 2\b/i });
+    const last = within(rows[119]!).getByRole("button", { name: /volume 120\b/i });
 
     first.focus();
     fireEvent.keyDown(first, { key: "ArrowDown" });

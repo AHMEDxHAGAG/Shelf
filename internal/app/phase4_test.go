@@ -295,7 +295,13 @@ func TestPhase4Invites(t *testing.T) {
 	if len(ownList) != 1 || ownList[0].ID != personal.ID || len(all) != 2 || all[1].ID != link.ID || all[1].Uses != 1 {
 		t.Fatalf("bad invite visibility or usage: %+v / %+v", ownList, all)
 	}
-	failure(t, p.expect("DELETE", path+"/invites/"+link.ID.String(), winner, 403, ""), "forbidden")
+	hidden := failure(t, p.expect("DELETE", path+"/invites/"+link.ID.String(), winner, 404, ""), "unavailable")
+	absent := failure(t, p.expect("DELETE", path+"/invites/"+uuid.NewString(), winner, 404, ""), "unavailable")
+	if hidden.Message != absent.Message {
+		t.Fatal("revocation revealed a hidden invite")
+	}
+	p.joinReader(path, "owner", "outside")
+	failure(t, p.expect("DELETE", path+"/invites/"+link.ID.String(), "outside", 403, ""), "forbidden")
 	p.expect("PATCH", path+"/members/"+winner, "owner", 200, memberPatch("2", false, false, false, false, false, true))
 	sameFailure(p.expect("POST", accept, loser, 404, personal.body()))
 	var stamped bool

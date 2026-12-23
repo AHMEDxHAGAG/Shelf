@@ -18,7 +18,6 @@ const blobEndpoint = "https://blob.vercel-storage.com"
 
 var (
 	publicBlobHost = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.public\.blob\.vercel-storage\.com$`)
-	blobSuffix     = regexp.MustCompile(`^-[A-Za-z0-9_-]+\.jpg$`)
 )
 
 type BlobClient struct {
@@ -55,7 +54,8 @@ func (b *BlobClient) put(ctx context.Context, pathname string, jpeg []byte) (blo
 	}
 	req.Header.Set("Content-Type", "image/jpeg")
 	req.Header.Set("x-content-type", "image/jpeg")
-	req.Header.Set("x-add-random-suffix", "1")
+	req.Header.Set("x-add-random-suffix", "0")
+	req.Header.Set("x-allow-overwrite", "0")
 	req.Header.Set("x-vercel-blob-access", "public")
 	res, err := b.do(req)
 	if err != nil {
@@ -82,9 +82,7 @@ func (b *BlobClient) put(ctx context.Context, pathname string, jpeg []byte) (blo
 		return blobObject{}, err
 	}
 	actual := strings.TrimPrefix(publicURL.Path, "/")
-	stem := strings.TrimSuffix(pathname, ".jpg")
-	if (actual != pathname && (!strings.HasPrefix(actual, stem) || !blobSuffix.MatchString(strings.TrimPrefix(actual, stem)))) ||
-		(object.Pathname != "" && object.Pathname != actual) {
+	if actual != pathname || (object.Pathname != "" && object.Pathname != actual) {
 		return blobObject{}, errors.New("unexpected blob pathname")
 	}
 	object.Pathname = actual
@@ -95,9 +93,20 @@ func (b *BlobClient) Delete(ctx context.Context, publicURL string) error {
 	if _, err := b.validateURL(publicURL); err != nil {
 		return err
 	}
+	return b.delete(ctx, publicURL)
+}
+
+func (b *BlobClient) deletePath(ctx context.Context, path string) error {
+	if !strings.HasPrefix(path, "covers/") || !strings.HasSuffix(path, ".jpg") {
+		return errors.New("unexpected cover blob pathname")
+	}
+	return b.delete(ctx, path)
+}
+
+func (b *BlobClient) delete(ctx context.Context, target string) error {
 	body, err := json.Marshal(struct {
 		URLs []string `json:"urls"`
-	}{[]string{publicURL}})
+	}{[]string{target}})
 	if err != nil {
 		return err
 	}

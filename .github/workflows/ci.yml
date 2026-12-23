@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - main
-      - "phase-*"
+      - "phase-**"
   pull_request:
 
 permissions:
@@ -49,6 +49,8 @@ jobs:
           go run ./cmd/migrate -dir up
           go run ./cmd/migrate -dir down
           go run ./cmd/migrate -dir up
+          go run ./cmd/migrate -dir down -version 0002_cover_attempts
+          go run ./cmd/migrate -dir up -version 0002_cover_attempts
 
       - name: Create isolated empty databases for Go integration tests
         env:

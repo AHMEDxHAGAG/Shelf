@@ -45,31 +45,35 @@ function writePreference(key: string, value: string) {
 }
 
 function supports3D() {
-  return globalThis.CSS?.supports("transform-style", "preserve-3d") &&
+  return globalThis.CSS?.supports?.("transform-style", "preserve-3d") &&
     CSS.supports("selector(:has(*))");
 }
 
 export default function App() {
-  const { status, profile, signOut } = useAuth();
+  const { status, profile, sessionGeneration, signOut } = useAuth();
   const { route, navigate } = useShelfRoute();
-  const [joinedSpace, setJoinedSpace] = useState<Space>();
+  const [joinedSpace, setJoinedSpace] = useState<{ space: Space; generation: number }>();
   const joined = useCallback((space: Space) => {
-    setJoinedSpace(space);
+    setJoinedSpace({ space, generation: sessionGeneration });
     navigate(space.id, undefined, true);
-  }, [navigate]);
+  }, [navigate, sessionGeneration]);
 
   useEffect(() => {
     if (!route.join) clearInviteToken();
   }, [route.join]);
 
+  useEffect(() => {
+    setJoinedSpace((current) => current?.generation === sessionGeneration ? current : undefined);
+  }, [sessionGeneration]);
+
   if (route.join) return <JoinSpacePage onJoined={joined} onCancel={() => navigate(undefined, undefined, true)} />;
   if (status === "loading") return <main><LoadingState label="Checking your session..." /></main>;
   if (!profile || status !== "authenticated") return <SignInScreen />;
-  return <AuthenticatedShelf key={profile.id} profile={profile} onSignOut={() => {
+  return <AuthenticatedShelf key={sessionGeneration} profile={profile} onSignOut={() => {
     setJoinedSpace(undefined);
     clearInviteToken();
     return signOut();
-  }} joinedSpace={joinedSpace?.my_membership.profile.id === profile.id ? joinedSpace : undefined}
+  }} joinedSpace={joinedSpace?.generation === sessionGeneration ? joinedSpace.space : undefined}
   route={route} navigate={navigate} />;
 }
 

@@ -89,45 +89,95 @@ export class ApiError extends Error {
   }
 }
 
-type AccessToken = { value: string; expiresAt: number };
+type AccessToken = { value: string; subject: string; expiresAt: number };
+type Session = {
+  generation: number;
+  controller: AbortController;
+  subject: string | null;
+  synchronized: boolean;
+  token: AccessToken | null;
+  refresh?: Promise<AccessToken | null>;
+};
+
 const refreshLeadTime = 30_000;
 const origin = globalThis.location?.origin ?? "";
-let accessToken: AccessToken | null = null;
-let refreshFlight: Promise<AccessToken | null> | undefined;
-let sessionVersion = 0;
-const unauthorized = new EventTarget();
+let session: Session = {
+  generation: 0, controller: new AbortController(), subject: null, synchronized: false, token: null,
+};
+const sessionEvents = new EventTarget();
 
-export function onUnauthorized(listener: () => void) {
-  unauthorized.addEventListener("unauthorized", listener);
-  return () => unauthorized.removeEventListener("unauthorized", listener);
+export function onSessionInvalidated(listener: (reason: "unauthorized" | "subject_changed") => void) {
+  const handle = (event: Event) => listener(event.type === "subject_changed" ? "subject_changed" : "unauthorized");
+  sessionEvents.addEventListener("unauthorized", handle);
+  sessionEvents.addEventListener("subject_changed", handle);
+  return () => {
+    sessionEvents.removeEventListener("unauthorized", handle);
+    sessionEvents.removeEventListener("subject_changed", handle);
+  };
 }
 
 function readAccessToken(value: string): AccessToken {
-  // The server verifies JWTs. The client reads expiry to schedule refresh.
-  const payload = value.split(".")[1];
-  if (payload) {
+  // The server verifies JWT signatures. These claims bind client state and schedule refresh.
+  const parts = value.split(".");
+  if (parts.length === 3 && /^[A-Za-z0-9_-]+$/.test(parts[1] ?? "")) {
     try {
-      const claims: unknown = JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/")));
-      if (isRecord(claims) && typeof claims.exp === "number" && Number.isFinite(claims.exp * 1000)) {
-        return { value, expiresAt: claims.exp * 1000 };
+      const bytes = Uint8Array.from(atob(parts[1]!.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+      const claims: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+      if (isRecord(claims) && typeof claims.sub === "string" && claims.sub.trim() &&
+        typeof claims.exp === "number" && Number.isFinite(claims.exp * 1000)) {
+        return { value, subject: claims.sub, expiresAt: claims.exp * 1000 };
       }
-    } catch (error) {
-      if (!(error instanceof SyntaxError || error instanceof DOMException)) throw error;
+    } catch {
+      // Reject malformed base64url, UTF-8 and JSON alike.
     }
   }
-  throw new Error("Access token is missing a valid expiry");
+  throw new Error("Access token is missing a valid subject or expiry");
 }
 
-export function setAccessToken(value: string) {
-  accessToken = readAccessToken(value);
-  refreshFlight = undefined;
-  sessionVersion += 1;
+function sessionChanged() {
+  return new DOMException("The Shelf session changed", "AbortError");
 }
 
 export function clearAccessToken() {
-  accessToken = null;
-  refreshFlight = undefined;
-  sessionVersion += 1;
+  const previous = session;
+  session = {
+    generation: previous.generation + 1,
+    controller: new AbortController(),
+    subject: null,
+    synchronized: false,
+    token: null,
+  };
+  previous.token = null;
+  previous.controller.abort(sessionChanged());
+  return session.generation;
+}
+
+function invalidateSession(reason: "unauthorized" | "subject_changed") {
+  clearAccessToken();
+  sessionEvents.dispatchEvent(new Event(reason));
+}
+
+export function setAccessToken(value: string, expectedSubject: string, rehydrateOnMismatch = true) {
+  const token = readAccessToken(value);
+  if (token.subject !== expectedSubject) {
+    if (rehydrateOnMismatch) invalidateSession("subject_changed");
+    else clearAccessToken();
+    throw sessionChanged();
+  }
+  clearAccessToken();
+  session.subject = token.subject;
+  session.token = token;
+  return session.generation;
+}
+
+export function confirmSession(subject: string, generation: number, rehydrateOnMismatch = true) {
+  if (session.generation !== generation) throw sessionChanged();
+  if (session.subject !== subject) {
+    if (rehydrateOnMismatch) invalidateSession("subject_changed");
+    else clearAccessToken();
+    throw sessionChanged();
+  }
+  session.synchronized = true;
 }
 
 async function checkedResponse(response: Response): Promise<Response> {
@@ -143,29 +193,32 @@ export const authApi = createClient<Pick<paths, AuthPath>>({
   fetch: async (request) => checkedResponse(await fetch(request)),
 });
 
-function refreshAccessToken(): Promise<AccessToken | null> {
-  if (!refreshFlight) {
-    const version = sessionVersion;
-    refreshFlight = authApi.GET("/auth/token", { signal: AbortSignal.timeout(10_000) })
-      .then(({ data, response }) => {
-        if (version !== sessionVersion) return null;
-        if (!data?.token) throw new Error(`Auth token response is missing a token (HTTP ${response.status})`);
-        accessToken = readAccessToken(data.token);
-        return accessToken;
-      })
-      .catch((error: unknown) => {
-        if (version !== sessionVersion) return null;
-        if (error instanceof ApiError && error.status === 401) {
-          accessToken = null;
-          return null;
-        }
-        throw error;
-      })
-      .finally(() => {
-        if (version === sessionVersion) refreshFlight = undefined;
-      });
+function refreshAccessToken(expected: Session): Promise<AccessToken | null> {
+  if (!expected.refresh) {
+    expected.refresh = authApi.GET("/auth/token", {
+      signal: AbortSignal.any([expected.controller.signal, AbortSignal.timeout(10_000)]),
+    }).then(({ data, response }) => {
+      expected.controller.signal.throwIfAborted();
+      if (!data?.token) throw new Error(`Auth token response is missing a token (HTTP ${response.status})`);
+      const replacement = readAccessToken(data.token);
+      if (replacement.subject !== expected.subject) {
+        invalidateSession("subject_changed");
+        throw sessionChanged();
+      }
+      expected.token = replacement;
+      return replacement;
+    }).catch((error: unknown) => {
+      expected.controller.signal.throwIfAborted();
+      if (error instanceof ApiError && error.status === 401) {
+        expected.token = null;
+        return null;
+      }
+      throw error;
+    }).finally(() => {
+      expected.refresh = undefined;
+    });
   }
-  return refreshFlight;
+  return expected.refresh;
 }
 
 function waitForToken(promise: Promise<AccessToken | null>, signal: AbortSignal) {
@@ -178,13 +231,6 @@ function waitForToken(promise: Promise<AccessToken | null>, signal: AbortSignal)
   });
 }
 
-function assertCurrentSession(version: number, signal: AbortSignal) {
-  signal.throwIfAborted();
-  if (version !== sessionVersion) {
-    throw new DOMException("The Shelf session changed", "AbortError");
-  }
-}
-
 async function fetchShelf(request: Request): Promise<Response> {
   const url = new URL(request.url);
   if (url.origin !== origin || !url.pathname.startsWith("/api/v1/")) {
@@ -194,54 +240,84 @@ async function fetchShelf(request: Request): Promise<Response> {
     return checkedResponse(await fetch(request));
   }
 
-  const version = sessionVersion;
-  const { signal } = request;
+  const expected = session;
+  const signal = AbortSignal.any([expected.controller.signal, request.signal]);
   signal.throwIfAborted();
-  let token = accessToken;
-  if (!token || token.expiresAt - Date.now() <= refreshLeadTime) {
-    token = await waitForToken(refreshAccessToken(), signal);
+  if (!expected.subject || (!expected.synchronized && url.pathname !== "/api/v1/me/sync")) {
+    throw sessionChanged();
   }
-  assertCurrentSession(version, signal);
-  request.headers.delete("Authorization");
-  if (token) request.headers.set("Authorization", `Bearer ${token.value}`);
+  let token = expected.token;
+  if (!token || (expected.synchronized && token.expiresAt - Date.now() <= refreshLeadTime)) {
+    token = await waitForToken(refreshAccessToken(expected), signal);
+  }
+  signal.throwIfAborted();
+  if (!token) {
+    invalidateSession("unauthorized");
+    throw sessionChanged();
+  }
+  request.headers.set("Authorization", `Bearer ${token.value}`);
+  request = new Request(request, { signal });
 
   // Copy the request before fetching so JSON and binary mutations can be retried.
   const retry = request.clone();
   try {
     let response = await fetch(request);
-    assertCurrentSession(version, signal);
-    if (response.status === 401 && token) {
-      const replacement = accessToken !== token
-        ? accessToken
-        : await waitForToken(refreshAccessToken(), signal);
-      assertCurrentSession(version, signal);
+    signal.throwIfAborted();
+    if (response.status === 401 && expected.synchronized) {
+      const replacement = expected.token !== token
+        ? expected.token
+        : await waitForToken(refreshAccessToken(expected), signal);
+      signal.throwIfAborted();
       if (replacement) {
         void response.body?.cancel().catch(() => {});
         retry.headers.set("Authorization", `Bearer ${replacement.value}`);
         response = await fetch(retry);
         signal.throwIfAborted();
-        if (response.status !== 401) assertCurrentSession(version, signal);
       }
     }
     if (response.status === 401) {
-      if (version === sessionVersion) {
-        clearAccessToken();
-        unauthorized.dispatchEvent(new Event("unauthorized"));
-      }
-      throw await ApiError.fromResponse(response);
+      const error = await ApiError.fromResponse(response);
+      signal.throwIfAborted();
+      invalidateSession("unauthorized");
+      throw error;
     }
-    return checkedResponse(response);
+    return await checkedResponse(response);
   } finally {
     if (!retry.bodyUsed) void retry.body?.cancel().catch(() => {});
   }
 }
 
-export const api = createClient<ShelfPaths>({
+const shelfClient = createClient<ShelfPaths>({
   baseUrl: `${origin}/api/v1`,
   credentials: "same-origin",
   cache: "no-store",
   redirect: "error",
   fetch: fetchShelf,
+});
+
+// Guard the parsed result as well as the transport. An account change can
+// happen after fetch resolves its headers, while the client is reading JSON.
+export const api = new Proxy(shelfClient, {
+  get(client, method, receiver) {
+    const call = Reflect.get(client, method, receiver);
+    if (typeof method !== "string" || !/^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE|request)$/.test(method)) {
+      return call;
+    }
+    return async (...args: unknown[]) => {
+      const expected = session;
+      const path = args[method === "request" ? 1 : 0];
+      try {
+        const result: unknown = await Reflect.apply(call, client, args);
+        if (path !== "/health") expected.controller.signal.throwIfAborted();
+        return result;
+      } catch (error) {
+        if (path !== "/health" && !(error instanceof ApiError && error.status === 401)) {
+          expected.controller.signal.throwIfAborted();
+        }
+        throw error;
+      }
+    };
+  },
 });
 
 type ShelfSnapshotResult =

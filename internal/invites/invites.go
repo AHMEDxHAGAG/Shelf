@@ -143,13 +143,15 @@ func (r routes) revoke(w http.ResponseWriter, req *http.Request) {
 		if err != nil {
 			return err
 		}
-		var creator string
-		if err := tx.QueryRow(ctx, "SELECT creator FROM shelf.invites WHERE space_id=$1 AND id=$2 FOR UPDATE",
-			id, inviteID).Scan(&creator); err != nil {
-			return err
+		query := "SELECT id FROM shelf.invites WHERE space_id=$1 AND id=$2"
+		args := []any{id, inviteID}
+		if !member.Owner {
+			query += " AND creator=$3"
+			args = append(args, sub)
 		}
-		if !member.Owner && creator != sub {
-			return httpx.Forbidden
+		var locked uuid.UUID
+		if err := tx.QueryRow(ctx, query+" FOR UPDATE", args...).Scan(&locked); err != nil {
+			return err
 		}
 		_, err = tx.Exec(ctx, "UPDATE shelf.invites SET revoked_at=COALESCE(revoked_at,now()) WHERE id=$1", inviteID)
 		return err

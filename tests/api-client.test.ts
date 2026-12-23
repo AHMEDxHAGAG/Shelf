@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api, clearAccessToken, getShelfSnapshot, setAccessToken } from "../src/api/client";
+import { ApiError, api, clearAccessToken, confirmSession, getShelfSnapshot, onSessionInvalidated, setAccessToken } from "../src/api/client";
 
-function token(id: string, seconds: number) {
-  return `header.${btoa(JSON.stringify({ id, exp: Date.now() / 1000 + seconds })).replace(/=+$/, "")}.signature`;
+function token(sub: string, seconds: number, serial = "initial") {
+  return `header.${btoa(JSON.stringify({ sub, serial, exp: Date.now() / 1000 + seconds })).replace(/=+$/, "")}.signature`;
 }
 
 const unauthenticated = () =>
@@ -24,8 +24,8 @@ afterEach(() => {
 
 describe("Shelf API client", () => {
   it("shares refresh before expiry and lets one request cancel its wait", async () => {
-    setAccessToken(token("old", 5));
-    const fresh = token("new", 600);
+    confirmSession("reader", setAccessToken(token("reader", 5), "reader"));
+    const fresh = token("reader", 600, "refreshed");
     const pending = pendingResponse();
     const transport = vi.fn(async (request: Request) => {
       if (request.url.endsWith("/auth/token")) return pending.promise;
@@ -47,9 +47,9 @@ describe("Shelf API client", () => {
   });
 
   it("shares a refresh on concurrent 401s and replays each mutation only once", async () => {
-    const old = token("old", 600);
-    const fresh = token("new", 600);
-    setAccessToken(old);
+    const old = token("reader", 600);
+    const fresh = token("reader", 600, "refreshed");
+    confirmSession("reader", setAccessToken(old, "reader"));
     const mutationBodies: unknown[] = [];
     const refresh = vi.fn(() => Response.json({ token: fresh }));
     vi.stubGlobal("fetch", async (request: Request) => {
@@ -62,14 +62,11 @@ describe("Shelf API client", () => {
 
     const first = api.POST("/spaces", { body: { name: "Books" } });
     const second = api.POST("/spaces", { body: { name: "Comics" } });
-    await Promise.all([first, second].map((result) =>
-      expect(result).rejects.toMatchObject({
-        name: "ApiError",
-        code: "unauthenticated",
-        status: 401,
-        requestId: "req-1",
-      }),
-    ));
+    const settled = await Promise.allSettled([first, second]);
+    expect(settled).toEqual(expect.arrayContaining([
+      { status: "rejected", reason: expect.objectContaining({ name: "ApiError", status: 401, requestId: "req-1" }) },
+      { status: "rejected", reason: expect.objectContaining({ name: "AbortError" }) },
+    ]));
 
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(mutationBodies).toHaveLength(4);
@@ -79,8 +76,26 @@ describe("Shelf API client", () => {
       .toHaveLength(2);
   });
 
+  it("invalidates a proactive refresh with a different subject before any shelf dispatch", async () => {
+    confirmSession("reader", setAccessToken(token("reader", 5), "reader"));
+    const onInvalidation = vi.fn();
+    const unsubscribe = onSessionInvalidated(onInvalidation);
+    const transport = vi.fn(async (request: Request) => {
+      expect(new URL(request.url).pathname).toBe("/api/auth/token");
+      return Response.json({ token: token("another-reader", 600) });
+    });
+    vi.stubGlobal("fetch", transport);
+    try {
+      await expect(api.GET("/spaces")).rejects.toMatchObject({ name: "AbortError" });
+      expect(transport).toHaveBeenCalledOnce();
+      expect(onInvalidation).toHaveBeenCalledExactlyOnceWith("subject_changed");
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("discards an in-flight refresh if the session is cleared", async () => {
-    setAccessToken(token("old", 5));
+    confirmSession("reader", setAccessToken(token("reader", 5), "reader"));
     const pending = pendingResponse();
     const transport = vi.fn(() => pending.promise);
     vi.stubGlobal("fetch", transport);
@@ -94,7 +109,7 @@ describe("Shelf API client", () => {
   });
 
   it("passes ETags through and returns an explicit 304 result", async () => {
-    setAccessToken(token("reader", 600));
+    confirmSession("reader", setAccessToken(token("reader", 600), "reader"));
     const etag = 'W/"shelf-42"';
     const transport = vi.fn(async (request: Request) => {
       expect(request.url).toMatch(/\/api\/v1\/spaces\/space-1\/shelf$/);

@@ -54,6 +54,9 @@ func coverDatabase(t *testing.T) *db.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		if _, err := database.Exec(context.Background(), "DROP TABLE IF EXISTS shelf.cover_attempts"); err != nil {
+			t.Error(err)
+		}
 		down, err := migrations.Migrations.ReadFile("migrations/0001_shelf.down.sql")
 		if err != nil {
 			t.Error(err)
@@ -63,6 +66,13 @@ func coverDatabase(t *testing.T) *db.DB {
 			t.Error(err)
 		}
 	})
+	up, err = migrations.Migrations.ReadFile("migrations/0002_cover_attempts.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(up)); err != nil {
+		t.Fatal(err)
+	}
 	return database
 }
 
@@ -187,4 +197,18 @@ func TestCoverHandlersCheckPermissionAndStageOrCleanUp(t *testing.T) {
 	if failed.Code != 403 || deletes.Load() != 1 || puts.Load() != 3 {
 		t.Fatalf("upload after revocation returned %d, blob PUTs=%d, cleanup deletes=%d", failed.Code, puts.Load(), deletes.Load())
 	}
+	if err := setEditor(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := admit(t.Context(), database, space, "editor"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	limited := request("upload", "image/jpeg", []byte("not an image"))
+	if limited.Code != 429 || limited.Header().Get("Retry-After") == "" ||
+		!strings.Contains(limited.Body.String(), `"code":"rate_limited"`) || puts.Load() != 3 {
+		t.Fatalf("admission should reject before decoding or uploading: %d %s", limited.Code, limited.Body)
+	}
+
 }

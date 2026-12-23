@@ -1,8 +1,9 @@
 import "./setup-jest-dom";
 import { StrictMode } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clearAccessToken } from "../src/api/client";
+import { api, clearAccessToken } from "../src/api/client";
+import App from "../src/App";
 import { AuthProvider, SignInScreen, useAuth } from "../src/auth";
 
 function makeJwt(sub: string, seconds = 600) {
@@ -34,6 +35,7 @@ afterEach(() => {
   cleanup();
   clearAccessToken();
   vi.unstubAllGlobals();
+  localStorage.clear();
   window.history.replaceState(null, "", "/");
 });
 
@@ -155,6 +157,99 @@ describe("AuthProvider and SignInScreen", () => {
       callbackURL: "/spaces",
       disableRedirect: true,
     });
+  });
+
+  it("drops an old tab's 401 mutation and late responses when both accounts share the space", async () => {
+    const ada = { id: "ada", display_name: "Ada", avatar_url: null };
+    const grace = { id: "grace", display_name: "Grace", avatar_url: null };
+    const tokens = { ada: makeJwt("ada"), grace: makeJwt("grace") };
+    let currentAccount = ada;
+    let releaseProgress!: (response: Response) => void;
+    let lateSignal: AbortSignal | undefined;
+    const progressResponse = new Promise<Response>((resolve) => { releaseProgress = resolve; });
+    let finishSync!: (response: Response) => void;
+    const graceSync = new Promise<Response>((resolve) => { finishSync = resolve; });
+    const writes: string[] = [];
+    const syncs: string[] = [];
+    const shelfReads: Array<{ subject: string; etag: string | null }> = [];
+    const params = { path: { spaceId: "shared", bookId: "shared-book" } };
+    const membership = (profile: typeof ada) => ({
+      profile, is_owner: false, version: "1", joined_at: "2026-12-01T00:00:00Z",
+      flags: {
+        can_add_books: false, can_edit_books: false, can_delete_books: false,
+        can_invite: false, can_track_progress: true,
+      },
+    });
+
+    localStorage.setItem("shelf.view", "list");
+    window.history.replaceState(null, "", "/spaces/shared");
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const path = input instanceof Request ? new URL(input.url).pathname : String(input);
+      if (path === "/api/auth/get-session") {
+        return Response.json({ user: currentAccount, session: { userId: currentAccount.id } });
+      }
+      if (path === "/api/auth/token") {
+        return Response.json({ token: currentAccount.id === ada.id ? tokens.ada : tokens.grace });
+      }
+      if (!(input instanceof Request)) throw new Error("Unexpected request");
+      const profile = input.headers.get("Authorization") === `Bearer ${tokens.ada}` ? ada : grace;
+      switch (`${input.method} ${path}`) {
+        case "POST /api/v1/me/sync":
+          syncs.push(profile.id);
+          return profile === grace ? graceSync : Response.json(profile);
+        case "GET /api/v1/spaces":
+          return Response.json([{ id: "shared", name: "Shared space", revision: "1", my_membership: membership(profile) }]);
+        case "GET /api/v1/spaces/shared/members":
+          return Response.json([membership(ada), membership(grace)]);
+        case "GET /api/v1/spaces/shared/shelf":
+          shelfReads.push({ subject: profile.id, etag: input.headers.get("If-None-Match") });
+          return Response.json({ revision: "1", books: [{
+            id: "shared-book", title: "Walden", author: "Thoreau", cover: null, version: "1",
+            readers: profile === ada
+              ? [{ user_id: "ada", edition_id: "e1", done: 1, total: 2, percent: 50 }]
+              : [],
+          }] }, { headers: { ETag: `W/"${profile.id}-1"` } });
+        case "GET /api/v1/spaces/shared/books/shared-book/progress":
+          lateSignal = input.signal;
+          return progressResponse;
+        case "PUT /api/v1/spaces/shared/books/shared-book/progress/me":
+          writes.push(profile.id);
+          return profile === grace
+            ? Response.json({ mine: null, readers: [] })
+            : Response.json({ error: { code: "unauthenticated", message: "Expired", request_id: "req" } }, { status: 401 });
+        default:
+          throw new Error(`Unexpected request ${path}`);
+      }
+    });
+
+    render(<AuthProvider><App /></AuthProvider>);
+    const bookButton = await screen.findByRole("button", { name: /Walden/ });
+    expect(bookButton).toHaveTextContent("50%");
+    const late = api.GET("/spaces/{spaceId}/books/{bookId}/progress", { params });
+    const lateRejected = expect(late).rejects.toMatchObject({ name: "AbortError" });
+
+    currentAccount = grace;
+    await act(async () => {
+      const edit = api.PUT("/spaces/{spaceId}/books/{bookId}/progress/me", {
+        params, body: { edition_id: "e1", version: "0" },
+      });
+      await expect(edit).rejects.toMatchObject({ name: "AbortError" });
+    });
+    expect(lateSignal?.aborted).toBe(true);
+    expect(writes).toEqual(["ada"]);
+    expect(screen.queryByRole("button", { name: /Walden/ })).toBeNull();
+    expect(syncs).toEqual(["ada", "grace"]);
+    await expect(api.GET("/spaces")).rejects.toMatchObject({ name: "AbortError" });
+
+    await act(async () => {
+      finishSync(Response.json(grace));
+      releaseProgress(Response.json({ mine: { user_id: "ada" }, readers: [] }));
+      await lateRejected;
+    });
+    const rehydratedBook = await screen.findByRole("button", { name: /Walden/ });
+    expect(rehydratedBook).toHaveTextContent("Not tracking");
+    expect(shelfReads).toEqual([{ subject: "ada", etag: null }, { subject: "grace", etag: null }]);
+    expect(writes).toEqual(["ada"]);
   });
 
   it("signs out, clears caches, and returns to SignInScreen", async () => {

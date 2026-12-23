@@ -1,7 +1,7 @@
 import "./setup-jest-dom";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearAccessToken, setAccessToken } from "../src/api/client";
+import { clearAccessToken, confirmSession, setAccessToken } from "../src/api/client";
 import type { components } from "../src/api/generated/schema";
 import { BookDetailDialog } from "../src/features/bookDetail";
 import { AddBookDialog } from "../src/features/bookForm";
@@ -13,7 +13,7 @@ type DeletedCard = components["schemas"]["DeletedCard"];
 type Edition = components["schemas"]["Edition"];
 type Member = components["schemas"]["Member"];
 
-const validToken = `hdr.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 600 })).replace(/=+$/, "")}.sig`;
+const validToken = `hdr.${btoa(JSON.stringify({ sub: "test-reader", exp: Math.floor(Date.now() / 1000) + 600 })).replace(/=+$/, "")}.sig`;
 
 const ownerMember: Member = {
   profile: { id: "u1", display_name: "Ada Lovelace", avatar_url: null },
@@ -61,7 +61,7 @@ const baseEdition: Edition = {
 };
 
 beforeEach(() => {
-  setAccessToken(validToken);
+  confirmSession("test-reader", setAccessToken(validToken, "test-reader"));
 });
 
 afterEach(() => {

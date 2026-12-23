@@ -19,7 +19,7 @@ afterEach(() => {
 it("creates a space and 3D book, persists a chapter check, and clears the shelf after a final 401", async () => {
   vi.stubGlobal("CSS", { supports: () => true });
   const profile = { id: "owner", display_name: "Ada", avatar_url: null };
-  const token = `header.${btoa(JSON.stringify({ exp: Date.now() / 1000 + 600 })).replace(/=+$/, "")}.signature`;
+  const token = `header.${btoa(JSON.stringify({ sub: profile.id, exp: Date.now() / 1000 + 600 })).replace(/=+$/, "")}.signature`;
   const space: Schemas["Space"] = {
     id: "s1", name: "Reading group", revision: "1",
     my_membership: {
@@ -44,7 +44,7 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
 
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
     const pathname = input instanceof Request ? new URL(input.url).pathname : String(input);
-    if (pathname === "/api/auth/get-session") return Response.json({ session: {}, user: {} });
+    if (pathname === "/api/auth/get-session") return Response.json({ session: { userId: profile.id }, user: profile });
     if (pathname === "/api/auth/token") return Response.json({ token });
     if (!(input instanceof Request)) throw new Error(`Unexpected fetch ${pathname}`);
     expect(input.headers.get("Authorization")).toBe(`Bearer ${token}`);
@@ -115,7 +115,7 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
   fireEvent.click(within(spaceDialog).getByRole("button", { name: "Create space" }));
   await screen.findByText("This shelf is empty");
 
-  fireEvent.click(screen.getByRole("button", { name: "Add Book" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add Book" }));
   const addDialog = screen.getByRole("dialog");
   fireEvent.click(within(addDialog).getByRole("tab", { name: "Manual entry" }));
   fireEvent.change(within(addDialog).getByLabelText(/title/i, { selector: 'input[required]' }),

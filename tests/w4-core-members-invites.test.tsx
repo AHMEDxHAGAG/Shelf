@@ -1,9 +1,9 @@
 import "./setup-jest-dom";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearAccessToken, setAccessToken } from "../src/api/client";
+import { clearAccessToken, confirmSession, setAccessToken } from "../src/api/client";
 import type { components } from "../src/api/generated/schema";
-import { AuthContext, type AuthContextValue } from "../src/auth/AuthProvider";
+import { AuthProvider, AuthContext, type AuthContextValue } from "../src/auth/AuthProvider";
 import {
   INVITE_STORAGE_KEY,
   InvitesPanel,
@@ -15,7 +15,7 @@ type Invite = components["schemas"]["Invite"];
 type Member = components["schemas"]["Member"];
 type Space = components["schemas"]["Space"];
 
-const validToken = `hdr.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 600 })).replace(/=+$/, "")}.sig`;
+const validToken = `hdr.${btoa(JSON.stringify({ sub: "test-reader", exp: Math.floor(Date.now() / 1000) + 600 })).replace(/=+$/, "")}.sig`;
 
 const ownerMember: Member = {
   profile: {
@@ -54,7 +54,7 @@ const readerMember: Member = {
 };
 
 beforeEach(() => {
-  setAccessToken(validToken);
+  confirmSession("test-reader", setAccessToken(validToken, "test-reader"));
   sessionStorage.clear();
   window.history.replaceState(null, "", "/");
 });
@@ -73,7 +73,8 @@ function makeAuthValue(overrides: Partial<AuthContextValue>): AuthContextValue {
     profile: null,
     error: null,
     isSigningIn: false,
-    signInWithGoogle: vi.fn().mockResolvedValue(undefined),
+    signInWithGoogle: vi.fn().mockResolvedValue(true),
+    sessionGeneration: 1,
     signOut: vi.fn().mockResolvedValue(undefined),
     retryAuth: vi.fn().mockResolvedValue(undefined),
     clearError: vi.fn(),
@@ -281,9 +282,9 @@ describe("InvitesPanel", () => {
 });
 
 describe("JoinSpacePage", () => {
-  it("immediately strips #token= from URL, stores only in sessionStorage, and prompts Google sign-in", async () => {
+  it("strips the URL token and stores it only for OAuth handoff", async () => {
     window.history.replaceState(null, "", "/join#token=tok-abc-xyz");
-    const signInWithGoogle = vi.fn().mockResolvedValue(undefined);
+    const signInWithGoogle = vi.fn().mockResolvedValue(true);
     const auth = makeAuthValue({ status: "unauthenticated", signInWithGoogle });
 
     render(
@@ -294,10 +295,61 @@ describe("JoinSpacePage", () => {
 
     const signInBtn = await screen.findByRole("button", { name: /sign in with google to join/i });
     expect(window.location.hash).toBe("");
-    expect(sessionStorage.getItem(INVITE_STORAGE_KEY)).toBe("tok-abc-xyz");
+    expect(sessionStorage.getItem(INVITE_STORAGE_KEY)).toBeNull();
 
     fireEvent.click(signInBtn);
-    expect(signInWithGoogle).toHaveBeenCalledWith("/join");
+    expect(signInWithGoogle).toHaveBeenCalledWith("/join", expect.any(AbortSignal));
+    expect(sessionStorage.getItem(INVITE_STORAGE_KEY)).toBe("tok-abc-xyz");
+  });
+
+  it("clears the invite after a terminal sign-in error and retries from the original link", async () => {
+    const originalLink = "/join#token=retry-invite";
+    window.history.replaceState(null, "", originalLink);
+    let attempts = 0;
+    const navigate = vi.fn();
+    const signInURL = "https://accounts.google.com/o/oauth2/v2/auth";
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      if (input === "/api/auth/get-session") return Response.json(null);
+      if (input === "/api/auth/sign-in/social") {
+        attempts += 1;
+        expect(sessionStorage.getItem(INVITE_STORAGE_KEY)).toBe("retry-invite");
+        return attempts === 1
+          ? Response.json({ message: "Google sign-in could not start." }, { status: 400 })
+          : Response.json({ url: signInURL, redirect: true });
+      }
+      throw new Error("Unexpected request");
+    });
+
+    const cancel = vi.fn();
+    render(<AuthProvider onNavigate={navigate}><JoinSpacePage onCancel={cancel} /></AuthProvider>);
+
+    fireEvent.click(await screen.findByRole("button", { name: /sign in with google to join/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Google sign-in could not start.");
+    expect(sessionStorage.getItem(INVITE_STORAGE_KEY)).toBeNull();
+    expect(screen.queryByRole("button", { name: /sign in with google to join/i })).toBeNull();
+
+    window.history.replaceState(null, "", originalLink);
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    fireEvent.click(await screen.findByRole("button", { name: /sign in with google to join/i }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(signInURL));
+    expect(window.location.hash).toBe("");
+    expect(sessionStorage.getItem(INVITE_STORAGE_KEY)).toBe("retry-invite");
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(sessionStorage.getItem(INVITE_STORAGE_KEY)).toBeNull();
+  });
+
+  it("consumes the OAuth handoff on return and releases it when Google cancels sign-in", async () => {
+    sessionStorage.setItem(INVITE_STORAGE_KEY, "callback-invite");
+    window.history.replaceState(null, "", "/join?error=access_denied");
+    vi.stubGlobal("fetch", vi.fn());
+    render(<AuthProvider><JoinSpacePage /></AuthProvider>);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Google sign-in did not complete.");
+    expect(sessionStorage.getItem(INVITE_STORAGE_KEY)).toBeNull();
+    expect(window.location.search).toBe("");
+    expect(screen.queryByRole("button", { name: /sign in with google to join/i })).toBeNull();
   });
 
   it("accepts token when signed in, calls onJoined, and clears sessionStorage", async () => {

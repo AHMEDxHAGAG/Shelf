@@ -3,7 +3,7 @@ import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { useAuth } from "@/auth";
 import { Button, ErrorBanner, LoadingState } from "@/ui";
-import { captureInviteTokenFromUrl, clearInviteToken } from "./inviteStorage";
+import { captureInviteTokenFromUrl, clearInviteToken, saveInviteToken } from "./inviteStorage";
 
 type Space = components["schemas"]["Space"];
 
@@ -12,76 +12,116 @@ export interface JoinSpacePageProps {
   onCancel?: () => void;
 }
 
-function acceptInvite(token: string) {
-  return api.POST("/invites/accept", { body: { token }, signal: AbortSignal.timeout(15_000) });
-}
-
 const INVITE_UNAVAILABLE_MESSAGE = "This invite link is invalid, expired, or revoked.";
 
 export function JoinSpacePage({ onJoined, onCancel }: JoinSpacePageProps) {
-  const { status, profile, signInWithGoogle, isSigningIn, error: authError } = useAuth();
+  const { status, signInWithGoogle, isSigningIn, error: authError, clearError } = useAuth();
   const [token, setToken] = useState<string | null>(null);
   const [tokenChecked, setTokenChecked] = useState(false);
   const [joining, setJoining] = useState(false);
   const [joinedSpace, setJoinedSpace] = useState<Space | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const pending = useRef<{ token: string; result: ReturnType<typeof acceptInvite> }>(null);
-  const profileId = profile?.id;
-
-  function capture() {
-    setToken(captureInviteTokenFromUrl());
-    setTokenChecked(true);
-    setError(null);
-  }
+  const captured = useRef(false);
+  const acceptance = useRef<AbortController>(null);
+  const handoff = useRef<AbortController>(null);
 
   useEffect(() => {
-    capture();
-    window.addEventListener("hashchange", capture);
-    return () => window.removeEventListener("hashchange", capture);
-  }, []);
-
-  useEffect(() => {
-    function leave() {
-      if (!isSigningIn) clearInviteToken();
+    if (!captured.current) {
+      captured.current = true;
+      setToken(captureInviteTokenFromUrl());
+      setTokenChecked(true);
     }
-    window.addEventListener("pagehide", leave);
-    return () => window.removeEventListener("pagehide", leave);
-  }, [isSigningIn]);
-
-  useEffect(() => {
-    if (!tokenChecked || status !== "authenticated" || !profileId || !token) return;
-    if (pending.current?.token !== token) {
+    function captureNewLink() {
+      handoff.current?.abort();
+      acceptance.current?.abort();
+      handoff.current = null;
+      acceptance.current = null;
+      setJoining(false);
+      setJoinedSpace(null);
+      setToken(captureInviteTokenFromUrl());
+      setError(null);
+      clearError();
+    }
+    function restorePage(event: PageTransitionEvent) {
+      if (event.persisted) {
+        clearInviteToken();
+        captureNewLink();
+      }
+    }
+    window.addEventListener("hashchange", captureNewLink);
+    window.addEventListener("pageshow", restorePage);
+    return () => {
+      window.removeEventListener("hashchange", captureNewLink);
+      window.removeEventListener("pageshow", restorePage);
+      handoff.current?.abort();
+      acceptance.current?.abort();
       clearInviteToken();
-      pending.current = { token, result: acceptInvite(token) };
-    }
+    };
+  }, [clearError]);
 
-    let cancelled = false;
+  useEffect(() => {
+    if (status !== "unauthenticated" || !authError) return;
+    clearInviteToken();
+    setToken(null);
+    setError(authError);
+  }, [status, authError]);
+
+  useEffect(() => {
+    if (status !== "authenticated" || !token || acceptance.current) return;
+    const controller = new AbortController();
+    acceptance.current = controller;
+    setToken(null);
     setJoining(true);
     setError(null);
 
-    void pending.current.result.then(({ data }) => {
-      if (cancelled) return;
+    void api.POST("/invites/accept", {
+      body: { token },
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+    }).then(({ data }) => {
+      if (controller.signal.aborted) return;
       if (!data) throw new Error("Could not join the space.");
       setJoinedSpace(data);
       onJoined?.(data);
     }).catch((cause: unknown) => {
-      if (cancelled) return;
+      if (controller.signal.aborted) return;
       setError(cause instanceof ApiError
         ? cause.code === "invite_unavailable" ? INVITE_UNAVAILABLE_MESSAGE : cause.message
         : "Could not accept this invite link.");
     }).finally(() => {
-      if (!cancelled) {
-        setToken(null);
+      if (acceptance.current === controller) {
+        clearInviteToken();
+        acceptance.current = null;
         setJoining(false);
       }
     });
+  }, [status, token, onJoined]);
 
-    return () => { cancelled = true; };
-  }, [tokenChecked, status, profileId, token, onJoined]);
+  async function startSignIn() {
+    if (!token || handoff.current) return;
+    const controller = new AbortController();
+    handoff.current = controller;
+    saveInviteToken(token);
+    setToken(null);
+    let redirecting = false;
+    try {
+      redirecting = await signInWithGoogle("/join", controller.signal);
+    } finally {
+      if (!redirecting && handoff.current === controller) {
+        clearInviteToken();
+        handoff.current = null;
+      }
+    }
+  }
 
   function handleCancel() {
+    handoff.current?.abort();
+    acceptance.current?.abort();
+    handoff.current = null;
+    acceptance.current = null;
     clearInviteToken();
     setToken(null);
+    setJoining(false);
+    setJoinedSpace(null);
     onCancel?.();
   }
 
@@ -119,7 +159,7 @@ export function JoinSpacePage({ onJoined, onCancel }: JoinSpacePageProps) {
               </Button>
             ) : null}
           </div>
-        ) : !token ? (
+        ) : !token && !isSigningIn ? (
           <div className="space-y-4">
             <ErrorBanner message={INVITE_UNAVAILABLE_MESSAGE} />
             {onCancel ? (
@@ -130,7 +170,6 @@ export function JoinSpacePage({ onJoined, onCancel }: JoinSpacePageProps) {
           </div>
         ) : status === "unauthenticated" ? (
           <div className="space-y-4">
-            {authError && <ErrorBanner message={authError} />}
             <p className="text-sm leading-relaxed text-muted">
               Sign in with Google to accept this invitation. You will join as a Reader.
             </p>
@@ -138,7 +177,7 @@ export function JoinSpacePage({ onJoined, onCancel }: JoinSpacePageProps) {
               variant="primary"
               size="lg"
               disabled={isSigningIn}
-              onClick={() => void signInWithGoogle("/join")}
+              onClick={() => void startSignIn()}
               className="w-full"
             >
               {isSigningIn ? "Redirecting to Google..." : "Sign in with Google to join"}

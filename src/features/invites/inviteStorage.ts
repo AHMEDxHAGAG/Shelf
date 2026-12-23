@@ -32,20 +32,16 @@ export function clearInviteToken(): void {
   }
 }
 
-/**
- * Reads `#token=` from the current URL hash, IMMEDIATELY strips the fragment via
- * `window.history.replaceState`, stores the token in `sessionStorage` only, and returns it.
- * Falls back to any previously stored token when no hash fragment is present.
- */
+/** Strip the fragment and consume any OAuth handoff token as soon as the page reads it. */
 export function captureInviteTokenFromUrl(): string | null {
   if (typeof window === "undefined") return null;
-  const hashToken = extractTokenFromHash(window.location.hash);
+  const token = window.location.hash
+    ? extractTokenFromHash(window.location.hash)
+    : getStoredInviteToken();
   if (window.location.hash) {
     const strippedUrl = `${window.location.pathname}${window.location.search}`;
     window.history.replaceState(window.history.state, "", strippedUrl);
-    if (hashToken) saveInviteToken(hashToken);
-    else clearInviteToken();
-    return hashToken;
   }
-  return getStoredInviteToken();
+  clearInviteToken();
+  return token;
 }

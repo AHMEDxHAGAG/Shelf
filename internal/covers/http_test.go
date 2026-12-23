@@ -143,12 +143,12 @@ func TestProviderDownloadDecompressedSizeLimit(t *testing.T) {
 func TestVercelBlobPutAndDelete(t *testing.T) {
 	const publicHost = "shelf-test.public.blob.vercel-storage.com"
 	const requested = "covers/example/unique.jpg"
-	const actual = "covers/example/unique-random.jpg"
+	const actual = requested
 	const publicURL = "https://" + publicHost + "/" + actual
 	mux := http.NewServeMux()
 	mux.HandleFunc("PUT /", func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Query().Get("pathname") != requested || req.Header.Get("x-content-type") != "image/jpeg" ||
-			req.Header.Get("x-add-random-suffix") != "1" || req.Header.Get("x-vercel-blob-access") != "public" {
+			req.Header.Get("x-add-random-suffix") != "0" || req.Header.Get("x-vercel-blob-access") != "public" {
 			t.Errorf("PUT request = %s %v", req.URL, req.Header)
 		}
 		data, err := io.ReadAll(req.Body)

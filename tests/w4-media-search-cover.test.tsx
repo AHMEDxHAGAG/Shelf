@@ -1,7 +1,7 @@
 import "./setup-jest-dom";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearAccessToken, setAccessToken } from "../src/api/client";
+import { clearAccessToken, confirmSession, setAccessToken } from "../src/api/client";
 import type { components } from "../src/api/generated/schema";
 import { BookSearchPanel, CoverPicker } from "../src/features/search";
 import { CoverImageError, resizeCover } from "../src/lib/images";
@@ -38,7 +38,7 @@ function errorResponse(code: string, message: string, status: number) {
 }
 
 beforeEach(() => {
-  setAccessToken(makeJwt());
+  confirmSession("user-1", setAccessToken(makeJwt(), "user-1"));
   vi.mocked(resizeCover).mockReset();
 });
 

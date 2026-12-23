@@ -18,7 +18,7 @@ Shelf is a shared, social 3D bookshelf web app where friends organize reading sp
 | **API** | Single Go REST API catch-all (`api/index.go`) routed before static/SPA fallback via `vercel.json` |
 | **Database** | Neon PostgreSQL (`shelf` schema) with embedded versioned SQL migrations (`db/migrations/*.{up,down}.sql`) |
 | **Auth** | Neon Auth (Google-only) proxied same-origin at `/api/auth/*`; Go verifies `EdDSA` JWTs against cached JWKS (`iss`/`aud` origin-only) and syncs profiles via `POST /api/v1/me/sync` |
-| **Cover Storage** | Vercel Blob (public-by-URL store) uploaded via Go direct `PUT` in `internal/covers` with image validation, re-encoding (`<500 KB` JPEG), and SSRF-safe provider downloads |
+| **Cover Storage** | Vercel Blob (public-by-URL store) uploaded via Go direct `PUT` in `internal/covers` with image validation, re-encoding (`<500 KB` JPEG), SSRF-safe provider downloads, a Postgres admission budget, and a durable Blob cleanup queue |
 | **Book Metadata** | Open Library primary (`provider_cache` + Postgres `provider_gate` at ~3 req/s) with optional keyed Google Books fallback |
 | **API Contract** | OpenAPI 3.1.0 (`docs/openapi.yaml`) generating a read-only TypeScript client in `src/api/generated/schema.d.ts` |
 
@@ -47,9 +47,12 @@ Populate `.env.local` with your branch credentials and settings (see the [Enviro
 # Apply pending migrations
 go run ./cmd/migrate -dir up
 
-# Roll back applied migrations (local/dev branches only)
-go run ./cmd/migrate -dir down
+# Rehearse only the latest cover migration on an isolated preview database
+go run ./cmd/migrate -dir down -version 0002_cover_attempts
+go run ./cmd/migrate -dir up -version 0002_cover_attempts
 ```
+
+`0001_shelf` creates the core schema. `0002_cover_attempts` adds the shared admission and cleanup ledger for both cover endpoints. Apply it before starting a new deployment. Omitting `-version` from a down migration rolls back every applied version.
 
 ### 3. Start Local Dev Servers
 
@@ -94,7 +97,7 @@ Four Go integration test suites run when given their own **empty local PostgreSQ
 
 ### 6. Orphan Cover Cleanup
 
-Staged covers that remain unattached (including trash references) for more than 24 hours are marked `retiring_at` and deleted from Vercel Blob and Postgres by the maintenance command:
+Run maintenance to retry Blob deletion for expired cover upload intents and retire staged covers that have been unattached for more than 24 hours. Books in trash still hold their cover references. Failed deletions remain queued for the next run.
 
 ```sh
 go run ./cmd/maintenance
@@ -112,10 +115,9 @@ Configure these in **Vercel Project Settings** (scoped separately for Preview vs
 | `DATABASE_URL_DIRECT` | Yes | Migrations / CI | Migrations / CI | Optional (preferred for migrations) | Direct PostgreSQL connection string with DDL privileges used by `cmd/migrate` (falls back to `DATABASE_URL` if blank). |
 | `NEON_AUTH_BASE_URL` | Yes | Yes (branch Auth URL) | Yes (main Auth URL) | **Required** | Full HTTPS Neon Auth base URL including its base path. Origin-only `iss` and `aud` JWT checks and JWKS discovery are derived from it. |
 | `ALLOWED_ORIGINS` | Yes | Yes (exact preview origin) | Yes (exact prod origin) | **Required** | Comma-separated exact HTTPS origins (or HTTP loopback origins such as `http://localhost:5173`) accepted by the `/api/auth/*` reverse proxy (`internal/auth/proxy.go`). No wildcards. |
-| `APP_ORIGIN` | In `.env.example` | — | — | Note | Present in `.env.example` (`http://localhost:5173`). Current Go code (`internal/app/app.go`) reads `ALLOWED_ORIGINS`; set `ALLOWED_ORIGINS` when running the server. |
 | `BLOB_READ_WRITE_TOKEN` | Optional | Yes (preview store) | Yes (prod store) | Required for covers & maintenance | Server-only read/write token for the public Vercel Blob cover store. |
 | `BLOB_PUBLIC_HOST` | Optional | Recommended | Recommended | Optional | Expected `*.public.blob.vercel-storage.com` hostname used to validate Blob responses in `internal/covers`. |
-| `OPENLIBRARY_CONTACT_EMAIL` | Recommended | Recommended | Recommended | Recommended | Contact email or URL sent in the Open Library `User-Agent` header. `internal/app/app.go` also accepts `.env.example`'s `OPEN_LIBRARY_CONTACT` as a fallback. |
+| `OPENLIBRARY_CONTACT_EMAIL` | Recommended | Recommended | Recommended | Recommended | Contact email or URL sent in the Open Library `User-Agent` header. |
 | `GOOGLE_BOOKS_API_KEY` | Optional | Optional | Optional | Optional | Enables Google Books fallback lookups when Open Library lacks metadata or covers. Leave empty to disable Google Books entirely. |
 | `PORT` | Not read | Managed by Vercel | Managed by Vercel | Optional / N/A | `cmd/dev/main.go` currently binds directly to `:8080` and does not read `PORT`. |
 
@@ -123,7 +125,7 @@ Configure these in **Vercel Project Settings** (scoped separately for Preview vs
 
 ### 1. Neon Project & Branching
 
-1. Create a Neon project with a `main` (production) branch and a `dev`/preview branch.
+1. Create a Neon project with a `main` (production) branch and a `preview-dev` branch.
 2. Apply migrations to a non-production branch first using `DATABASE_URL_DIRECT`:
    ```sh
    go run ./cmd/migrate -dir up
@@ -156,6 +158,12 @@ Configure these in **Vercel Project Settings** (scoped separately for Preview vs
 - **Neon Free quotas:** 100 CU-hours/month, 1 GB Postgres storage, 5 GB egress, 6-hour restore history, and auto-suspend after 5 min idle.
 - **Open Library rate gate:** Cross-instance Postgres gate (`shelf.provider_gate`) spaces uncached Open Library requests by `340 ms` (~3 req/s) and honors `Retry-After`.
 - **Google Books:** Keyless requests return HTTP `429` with zero quota; Google Books remains disabled unless `GOOGLE_BOOKS_API_KEY` is configured.
+
+## Phase 5 Security
+
+Astra Call #2 covered account changes during token refresh, cover admission and cleanup, invite token lifetime, and revocation visibility. Shelf binds requests to the synchronized account and discards the old tab’s requests if Google sign-in changes elsewhere. Both cover endpoints share per-account limits of 10 requests per minute, two active uploads, and five unattached or pending covers. The deployment reserves up to 800 MB for covers and 1,500 Blob writes per rolling 30 days. Invite links are retained in tab storage during the Google redirect and cleared on return, error, or cancellation. Members with invite permission can revoke their own invites, and owners can revoke any invite in the space.
+
+Migration `0002_cover_attempts` passed an up, down, and up rehearsal on Neon `preview-dev`. Before production, verify the managed OAuth callback and challenge handling on Preview and in a restricted production smoke test. Include Safari and confirm the callback verifier, cookies, and tokens are absent from application and ingress logs. See [the Astra Call ledger](./docs/PLAN.md#11-astra-call-ledger) and [ADR-013](./docs/DECISIONS.md#adr-013-phase-5-session-binding-cover-admission-and-invite-lifecycle).
 
 ## Third-Party Notices
 
