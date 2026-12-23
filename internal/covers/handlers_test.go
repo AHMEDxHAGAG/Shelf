@@ -17,6 +17,7 @@ import (
 	migrations "github.com/AHMEDxHAGAG/Shelf/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
+	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -79,6 +80,73 @@ func coverDatabase(t *testing.T) *db.DB {
 type coverVerifier struct{}
 
 func (coverVerifier) Verify(_ context.Context, token string) (string, error) { return token, nil }
+
+type thumbnailLookupFunc func(context.Context, string) (string, error)
+
+func (lookup thumbnailLookupFunc) CachedGoogleThumbnail(ctx context.Context, id string) (string, error) {
+	return lookup(ctx, id)
+}
+
+type coverCopyBody struct {
+	io.Reader
+	reads int
+}
+
+func (body *coverCopyBody) Read(p []byte) (int, error) {
+	body.reads++
+	return body.Reader.Read(p)
+}
+
+func TestCopyAdmissionPrecedesBodyAndProvider(t *testing.T) {
+	database := coverDatabase(t)
+	space := coverSpaces(t, database)[0]
+	lookups := 0
+	handler := New(database, NewBlobClient("test-token", ""), thumbnailLookupFunc(func(ctx context.Context, id string) (string, error) {
+		lookups++
+		if _, bounded := ctx.Deadline(); !bounded || id != "google-id" {
+			t.Errorf("unexpected thumbnail lookup: id=%q, deadline set=%v", id, bounded)
+		}
+		return "", httpx.Unavailable
+	}), "")
+	handler.download.Transport = coverTransport(func(*http.Request) (*http.Response, error) {
+		t.Fatal("unexpected cover download")
+		return nil, nil
+	})
+	mux := http.NewServeMux()
+	Register(mux, handler)
+	api := auth.Authenticate(coverVerifier{}, mux)
+	request := func(body io.Reader) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/spaces/"+space.String()+"/covers/copy", body)
+		req.Header.Set("Authorization", "Bearer owner")
+		req.Header.Set("Content-Type", "application/json")
+		result := httptest.NewRecorder()
+		api.ServeHTTP(result, req)
+		return result
+	}
+	const googleCopy = `{"provider":"google","cover_ref":"google-id"}`
+	oversized := &coverCopyBody{Reader: strings.NewReader(googleCopy + strings.Repeat(" ", maxCopyBodyBytes))}
+	if res := request(oversized); res.Code != http.StatusRequestEntityTooLarge || oversized.reads == 0 {
+		t.Fatalf("oversized streaming body: status=%d, reads=%d", res.Code, oversized.reads)
+	}
+	if res := request(strings.NewReader("{")); res.Code != http.StatusBadRequest {
+		t.Fatalf("malformed body: status=%d", res.Code)
+	}
+	for range 8 {
+		if res := request(strings.NewReader(googleCopy)); res.Code != httpx.Unavailable.Status {
+			t.Fatalf("provider failure: status=%d, body=%s", res.Code, res.Body)
+		}
+	}
+	var failed, total int
+	if err := database.QueryRow(t.Context(), `SELECT count(*) FILTER (WHERE state='failed' AND billed_ops=0),count(*)
+		FROM shelf.cover_attempts WHERE subject='owner'`).Scan(&failed, &total); err != nil || failed != 10 || total != 10 {
+		t.Fatalf("pre-PUT failures: failed=%d, total=%d, err=%v", failed, total, err)
+	}
+	blocked := &coverCopyBody{Reader: strings.NewReader(googleCopy)}
+	res := request(blocked)
+	if res.Code != http.StatusTooManyRequests || res.Header().Get("Retry-After") == "" || blocked.reads != 0 || lookups != 8 {
+		t.Fatalf("denied copy: status=%d, body reads=%d, thumbnail lookups=%d", res.Code, blocked.reads, lookups)
+	}
+}
 
 func TestCoverHandlersCheckPermissionAndStageOrCleanUp(t *testing.T) {
 	database := coverDatabase(t)
@@ -196,6 +264,11 @@ func TestCoverHandlersCheckPermissionAndStageOrCleanUp(t *testing.T) {
 	failed := request("upload", "image/jpeg", jpegData)
 	if failed.Code != 403 || deletes.Load() != 1 || puts.Load() != 3 {
 		t.Fatalf("upload after revocation returned %d, blob PUTs=%d, cleanup deletes=%d", failed.Code, puts.Load(), deletes.Load())
+	}
+	var reserved int
+	if err := database.QueryRow(t.Context(), `SELECT coalesce(sum(reserved_bytes),0) FROM shelf.cover_attempts
+		WHERE subject='editor' AND state='cleanup_needed'`).Scan(&reserved); err != nil || reserved != maxJPEGBytes {
+		t.Fatalf("inline deletion released reserved bytes early: reserved=%d, err=%v", reserved, err)
 	}
 	if err := setEditor(t.Context(), true); err != nil {
 		t.Fatal(err)

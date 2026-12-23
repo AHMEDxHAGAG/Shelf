@@ -75,17 +75,33 @@ func (h *Handler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 
 var googleCoverID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
+const maxCopyBodyBytes = 4 << 10
+
 func (h *Handler) HandleCopy(w http.ResponseWriter, r *http.Request) {
 	spaceID, sub, err := h.actor(r)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
+	a, ok := h.startAttempt(w, r, spaceID, sub)
+	if !ok {
+		return
+	}
+	ctx, cancel := coverWorkContext(w, r, a)
+	defer cancel()
+	staging := false
+	defer func() {
+		if !staging {
+			_, _ = finishAttempt(ctx, h.database, a, "", false)
+		}
+	}()
+	r = r.WithContext(ctx)
+
 	var input struct {
 		Provider string `json:"provider"`
 		CoverRef string `json:"cover_ref"`
 	}
-	if err := httpx.DecodeJSON(w, r, &input); err != nil {
+	if err := httpx.DecodeJSONLimit(w, r, &input, maxCopyBodyBytes); err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
@@ -104,7 +120,7 @@ func (h *Handler) HandleCopy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if h.google != nil {
-			source, err = h.google.CachedGoogleThumbnail(r.Context(), input.CoverRef)
+			source, err = h.google.CachedGoogleThumbnail(ctx, input.CoverRef)
 			if err != nil {
 				httpx.WriteError(w, r, err)
 				return
@@ -118,19 +134,13 @@ func (h *Handler) HandleCopy(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.Invalid("provider"))
 		return
 	}
-	a, ok := h.startAttempt(w, r, spaceID, sub)
-	if !ok {
-		return
-	}
-	ctx, cancel := coverWorkContext(w, r, a)
-	defer cancel()
 	jpeg, err := h.downloadImage(ctx, source, input.Provider == "ol")
 	if err != nil {
-		_, _ = finishAttempt(ctx, h.database, a, "", false)
 		httpx.WriteError(w, r, err)
 		return
 	}
-	h.stage(w, r.WithContext(ctx), a, jpeg)
+	staging = true
+	h.stage(w, r, a, jpeg)
 }
 
 func (h *Handler) actor(r *http.Request) (uuid.UUID, string, error) {
@@ -176,8 +186,7 @@ func (h *Handler) stage(w http.ResponseWriter, r *http.Request, a attempt, jpeg 
 	}
 	object, err := h.blob.put(ctx, a.path, jpeg)
 	if err != nil {
-		// The PUT may have reached storage. Leave the exact key for maintenance
-		// after the lease in case the remote write is still finishing.
+		// The PUT may still complete remotely. Leave the exact key for maintenance.
 		_, _ = finishAttempt(ctx, h.database, a, "", true)
 		httpx.WriteError(w, r, httpx.Temporary)
 		return
@@ -186,7 +195,7 @@ func (h *Handler) stage(w http.ResponseWriter, r *http.Request, a attempt, jpeg 
 	if err := finalize(ctx, h.database, a, object, len(jpeg)); err != nil {
 		marked, _ := finishAttempt(ctx, h.database, a, object.URL, true)
 		if marked {
-			_, _ = cleanupAttempt(context.WithoutCancel(ctx), h.database, h.blob, a.id, true)
+			_, _ = cleanupAttempt(context.WithoutCancel(ctx), h.database, h.blob.DeletePath, a.id, true, coverCleanupGrace)
 		}
 		httpx.WriteError(w, r, policy.Missing(err))
 		return

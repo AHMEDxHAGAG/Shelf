@@ -199,3 +199,64 @@ func TestMaintenanceRechecksReferencesAndSerializesDeletes(t *testing.T) {
 		t.Fatalf("concurrent duplicate remove = %v, %v", removed, err)
 	}
 }
+
+func TestMaintenanceRechecksCoverAttemptsAfterGrace(t *testing.T) {
+	database, space := maintenanceDatabase(t)
+	ctx := t.Context()
+	up, err := migrations.Migrations.ReadFile("migrations/0002_cover_attempts.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(ctx, string(up)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := database.Exec(context.Background(), "DROP TABLE shelf.cover_attempts"); err != nil {
+			t.Error(err)
+		}
+	})
+	calls := make(map[string]int)
+	const reservedPerAttempt = 128
+	for _, state := range []string{"cleanup_needed", "pending"} {
+		path := "covers/" + space.String() + "/" + uuid.NewString() + ".jpg"
+		calls[path] = 0
+		if _, err := database.Exec(ctx, `INSERT INTO shelf.cover_attempts
+			(subject,space_id,started_at,lease_expires_at,blob_path,reserved_bytes,state)
+			VALUES ('owner',$1,now()-interval '9 minutes',now()-interval '8 minutes',$2,$3,$4)`,
+			space, path, reservedPerAttempt, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deletePath := func(_ context.Context, path string) error {
+		if _, known := calls[path]; !known {
+			t.Errorf("unexpected delete key %q", path)
+		}
+		calls[path]++
+		return nil
+	}
+	sweep := func(wantState string, wantCleaned, wantCalls, wantReserved int) {
+		t.Helper()
+		cleaned, err := cleanCoverAttempts(ctx, database, deletePath)
+		if err != nil || cleaned != wantCleaned {
+			t.Fatalf("cleanCoverAttempts = %d, %v; want %d", cleaned, err, wantCleaned)
+		}
+		for path, count := range calls {
+			if count != wantCalls {
+				t.Errorf("deletes of %q = %d; want %d", path, count, wantCalls)
+			}
+		}
+		var settled, reserved int
+		err = database.QueryRow(ctx, `SELECT count(*) FILTER (WHERE state=$1),
+			coalesce(sum(reserved_bytes) FILTER (WHERE state IN ('pending','cleanup_needed')),0)
+			FROM shelf.cover_attempts`, wantState).Scan(&settled, &reserved)
+		if err != nil || settled != 2 || reserved != wantReserved {
+			t.Fatalf("rows in %q = %d, reserved bytes = %d, err = %v", wantState, settled, reserved, err)
+		}
+	}
+	sweep("cleanup_needed", 0, 1, 2*reservedPerAttempt)
+	if _, err := database.Exec(ctx, `UPDATE shelf.cover_attempts SET started_at=started_at-interval '2 minutes'`); err != nil {
+		t.Fatal(err)
+	}
+	sweep("cleaned", 2, 2, 0)
+	sweep("cleaned", 0, 2, 0)
+}

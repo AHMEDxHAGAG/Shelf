@@ -38,7 +38,7 @@ func run(ctx context.Context) error {
 	if !blob.Ready() {
 		return errors.New("configure BLOB_READ_WRITE_TOKEN and a valid BLOB_PUBLIC_HOST if specified")
 	}
-	reconciled, reconcileErr := cleanCoverAttempts(ctx, database, blob)
+	reconciled, reconcileErr := cleanCoverAttempts(ctx, database, blob.DeletePath)
 	removed, orphanErr := cleanOrphanCovers(ctx, database, blob)
 	log.Printf("Reconciled %d cover upload intent(s) and removed %d orphaned cover(s)", reconciled, removed)
 	return errors.Join(reconcileErr, orphanErr)
@@ -60,7 +60,7 @@ type expiredAttempt struct {
 	expiresAt time.Time
 }
 
-func cleanCoverAttempts(ctx context.Context, database *db.DB, blob *covers.BlobClient) (int, error) {
+func cleanCoverAttempts(ctx context.Context, database *db.DB, deletePath func(context.Context, string) error) (int, error) {
 	var cursor expiredAttempt
 	var cleaned int
 	var failures error
@@ -70,7 +70,7 @@ func cleanCoverAttempts(ctx context.Context, database *db.DB, blob *covers.BlobC
 			return cleaned, errors.Join(failures, err)
 		}
 		for _, candidate := range candidates {
-			removed, err := covers.CleanupAttempt(ctx, database, blob, candidate.id)
+			removed, err := covers.CleanupAttempt(ctx, database, deletePath, candidate.id)
 			if err != nil {
 				failures = errors.Join(failures, fmt.Errorf("cover upload intent %s: %w", candidate.id, err))
 			}

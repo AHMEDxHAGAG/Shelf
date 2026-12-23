@@ -16,10 +16,12 @@ import (
 )
 
 const (
-	coverLease     = 60 * time.Second
-	coverWork      = 40 * time.Second
-	maxCoverBytes  = 800_000_000
-	maxCoverWrites = 1_500
+	coverLease = 60 * time.Second
+	coverWork  = 40 * time.Second
+	// Keep reservations beyond the deployed function ceiling and the PUT timeout.
+	coverCleanupGrace = 10 * time.Minute
+	maxCoverBytes     = 800_000_000
+	maxCoverWrites    = 1_500
 )
 
 type attempt struct {
@@ -165,21 +167,26 @@ func finalize(ctx context.Context, database *db.DB, a attempt, object blobObject
 	})
 }
 
-// CleanupAttempt claims the intent under a row lock before deleting. Only a
-// confirmed PUT may be cleaned up immediately. Ambiguous PUTs get the remaining
-// lease as a grace period before maintenance tries to remove the exact key.
-func CleanupAttempt(ctx context.Context, database *db.DB, blob *BlobClient, id uuid.UUID) (bool, error) {
-	return cleanupAttempt(ctx, database, blob, id, false)
+// CleanupAttempt reconciles an expired intent. A deletion during the grace
+// period keeps the intent and its reservation available for another sweep.
+func CleanupAttempt(ctx context.Context, database *db.DB, deletePath func(context.Context, string) error, id uuid.UUID) (bool, error) {
+	return cleanupAttempt(ctx, database, deletePath, id, false, coverCleanupGrace)
 }
 
-func cleanupAttempt(ctx context.Context, database *db.DB, blob *BlobClient, id uuid.UUID, confirmedPUT bool) (bool, error) {
+func cleanupAttempt(ctx context.Context, database *db.DB, deletePath func(context.Context, string) error, id uuid.UUID, allowUnexpired bool, grace time.Duration) (bool, error) {
 	var cleaned bool
+	var deleteErr error
 	err := database.Transaction(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(ctx context.Context, tx pgx.Tx) error {
-		var key string
-		err := tx.QueryRow(ctx, `SELECT coalesce(blob_path,'') FROM shelf.cover_attempts
+		var key, state string
+		var pastGrace bool
+		// The DELETE must start after the horizon to settle the intent. A DELETE
+		// started early may miss a PUT that completes while the response is in flight.
+		err := tx.QueryRow(ctx, `SELECT coalesce(blob_path,''),state,
+				clock_timestamp()>=GREATEST(lease_expires_at,started_at+make_interval(secs=>$3))
+			FROM shelf.cover_attempts
 			WHERE id=$1 AND state IN ('pending','cleanup_needed')
 			  AND (lease_expires_at<=clock_timestamp() OR ($2 AND state='cleanup_needed'))
-			FOR UPDATE SKIP LOCKED`, id, confirmedPUT).Scan(&key)
+			FOR UPDATE SKIP LOCKED`, id, allowUnexpired, grace.Seconds()).Scan(&key, &state, &pastGrace)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -202,16 +209,26 @@ func cleanupAttempt(ctx context.Context, database *db.DB, blob *BlobClient, id u
 				finished_at=clock_timestamp() WHERE id=$1`, id, *committed)
 			return err
 		}
+		if state == "pending" {
+			if _, err := tx.Exec(ctx, `UPDATE shelf.cover_attempts SET state='cleanup_needed',
+				finished_at=clock_timestamp() WHERE id=$1`, id); err != nil {
+				return err
+			}
+		}
 		if key != "" {
 			deleteCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
-			if err := blob.deletePath(deleteCtx, key); err != nil {
-				return fmt.Errorf("delete cover object: %w", err)
+			if err := deletePath(deleteCtx, key); err != nil {
+				deleteErr = fmt.Errorf("delete cover object: %w", err)
+				return nil
 			}
+		}
+		if !pastGrace {
+			return nil
 		}
 		_, err = tx.Exec(ctx, `UPDATE shelf.cover_attempts SET state='cleaned',finished_at=clock_timestamp() WHERE id=$1`, id)
 		cleaned = err == nil
 		return err
 	})
-	return cleaned && err == nil, err
+	return cleaned && err == nil, errors.Join(err, deleteErr)
 }

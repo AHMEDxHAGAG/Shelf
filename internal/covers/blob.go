@@ -96,7 +96,8 @@ func (b *BlobClient) Delete(ctx context.Context, publicURL string) error {
 	return b.delete(ctx, publicURL)
 }
 
-func (b *BlobClient) deletePath(ctx context.Context, path string) error {
+// DeletePath deletes the exact key recorded before a cover upload.
+func (b *BlobClient) DeletePath(ctx context.Context, path string) error {
 	if !strings.HasPrefix(path, "covers/") || !strings.HasSuffix(path, ".jpg") {
 		return errors.New("unexpected cover blob pathname")
 	}

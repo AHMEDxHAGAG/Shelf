@@ -42,6 +42,7 @@ export interface AuthProviderProps {
 export const AuthContext = createContext<AuthContextValue | null>(null);
 
 const VERIFIER_PARAM = "neon_auth_session_verifier";
+const INVITE_SIGN_IN_ERROR = "Google sign-in did not complete. Open the original invite link to try again.";
 let verifierExchange: { verifier: string; response: Promise<Response> } | undefined;
 
 function getSession(verifier: string | null, signal: AbortSignal) {
@@ -109,6 +110,16 @@ function stripVerifierFromURL(): void {
   window.history.replaceState(window.history.state, "", url);
 }
 
+function consumeInviteCallbackError(): boolean {
+  const url = new URL(window.location.href);
+  if (url.pathname !== "/join" || !url.searchParams.has("error")) return false;
+  url.searchParams.delete("error");
+  url.searchParams.delete("error_description");
+  url.searchParams.delete(VERIFIER_PARAM);
+  window.history.replaceState(window.history.state, "", url);
+  return true;
+}
+
 export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderProps) {
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [sessionGeneration, setSessionGeneration] = useState(0);
@@ -116,6 +127,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
   const [error, setError] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const activeAbortRef = useRef<AbortController | null>(null);
+  const initialInviteCallbackFailed = useRef<boolean | undefined>(undefined);
   const onSignOutRef = useRef(onSignOut);
   const onNavigateRef = useRef(onNavigate);
 
@@ -159,13 +171,6 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
     const currentURL = typeof window !== "undefined" ? new URL(window.location.href) : null;
     const verifier = currentURL?.searchParams.get(VERIFIER_PARAM) ?? null;
     try {
-      if (currentURL?.pathname === "/join" && currentURL.searchParams.has("error")) {
-        currentURL.searchParams.delete("error");
-        currentURL.searchParams.delete("error_description");
-        currentURL.searchParams.delete(VERIFIER_PARAM);
-        window.history.replaceState(window.history.state, "", currentURL);
-        throw new Error("Google sign-in did not complete. Open the original invite link to try again.");
-      }
       const sessionResponse = await getSession(verifier, controller.signal);
 
       if (controller.signal.aborted) return;
@@ -177,7 +182,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       }
 
       if (sessionResponse.status === 401) {
-        if (verifier) throw new Error("Google sign-in did not complete. Open the original invite link to try again.");
+        if (verifier) throw new Error(INVITE_SIGN_IN_ERROR);
         setSessionGeneration(clearAccessToken());
         setProfile(null);
         setStatus("unauthenticated");
@@ -192,7 +197,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       if (controller.signal.aborted) return;
 
       if (!sessionData || !sessionData.session || !sessionData.user) {
-        if (verifier) throw new Error("Google sign-in did not complete. Open the original invite link to try again.");
+        if (verifier) throw new Error(INVITE_SIGN_IN_ERROR);
         setSessionGeneration(clearAccessToken());
         setProfile(null);
         setStatus("unauthenticated");
@@ -212,7 +217,8 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       if (controller.signal.aborted) return;
 
       if (tokenResponse.status === 401) {
-        if (verifier) throw new Error("Google sign-in did not complete. Open the original invite link to try again.");
+        if (verifier) throw new Error(INVITE_SIGN_IN_ERROR);
+        clearInviteToken();
         setSessionGeneration(clearAccessToken());
         setProfile(null);
         setStatus("unauthenticated");
@@ -279,6 +285,15 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
   }), [endSession, hydrateSession]);
 
   useEffect(() => {
+    // Strict Mode replays this effect after the callback parameters are gone.
+    initialInviteCallbackFailed.current ??= consumeInviteCallbackError();
+    if (initialInviteCallbackFailed.current) {
+      clearInviteToken();
+      setSessionGeneration(clearAccessToken());
+      setStatus("unauthenticated");
+      setError(INVITE_SIGN_IN_ERROR);
+      return;
+    }
     const controller = new AbortController();
     void hydrateSession(controller.signal);
     return () => {

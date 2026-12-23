@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 
@@ -141,7 +142,7 @@ func TestCoverStagedBudgetAndExpiredAttemptReconciliation(t *testing.T) {
 		deletes = append(deletes, input.URLs[0])
 		rec := httptest.NewRecorder()
 		if deleteSucceeds {
-			rec.WriteHeader(http.StatusNoContent)
+			rec.WriteHeader(http.StatusOK)
 		} else {
 			rec.WriteHeader(http.StatusServiceUnavailable)
 		}
@@ -187,11 +188,11 @@ func TestCoverStagedBudgetAndExpiredAttemptReconciliation(t *testing.T) {
 	if err != nil || !marked {
 		t.Fatalf("ambiguous PUT didn't leave a durable cleanup intent: %v", err)
 	}
-	if cleaned, err := CleanupAttempt(ctx, database, blob, ambiguous.id); err != nil || cleaned || len(deletes) != 0 {
+	if cleaned, err := CleanupAttempt(ctx, database, blob.DeletePath, ambiguous.id); err != nil || cleaned || len(deletes) != 0 {
 		t.Fatalf("maintenance touched an unexpired cleanup intent: cleaned=%v, calls=%v, err=%v", cleaned, deletes, err)
 	}
 	expired := newAttempt(spaces[0])
-	if cleaned, err := CleanupAttempt(ctx, database, blob, expired.id); err != nil || cleaned || len(deletes) != 0 {
+	if cleaned, err := CleanupAttempt(ctx, database, blob.DeletePath, expired.id); err != nil || cleaned || len(deletes) != 0 {
 		t.Fatalf("maintenance touched an active lease: cleaned=%v, calls=%v, err=%v", cleaned, deletes, err)
 	}
 	if _, err := database.Exec(ctx, `UPDATE shelf.cover_attempts SET lease_expires_at=now()-interval '1 second'
@@ -201,7 +202,7 @@ func TestCoverStagedBudgetAndExpiredAttemptReconciliation(t *testing.T) {
 	if err := finalize(ctx, database, expired, objectFor(expired), 250); !errors.Is(err, httpx.Temporary) {
 		t.Fatalf("expired pending lease finalized: %v", err)
 	}
-	if cleaned, err := CleanupAttempt(ctx, database, blob, ambiguous.id); err == nil || cleaned {
+	if cleaned, err := CleanupAttempt(ctx, database, blob.DeletePath, ambiguous.id); err == nil || cleaned {
 		t.Fatalf("failed deletion settled the intent: cleaned=%v, err=%v", cleaned, err)
 	}
 	var state string
@@ -211,18 +212,30 @@ func TestCoverStagedBudgetAndExpiredAttemptReconciliation(t *testing.T) {
 	}
 	deleteSucceeds = true
 	for _, a := range []attempt{ambiguous, expired} {
-		if cleaned, err := CleanupAttempt(ctx, database, blob, a.id); err != nil || !cleaned {
+		if cleaned, err := CleanupAttempt(ctx, database, blob.DeletePath, a.id); err != nil || cleaned {
+			t.Fatalf("early successful delete settled %s: cleaned=%v, err=%v", a.id, cleaned, err)
+		}
+	}
+	var reserved int
+	if err := database.QueryRow(ctx, `SELECT coalesce(sum(reserved_bytes),0) FROM shelf.cover_attempts
+		WHERE state='cleanup_needed' AND id IN ($1,$2)`, ambiguous.id, expired.id).
+		Scan(&reserved); err != nil || reserved != 2*maxJPEGBytes {
+		t.Fatalf("early deletion released reserved bytes: reserved=%d, err=%v", reserved, err)
+	}
+	for _, a := range []attempt{ambiguous, expired} {
+		if cleaned, err := cleanupAttempt(ctx, database, blob.DeletePath, a.id, false, 0); err != nil || !cleaned {
 			t.Fatalf("cleanup retry failed for %s: cleaned=%v, err=%v", a.id, cleaned, err)
 		}
 	}
-	if len(deletes) != 3 || deletes[0] != ambiguous.path || deletes[1] != ambiguous.path || deletes[2] != expired.path {
+	expectedDeletes := []string{ambiguous.path, ambiguous.path, expired.path, ambiguous.path, expired.path}
+	if !slices.Equal(deletes, expectedDeletes) {
 		t.Fatalf("cleanup didn't retry the exact keys recorded before PUT: %v", deletes)
 	}
 	if _, err := database.Exec(ctx, `UPDATE shelf.cover_attempts SET state='cleanup_needed'
 		WHERE id=$1`, reference.id); err != nil {
 		t.Fatal(err)
 	}
-	if cleaned, err := CleanupAttempt(ctx, database, blob, reference.id); err != nil || cleaned || len(deletes) != 3 {
+	if cleaned, err := CleanupAttempt(ctx, database, blob.DeletePath, reference.id); err != nil || cleaned || !slices.Equal(deletes, expectedDeletes) {
 		t.Fatalf("cleanup attempted to remove a committed cover referenced by trash: cleaned=%v, calls=%v, err=%v", cleaned, deletes, err)
 	}
 }

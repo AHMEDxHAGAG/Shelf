@@ -1,9 +1,11 @@
 import "./setup-jest-dom";
+import { StrictMode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken, confirmSession, setAccessToken } from "../src/api/client";
 import type { components } from "../src/api/generated/schema";
 import { AuthProvider, AuthContext, type AuthContextValue } from "../src/auth/AuthProvider";
+import { useAuth } from "../src/auth";
 import {
   INVITE_STORAGE_KEY,
   InvitesPanel,
@@ -340,16 +342,84 @@ describe("JoinSpacePage", () => {
     expect(sessionStorage.getItem(INVITE_STORAGE_KEY)).toBeNull();
   });
 
-  it("consumes the OAuth handoff on return and releases it when Google cancels sign-in", async () => {
-    sessionStorage.setItem(INVITE_STORAGE_KEY, "callback-invite");
-    window.history.replaceState(null, "", "/join?error=access_denied");
-    vi.stubGlobal("fetch", vi.fn());
-    render(<AuthProvider><JoinSpacePage /></AuthProvider>);
+  it.each([false, true])("keeps the callback cancellation banner and drops the OAuth handoff (StrictMode: %s)",
+    async (strict) => {
+      sessionStorage.setItem(INVITE_STORAGE_KEY, "callback-invite");
+      window.history.replaceState(null, "", "/join?error=access_denied&error_description=cancelled&neon_auth_session_verifier=old");
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+      const join = <AuthProvider><JoinSpacePage /></AuthProvider>;
+      render(strict ? <StrictMode>{join}</StrictMode> : join);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Google sign-in did not complete.");
-    expect(sessionStorage.getItem(INVITE_STORAGE_KEY)).toBeNull();
-    expect(window.location.search).toBe("");
+      expect(await screen.findByRole("alert")).toHaveTextContent("Google sign-in did not complete.");
+      expect(sessionStorage.getItem(INVITE_STORAGE_KEY)).toBeNull();
+      expect(window.location.search).toBe("");
+      expect(screen.queryByRole("button", { name: /sign in with google to join/i })).toBeNull();
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("drops the captured invite when profile sync ends the session with a 401", async () => {
+    sessionStorage.setItem(INVITE_STORAGE_KEY, "handoff-invite");
+    window.history.replaceState(null, "", "/join");
+    const onSignOut = vi.fn();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (input === "/api/auth/get-session") {
+        return Response.json({ session: { userId: "test-reader" }, user: { id: "test-reader" } });
+      }
+      if (input === "/api/auth/token") return Response.json({ token: validToken });
+      if (input instanceof Request && new URL(input.url).pathname === "/api/v1/me/sync") {
+        return Response.json({ error: { code: "unauthorized", message: "Unauthorized" } }, { status: 401 });
+      }
+      throw new Error(`Unexpected request: ${input}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<AuthProvider onSignOut={onSignOut}><JoinSpacePage /></AuthProvider>);
+
+    await waitFor(() => expect(onSignOut).toHaveBeenCalledOnce());
+    expect(await screen.findByRole("alert")).toHaveTextContent(/invalid, expired, or revoked/i);
     expect(screen.queryByRole("button", { name: /sign in with google to join/i })).toBeNull();
+    expect(sessionStorage.getItem(INVITE_STORAGE_KEY)).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("drops the captured invite before bootstrap rehydrates a switched account", async () => {
+    window.history.replaceState(null, "", "/join#token=old-account-invite");
+    const newSubject = "switched-reader";
+    const newToken = `hdr.${btoa(JSON.stringify({ sub: newSubject, exp: Math.floor(Date.now() / 1000) + 600 })).replace(/=+$/, "")}.sig`;
+    const acceptInvite = vi.fn(() => Response.json(null, { status: 500 }));
+    let bootstraps = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (input === "/api/auth/get-session") {
+        bootstraps++;
+        const userId = bootstraps === 1 ? "test-reader" : newSubject;
+        return Response.json({ session: { userId }, user: { id: userId } });
+      }
+      if (input === "/api/auth/token") return Response.json({ token: newToken });
+      if (input instanceof Request) {
+        switch (new URL(input.url).pathname) {
+          case "/api/v1/me/sync":
+            expect(input.headers.get("Authorization")).toBe(`Bearer ${newToken}`);
+            return Response.json({ id: newSubject, display_name: "Switched Reader", avatar_url: null });
+          case "/api/v1/invites/accept":
+            return acceptInvite();
+        }
+      }
+      throw new Error(`Unexpected request: ${input}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    function CurrentAccount() {
+      const { profile } = useAuth();
+      return <p>{profile?.display_name}</p>;
+    }
+    render(<AuthProvider><CurrentAccount /><JoinSpacePage /></AuthProvider>);
+
+    await screen.findByText("Switched Reader");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/invalid, expired, or revoked/i);
+    expect(bootstraps).toBe(2);
+    expect(acceptInvite).not.toHaveBeenCalled();
+    expect(window.location.hash).toBe("");
+    expect(sessionStorage.getItem(INVITE_STORAGE_KEY)).toBeNull();
   });
 
   it("accepts token when signed in, calls onJoined, and clears sessionStorage", async () => {

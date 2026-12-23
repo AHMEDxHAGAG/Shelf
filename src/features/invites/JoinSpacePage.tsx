@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { useAuth } from "@/auth";
 import { Button, ErrorBanner, LoadingState } from "@/ui";
-import { captureInviteTokenFromUrl, clearInviteToken, saveInviteToken } from "./inviteStorage";
+import { captureInviteTokenFromUrl, clearInviteToken, saveInviteToken, subscribeInviteTokenCleared } from "./inviteStorage";
 
 type Space = components["schemas"]["Space"];
 
@@ -21,14 +21,28 @@ export function JoinSpacePage({ onJoined, onCancel }: JoinSpacePageProps) {
   const [joining, setJoining] = useState(false);
   const [joinedSpace, setJoinedSpace] = useState<Space | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const tokenRef = useRef<string | null>(null);
   const captured = useRef(false);
   const acceptance = useRef<AbortController>(null);
   const handoff = useRef<AbortController>(null);
 
-  useEffect(() => {
+  const updateToken = useCallback((nextToken: string | null) => {
+    tokenRef.current = nextToken;
+    setToken(nextToken);
+  }, []);
+
+  useLayoutEffect(() => {
+    const unsubscribe = subscribeInviteTokenCleared(() => {
+      updateToken(null);
+      handoff.current?.abort();
+      acceptance.current?.abort();
+      handoff.current = null;
+      acceptance.current = null;
+      setJoining(false);
+    });
     if (!captured.current) {
       captured.current = true;
-      setToken(captureInviteTokenFromUrl());
+      updateToken(captureInviteTokenFromUrl());
       setTokenChecked(true);
     }
     function captureNewLink() {
@@ -38,7 +52,7 @@ export function JoinSpacePage({ onJoined, onCancel }: JoinSpacePageProps) {
       acceptance.current = null;
       setJoining(false);
       setJoinedSpace(null);
-      setToken(captureInviteTokenFromUrl());
+      updateToken(captureInviteTokenFromUrl());
       setError(null);
       clearError();
     }
@@ -51,26 +65,20 @@ export function JoinSpacePage({ onJoined, onCancel }: JoinSpacePageProps) {
     window.addEventListener("hashchange", captureNewLink);
     window.addEventListener("pageshow", restorePage);
     return () => {
+      unsubscribe();
       window.removeEventListener("hashchange", captureNewLink);
       window.removeEventListener("pageshow", restorePage);
       handoff.current?.abort();
       acceptance.current?.abort();
       clearInviteToken();
     };
-  }, [clearError]);
+  }, [clearError, updateToken]);
 
   useEffect(() => {
-    if (status !== "unauthenticated" || !authError) return;
-    clearInviteToken();
-    setToken(null);
-    setError(authError);
-  }, [status, authError]);
-
-  useEffect(() => {
-    if (status !== "authenticated" || !token || acceptance.current) return;
+    if (status !== "authenticated" || !token || tokenRef.current !== token || acceptance.current) return;
     const controller = new AbortController();
     acceptance.current = controller;
-    setToken(null);
+    updateToken(null);
     setJoining(true);
     setError(null);
 
@@ -90,40 +98,33 @@ export function JoinSpacePage({ onJoined, onCancel }: JoinSpacePageProps) {
     }).finally(() => {
       if (acceptance.current === controller) {
         clearInviteToken();
-        acceptance.current = null;
-        setJoining(false);
       }
     });
-  }, [status, token, onJoined]);
+  }, [status, token, onJoined, updateToken]);
 
   async function startSignIn() {
-    if (!token || handoff.current) return;
+    if (!token || tokenRef.current !== token || handoff.current) return;
     const controller = new AbortController();
     handoff.current = controller;
     saveInviteToken(token);
-    setToken(null);
+    updateToken(null);
     let redirecting = false;
     try {
       redirecting = await signInWithGoogle("/join", controller.signal);
     } finally {
       if (!redirecting && handoff.current === controller) {
         clearInviteToken();
-        handoff.current = null;
       }
     }
   }
 
   function handleCancel() {
-    handoff.current?.abort();
-    acceptance.current?.abort();
-    handoff.current = null;
-    acceptance.current = null;
     clearInviteToken();
-    setToken(null);
-    setJoining(false);
     setJoinedSpace(null);
     onCancel?.();
   }
+
+  const displayError = (status === "unauthenticated" ? authError : null) ?? error;
 
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center px-6 py-16 sm:px-10">
@@ -150,9 +151,9 @@ export function JoinSpacePage({ onJoined, onCancel }: JoinSpacePageProps) {
               </Button>
             ) : null}
           </div>
-        ) : error ? (
+        ) : displayError ? (
           <div className="space-y-4">
-            <ErrorBanner message={error} />
+            <ErrorBanner message={displayError} />
             {onCancel ? (
               <Button variant="secondary" onClick={handleCancel}>
                 Back to Shelf

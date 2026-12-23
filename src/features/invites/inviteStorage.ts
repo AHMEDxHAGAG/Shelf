@@ -1,5 +1,14 @@
 export const INVITE_STORAGE_KEY = "shelf.pending_invite_token";
 
+const clearListeners = new Set<() => void>();
+
+export function subscribeInviteTokenCleared(listener: () => void): () => void {
+  clearListeners.add(listener);
+  return () => {
+    clearListeners.delete(listener);
+  };
+}
+
 export function extractTokenFromHash(hash: string): string | null {
   if (!hash || !hash.startsWith("#")) return null;
   const params = new URLSearchParams(hash.slice(1));
@@ -25,6 +34,11 @@ export function getStoredInviteToken(): string | null {
 }
 
 export function clearInviteToken(): void {
+  removeStoredInviteToken();
+  for (const listener of clearListeners) listener();
+}
+
+function removeStoredInviteToken(): void {
   try {
     sessionStorage.removeItem(INVITE_STORAGE_KEY);
   } catch {
@@ -42,6 +56,6 @@ export function captureInviteTokenFromUrl(): string | null {
     const strippedUrl = `${window.location.pathname}${window.location.search}`;
     window.history.replaceState(window.history.state, "", strippedUrl);
   }
-  clearInviteToken();
+  removeStoredInviteToken();
   return token;
 }

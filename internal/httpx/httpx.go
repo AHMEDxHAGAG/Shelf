@@ -102,14 +102,18 @@ func JSON(w http.ResponseWriter, status int, data any) {
 }
 
 func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	return DecodeJSONLimit(w, r, dst, MaxBodyBytes)
+}
+
+func DecodeJSONLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) error {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
 		return Unsupported
 	}
-	if r.ContentLength > MaxBodyBytes {
+	if r.ContentLength > limit {
 		return TooLarge
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBodyBytes))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	var limitErr *http.MaxBytesError
 	if errors.As(err, &limitErr) {
 		return TooLarge
