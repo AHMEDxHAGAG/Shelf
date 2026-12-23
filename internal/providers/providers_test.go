@@ -1,0 +1,451 @@
+package providers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	migrations "github.com/AHMEDxHAGAG/Shelf/db"
+	"github.com/AHMEDxHAGAG/Shelf/internal/db"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+func TestOpenLibraryTOCAndDescription(t *testing.T) {
+	raw := json.RawMessage(`[
+		{"title":"Prologue","level":0,"pagenum":"i"},
+		{"label":"Part One","title":"First part","level":1},
+		{"title":"Subchapter","level":2,"pagenum":8},
+		{"label":"7","title":""},
+		{"label":"  Interlude  ","title":""},
+		{"label":"Chapter 8","title":"","pagenum":"00:37:05.000"},
+		{"title":" ","label":""}, "Appendix", null, 10, {}, {"title":"Afterword","level":"?"}
+	]`)
+	chapters, audio := parseTOC(raw)
+	want := []string{"Prologue", "First part", "Subchapter", "Interlude", "Appendix", "Afterword"}
+	if !audio || len(chapters) != len(want) {
+		t.Fatalf("parseTOC = %+v, audio=%v", chapters, audio)
+	}
+	for i, title := range want {
+		if chapters[i].Title != title || i < 3 && (chapters[i].Level == nil || *chapters[i].Level != i) {
+			t.Fatalf("chapter %d = %+v, wanted %q and original level", i, chapters[i], title)
+		}
+	}
+	wire, err := json.Marshal(chapters[0])
+	if err != nil || string(wire) != `{"title":"Prologue"}` {
+		t.Fatalf("chapter wire format = %s, %v", wire, err)
+	}
+	for _, shape := range []string{`" Entry "`, `{"type":"/type/text","value":"Entry"}`} {
+		if value := description(json.RawMessage(shape)); value == nil || *value != "Entry" {
+			t.Fatalf("description(%s) = %v", shape, value)
+		}
+	}
+	for _, shape := range []string{`null`, `{"value":42}`, `""`} {
+		if value := description(json.RawMessage(shape)); value != nil {
+			t.Fatalf("invalid description(%s) = %v", shape, *value)
+		}
+	}
+}
+
+func TestSearchISBNAndCursor(t *testing.T) {
+	for _, input := range []string{"0-306-40615-2", "ISBN: 978-0-306-40615-7", "9780306406157"} {
+		if isbn, valid := searchISBN(input); isbn != "9780306406157" || !valid {
+			t.Errorf("searchISBN(%q) = %q, %v", input, isbn, valid)
+		}
+	}
+	for _, input := range []string{"1984", "Title by An Author", "9780306406158"} {
+		if isbn, valid := searchISBN(input); isbn != "" || !valid {
+			t.Errorf("searchISBN(%q) = %q, %v", input, isbn, valid)
+		}
+	}
+	if _, valid := searchISBN("ISBN: 9780306406158"); valid {
+		t.Fatal("accepted invalid explicit ISBN")
+	}
+	space := uuid.New()
+	cursor := encodeCursor(space, "same query", 40)
+	if offset, valid := readCursor(space, "same query", cursor); offset != 40 || !valid {
+		t.Fatalf("cursor = %d, %v", offset, valid)
+	}
+	if _, valid := readCursor(space, "other query", cursor); valid {
+		t.Fatal("accepted cursor from another query")
+	}
+	if _, valid := readCursor(uuid.New(), "same query", cursor); valid {
+		t.Fatal("accepted cursor from another space")
+	}
+}
+
+func providerDatabase(t *testing.T) *db.DB {
+	t.Helper()
+	dsn := os.Getenv("SHELF_TEST_PROVIDERS_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set SHELF_TEST_PROVIDERS_DATABASE_URL to an empty local database")
+	}
+	config, err := pgx.ParseConfig(dsn)
+	if err != nil || !localProviderDB(config) {
+		t.Fatal("provider tests require a local PostgreSQL database")
+	}
+	database, err := db.Open(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(database.Close)
+	var exists bool
+	if err := database.QueryRow(t.Context(), "SELECT to_regnamespace('shelf') IS NOT NULL").Scan(&exists); err != nil || exists {
+		t.Fatalf("provider test database needs an empty schema: exists=%v, err=%v", exists, err)
+	}
+	up, err := migrations.Migrations.ReadFile("migrations/0001_shelf.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(up)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		down, err := migrations.Migrations.ReadFile("migrations/0001_shelf.down.sql")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := database.Exec(context.Background(), string(down)); err != nil {
+			t.Error(err)
+		}
+	})
+	return database
+}
+
+func localProviderDB(config *pgx.ConnConfig) bool {
+	local := strings.HasPrefix(config.Host, "/") || config.Host == "localhost" || config.Host == "127.0.0.1" || config.Host == "::1"
+	for _, fallback := range config.Fallbacks {
+		local = local && fallback.Host == config.Host
+	}
+	return local
+}
+
+func TestProviderSearchPrefillAndDisabledGoogle(t *testing.T) {
+	database := providerDatabase(t)
+	var googleCalls atomic.Int32
+	google := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		googleCalls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer google.Close()
+	ol := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ua := r.UserAgent(); ua != "Shelf/1.0 (books@example.test)" {
+			t.Errorf("User-Agent = %q", ua)
+		}
+		switch r.URL.Path {
+		case "/search.json":
+			switch {
+			case r.URL.Query().Get("q") == "key:/works/OL1W":
+				fmt.Fprint(w, `{"numFound":1,"docs":[{"key":"/works/OL1W","title":"A book","author_name":["An Author","Other"],"cover_edition_key":"OL2M","number_of_pages_median":423}]}`)
+			case r.URL.Query().Get("isbn") == "9780306406157":
+				fmt.Fprint(w, `{"numFound":1,"docs":[{"key":"/works/OL1W","title":"A book","isbn":["9781234567897"],"cover_i":10}]}`)
+			case r.URL.Query().Get("q") == "A book" && r.URL.Query().Get("offset") == "0":
+				fmt.Fprint(w, `{"numFound":2,"docs":[{"key":"OL1W","title":"A book","author_name":["An Author"]}]}`)
+			case r.URL.Query().Get("q") == "A book" && r.URL.Query().Get("offset") == "1":
+				fmt.Fprint(w, `{"num_found":2,"docs":[{"key":"/works/OL2W","title":"Another book"}]}`)
+			case r.URL.Query().Get("q") == "no results":
+				fmt.Fprint(w, `{"numFound":0,"docs":[]}`)
+			default:
+				t.Errorf("unexpected search: %s", r.URL.RawQuery)
+				w.WriteHeader(400)
+			}
+		case "/works/OL1W.json":
+			fmt.Fprint(w, `{"title":"A book","description":{"value":"Catalog description"},"covers":[-1]}`)
+		case "/books/OL2M.json":
+			fmt.Fprint(w, `{"key":"/books/OL2M","title":"Default printing","publish_date":"2021","number_of_pages":288,"works":[{"key":"/works/OL1W"}],"table_of_contents":[{"title":"Neighbors stay separate"}]}`)
+		case "/books/OL3M.json":
+			fmt.Fprint(w, `{"key":"/books/OL3M","title":"Requested printing","isbn_10":["0306406152"],"number_of_pages":320,"works":[{"key":"/works/OL1W"}],"table_of_contents":[{"title":" "},{"label":"Chapter 2","pagenum":"00:08:00.000"},{"title":"A real chapter","level":0}]}`)
+		case "/works/OL1W/editions.json":
+			if r.URL.Query().Get("limit") != "20" {
+				t.Error("edition scan must be limited to 20")
+			}
+			fmt.Fprint(w, `{"entries":[{"key":"/books/OL4M","title":"Foreign printing","languages":[{"key":"/languages/fre"}]},{"key":"/books/OL3M"},{"key":"/books/OL5M","title":"Other printing","languages":[{"key":"/languages/eng"}]}]}`)
+		default:
+			t.Errorf("unexpected upstream path %s", r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer ol.Close()
+	client := New(database, Config{OpenLibraryContact: "books@example.test"})
+	client.olURL, client.googleURL = ol.URL, google.URL
+
+	page, next, err := client.search(t.Context(), "A book", "", 0)
+	if err != nil || next != 1 || len(page.Items) != 1 || page.Items[0].ProviderID != "OL1W" {
+		t.Fatalf("first search page = %+v, next=%d, err=%v", page, next, err)
+	}
+	page, next, err = client.search(t.Context(), "A book", "", next)
+	if err != nil || next != 0 || len(page.Items) != 1 || page.Items[0].ProviderID != "OL2W" {
+		t.Fatalf("second search page = %+v, next=%d, err=%v", page, next, err)
+	}
+	page, _, err = client.search(t.Context(), "isbn:9780306406157", "9780306406157", 0)
+	if err != nil || len(page.Items) != 1 || *page.Items[0].ISBN13 != "9780306406157" || *page.Items[0].CoverRef != "10" {
+		t.Fatalf("ISBN search = %+v, err=%v", page, err)
+	}
+	prefill, err := client.olPrefill(t.Context(), "OL1W", "OL3M")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prefill.Title != "A book" || prefill.Description == nil || *prefill.Description != "Catalog description" ||
+		prefill.Pages == nil || *prefill.Pages != 423 || prefill.Author == nil || *prefill.Author != "An Author" ||
+		prefill.ISBN13 == nil || *prefill.ISBN13 != "9780306406157" || prefill.CoverRef != nil || len(prefill.Editions) != 3 {
+		t.Fatalf("prefill = %+v", prefill)
+	}
+	for i, id := range []string{"OL3M", "OL2M", "OL5M"} {
+		if edition := prefill.Editions[i]; *edition.OLEditionID != id || !strings.Contains(edition.Label, id) {
+			t.Fatalf("edition %d = %+v", i, edition)
+		}
+	}
+	if chapters := prefill.Editions[0].Chapters; len(chapters) != 1 || chapters[0].Title != "A real chapter" ||
+		prefill.Editions[2].TOCSource != "manual" || len(prefill.Editions[2].Chapters) != 0 ||
+		len(prefill.Warnings) != 1 || !strings.Contains(prefill.Warnings[0], "Audiobook") {
+		t.Fatalf("edition drafts = %+v, warnings=%v", prefill.Editions, prefill.Warnings)
+	}
+
+	_, err = database.Exec(t.Context(), `UPDATE shelf.provider_cache SET expires_at=now()-interval '1h',
+		fetched_at=now()-interval '2h' WHERE cache_key=$1`, cacheKey("/works/OL1W.json", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	outage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) }))
+	defer outage.Close()
+	// Use a separate instance, like a subsequent Vercel invocation.
+	staleClient := New(database, Config{OpenLibraryContact: "books@example.test"})
+	staleClient.olURL = outage.URL
+	prefill, err = staleClient.olPrefill(t.Context(), "OL1W", "OL3M")
+	if err != nil || !strings.Contains(strings.Join(prefill.Warnings, " "), "cached result") {
+		t.Fatalf("stale prefill warnings = %v, err=%v", prefill.Warnings, err)
+	}
+	page, _, err = client.search(t.Context(), "no results", "", 0)
+	if err != nil || len(page.Items) != 0 || googleCalls.Load() != 0 {
+		t.Fatalf("disabled Google fallback: page=%+v, requests=%d, err=%v", page, googleCalls.Load(), err)
+	}
+	if _, err := client.googlePrefill(t.Context(), "abcd"); !errors.Is(err, errNotFound) || googleCalls.Load() != 0 {
+		t.Fatalf("disabled Google prefill: requests=%d, err=%v", googleCalls.Load(), err)
+	}
+}
+
+func TestGoogleFallbackAndCoverCache(t *testing.T) {
+	database := providerDatabase(t)
+	var googleCalls atomic.Int32
+	ol := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Query().Get("q") == "complete":
+			fmt.Fprint(w, `{"numFound":1,"docs":[{"key":"OL9W","title":"OL result","cover_i":90}]}`)
+		case r.URL.Query().Get("q") == "key:/works/OL9W":
+			fmt.Fprint(w, `{"numFound":1,"docs":[{"key":"OL9W","title":"Fallback book"}]}`)
+		case r.URL.Path == "/works/OL9W.json":
+			fmt.Fprint(w, `{"title":"Fallback book","description":"Open Library description"}`)
+		case r.URL.Path == "/works/OL9W/editions.json":
+			fmt.Fprint(w, `{"entries":[{"key":"/books/OL10M","isbn_13":["9780306406157"],"table_of_contents":[{"title":"Open Library chapter"}]}]}`)
+		default:
+			fmt.Fprint(w, `{"numFound":0,"docs":[]}`)
+		}
+	}))
+	defer ol.Close()
+	google := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		googleCalls.Add(1)
+		if r.URL.Query().Get("key") != "test-key" {
+			t.Error("missing Google key")
+		}
+		const volume = `{"id":"volume_A","volumeInfo":{"title":"Fallback book","pageCount":350,"industryIdentifiers":[{"type":"ISBN_13","identifier":"9780306406157"}],"imageLinks":{"thumbnail":"http://books.google.com/books/content?id=volume_A"}}}`
+		if strings.HasSuffix(r.URL.Path, "/volume_A") {
+			fmt.Fprint(w, volume)
+			return
+		}
+		fmt.Fprint(w, `{"totalItems":1,"items":[`+volume+`]}`)
+	}))
+	defer google.Close()
+	client := New(database, Config{OpenLibraryContact: "library@example.test", GoogleBooksAPIKey: "test-key"})
+	client.olURL, client.googleURL = ol.URL, google.URL
+	if page, _, err := client.search(t.Context(), "complete", "", 0); err != nil || len(page.Items) != 1 ||
+		page.Items[0].Provider != openLibrary || googleCalls.Load() != 0 {
+		t.Fatalf("complete OL search = %+v, err=%v, Google calls=%d", page, err, googleCalls.Load())
+	}
+	page, _, err := client.search(t.Context(), "nothing", "", 0)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Provider != googleBooks || *page.Items[0].CoverRef != "volume_A" {
+		t.Fatalf("Google fallback page = %+v, err=%v", page, err)
+	}
+	link, err := client.CachedGoogleThumbnail(t.Context(), "volume_A")
+	if err != nil || link != "https://books.google.com/books/content?id=volume_A" {
+		t.Fatalf("cached thumbnail = %q, err=%v", link, err)
+	}
+	prefill, err := client.googlePrefill(t.Context(), "volume_A")
+	if err != nil || prefill.Title != "Fallback book" || len(prefill.Editions) != 0 {
+		t.Fatalf("Google prefill = %+v, err=%v", prefill, err)
+	}
+	prefill, err = client.olPrefill(t.Context(), "OL9W", "")
+	if err != nil || prefill.Provider != googleBooks || prefill.ProviderID != "volume_A" || prefill.CoverRef == nil ||
+		*prefill.CoverRef != "volume_A" || prefill.OLWorkID == nil || *prefill.OLWorkID != "OL9W" ||
+		prefill.Description == nil || *prefill.Description != "Open Library description" ||
+		len(prefill.Editions) != 1 || len(prefill.Editions[0].Chapters) != 1 ||
+		prefill.Editions[0].Chapters[0].Title != "Open Library chapter" {
+		t.Fatalf("Google cover fallback discarded Open Library metadata: %+v, err=%v", prefill, err)
+	}
+	var secrets int
+	if err := database.QueryRow(t.Context(), "SELECT count(*) FROM shelf.provider_cache WHERE cache_key LIKE '%test-key%'").Scan(&secrets); err != nil || secrets != 0 {
+		t.Fatalf("Google key in cache keys: count=%d, err=%v", secrets, err)
+	}
+}
+
+func TestProviderCacheCoalescesAndBoundsStaleness(t *testing.T) {
+	database := providerDatabase(t)
+	var hits, status atomic.Int32
+	status.Store(200)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		switch r.URL.Path {
+		case "/missing":
+			w.WriteHeader(404)
+		case "/limited":
+			w.Header().Set("Retry-After", "3")
+			w.WriteHeader(429)
+		default:
+			time.Sleep(30 * time.Millisecond)
+			w.WriteHeader(int(status.Load()))
+			fmt.Fprint(w, `{"title":"cached"}`)
+		}
+	}))
+	defer upstream.Close()
+	client := New(database, Config{})
+	client.olURL = upstream.URL
+
+	var group sync.WaitGroup
+	for range 12 {
+		group.Go(func() {
+			work, stale, err := get[olWork](t.Context(), client, openLibrary, "/work", url.Values{"b": {"2"}, "a": {"1"}}, detailTTL)
+			if err != nil || stale || work.Title != "cached" {
+				t.Errorf("coalesced work = %+v, stale=%v, err=%v", work, stale, err)
+			}
+		})
+	}
+	group.Wait()
+	if hits.Load() != 1 {
+		t.Fatalf("concurrent callers made %d upstream requests", hits.Load())
+	}
+	key := cacheKey("/work", url.Values{"a": {"1"}, "b": {"2"}})
+	var ttlSeconds int
+	if err := database.QueryRow(t.Context(), `SELECT extract(epoch FROM (expires_at-fetched_at))::int
+		FROM shelf.provider_cache WHERE provider='ol' AND cache_key=$1`, key).Scan(&ttlSeconds); err != nil || ttlSeconds != int(detailTTL.Seconds()) {
+		t.Fatalf("detail TTL = %ds, err=%v", ttlSeconds, err)
+	}
+	status.Store(503)
+	if _, err := database.Exec(t.Context(), `UPDATE shelf.provider_cache SET fetched_at=now()-interval '9 days',
+		expires_at=now()-interval '2 days'`); err != nil {
+		t.Fatal(err)
+	}
+	work, stale, err := get[olWork](t.Context(), client, openLibrary, "/work", url.Values{"a": {"1"}, "b": {"2"}}, detailTTL)
+	if err != nil || !stale || work.Title != "cached" {
+		t.Fatalf("stale work = %+v, stale=%v, err=%v", work, stale, err)
+	}
+	if _, err := database.Exec(t.Context(), "UPDATE shelf.provider_cache SET expires_at=now()-interval '8 days'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := get[olWork](t.Context(), client, openLibrary, "/work", url.Values{"a": {"1"}, "b": {"2"}}, detailTTL); err == nil {
+		t.Fatal("cache served a result beyond the staleness limit")
+	}
+	for range 2 {
+		if _, _, err := get[olWork](t.Context(), client, openLibrary, "/missing", nil, detailTTL); !errors.Is(err, errNotFound) {
+			t.Fatalf("404 result = %v", err)
+		}
+	}
+	if err := database.QueryRow(t.Context(), `SELECT extract(epoch FROM (expires_at-fetched_at))::int
+		FROM shelf.provider_cache WHERE status=404`).Scan(&ttlSeconds); err != nil || ttlSeconds != 3600 {
+		t.Fatalf("404 TTL = %ds, err=%v", ttlSeconds, err)
+	}
+	client.nextPrune.Store(0)
+	client.prune(t.Context())
+	var old int
+	if err := database.QueryRow(t.Context(), "SELECT count(*) FROM shelf.provider_cache WHERE cache_key=$1", key).Scan(&old); err != nil || old != 0 {
+		t.Fatalf("old cache entries = %d, err=%v", old, err)
+	}
+	if _, _, err := get[olWork](t.Context(), client, openLibrary, "/limited", nil, detailTTL); err == nil {
+		t.Fatal("429 request succeeded")
+	}
+	var count int
+	if err := database.QueryRow(t.Context(), "SELECT count(*) FROM shelf.provider_cache WHERE cache_key=$1",
+		cacheKey("/limited", nil)).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("429 cache entry count = %d, err=%v", count, err)
+	}
+	if _, err := New(database, Config{}).reserveOpenLibrary(t.Context()); err == nil {
+		t.Fatal("a second instance queued over the global Retry-After limit")
+	}
+}
+
+func TestOpenLibraryGateSerializesAcrossInstances(t *testing.T) {
+	database := providerDatabase(t)
+	starts := make(chan time.Time, 6)
+	var group sync.WaitGroup
+	for range cap(starts) {
+		group.Go(func() {
+			start, err := New(database, Config{}).reserveOpenLibrary(t.Context())
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			starts <- start
+		})
+	}
+	group.Wait()
+	close(starts)
+	var ordered []time.Time
+	for start := range starts {
+		ordered = append(ordered, start)
+	}
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Before(ordered[j]) })
+	if len(ordered) != cap(starts) {
+		t.Fatalf("got %d reservations", len(ordered))
+	}
+	for i := 1; i < len(ordered); i++ {
+		if spacing := ordered[i].Sub(ordered[i-1]); spacing != gateSpacing {
+			t.Fatalf("reservation spacing = %s", spacing)
+		}
+	}
+}
+
+func TestOpenLibraryRetryAfterStopsAnAlreadyReservedRequest(t *testing.T) {
+	database := providerDatabase(t)
+	client := New(database, Config{})
+	if _, err := client.reserveOpenLibrary(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- New(database, Config{}).waitForOpenLibrary(t.Context()) }()
+	deadline := time.Now().Add(250 * time.Millisecond)
+	for {
+		var wait float64
+		if err := database.QueryRow(t.Context(), "SELECT extract(epoch FROM (next_at-clock_timestamp()))::float8 FROM shelf.provider_gate WHERE provider='ol'").Scan(&wait); err != nil {
+			t.Fatal(err)
+		}
+		if wait > gateSpacing.Seconds() {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the worker did not commit its reservation before waiting")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := client.pauseOpenLibrary(t.Context(), 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		var upstream *upstreamError
+		if !errors.As(err, &upstream) || upstream.retryAfter < time.Second {
+			t.Fatalf("queued request ignored the global cooldown: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("queued request failed to exit during the cooldown")
+	}
+}

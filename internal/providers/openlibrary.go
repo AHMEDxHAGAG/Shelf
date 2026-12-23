@@ -1,0 +1,332 @@
+package providers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+const olFields = "key,title,author_name,cover_i,cover_edition_key,isbn,number_of_pages_median"
+
+type olSearch struct {
+	NumFound       *int            `json:"numFound"`
+	LegacyNumFound *int            `json:"num_found"`
+	Docs           []olHit         `json:"docs"`
+	Error          json.RawMessage `json:"error"`
+}
+
+func (s olSearch) valid() bool {
+	return s.Docs != nil && (len(s.Error) == 0 || string(s.Error) == "null")
+}
+
+func (s olSearch) total() int {
+	if s.NumFound != nil {
+		return *s.NumFound
+	}
+	if s.LegacyNumFound != nil {
+		return *s.LegacyNumFound
+	}
+	return len(s.Docs)
+}
+
+type olHit struct {
+	Key          string   `json:"key"`
+	Title        string   `json:"title"`
+	Authors      []string `json:"author_name"`
+	ISBN         []string `json:"isbn"`
+	Cover        int64    `json:"cover_i"`
+	CoverEdition string   `json:"cover_edition_key"`
+	MedianPages  int      `json:"number_of_pages_median"`
+}
+
+func (h olHit) hit() Hit {
+	id := olID(h.Key, "/works/", workIDPattern)
+	return Hit{
+		Provider: openLibrary, ProviderID: id, OLWorkID: nullable(id),
+		Title: textValue(h.Title, 300), Author: primaryAuthor(h.Authors),
+		ISBN13: firstISBN(h.ISBN), CoverRef: coverID(h.Cover), Pages: pages(h.MedianPages),
+	}
+}
+
+type olKey struct {
+	Key string `json:"key"`
+}
+
+type olWork struct {
+	Title       string          `json:"title"`
+	Description json.RawMessage `json:"description"`
+	Covers      []int64         `json:"covers"`
+	Authors     []struct {
+		Author olKey `json:"author"`
+	} `json:"authors"`
+}
+
+type olEdition struct {
+	Key         string          `json:"key"`
+	Title       string          `json:"title"`
+	Publishers  []string        `json:"publishers"`
+	PublishDate string          `json:"publish_date"`
+	Pages       int             `json:"number_of_pages"`
+	ISBN10      []string        `json:"isbn_10"`
+	ISBN13      []string        `json:"isbn_13"`
+	Covers      []int64         `json:"covers"`
+	Languages   []olKey         `json:"languages"`
+	Works       []olKey         `json:"works"`
+	TOC         json.RawMessage `json:"table_of_contents"`
+}
+
+func primaryAuthor(names []string) *string {
+	for _, name := range names {
+		if normalized := textValue(name, 300); normalized != "" {
+			return &normalized
+		}
+	}
+	return nil
+}
+
+func coverID(ids ...int64) *string {
+	for _, id := range ids {
+		if id > 0 {
+			value := strconv.FormatInt(id, 10)
+			return &value
+		}
+	}
+	return nil
+}
+
+func description(raw json.RawMessage) *string {
+	var plain string
+	if json.Unmarshal(raw, &plain) == nil {
+		return nullable(textValue(plain, 10000))
+	}
+	var object struct {
+		Value string `json:"value"`
+	}
+	if json.Unmarshal(raw, &object) == nil {
+		return nullable(textValue(object.Value, 10000))
+	}
+	return nil
+}
+
+func (e olEdition) english() bool {
+	if len(e.Languages) == 0 {
+		return true
+	}
+	for _, lang := range e.Languages {
+		if lang.Key == "/languages/eng" {
+			return true
+		}
+	}
+	return false
+}
+
+func (e olEdition) linkedTo(workID string) bool {
+	for _, work := range e.Works {
+		if olID(work.Key, "/works/", workIDPattern) == workID {
+			return true
+		}
+	}
+	return false
+}
+
+var audioTime = regexp.MustCompile(`^\s*\d{1,4}:\d{2}:\d{2}(?:\D|$)`)
+var numberedLabel = regexp.MustCompile(`^[0-9]+[.]?$`)
+
+func parseTOC(raw json.RawMessage) ([]Chapter, bool) {
+	chapters := make([]Chapter, 0)
+	var entries []json.RawMessage
+	if json.Unmarshal(raw, &entries) != nil {
+		return chapters, false
+	}
+	audio := false
+	for _, entry := range entries {
+		if len(chapters) == 1000 {
+			break
+		}
+		var title string
+		var level *int
+		if json.Unmarshal(entry, &title) != nil {
+			var item struct {
+				Title string          `json:"title"`
+				Label string          `json:"label"`
+				Page  json.RawMessage `json:"pagenum"`
+				Level json.RawMessage `json:"level"`
+			}
+			if json.Unmarshal(entry, &item) != nil {
+				continue
+			}
+			var page string
+			_ = json.Unmarshal(item.Page, &page)
+			if audioTime.MatchString(page) {
+				audio = true
+				continue
+			}
+			title = textValue(item.Title, 500)
+			if title == "" && !numberedLabel.MatchString(strings.TrimSpace(item.Label)) {
+				title = item.Label
+			}
+			_ = json.Unmarshal(item.Level, &level)
+		}
+		if normalized := textValue(title, 500); normalized != "" {
+			chapters = append(chapters, Chapter{Title: normalized, Level: level})
+		}
+	}
+	return chapters, audio
+}
+
+func (e olEdition) draft() (EditionDraft, bool) {
+	id := olID(e.Key, "/books/", editionIDPattern)
+	var parts []string
+	for _, part := range append([]string{e.Title, e.PublishDate}, e.Publishers...) {
+		if normalized := textValue(part, 70); normalized != "" {
+			parts = append(parts, normalized)
+		}
+	}
+	label := id
+	if details := textValue(strings.Join(parts, " · "), 200-len(id)-3); details != "" {
+		label = details + " · " + id
+	}
+	chapters, audio := parseTOC(e.TOC)
+	source := "manual"
+	if len(chapters) > 0 {
+		source = "ol"
+	}
+	return EditionDraft{Label: label, OLEditionID: &id, ISBN13: firstISBN(e.ISBN13, e.ISBN10),
+		Pages: pages(e.Pages), TOCSource: source, Chapters: chapters}, audio
+}
+
+func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefill, error) {
+	workPath := "/works/" + workID
+	work, stale, err := get[olWork](ctx, c, openLibrary, workPath+".json", nil, detailTTL)
+	if err != nil {
+		return Prefill{}, err
+	}
+	prefill := Prefill{
+		Hit: Hit{Provider: openLibrary, ProviderID: workID, OLWorkID: &workID, Title: textValue(work.Title, 300),
+			CoverRef: coverID(work.Covers...)},
+		Description: description(work.Description), Editions: []EditionDraft{}, Warnings: []string{},
+	}
+	search, searchStale, searchErr := get[olSearch](ctx, c, openLibrary, "/search.json",
+		url.Values{"q": {"key:" + workPath}, "fields": {olFields}, "limit": {"1"}, "lang": {"en"}}, detailTTL)
+	stale = stale || searchStale
+	if searchErr != nil && !errors.Is(searchErr, errNotFound) {
+		prefill.Warnings = append(prefill.Warnings, "Some Open Library book metadata is temporarily unavailable.")
+	}
+	var coverEdition string
+	for _, doc := range search.Docs {
+		hit := doc.hit()
+		if hit.ProviderID != workID {
+			continue
+		}
+		prefill.Author = hit.Author
+		prefill.Pages = hit.Pages
+		if prefill.Title == "" {
+			prefill.Title = hit.Title
+		}
+		if prefill.CoverRef == nil {
+			prefill.CoverRef = hit.CoverRef
+		}
+		coverEdition = olID(doc.CoverEdition, "/books/", editionIDPattern)
+		break
+	}
+
+	type editionResult struct {
+		id      string
+		edition olEdition
+		err     error
+	}
+	var detailResults []editionResult
+	for _, id := range []string{requested, coverEdition} {
+		if id == "" || len(detailResults) > 0 && id == detailResults[0].id {
+			continue
+		}
+		edition, editionStale, err := get[olEdition](ctx, c, openLibrary, "/books/"+id+".json", nil, detailTTL)
+		stale = stale || editionStale
+		detailResults = append(detailResults, editionResult{id: id, edition: edition, err: err})
+	}
+
+	list, listStale, listErr := get[struct {
+		Entries []olEdition `json:"entries"`
+	}](ctx, c, openLibrary,
+		workPath+"/editions.json", url.Values{"limit": {"20"}}, detailTTL)
+	stale = stale || listStale
+	if listErr != nil {
+		prefill.Warnings = append(prefill.Warnings, "Some Open Library edition choices are temporarily unavailable.")
+	}
+	list.Entries = list.Entries[:min(len(list.Entries), 20)]
+	linked := make(map[string]bool, len(list.Entries))
+	for _, edition := range list.Entries {
+		linked[olID(edition.Key, "/books/", editionIDPattern)] = true
+	}
+	seen := make(map[string]bool)
+	audioSkipped := false
+	add := func(edition olEdition) {
+		id := olID(edition.Key, "/books/", editionIDPattern)
+		if id == "" || seen[id] || !edition.english() {
+			return
+		}
+		seen[id] = true
+		draft, audio := edition.draft()
+		audioSkipped = audioSkipped || audio
+		prefill.Editions = append(prefill.Editions, draft)
+		if prefill.ISBN13 == nil && len(prefill.Editions) == 1 {
+			prefill.ISBN13 = draft.ISBN13
+		}
+		if prefill.Pages == nil && len(prefill.Editions) == 1 {
+			prefill.Pages = draft.Pages
+		}
+		if prefill.Title == "" {
+			prefill.Title = textValue(edition.Title, 300)
+		}
+		if prefill.CoverRef == nil {
+			prefill.CoverRef = coverID(edition.Covers...)
+		}
+	}
+	for _, detail := range detailResults {
+		id, edition := detail.id, detail.edition
+		if detail.err == nil && olID(edition.Key, "/books/", editionIDPattern) == id &&
+			(edition.linkedTo(workID) || len(edition.Works) == 0 && (linked[id] || id == coverEdition)) {
+			add(edition)
+		}
+		if id == requested && !seen[id] {
+			for _, candidate := range list.Entries {
+				if olID(candidate.Key, "/books/", editionIDPattern) == id {
+					add(candidate)
+					break
+				}
+			}
+			if !seen[id] {
+				prefill.Warnings = append(prefill.Warnings, "The requested Open Library edition could not be used. Review the available editions.")
+			}
+		}
+	}
+	for _, edition := range list.Entries {
+		add(edition)
+	}
+	if prefill.Author == nil && len(work.Authors) > 0 {
+		if authorID := olID(work.Authors[0].Author.Key, "/authors/", authorIDPattern); authorID != "" {
+			author, authorStale, _ := get[struct {
+				Name string `json:"name"`
+			}](ctx, c, openLibrary, "/authors/"+authorID+".json", nil, detailTTL)
+			stale = stale || authorStale
+			prefill.Author = nullable(textValue(author.Name, 300))
+		}
+	}
+	if stale {
+		prefill.Warnings = append(prefill.Warnings, "Open Library is temporarily unavailable. Some details are from a recent cached result.")
+	}
+	if audioSkipped {
+		prefill.Warnings = append(prefill.Warnings, "Audiobook timestamps were omitted from the suggested chapters.")
+	}
+	if c.googleKey != "" && (prefill.Title == "" || prefill.CoverRef == nil) {
+		c.fillFromGoogle(ctx, &prefill)
+	}
+	if prefill.Title == "" {
+		return Prefill{}, &upstreamError{}
+	}
+	return prefill, nil
+}

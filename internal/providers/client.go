@@ -1,0 +1,242 @@
+package providers
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/AHMEDxHAGAG/Shelf/internal/db"
+	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/singleflight"
+)
+
+const (
+	openLibrary = "ol"
+	googleBooks = "google"
+	searchTTL   = 6 * time.Hour
+	detailTTL   = 7 * 24 * time.Hour
+	missTTL     = time.Hour
+	staleTTL    = 7 * 24 * time.Hour
+	maxJSON     = 4 << 20
+)
+
+type Config struct {
+	OpenLibraryContact string
+	GoogleBooksAPIKey  string
+}
+
+type Client struct {
+	database  *db.DB
+	olURL     string
+	googleURL string
+	userAgent string
+	googleKey string
+	http      *http.Client
+	flights   singleflight.Group
+	nextPrune atomic.Int64
+}
+
+func New(database *db.DB, config Config) *Client {
+	return &Client{
+		database:  database,
+		olURL:     "https://openlibrary.org",
+		googleURL: "https://www.googleapis.com",
+		userAgent: "Shelf/1.0 (" + strings.TrimSpace(config.OpenLibraryContact) + ")",
+		googleKey: strings.TrimSpace(config.GoogleBooksAPIKey),
+		http: &http.Client{
+			Timeout:       8 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}
+}
+
+type cachedResponse struct {
+	status int
+	body   json.RawMessage
+	stale  bool
+}
+
+type upstreamError struct {
+	retryAfter  time.Duration
+	rateLimited bool
+	transient   bool
+}
+
+func (e *upstreamError) Error() string { return "book provider request failed" }
+
+func cacheKey(path string, params url.Values) string {
+	return "v1:en:" + (&url.URL{Path: path, RawQuery: params.Encode()}).RequestURI()
+}
+
+func get[T any](ctx context.Context, c *Client, provider, path string, params url.Values, ttl time.Duration) (T, bool, error) {
+	var value T
+	if provider == googleBooks && c.googleKey == "" {
+		return value, false, errNotFound
+	}
+	key := cacheKey(path, params)
+	ch := c.flights.DoChan(provider+":"+key, func() (any, error) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		return c.load(ctx, provider, key, path, params, ttl, func(body []byte) bool {
+			var decoded T
+			if json.Unmarshal(body, &decoded) != nil {
+				return false
+			}
+			if validation, ok := any(decoded).(interface{ valid() bool }); ok {
+				return validation.valid()
+			}
+			return true
+		})
+	})
+	select {
+	case <-ctx.Done():
+		return value, false, ctx.Err()
+	case result := <-ch:
+		if result.Err != nil {
+			return value, false, result.Err
+		}
+		response := result.Val.(cachedResponse)
+		if response.status == http.StatusNotFound {
+			return value, false, errNotFound
+		}
+		if err := json.Unmarshal(response.body, &value); err != nil {
+			return value, false, &upstreamError{transient: true}
+		}
+		return value, response.stale, nil
+	}
+}
+
+var errNotFound = errors.New("book provider record not found")
+
+func (c *Client) load(ctx context.Context, provider, key, path string, params url.Values, ttl time.Duration, valid func([]byte) bool) (cachedResponse, error) {
+	var cached cachedResponse
+	err := c.database.QueryRow(ctx, `SELECT status, payload, expires_at <= now()
+		FROM shelf.provider_cache WHERE provider = $1 AND cache_key = $2
+		  AND (expires_at > now() OR (status = 200 AND expires_at > now() - $3::interval))`,
+		provider, key, staleTTL).Scan(&cached.status, &cached.body, &cached.stale)
+	if err == nil && !cached.stale {
+		return cached, nil
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return cachedResponse{}, err
+	}
+
+	response, err := c.fetch(ctx, provider, path, params)
+	if err == nil && response.status == http.StatusOK && !valid(response.body) {
+		err = &upstreamError{transient: true}
+	}
+	if err != nil {
+		var upstream *upstreamError
+		if cached.stale && errors.As(err, &upstream) && upstream.transient {
+			return cached, nil
+		}
+		return cachedResponse{}, err
+	}
+
+	if response.status == http.StatusNotFound {
+		ttl = missTTL
+	}
+	_, err = c.database.Exec(ctx, `INSERT INTO shelf.provider_cache (provider, cache_key, status, payload, fetched_at, expires_at)
+		VALUES ($1,$2,$3,$4,now(),now()+$5::interval)
+		ON CONFLICT (provider, cache_key) DO UPDATE
+		SET status=EXCLUDED.status, payload=EXCLUDED.payload, fetched_at=EXCLUDED.fetched_at, expires_at=EXCLUDED.expires_at`,
+		provider, key, response.status, response.body, ttl)
+	if err != nil {
+		return cachedResponse{}, err
+	}
+	c.prune(ctx)
+	return response, nil
+}
+
+func (c *Client) prune(ctx context.Context) {
+	last := c.nextPrune.Load()
+	now := time.Now()
+	if now.UnixNano() < last || !c.nextPrune.CompareAndSwap(last, now.Add(time.Hour).UnixNano()) {
+		return
+	}
+	_, _ = c.database.Exec(ctx, `WITH expired AS (
+		SELECT provider, cache_key FROM shelf.provider_cache
+		WHERE expires_at <= now() AND (status = 404 OR expires_at <= now()-$1::interval)
+		ORDER BY expires_at LIMIT 200 FOR UPDATE SKIP LOCKED
+	)
+	DELETE FROM shelf.provider_cache c USING expired e
+	WHERE c.provider=e.provider AND c.cache_key=e.cache_key`, staleTTL)
+}
+
+func (c *Client) fetch(ctx context.Context, provider, path string, params url.Values) (cachedResponse, error) {
+	base := c.olURL
+	query := params.Encode()
+	if provider == openLibrary {
+		if err := c.waitForOpenLibrary(ctx); err != nil {
+			return cachedResponse{}, err
+		}
+	} else {
+		base = c.googleURL
+		values := make(url.Values, len(params)+1)
+		for key, value := range params {
+			values[key] = value
+		}
+		values.Set("key", c.googleKey)
+		query = values.Encode()
+	}
+	endpoint := base + (&url.URL{Path: path, RawQuery: query}).RequestURI()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return cachedResponse{}, err
+	}
+	req.Header.Set("Accept", "application/json")
+	if provider == openLibrary {
+		req.Header.Set("User-Agent", c.userAgent)
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return cachedResponse{}, &upstreamError{transient: true}
+	}
+	defer res.Body.Close()
+
+	retry := parseRetryAfter(res.Header.Get("Retry-After"))
+	if res.StatusCode == http.StatusTooManyRequests && retry == 0 {
+		retry = time.Second
+	}
+	if provider == openLibrary && retry > 0 {
+		if err := c.pauseOpenLibrary(ctx, retry); err != nil {
+			return cachedResponse{}, err
+		}
+	}
+	switch res.StatusCode {
+	case http.StatusNotFound:
+		return cachedResponse{status: http.StatusNotFound, body: json.RawMessage("null")}, nil
+	case http.StatusOK:
+		body, err := io.ReadAll(io.LimitReader(res.Body, maxJSON+1))
+		body = bytes.TrimSpace(body)
+		if err != nil || len(body) == 0 || len(body) > maxJSON || body[0] != '{' || !json.Valid(body) {
+			return cachedResponse{}, &upstreamError{transient: true}
+		}
+		return cachedResponse{status: http.StatusOK, body: body}, nil
+	default:
+		return cachedResponse{}, &upstreamError{
+			retryAfter:  retry,
+			rateLimited: res.StatusCode == http.StatusTooManyRequests,
+			transient:   res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusRequestTimeout || res.StatusCode >= 500,
+		}
+	}
+}
+
+func parseRetryAfter(raw string) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if seconds, err := strconv.ParseUint(raw, 10, 32); err == nil {
+		return time.Duration(seconds) * time.Second
+	}
+	if date, err := http.ParseTime(raw); err == nil {
+		return max(0, time.Until(date))
+	}
+	return 0
+}
