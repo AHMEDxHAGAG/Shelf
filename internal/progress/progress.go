@@ -14,11 +14,14 @@ import (
 )
 
 type Reader struct {
-	UserID    string    `json:"user_id"`
-	EditionID uuid.UUID `json:"edition_id"`
-	Done      int       `json:"done"`
-	Total     int       `json:"total"`
-	Percent   *int      `json:"percent"`
+	UserID                 string     `json:"user_id"`
+	EditionID              uuid.UUID  `json:"edition_id"`
+	Done                   int        `json:"done"`
+	Total                  int        `json:"total"`
+	Percent                *int       `json:"percent"`
+	CurrentChapterID       *uuid.UUID `json:"current_chapter_id,omitempty"`
+	CurrentChapterTitle    *string    `json:"current_chapter_title,omitempty"`
+	CurrentChapterPosition *int       `json:"current_chapter_position,omitempty"`
 }
 
 type Mine struct {
@@ -69,9 +72,26 @@ func ListReadersForBooks(ctx context.Context, q db.Queryer, spaceID uuid.UUID, i
 			JOIN shelf.chapters c ON (c.edition_id, c.id) = (k.edition_id, k.chapter_id)
 			WHERE c.retired_at IS NULL GROUP BY t.book_id, t.user_id
 		)
-		SELECT t.book_id, t.user_id, t.edition_id, coalesce(k.done, 0), coalesce(c.total, 0)
+		SELECT t.book_id, t.user_id, t.edition_id, coalesce(k.done, 0), coalesce(c.total, 0),
+			cur.id, cur.title, cur.position
 		FROM active_tracking t LEFT JOIN totals c USING (edition_id)
 		LEFT JOIN checked k USING (book_id, user_id)
+		LEFT JOIN LATERAL (
+			SELECT ch.id, ch.title, ch.position
+			FROM shelf.chapters ch
+			WHERE ch.edition_id = t.edition_id
+				AND ch.retired_at IS NULL
+				AND NOT EXISTS (
+					SELECT 1 FROM shelf.chapter_checks ck
+					WHERE ck.space_id = t.space_id
+						AND ck.user_id = t.user_id
+						AND ck.book_id = t.book_id
+						AND ck.edition_id = t.edition_id
+						AND ck.chapter_id = ch.id
+				)
+			ORDER BY ch.position ASC
+			LIMIT 1
+		) cur ON true
 		ORDER BY t.book_id, t.user_id`, spaceID, db.UUIDArray(ids))
 	if err != nil {
 		return nil, err
@@ -81,7 +101,16 @@ func ListReadersForBooks(ctx context.Context, q db.Queryer, spaceID uuid.UUID, i
 	for rows.Next() {
 		var id uuid.UUID
 		var reader Reader
-		if err := rows.Scan(&id, &reader.UserID, &reader.EditionID, &reader.Done, &reader.Total); err != nil {
+		if err := rows.Scan(
+			&id,
+			&reader.UserID,
+			&reader.EditionID,
+			&reader.Done,
+			&reader.Total,
+			&reader.CurrentChapterID,
+			&reader.CurrentChapterTitle,
+			&reader.CurrentChapterPosition,
+		); err != nil {
 			return nil, err
 		}
 		reader.Percent = percent(reader.Done, reader.Total)
@@ -101,9 +130,35 @@ func getMine(ctx context.Context, q db.Queryer, spaceID, bookID uuid.UUID, sub s
 				WHERE (k.space_id, k.user_id, k.book_id, k.edition_id) = (t.space_id, t.user_id, t.book_id, t.edition_id)
 					AND c.retired_at IS NULL
 				ORDER BY c.position
-			)
-		FROM shelf.tracking t WHERE t.space_id = $1 AND t.book_id = $2 AND t.user_id = $3`,
-		spaceID, bookID, sub).Scan(&mine.EditionID, &mine.Version, &mine.Total, &mine.Checked)
+			),
+			cur.id, cur.title, cur.position
+		FROM shelf.tracking t
+		LEFT JOIN LATERAL (
+			SELECT ch.id, ch.title, ch.position
+			FROM shelf.chapters ch
+			WHERE ch.edition_id = t.edition_id
+				AND ch.retired_at IS NULL
+				AND NOT EXISTS (
+					SELECT 1 FROM shelf.chapter_checks ck
+					WHERE ck.space_id = t.space_id
+						AND ck.user_id = t.user_id
+						AND ck.book_id = t.book_id
+						AND ck.edition_id = t.edition_id
+						AND ck.chapter_id = ch.id
+				)
+			ORDER BY ch.position ASC
+			LIMIT 1
+		) cur ON true
+		WHERE t.space_id = $1 AND t.book_id = $2 AND t.user_id = $3`,
+		spaceID, bookID, sub).Scan(
+		&mine.EditionID,
+		&mine.Version,
+		&mine.Total,
+		&mine.Checked,
+		&mine.CurrentChapterID,
+		&mine.CurrentChapterTitle,
+		&mine.CurrentChapterPosition,
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -122,6 +177,7 @@ func Register(mux policy.Registrar, database *db.DB) {
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/books/{bookId}/progress", r.get)
 	mux.HandleFunc("PUT /api/v1/spaces/{spaceId}/books/{bookId}/progress/me", r.selectEdition)
 	mux.HandleFunc("PUT /api/v1/spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters/{chapterId}/check", r.check)
+	mux.HandleFunc("PUT /api/v1/spaces/{spaceId}/books/{bookId}/editions/{editionId}/progress/position", r.setPosition)
 }
 
 func BookPath(r *http.Request) (uuid.UUID, uuid.UUID, error) {
@@ -302,6 +358,193 @@ func (r routes) check(w http.ResponseWriter, req *http.Request) {
 		_, err = tx.Exec(ctx, `UPDATE shelf.tracking SET version = version + 1, updated_at = now()
 			WHERE space_id = $1 AND book_id = $2 AND user_id = $3`, spaceID, bookID, sub)
 		return true, err
+	})
+}
+
+type positionMode string
+
+const (
+	positionCurrent  positionMode = "current"
+	positionFinished positionMode = "finished"
+	positionReset    positionMode = "reset"
+)
+
+type positionInput struct {
+	Mode           string  `json:"mode"`
+	ChapterID      *string `json:"chapter_id"`
+	Version        string  `json:"version"`
+	EditionVersion string  `json:"edition_version"`
+}
+
+type parsedPosition struct {
+	mode           positionMode
+	chapterID      uuid.UUID
+	version        int64
+	editionVersion int64
+}
+
+func parsePositionInput(input positionInput) (parsedPosition, []string) {
+	var parsed parsedPosition
+	var fields []string
+
+	switch positionMode(input.Mode) {
+	case positionCurrent:
+		parsed.mode = positionCurrent
+		if input.ChapterID == nil {
+			fields = append(fields, "chapter_id")
+		} else if id, ok := httpx.ParseUUID(*input.ChapterID); !ok {
+			fields = append(fields, "chapter_id")
+		} else {
+			parsed.chapterID = id
+		}
+	case positionFinished, positionReset:
+		parsed.mode = positionMode(input.Mode)
+		if input.ChapterID != nil {
+			fields = append(fields, "chapter_id")
+		}
+	default:
+		fields = append(fields, "mode")
+		if input.ChapterID != nil {
+			if _, ok := httpx.ParseUUID(*input.ChapterID); !ok {
+				fields = append(fields, "chapter_id")
+			}
+		}
+	}
+
+	version, validVersion := httpx.ParseVersion(input.Version, true)
+	if !validVersion {
+		fields = append(fields, "version")
+	} else {
+		parsed.version = version
+	}
+
+	editionVersion, validEdition := httpx.ParseVersion(input.EditionVersion, false)
+	if !validEdition {
+		fields = append(fields, "edition_version")
+	} else {
+		parsed.editionVersion = editionVersion
+	}
+
+	return parsed, fields
+}
+
+func (r routes) setPosition(w http.ResponseWriter, req *http.Request) {
+	spaceID, bookID, err := BookPath(req)
+	if err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	editionID, err := httpx.PathUUID(req, "editionId")
+	if err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	var input positionInput
+	if err := httpx.DecodeJSON(w, req, &input); err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	parsed, invalidFields := parsePositionInput(input)
+	if len(invalidFields) > 0 {
+		httpx.WriteError(w, req, httpx.Invalid(invalidFields...))
+		return
+	}
+	r.write(w, req, spaceID, bookID, func(ctx context.Context, tx pgx.Tx, sub string) (bool, error) {
+		var currentEditionVersion int64
+		err := tx.QueryRow(ctx, `SELECT e.version FROM shelf.editions e
+			WHERE e.space_id = $1 AND e.book_id = $2 AND e.id = $3 AND e.book_active FOR UPDATE`,
+			spaceID, bookID, editionID).Scan(&currentEditionVersion)
+		if err != nil {
+			return false, err
+		}
+		if currentEditionVersion != parsed.editionVersion {
+			return false, httpx.Stale(currentEditionVersion)
+		}
+
+		var selected uuid.UUID
+		var currentVersion int64
+		needInsert := false
+		err = tx.QueryRow(ctx, `SELECT edition_id, version FROM shelf.tracking
+			WHERE space_id = $1 AND book_id = $2 AND user_id = $3 FOR UPDATE`, spaceID, bookID, sub).
+			Scan(&selected, &currentVersion)
+		if errors.Is(err, pgx.ErrNoRows) && parsed.version == 0 {
+			needInsert = true
+		} else if err != nil {
+			return false, err
+		} else if currentVersion != parsed.version || selected != editionID {
+			return false, httpx.Stale(currentVersion)
+		}
+
+		var targetPos int
+		if parsed.mode == positionCurrent {
+			if err := tx.QueryRow(ctx, `SELECT position FROM shelf.chapters
+				WHERE edition_id = $1 AND id = $2 AND retired_at IS NULL FOR UPDATE`,
+				editionID, parsed.chapterID).Scan(&targetPos); err != nil {
+				return false, err
+			}
+		}
+
+		if needInsert {
+			if _, err := tx.Exec(ctx, `INSERT INTO shelf.tracking (space_id, book_id, user_id, edition_id)
+				VALUES ($1, $2, $3, $4)`, spaceID, bookID, sub, editionID); err != nil {
+				return false, err
+			}
+		}
+
+		var checksChanged bool
+		switch parsed.mode {
+		case positionCurrent:
+			delTag, err := tx.Exec(ctx, `DELETE FROM shelf.chapter_checks
+				WHERE space_id = $1 AND book_id = $2 AND user_id = $3 AND edition_id = $4
+					AND chapter_id IN (
+						SELECT id FROM shelf.chapters
+						WHERE edition_id = $4 AND retired_at IS NULL AND position >= $5
+					)`, spaceID, bookID, sub, editionID, targetPos)
+			if err != nil {
+				return false, err
+			}
+			insTag, err := tx.Exec(ctx, `INSERT INTO shelf.chapter_checks (space_id, book_id, user_id, edition_id, chapter_id)
+				SELECT $1, $2, $3, $4, c.id FROM shelf.chapters c
+				WHERE c.edition_id = $4 AND c.retired_at IS NULL AND c.position < $5
+				ON CONFLICT DO NOTHING`, spaceID, bookID, sub, editionID, targetPos)
+			if err != nil {
+				return false, err
+			}
+			checksChanged = delTag.RowsAffected() > 0 || insTag.RowsAffected() > 0
+
+		case positionFinished:
+			insTag, err := tx.Exec(ctx, `INSERT INTO shelf.chapter_checks (space_id, book_id, user_id, edition_id, chapter_id)
+				SELECT $1, $2, $3, $4, c.id FROM shelf.chapters c
+				WHERE c.edition_id = $4 AND c.retired_at IS NULL
+				ON CONFLICT DO NOTHING`, spaceID, bookID, sub, editionID)
+			if err != nil {
+				return false, err
+			}
+			checksChanged = insTag.RowsAffected() > 0
+
+		case positionReset:
+			delTag, err := tx.Exec(ctx, `DELETE FROM shelf.chapter_checks
+				WHERE space_id = $1 AND book_id = $2 AND user_id = $3 AND edition_id = $4
+					AND chapter_id IN (
+						SELECT id FROM shelf.chapters
+						WHERE edition_id = $4 AND retired_at IS NULL
+					)`, spaceID, bookID, sub, editionID)
+			if err != nil {
+				return false, err
+			}
+			checksChanged = delTag.RowsAffected() > 0
+		}
+
+		if !needInsert && !checksChanged {
+			return false, nil
+		}
+		if !needInsert {
+			if _, err := tx.Exec(ctx, `UPDATE shelf.tracking SET version = version + 1, updated_at = now()
+				WHERE space_id = $1 AND book_id = $2 AND user_id = $3`, spaceID, bookID, sub); err != nil {
+				return false, err
+			}
+		}
+		return true, nil
 	})
 }
 

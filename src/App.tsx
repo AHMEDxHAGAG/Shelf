@@ -1,5 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { Mail, Pencil, Plus, Search, Settings2, Trash2, Users, Volume2, VolumeX } from "lucide-react";
+import { animate } from "motion";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { SignInScreen, useAuth } from "@/auth";
@@ -8,7 +18,9 @@ import { AddBookDialog } from "@/features/bookForm";
 import { InvitesPanel, JoinSpacePage, clearInviteToken } from "@/features/invites";
 import { MembersPanel } from "@/features/members";
 import { BookSearchPanel, CoverPicker } from "@/features/search";
+import { BookLaunchOverlay } from "@/features/shelf/BookLaunchOverlay";
 import { Shelf3D } from "@/features/shelf/Shelf3D";
+import type { BookLaunchOrigin } from "@/features/shelf/types";
 import { SPACE_NAME_MAX_LENGTH, SpaceSwitcher } from "@/features/spaces";
 import { TrashPanel } from "@/features/trash";
 import { createBookSounds, prefersReducedMotion, type BookSounds } from "@/lib/audio";
@@ -231,6 +243,8 @@ function SpaceWorkspace({
   const [addOpen, setAddOpen] = useState(false);
   const [panel, setPanel] = useState<Panel>();
   const [restoreCandidate, setRestoreCandidate] = useState<Card>();
+  const [launchOrigin, setLaunchOrigin] = useState<BookLaunchOrigin | null>(null);
+  const clearLaunchOrigin = useCallback(() => setLaunchOrigin(null), []);
   const heading = useRef<HTMLHeadingElement>(null);
   const shelfScroll = useRef(0);
   const shelfTrigger = useRef<HTMLElement>(null);
@@ -257,18 +271,24 @@ function SpaceWorkspace({
         (panel === "rename" && !membership.is_owner)) setPanel(undefined);
   }, [canSeeInvites, flags.can_add_books, flags.can_delete_books, membership.is_owner, panel]);
 
+  useEffect(() => {
+    if (!selectedBookId) setLaunchOrigin(null);
+  }, [selectedBookId]);
+
   function closePanel() {
     setPanel(undefined);
     setRestoreCandidate(undefined);
   }
 
-  function selectBook(id: string) {
+  function selectBook(id: string, origin?: BookLaunchOrigin) {
     shelfScroll.current = window.scrollY;
     shelfTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setLaunchOrigin(origin ?? null);
     onSelectBook(id);
   }
 
   function closeBook(deleted = false) {
+    setLaunchOrigin(null);
     onBookCloseSound();
     onSelectBook(null);
     // Deep links and deleted books have no opener.
@@ -441,21 +461,27 @@ function SpaceWorkspace({
         />
       )}
       {selectedBookId && (
-        <SelectedBook
-          key={selectedBookId}
-          bookId={selectedBookId}
-          spaceId={space.id}
-          userId={profile.id}
-          membersById={membersById}
-          canTrackProgress={flags.can_track_progress}
-          canAddBooks={flags.can_add_books}
-          canEditBooks={flags.can_edit_books}
-          canDeleteBooks={flags.can_delete_books}
-          shelfRevision={snapshot?.revision}
-          onClose={closeBook}
-          onChanged={invalidate}
-        />
+        <BookDetailEntrance key={selectedBookId} reducedMotion={reducedMotion}>
+          <SelectedBook
+            bookId={selectedBookId}
+            spaceId={space.id}
+            userId={profile.id}
+            membersById={membersById}
+            canTrackProgress={flags.can_track_progress}
+            canAddBooks={flags.can_add_books}
+            canEditBooks={flags.can_edit_books}
+            canDeleteBooks={flags.can_delete_books}
+            shelfRevision={snapshot?.revision}
+            onClose={closeBook}
+            onChanged={invalidate}
+          />
+        </BookDetailEntrance>
       )}
+      <BookLaunchOverlay
+        origin={launchOrigin}
+        reducedMotion={reducedMotion}
+        onDone={clearLaunchOrigin}
+      />
       {!selectedBookId && panel === "rename" && membership.is_owner && (
         <RenameSpaceDialog space={space} latestRevision={snapshot?.revision ?? space.revision} onClose={closePanel} onSaved={(saved) => {
           onSpaceSaved(saved);
@@ -512,6 +538,43 @@ function SpaceWorkspace({
       </div>
     </main>
   );
+}
+
+function BookDetailEntrance({
+  reducedMotion,
+  children,
+}: {
+  reducedMotion: boolean;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node || reducedMotion) return;
+    let cancelled = false;
+    const controls = animate(
+      node,
+      { opacity: [0, 1], transform: ["translateY(12px)", "translateY(0px)"] },
+      {
+        duration: 0.28,
+        ease: [0.22, 1, 0.36, 1],
+        onComplete: () => {
+          if (cancelled) return;
+          node.style.opacity = "";
+          node.style.transform = "";
+        },
+      },
+    );
+    return () => {
+      cancelled = true;
+      controls.stop();
+      node.style.opacity = "";
+      node.style.transform = "";
+    };
+  }, [reducedMotion]);
+
+  return <div ref={ref}>{children}</div>;
 }
 
 function SpaceInvites({ spaceId, canInvite, onChanged }: {

@@ -12,6 +12,7 @@ type Edition = components["schemas"]["Edition"];
 type Member = components["schemas"]["Member"];
 type Mine = components["schemas"]["Mine"];
 type Progress = components["schemas"]["Progress"];
+type Reader = components["schemas"]["Reader"];
 type Detail = { book: Book; progress: Progress; edition: Edition | null };
 type ChapterChange = { id: string; checked: boolean };
 
@@ -40,8 +41,26 @@ function fetchEdition(spaceId: string, bookId: string, editionId: string, signal
 }
 
 function withMine(progress: Progress, mine: Mine): Progress {
-  const { user_id, edition_id, done, total, percent } = mine;
-  const reader = { user_id, edition_id, done, total, percent };
+  const {
+    user_id,
+    edition_id,
+    done,
+    total,
+    percent,
+    current_chapter_id,
+    current_chapter_title,
+    current_chapter_position,
+  } = mine;
+  const reader: Reader = {
+    user_id,
+    edition_id,
+    done,
+    total,
+    percent,
+    ...(current_chapter_id !== undefined ? { current_chapter_id } : {}),
+    ...(current_chapter_title !== undefined ? { current_chapter_title } : {}),
+    ...(current_chapter_position !== undefined ? { current_chapter_position } : {}),
+  };
   const hasReader = progress.readers.some((item) => item.user_id === user_id);
   return {
     mine,
@@ -215,6 +234,48 @@ export function SelectedBook({
       }).then(({ data }) => data), { id: chapterId, checked });
   }
 
+  function setChapterPosition(
+    mode: "current" | "finished" | "reset",
+    chapterId?: string | null,
+  ) {
+    const edition = detail?.edition;
+    if (!edition) return;
+    if (mode === "current" && !chapterId) return;
+    viewedEdition.current = edition.id;
+    return saveProgress(async (signal) => {
+      let version = mine?.version ?? "0";
+      if (mine && mine.edition_id !== edition.id) {
+        const { data: switched } = await api.PUT("/spaces/{spaceId}/books/{bookId}/progress/me", {
+          params: { path: { spaceId, bookId } },
+          body: { edition_id: edition.id, version: mine.version },
+          signal,
+        });
+        if (!switched) throw new Error("Could not switch tracking edition.");
+        onChanged();
+        if (mounted.current) {
+          setDetail((prev) =>
+            prev ? { ...prev, progress: withMine(prev.progress, switched) } : prev,
+          );
+        }
+        version = switched.version;
+      }
+      const { data } = await api.PUT(
+        "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/progress/position",
+        {
+          params: { path: { spaceId, bookId, editionId: edition.id } },
+          body: {
+            mode,
+            chapter_id: mode === "current" ? (chapterId ?? null) : null,
+            version,
+            edition_version: edition.version,
+          },
+          signal,
+        },
+      );
+      return data;
+    });
+  }
+
   function changed() {
     setEditor(undefined);
     onChanged();
@@ -242,6 +303,7 @@ export function SelectedBook({
         onTrackProgress={trackEdition}
         onSelectEdition={browseEdition}
         onToggleChapter={toggleChapter}
+        onSetPosition={setChapterPosition}
         onEditMetadata={() => setEditor("metadata")}
         onEditChapters={() => setEditor("chapters")}
         onEditionCreated={(edition) => {

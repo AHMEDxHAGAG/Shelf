@@ -59,6 +59,7 @@ var routeRules = map[string]routeRule{
 	"GET " + book + "/progress":                           {"M", Membership},
 	"PUT " + book + "/progress/me":                        {"T", TrackProgress},
 	"PUT " + edition + "/chapters/{chapterId}/check":      {"T", TrackProgress},
+	"PUT " + edition + "/progress/position":               {"T", TrackProgress},
 	"POST /api/auth/sign-in/social":                       {"public", NoMembership},
 	"GET /api/auth/get-session":                           {"public", NoMembership},
 	"GET /api/auth/token":                                 {"session", NoMembership},

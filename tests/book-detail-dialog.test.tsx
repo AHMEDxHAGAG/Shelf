@@ -1,5 +1,5 @@
 import "./setup-jest-dom";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { components } from "../src/api/generated/schema";
 import { BookDetailDialog } from "../src/features/bookDetail";
@@ -187,5 +187,170 @@ describe("BookDetailDialog", () => {
     expect(screen.queryByRole("button", { name: /track my progress/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(screen.getByText(/view-only access/i)).toBeInTheDocument();
+  });
+
+  it("renders a friend's current chapter badge and inline chapter pin", () => {
+    const progress: Progress = {
+      readers: [
+        {
+          user_id: "u2",
+          edition_id: "e1",
+          done: 1,
+          total: 2,
+          percent: 50,
+          current_chapter_id: "c2",
+          current_chapter_title: "The Shadow",
+          current_chapter_position: 1,
+        },
+        {
+          user_id: "u1",
+          edition_id: "e1",
+          done: 2,
+          total: 2,
+          percent: 100,
+        },
+      ],
+      mine: {
+        user_id: "u1",
+        edition_id: "e1",
+        done: 2,
+        total: 2,
+        percent: 100,
+        version: "4",
+        checked_chapter_ids: ["c1", "c2"],
+      },
+    };
+
+    render(
+      <BookDetailDialog
+        open
+        onClose={() => {}}
+        book={book}
+        progress={progress}
+        edition={edition}
+        membersById={membersById}
+        currentUserId="u1"
+        canTrackProgress
+      />,
+    );
+
+    expect(screen.getByText("Ch. 2 · The Shadow")).toBeInTheDocument();
+    expect(screen.getByText("Finished")).toBeInTheDocument();
+
+    const chaptersList = screen.getByRole("list", { name: "Chapters" });
+    const shadowRow = within(chaptersList).getByText("The Shadow").closest("li")!;
+    expect(
+      within(shadowRow).getByLabelText("Omar Farouk is on this chapter"),
+    ).toBeInTheDocument();
+
+    const mistRow = within(chaptersList).getByText("A Warrior in the Mist").closest("li")!;
+    expect(
+      within(mistRow).queryByLabelText(/is on this chapter/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("assigns current chapter via I'm here button, quick selector, and Mark finished", () => {
+    const onSetPosition = vi.fn();
+    const progress: Progress = {
+      readers: [
+        {
+          user_id: "u1",
+          edition_id: "e1",
+          done: 0,
+          total: 2,
+          percent: 0,
+          current_chapter_id: "c1",
+          current_chapter_title: "A Warrior in the Mist",
+          current_chapter_position: 0,
+        },
+      ],
+      mine: {
+        user_id: "u1",
+        edition_id: "e1",
+        done: 0,
+        total: 2,
+        percent: 0,
+        current_chapter_id: "c1",
+        current_chapter_title: "A Warrior in the Mist",
+        current_chapter_position: 0,
+        version: "1",
+        checked_chapter_ids: [],
+      },
+    };
+
+    render(
+      <BookDetailDialog
+        open
+        onClose={() => {}}
+        book={book}
+        progress={progress}
+        edition={edition}
+        membersById={membersById}
+        currentUserId="u1"
+        canTrackProgress
+        onSetPosition={onSetPosition}
+      />,
+    );
+
+    expect(screen.getByText("You're here")).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Set The Shadow as current chapter" }),
+    );
+    expect(onSetPosition).toHaveBeenCalledWith("current", "c2");
+
+    const selector = screen.getByRole("combobox", { name: "Assign current chapter" });
+    fireEvent.change(selector, { target: { value: "c2" } });
+    expect(onSetPosition).toHaveBeenCalledWith("current", "c2");
+
+    fireEvent.change(selector, { target: { value: "__finished__" } });
+    expect(onSetPosition).toHaveBeenCalledWith("finished");
+
+    fireEvent.change(selector, { target: { value: "__reset__" } });
+    expect(onSetPosition).toHaveBeenCalledWith("reset");
+
+    fireEvent.click(screen.getByRole("button", { name: /mark finished/i }));
+    expect(onSetPosition).toHaveBeenLastCalledWith("finished");
+  });
+
+  it("renders as an editorial region that closes on Escape, strips OL suffix in pill, and toggles long descriptions", () => {
+    const onClose = vi.fn();
+    const longDescription =
+      "In the archipelago of Earthsea, a gifted boy named Ged discovers the power of true names and must journey across endless seas to confront a shadow he unwittingly loosed upon the world, learning balance, humility, and the quiet wisdom of the mages of Roke.";
+    const longBook: Book = {
+      ...book,
+      description: longDescription,
+      editions: [
+        {
+          ...book.editions[0]!,
+          label: "Hardcover · OL123456M",
+        },
+      ],
+    };
+
+    render(
+      <BookDetailDialog
+        open
+        onClose={onClose}
+        book={longBook}
+        progress={{ readers: [], mine: null }}
+        edition={{ ...edition, label: "Hardcover · OL123456M" }}
+        membersById={membersById}
+        currentUserId="u1"
+        canTrackProgress
+      />,
+    );
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const region = screen.getByRole("region", { name: "Earthsea" });
+    expect(screen.getByText("Hardcover")).toBeInTheDocument();
+    expect(screen.queryByText(/OL123456M/)).not.toBeInTheDocument();
+
+    const toggle = screen.getByRole("button", { name: /read more/i });
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: /show less/i })).toBeInTheDocument();
+
+    fireEvent.keyDown(region, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

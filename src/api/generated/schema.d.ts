@@ -597,6 +597,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/progress/position": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set my current chapter position
+         * @description Atomically sets chapter checks for the edition to match a target current chapter, finished state, or reset state. Use version "0" to start tracking when no personal tracking row exists.
+         */
+        put: operations["setChapterPosition"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/sign-in/social": {
         parameters: {
             query?: never;
@@ -842,6 +869,15 @@ export interface components {
             total: number;
             /** @description Floor of 100 times done divided by total. Null when total is zero. */
             percent: number | null;
+            /**
+             * Format: uuid
+             * @description ID of the first active unchecked chapter in position order. Omitted when finished or when the edition has no active chapters.
+             */
+            current_chapter_id?: string;
+            /** @description Title of the current active unchecked chapter. Omitted when finished or when the edition has no active chapters. */
+            current_chapter_title?: string;
+            /** @description Zero-based position of the current active unchecked chapter. Omitted when finished or when the edition has no active chapters. */
+            current_chapter_position?: number;
         };
         Mine: {
             user_id: string;
@@ -851,6 +887,15 @@ export interface components {
             total: number;
             /** @description Floor of 100 times done divided by total. Null when total is zero. */
             percent: number | null;
+            /**
+             * Format: uuid
+             * @description ID of the first active unchecked chapter in position order. Omitted when finished or when the edition has no active chapters.
+             */
+            current_chapter_id?: string;
+            /** @description Title of the current active unchecked chapter. Omitted when finished or when the edition has no active chapters. */
+            current_chapter_title?: string;
+            /** @description Zero-based position of the current active unchecked chapter. Omitted when finished or when the edition has no active chapters. */
+            current_chapter_position?: number;
             version: components["schemas"]["Version"];
             checked_chapter_ids: string[];
         };
@@ -1017,6 +1062,18 @@ export interface components {
         SetChapterCheck: {
             checked: boolean;
             version: components["schemas"]["Version"];
+            edition_version: components["schemas"]["Version"];
+        };
+        SetChapterPosition: {
+            /** @enum {string} */
+            mode: "current" | "finished" | "reset";
+            /**
+             * Format: uuid
+             * @description Active chapter UUID. Required and non-null when mode is current; must be null or omitted for finished and reset.
+             */
+            chapter_id?: string | null;
+            /** @description Decimal bigint string. Use "0" to start tracking when no personal tracking row exists. */
+            version: string;
             edition_version: components["schemas"]["Version"];
         };
         Health: {
@@ -2858,6 +2915,49 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SetChapterCheck"];
+            };
+        };
+        responses: {
+            /** @description The actor's updated tracking state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Mine"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    setChapterPosition: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetChapterPosition"];
             };
         };
         responses: {

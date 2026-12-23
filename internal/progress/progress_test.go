@@ -1,0 +1,899 @@
+package progress
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	migrations "github.com/AHMEDxHAGAG/Shelf/db"
+	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
+	"github.com/AHMEDxHAGAG/Shelf/internal/db"
+	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+func strPtr(s string) *string { return &s }
+func intPtr(n int) *int       { return &n }
+
+func TestPercent(t *testing.T) {
+	if got := percent(0, 0); got != nil {
+		t.Fatalf("percent(0, 0) = %v, want nil", *got)
+	}
+	for _, tc := range []struct {
+		done, total, want int
+	}{
+		{0, 5, 0},
+		{1, 3, 33},
+		{2, 3, 66},
+		{3, 3, 100},
+	} {
+		got := percent(tc.done, tc.total)
+		if got == nil || *got != tc.want {
+			t.Fatalf("percent(%d, %d) = %v, want %d", tc.done, tc.total, got, tc.want)
+		}
+	}
+}
+
+func TestParsePositionInput(t *testing.T) {
+	chapterID := uuid.New()
+	chapterStr := chapterID.String()
+
+	tests := []struct {
+		name       string
+		input      positionInput
+		wantFields []string
+		wantMode   positionMode
+		wantCh     uuid.UUID
+		wantVer    int64
+		wantEdVer  int64
+	}{
+		{
+			name: "current with zero tracking version",
+			input: positionInput{
+				Mode:           "current",
+				ChapterID:      &chapterStr,
+				Version:        "0",
+				EditionVersion: "1",
+			},
+			wantMode:  positionCurrent,
+			wantCh:    chapterID,
+			wantVer:   0,
+			wantEdVer: 1,
+		},
+		{
+			name: "current with positive versions",
+			input: positionInput{
+				Mode:           "current",
+				ChapterID:      &chapterStr,
+				Version:        "12",
+				EditionVersion: "4",
+			},
+			wantMode:  positionCurrent,
+			wantCh:    chapterID,
+			wantVer:   12,
+			wantEdVer: 4,
+		},
+		{
+			name: "finished without chapter_id",
+			input: positionInput{
+				Mode:           "finished",
+				ChapterID:      nil,
+				Version:        "0",
+				EditionVersion: "1",
+			},
+			wantMode:  positionFinished,
+			wantVer:   0,
+			wantEdVer: 1,
+		},
+		{
+			name: "reset without chapter_id",
+			input: positionInput{
+				Mode:           "reset",
+				ChapterID:      nil,
+				Version:        "3",
+				EditionVersion: "2",
+			},
+			wantMode:  positionReset,
+			wantVer:   3,
+			wantEdVer: 2,
+		},
+		{
+			name: "current missing chapter_id",
+			input: positionInput{
+				Mode:           "current",
+				ChapterID:      nil,
+				Version:        "1",
+				EditionVersion: "1",
+			},
+			wantFields: []string{"chapter_id"},
+		},
+		{
+			name: "current invalid chapter_id",
+			input: positionInput{
+				Mode:           "current",
+				ChapterID:      strPtr("not-a-uuid"),
+				Version:        "1",
+				EditionVersion: "1",
+			},
+			wantFields: []string{"chapter_id"},
+		},
+		{
+			name: "current non-canonical 32-char hex uuid rejected",
+			input: positionInput{
+				Mode:           "current",
+				ChapterID:      strPtr(strings.ReplaceAll(chapterStr, "-", "")),
+				Version:        "1",
+				EditionVersion: "1",
+			},
+			wantFields: []string{"chapter_id"},
+		},
+		{
+			name: "finished rejects chapter_id",
+			input: positionInput{
+				Mode:           "finished",
+				ChapterID:      &chapterStr,
+				Version:        "1",
+				EditionVersion: "1",
+			},
+			wantFields: []string{"chapter_id"},
+		},
+		{
+			name: "reset rejects chapter_id",
+			input: positionInput{
+				Mode:           "reset",
+				ChapterID:      &chapterStr,
+				Version:        "1",
+				EditionVersion: "1",
+			},
+			wantFields: []string{"chapter_id"},
+		},
+		{
+			name: "reset rejects empty string chapter_id",
+			input: positionInput{
+				Mode:           "reset",
+				ChapterID:      strPtr(""),
+				Version:        "1",
+				EditionVersion: "1",
+			},
+			wantFields: []string{"chapter_id"},
+		},
+		{
+			name: "invalid mode",
+			input: positionInput{
+				Mode:           "jump",
+				ChapterID:      nil,
+				Version:        "1",
+				EditionVersion: "1",
+			},
+			wantFields: []string{"mode"},
+		},
+		{
+			name: "zero edition_version rejected",
+			input: positionInput{
+				Mode:           "finished",
+				Version:        "0",
+				EditionVersion: "0",
+			},
+			wantFields: []string{"edition_version"},
+		},
+		{
+			name: "leading zero tracking version rejected",
+			input: positionInput{
+				Mode:           "finished",
+				Version:        "01",
+				EditionVersion: "1",
+			},
+			wantFields: []string{"version"},
+		},
+		{
+			name: "multiple invalid fields",
+			input: positionInput{
+				Mode:           "unknown",
+				ChapterID:      strPtr("bad"),
+				Version:        "-1",
+				EditionVersion: "0",
+			},
+			wantFields: []string{"mode", "chapter_id", "version", "edition_version"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, fields := parsePositionInput(tc.input)
+			if !reflect.DeepEqual(fields, tc.wantFields) {
+				t.Fatalf("fields = %v, want %v", fields, tc.wantFields)
+			}
+			if len(tc.wantFields) == 0 {
+				if got.mode != tc.wantMode || got.chapterID != tc.wantCh || got.version != tc.wantVer || got.editionVersion != tc.wantEdVer {
+					t.Fatalf("parsed = %+v, want mode=%q ch=%s ver=%d edVer=%d",
+						got, tc.wantMode, tc.wantCh, tc.wantVer, tc.wantEdVer)
+				}
+			}
+		})
+	}
+}
+
+func TestSetPositionHTTPValidation(t *testing.T) {
+	mux := http.NewServeMux()
+	Register(mux, nil)
+
+	spaceID := uuid.NewString()
+	bookID := uuid.NewString()
+	editionID := uuid.NewString()
+	chapterID := uuid.NewString()
+	validPath := "/api/v1/spaces/" + spaceID + "/books/" + bookID + "/editions/" + editionID + "/progress/position"
+
+	send := func(path, contentType, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		return w
+	}
+
+	type errorEnvelope struct {
+		Error struct {
+			Code    string `json:"code"`
+			Details struct {
+				Fields []string `json:"fields"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	decodeErr := func(t *testing.T, w *httptest.ResponseRecorder) errorEnvelope {
+		t.Helper()
+		var env errorEnvelope
+		if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
+			t.Fatalf("decode error body %q: %v", w.Body.String(), err)
+		}
+		return env
+	}
+
+	t.Run("malformed editionId in path", func(t *testing.T) {
+		badPath := "/api/v1/spaces/" + spaceID + "/books/" + bookID + "/editions/not-a-uuid/progress/position"
+		w := send(badPath, "application/json", `{"mode":"reset","version":"1","edition_version":"1"}`)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400: %s", w.Code, w.Body)
+		}
+		if got := decodeErr(t, w).Error.Code; got != "malformed" {
+			t.Fatalf("code = %q, want malformed", got)
+		}
+	})
+
+	t.Run("unsupported media type", func(t *testing.T) {
+		w := send(validPath, "text/plain", `{"mode":"reset","version":"1","edition_version":"1"}`)
+		if w.Code != http.StatusUnsupportedMediaType {
+			t.Fatalf("status = %d, want 415: %s", w.Code, w.Body)
+		}
+		if got := decodeErr(t, w).Error.Code; got != "unsupported_media" {
+			t.Fatalf("code = %q, want unsupported_media", got)
+		}
+	})
+
+	t.Run("unknown json field rejected", func(t *testing.T) {
+		w := send(validPath, "application/json", `{"mode":"reset","version":"1","edition_version":"1","extra":true}`)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400: %s", w.Code, w.Body)
+		}
+		if got := decodeErr(t, w).Error.Code; got != "malformed" {
+			t.Fatalf("code = %q, want malformed", got)
+		}
+	})
+
+	t.Run("current with null chapter_id returns 422", func(t *testing.T) {
+		w := send(validPath, "application/json", `{"mode":"current","chapter_id":null,"version":"1","edition_version":"1"}`)
+		if w.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422: %s", w.Code, w.Body)
+		}
+		env := decodeErr(t, w)
+		if env.Error.Code != "invalid_input" || !reflect.DeepEqual(env.Error.Details.Fields, []string{"chapter_id"}) {
+			t.Fatalf("unexpected error %+v", env.Error)
+		}
+	})
+
+	t.Run("current with omitted chapter_id returns 422", func(t *testing.T) {
+		w := send(validPath, "application/json", `{"mode":"current","version":"1","edition_version":"1"}`)
+		if w.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422: %s", w.Code, w.Body)
+		}
+		env := decodeErr(t, w)
+		if env.Error.Code != "invalid_input" || !reflect.DeepEqual(env.Error.Details.Fields, []string{"chapter_id"}) {
+			t.Fatalf("unexpected error %+v", env.Error)
+		}
+	})
+
+	t.Run("finished with non-null chapter_id returns 422", func(t *testing.T) {
+		w := send(validPath, "application/json", `{"mode":"finished","chapter_id":"`+chapterID+`","version":"1","edition_version":"1"}`)
+		if w.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422: %s", w.Code, w.Body)
+		}
+		env := decodeErr(t, w)
+		if env.Error.Code != "invalid_input" || !reflect.DeepEqual(env.Error.Details.Fields, []string{"chapter_id"}) {
+			t.Fatalf("unexpected error %+v", env.Error)
+		}
+	})
+
+	t.Run("reset with non-null chapter_id returns 422", func(t *testing.T) {
+		w := send(validPath, "application/json", `{"mode":"reset","chapter_id":"`+chapterID+`","version":"1","edition_version":"1"}`)
+		if w.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422: %s", w.Code, w.Body)
+		}
+		env := decodeErr(t, w)
+		if env.Error.Code != "invalid_input" || !reflect.DeepEqual(env.Error.Details.Fields, []string{"chapter_id"}) {
+			t.Fatalf("unexpected error %+v", env.Error)
+		}
+	})
+
+	t.Run("zero edition_version returns 422", func(t *testing.T) {
+		w := send(validPath, "application/json", `{"mode":"current","chapter_id":"`+chapterID+`","version":"0","edition_version":"0"}`)
+		if w.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422: %s", w.Code, w.Body)
+		}
+		env := decodeErr(t, w)
+		if env.Error.Code != "invalid_input" || !reflect.DeepEqual(env.Error.Details.Fields, []string{"edition_version"}) {
+			t.Fatalf("unexpected error %+v", env.Error)
+		}
+	})
+}
+
+func TestReaderAndMineJSONSerialization(t *testing.T) {
+	editionID := uuid.New()
+	chapterID := uuid.New()
+
+	t.Run("reader omits current chapter fields when nil", func(t *testing.T) {
+		r := Reader{
+			UserID:    "user-1",
+			EditionID: editionID,
+			Done:      3,
+			Total:     3,
+			Percent:   intPtr(100),
+		}
+		raw, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		for _, omitted := range []string{"current_chapter_id", "current_chapter_title", "current_chapter_position"} {
+			if _, exists := m[omitted]; exists {
+				t.Fatalf("expected %q to be omitted when nil, got JSON: %s", omitted, raw)
+			}
+		}
+		if len(m) != 5 {
+			t.Fatalf("expected 5 keys, got %d: %s", len(m), raw)
+		}
+	})
+
+	t.Run("reader serializes zero current_chapter_position without omitting", func(t *testing.T) {
+		r := Reader{
+			UserID:                 "user-1",
+			EditionID:              editionID,
+			Done:                   0,
+			Total:                  5,
+			Percent:                intPtr(0),
+			CurrentChapterID:       &chapterID,
+			CurrentChapterTitle:    strPtr("Prologue"),
+			CurrentChapterPosition: intPtr(0),
+		}
+		raw, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		if m["current_chapter_id"] != chapterID.String() {
+			t.Fatalf("current_chapter_id = %v, want %s", m["current_chapter_id"], chapterID)
+		}
+		if m["current_chapter_title"] != "Prologue" {
+			t.Fatalf("current_chapter_title = %v, want Prologue", m["current_chapter_title"])
+		}
+		pos, ok := m["current_chapter_position"].(float64)
+		if !ok || pos != 0 {
+			t.Fatalf("current_chapter_position = %v (ok=%v), want 0", m["current_chapter_position"], ok)
+		}
+
+		var roundTrip Reader
+		if err := json.Unmarshal(raw, &roundTrip); err != nil {
+			t.Fatal(err)
+		}
+		if roundTrip.CurrentChapterID == nil || *roundTrip.CurrentChapterID != chapterID ||
+			roundTrip.CurrentChapterTitle == nil || *roundTrip.CurrentChapterTitle != "Prologue" ||
+			roundTrip.CurrentChapterPosition == nil || *roundTrip.CurrentChapterPosition != 0 {
+			t.Fatalf("round-trip mismatch: %+v", roundTrip)
+		}
+	})
+
+	t.Run("mine embeds current chapter fields at top level", func(t *testing.T) {
+		checkedID := uuid.New()
+		mine := Mine{
+			Reader: Reader{
+				UserID:                 "user-1",
+				EditionID:              editionID,
+				Done:                   1,
+				Total:                  4,
+				Percent:                intPtr(25),
+				CurrentChapterID:       &chapterID,
+				CurrentChapterTitle:    strPtr("Chapter 2"),
+				CurrentChapterPosition: intPtr(1),
+			},
+			Version: "2",
+			Checked: []uuid.UUID{checkedID},
+		}
+		raw, err := json.Marshal(mine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		if m["current_chapter_id"] != chapterID.String() ||
+			m["current_chapter_title"] != "Chapter 2" ||
+			m["current_chapter_position"] != float64(1) ||
+			m["version"] != "2" {
+			t.Fatalf("unexpected Mine JSON: %s", raw)
+		}
+
+		// When finished (nil pointers), fields are omitted from Mine as well.
+		finished := Mine{
+			Reader: Reader{
+				UserID:    "user-1",
+				EditionID: editionID,
+				Done:      4,
+				Total:     4,
+				Percent:   intPtr(100),
+			},
+			Version: "3",
+			Checked: []uuid.UUID{checkedID},
+		}
+		rawFinished, err := json.Marshal(finished)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var mf map[string]any
+		if err := json.Unmarshal(rawFinished, &mf); err != nil {
+			t.Fatal(err)
+		}
+		for _, omitted := range []string{"current_chapter_id", "current_chapter_title", "current_chapter_position"} {
+			if _, exists := mf[omitted]; exists {
+				t.Fatalf("expected %q to be omitted on finished Mine, got JSON: %s", omitted, rawFinished)
+			}
+		}
+	})
+}
+
+type fakeRow struct {
+	err  error
+	scan func(dest ...any) error
+}
+
+func (f fakeRow) Scan(dest ...any) error {
+	if f.err != nil {
+		return f.err
+	}
+	return f.scan(dest...)
+}
+
+type fakeRows struct {
+	idx   int
+	items []func(dest ...any) error
+	err   error
+}
+
+func (f *fakeRows) Close()                                       {}
+func (f *fakeRows) Err() error                                   { return f.err }
+func (f *fakeRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (f *fakeRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+func (f *fakeRows) Next() bool {
+	if f.idx >= len(f.items) {
+		return false
+	}
+	f.idx++
+	return true
+}
+func (f *fakeRows) Scan(dest ...any) error { return f.items[f.idx-1](dest...) }
+func (f *fakeRows) Values() ([]any, error) { return nil, nil }
+func (f *fakeRows) RawValues() [][]byte    { return nil }
+func (f *fakeRows) Conn() *pgx.Conn        { return nil }
+
+type fakeQueryer struct {
+	rows pgx.Rows
+	row  pgx.Row
+	sql  string
+}
+
+func (q *fakeQueryer) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, nil
+}
+func (q *fakeQueryer) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
+	q.sql = sql
+	return q.rows, nil
+}
+func (q *fakeQueryer) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
+	q.sql = sql
+	return q.row
+}
+
+func TestListReadersForBooksScansCurrentChapter(t *testing.T) {
+	spaceID := uuid.New()
+	bookID := uuid.New()
+	edID := uuid.New()
+	chID := uuid.New()
+
+	q := &fakeQueryer{
+		rows: &fakeRows{
+			items: []func(dest ...any) error{
+				func(dest ...any) error {
+					*(dest[0].(*uuid.UUID)) = bookID
+					*(dest[1].(*string)) = "alice"
+					*(dest[2].(*uuid.UUID)) = edID
+					*(dest[3].(*int)) = 1
+					*(dest[4].(*int)) = 3
+					*(dest[5].(**uuid.UUID)) = &chID
+					*(dest[6].(**string)) = strPtr("Chapter 2")
+					*(dest[7].(**int)) = intPtr(1)
+					return nil
+				},
+				func(dest ...any) error {
+					*(dest[0].(*uuid.UUID)) = bookID
+					*(dest[1].(*string)) = "bob"
+					*(dest[2].(*uuid.UUID)) = edID
+					*(dest[3].(*int)) = 3
+					*(dest[4].(*int)) = 3
+					*(dest[5].(**uuid.UUID)) = nil
+					*(dest[6].(**string)) = nil
+					*(dest[7].(**int)) = nil
+					return nil
+				},
+			},
+		},
+	}
+
+	got, err := ListReadersForBooks(context.Background(), q, spaceID, []uuid.UUID{bookID})
+	if err != nil {
+		t.Fatalf("ListReadersForBooks error: %v", err)
+	}
+	if !strings.Contains(q.sql, "LEFT JOIN LATERAL") {
+		t.Fatalf("expected LEFT JOIN LATERAL in query: %s", q.sql)
+	}
+	readers := got[bookID]
+	if len(readers) != 2 {
+		t.Fatalf("got %d readers, want 2", len(readers))
+	}
+	alice, bob := readers[0], readers[1]
+	if alice.UserID != "alice" || alice.Done != 1 || alice.Total != 3 || alice.Percent == nil || *alice.Percent != 33 {
+		t.Fatalf("unexpected alice progress: %+v", alice)
+	}
+	if alice.CurrentChapterID == nil || *alice.CurrentChapterID != chID ||
+		alice.CurrentChapterTitle == nil || *alice.CurrentChapterTitle != "Chapter 2" ||
+		alice.CurrentChapterPosition == nil || *alice.CurrentChapterPosition != 1 {
+		t.Fatalf("unexpected alice current chapter: %+v", alice)
+	}
+	if bob.UserID != "bob" || bob.Done != 3 || bob.Total != 3 || bob.Percent == nil || *bob.Percent != 100 {
+		t.Fatalf("unexpected bob progress: %+v", bob)
+	}
+	if bob.CurrentChapterID != nil || bob.CurrentChapterTitle != nil || bob.CurrentChapterPosition != nil {
+		t.Fatalf("expected finished reader bob to have nil current chapter fields, got %+v", bob)
+	}
+}
+
+func TestGetMineScansCurrentChapter(t *testing.T) {
+	spaceID := uuid.New()
+	bookID := uuid.New()
+	edID := uuid.New()
+	ch1 := uuid.New()
+	ch2 := uuid.New()
+
+	t.Run("no tracking row returns nil", func(t *testing.T) {
+		q := &fakeQueryer{row: fakeRow{err: pgx.ErrNoRows}}
+		mine, err := getMine(context.Background(), q, spaceID, bookID, "alice")
+		if err != nil || mine != nil {
+			t.Fatalf("getMine = (%+v, %v), want (nil, nil)", mine, err)
+		}
+	})
+
+	t.Run("active reader populates current chapter", func(t *testing.T) {
+		q := &fakeQueryer{
+			row: fakeRow{
+				scan: func(dest ...any) error {
+					*(dest[0].(*uuid.UUID)) = edID
+					*(dest[1].(*string)) = "4"
+					*(dest[2].(*int)) = 3
+					*(dest[3].(*[]uuid.UUID)) = []uuid.UUID{ch1}
+					*(dest[4].(**uuid.UUID)) = &ch2
+					*(dest[5].(**string)) = strPtr("Second Chapter")
+					*(dest[6].(**int)) = intPtr(1)
+					return nil
+				},
+			},
+		}
+		mine, err := getMine(context.Background(), q, spaceID, bookID, "alice")
+		if err != nil || mine == nil {
+			t.Fatalf("getMine = (%+v, %v), want non-nil Mine", mine, err)
+		}
+		if mine.Done != 1 || mine.Total != 3 || mine.Percent == nil || *mine.Percent != 33 || mine.Version != "4" {
+			t.Fatalf("unexpected mine stats: %+v", mine)
+		}
+		if mine.CurrentChapterID == nil || *mine.CurrentChapterID != ch2 ||
+			mine.CurrentChapterTitle == nil || *mine.CurrentChapterTitle != "Second Chapter" ||
+			mine.CurrentChapterPosition == nil || *mine.CurrentChapterPosition != 1 {
+			t.Fatalf("unexpected mine current chapter: %+v", mine)
+		}
+	})
+}
+
+type staticVerifier struct{}
+
+func (staticVerifier) Verify(_ context.Context, token string) (string, error) {
+	return token, nil
+}
+
+func testIntegrationDB(t *testing.T) *db.DB {
+	t.Helper()
+	dsn := os.Getenv("SHELF_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set SHELF_TEST_DATABASE_URL to an empty local PostgreSQL database")
+	}
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal("invalid test database configuration")
+	}
+	if !strings.HasPrefix(cfg.Host, "/") && cfg.Host != "127.0.0.1" && cfg.Host != "::1" && cfg.Host != "localhost" {
+		t.Fatal("integration tests require a local PostgreSQL database")
+	}
+	database, err := db.Open(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(database.Close)
+	var exists bool
+	if err := database.QueryRow(t.Context(), "SELECT to_regnamespace('shelf') IS NOT NULL").Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	if exists {
+		t.Fatal("the integration database must start without a shelf schema")
+	}
+	up, err := migrations.Migrations.ReadFile("migrations/0001_shelf.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	down, err := migrations.Migrations.ReadFile("migrations/0001_shelf.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(up)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := database.Exec(ctx, string(down)); err != nil {
+			t.Error(err)
+		}
+	})
+	return database
+}
+
+func TestSetPositionAndCurrentChapterIntegration(t *testing.T) {
+	database := testIntegrationDB(t)
+	ctx := t.Context()
+
+	spaceID := uuid.New()
+	bookID := uuid.New()
+	edID := uuid.New()
+	emptyEdID := uuid.New()
+	ch1, ch2, ch3, retiredCh := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+
+	tx, err := database.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO shelf.profiles (id, display_name) VALUES ('alice', 'Alice'), ('bob', 'Bob'), ('viewer', 'Viewer')`, nil},
+		{`INSERT INTO shelf.spaces (id, name, owner_witness) VALUES ($1, 'Club', 'alice')`, []any{spaceID}},
+		{`INSERT INTO shelf.members (space_id, user_id, is_owner, can_add_books, can_edit_books, can_delete_books, can_invite, can_track_progress)
+			VALUES ($1, 'alice', true, true, true, true, true, true),
+			       ($1, 'bob', false, false, false, false, false, true),
+			       ($1, 'viewer', false, false, false, false, false, false)`, []any{spaceID}},
+		{`INSERT INTO shelf.books (id, space_id, title, author, norm_title, norm_author, created_by)
+			VALUES ($1, $2, 'Dune', 'Frank Herbert', 'dune', 'frank herbert', 'alice')`, []any{bookID, spaceID}},
+		{`INSERT INTO shelf.editions (id, space_id, book_id, label, toc_source)
+			VALUES ($1, $2, $3, 'Hardcover', 'manual'), ($4, $2, $3, 'Empty', 'manual')`, []any{edID, spaceID, bookID, emptyEdID}},
+		{`INSERT INTO shelf.chapters (id, edition_id, title, position, retired_at)
+			VALUES ($1, $5, 'Prologue', 0, now()),
+			       ($2, $5, 'Chapter 1', 0, NULL),
+			       ($3, $5, 'Chapter 2', 1, NULL),
+			       ($4, $5, 'Chapter 3', 2, NULL)`, []any{retiredCh, ch1, ch2, ch3, edID}},
+	} {
+		if _, err := tx.Exec(ctx, stmt.sql, stmt.args...); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatalf("seed failed (%s): %v", stmt.sql, err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	mux := http.NewServeMux()
+	router := policy.Router{Mux: mux, DB: database, Subject: auth.Subject}
+	Register(router, database)
+	handler := auth.Authenticate(staticVerifier{}, mux)
+
+	posURL := fmt.Sprintf("/api/v1/spaces/%s/books/%s/editions/%s/progress/position", spaceID, bookID, edID)
+	emptyPosURL := fmt.Sprintf("/api/v1/spaces/%s/books/%s/editions/%s/progress/position", spaceID, bookID, emptyEdID)
+	progressURL := fmt.Sprintf("/api/v1/spaces/%s/books/%s/progress", spaceID, bookID)
+
+	call := func(method, path, user, body string, wantStatus int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+user)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != wantStatus {
+			t.Fatalf("%s %s as %s: status=%d, want %d; body=%s", method, path, user, w.Code, wantStatus, w.Body.String())
+		}
+		return w
+	}
+
+	spaceRev := func() int64 {
+		var rev int64
+		if err := database.QueryRow(ctx, "SELECT revision FROM shelf.spaces WHERE id = $1", spaceID).Scan(&rev); err != nil {
+			t.Fatal(err)
+		}
+		return rev
+	}
+
+	// Permission enforcement: viewer without can_track_progress gets 403.
+	call("PUT", posURL, "viewer", fmt.Sprintf(`{"mode":"current","chapter_id":%q,"version":"0","edition_version":"1"}`, ch2), 403)
+
+	// No tracking row with non-zero version returns 404 unavailable.
+	call("PUT", posURL, "alice", fmt.Sprintf(`{"mode":"current","chapter_id":%q,"version":"1","edition_version":"1"}`, ch2), 404)
+
+	// Invalid/retired chapter with version "0" returns 404 and does NOT create a tracking row.
+	call("PUT", posURL, "alice", fmt.Sprintf(`{"mode":"current","chapter_id":%q,"version":"0","edition_version":"1"}`, retiredCh), 404)
+	if mine, err := getMine(ctx, database, spaceID, bookID, "alice"); err != nil || mine != nil {
+		t.Fatalf("failed 404 created tracking row: %+v, err=%v", mine, err)
+	}
+
+	decodeMine := func(w *httptest.ResponseRecorder) Mine {
+		t.Helper()
+		var out Mine
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	// Atomic start tracking + set current chapter to ch2 (position 1) with version "0".
+	revBefore := spaceRev()
+	w := call("PUT", posURL, "alice", fmt.Sprintf(`{"mode":"current","chapter_id":%q,"version":"0","edition_version":"1"}`, ch2), 200)
+	mine := decodeMine(w)
+	if mine.Version != "1" || mine.Done != 1 || mine.Total != 3 || mine.Percent == nil || *mine.Percent != 33 ||
+		len(mine.Checked) != 1 || mine.Checked[0] != ch1 ||
+		mine.CurrentChapterID == nil || *mine.CurrentChapterID != ch2 ||
+		mine.CurrentChapterTitle == nil || *mine.CurrentChapterTitle != "Chapter 2" ||
+		mine.CurrentChapterPosition == nil || *mine.CurrentChapterPosition != 1 {
+		t.Fatalf("unexpected initial setPosition response: %+v", mine)
+	}
+	if spaceRev() != revBefore+1 {
+		t.Fatalf("expected space revision bump after initial setPosition")
+	}
+
+	// Verify GET /progress returns identical current chapter metadata in both Readers and Mine.
+	w = call("GET", progressURL, "alice", "", 200)
+	var prog Progress
+	if err := json.Unmarshal(w.Body.Bytes(), &prog); err != nil {
+		t.Fatal(err)
+	}
+	if len(prog.Readers) != 1 || prog.Readers[0].CurrentChapterID == nil || *prog.Readers[0].CurrentChapterID != ch2 ||
+		prog.Readers[0].CurrentChapterTitle == nil || *prog.Readers[0].CurrentChapterTitle != "Chapter 2" ||
+		prog.Readers[0].CurrentChapterPosition == nil || *prog.Readers[0].CurrentChapterPosition != 1 {
+		t.Fatalf("unexpected GET /progress readers: %+v", prog.Readers)
+	}
+
+	// Idempotent no-op: repeating the same position does NOT bump tracking version or space revision.
+	revBefore = spaceRev()
+	w = call("PUT", posURL, "alice", fmt.Sprintf(`{"mode":"current","chapter_id":%q,"version":"1","edition_version":"1"}`, ch2), 200)
+	mine = decodeMine(w)
+	if mine.Version != "1" || spaceRev() != revBefore {
+		t.Fatalf("no-op bumped version/revision: mine=%+v rev=%d want=%d", mine, spaceRev(), revBefore)
+	}
+
+	// Stale tracking version (0 or 99) -> 409 stale_version.
+	call("PUT", posURL, "alice", fmt.Sprintf(`{"mode":"current","chapter_id":%q,"version":"0","edition_version":"1"}`, ch1), 409)
+	call("PUT", posURL, "alice", fmt.Sprintf(`{"mode":"current","chapter_id":%q,"version":"99","edition_version":"1"}`, ch1), 409)
+
+	// Stale edition_version -> 409 stale_version.
+	call("PUT", posURL, "alice", fmt.Sprintf(`{"mode":"current","chapter_id":%q,"version":"1","edition_version":"9"}`, ch1), 409)
+
+	// Wrong edition (user tracks edID, sends request for emptyEdID) -> 409 stale_version.
+	call("PUT", emptyPosURL, "alice", `{"mode":"finished","version":"1","edition_version":"1"}`, 409)
+
+	// Seed a historical check on retiredCh to verify reset/current never delete retired chapter checks.
+	if _, err := database.Exec(ctx, `INSERT INTO shelf.chapter_checks (space_id, book_id, user_id, edition_id, chapter_id)
+		VALUES ($1, $2, 'alice', $3, $4)`, spaceID, bookID, edID, retiredCh); err != nil {
+		t.Fatal(err)
+	}
+
+	// Jump backward to ch1 (position 0): checks cleared, current_chapter_position == 0 serialized in JSON.
+	w = call("PUT", posURL, "alice", fmt.Sprintf(`{"mode":"current","chapter_id":%q,"version":"1","edition_version":"1"}`, ch1), 200)
+	if !strings.Contains(w.Body.String(), `"current_chapter_position":0`) {
+		t.Fatalf("expected current_chapter_position:0 in JSON, got %s", w.Body.String())
+	}
+	mine = decodeMine(w)
+	if mine.Version != "2" || mine.Done != 0 || len(mine.Checked) != 0 ||
+		mine.CurrentChapterID == nil || *mine.CurrentChapterID != ch1 ||
+		mine.CurrentChapterPosition == nil || *mine.CurrentChapterPosition != 0 {
+		t.Fatalf("unexpected backward setPosition result: %+v", mine)
+	}
+
+	// Mode finished: all active chapters checked, current chapter fields omitted.
+	w = call("PUT", posURL, "alice", `{"mode":"finished","chapter_id":null,"version":"2","edition_version":"1"}`, 200)
+	if strings.Contains(w.Body.String(), "current_chapter_") {
+		t.Fatalf("expected current_chapter_* omitted when finished, got %s", w.Body.String())
+	}
+	mine = decodeMine(w)
+	if mine.Version != "3" || mine.Done != 3 || mine.Total != 3 || mine.Percent == nil || *mine.Percent != 100 ||
+		mine.CurrentChapterID != nil || mine.CurrentChapterTitle != nil || mine.CurrentChapterPosition != nil {
+		t.Fatalf("unexpected finished result: %+v", mine)
+	}
+
+	// Mode reset: active checks removed, retired chapter check preserved, current chapter is ch1 (position 0).
+	w = call("PUT", posURL, "alice", `{"mode":"reset","version":"3","edition_version":"1"}`, 200)
+	mine = decodeMine(w)
+	if mine.Version != "4" || mine.Done != 0 || len(mine.Checked) != 0 ||
+		mine.CurrentChapterID == nil || *mine.CurrentChapterID != ch1 ||
+		mine.CurrentChapterPosition == nil || *mine.CurrentChapterPosition != 0 {
+		t.Fatalf("unexpected reset result: %+v", mine)
+	}
+	var retiredCount int
+	if err := database.QueryRow(ctx, `SELECT count(*) FROM shelf.chapter_checks WHERE user_id = 'alice' AND chapter_id = $1`, retiredCh).Scan(&retiredCount); err != nil || retiredCount != 1 {
+		t.Fatalf("retired chapter check was not preserved: count=%d err=%v", retiredCount, err)
+	}
+
+	// Non-contiguous checks (ch1 and ch3 checked, ch2 unchecked): current chapter is ch2 (first active unchecked).
+	if _, err := database.Exec(ctx, `INSERT INTO shelf.chapter_checks (space_id, book_id, user_id, edition_id, chapter_id)
+		VALUES ($1, $2, 'alice', $3, $4), ($1, $2, 'alice', $3, $5)`, spaceID, bookID, edID, ch1, ch3); err != nil {
+		t.Fatal(err)
+	}
+	readers, err := ListReadersForBooks(ctx, database, spaceID, []uuid.UUID{bookID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(readers[bookID]) != 1 || readers[bookID][0].Done != 2 ||
+		readers[bookID][0].CurrentChapterID == nil || *readers[bookID][0].CurrentChapterID != ch2 ||
+		readers[bookID][0].CurrentChapterPosition == nil || *readers[bookID][0].CurrentChapterPosition != 1 {
+		t.Fatalf("expected first unchecked active chapter ch2, got %+v", readers[bookID])
+	}
+
+	// Zero-chapter edition: bob starts tracking with mode=finished and version="0" -> nil current chapter, nil percent.
+	w = call("PUT", emptyPosURL, "bob", `{"mode":"finished","version":"0","edition_version":"1"}`, 200)
+	if strings.Contains(w.Body.String(), "current_chapter_") {
+		t.Fatalf("expected current_chapter_* omitted on 0-chapter edition, got %s", w.Body.String())
+	}
+	bobMine := decodeMine(w)
+	if bobMine.Version != "1" || bobMine.Done != 0 || bobMine.Total != 0 || bobMine.Percent != nil ||
+		bobMine.CurrentChapterID != nil || bobMine.CurrentChapterTitle != nil || bobMine.CurrentChapterPosition != nil {
+		t.Fatalf("unexpected 0-chapter edition mine: %+v", bobMine)
+	}
+}

@@ -1379,6 +1379,54 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/editions/{editionId}/progress/position:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+      - $ref: '#/components/parameters/EditionId'
+    put:
+      tags: [progress]
+      summary: Set my current chapter position
+      operationId: setChapterPosition
+      x-shelf-permission: T
+      description: Atomically sets chapter checks for the edition to match a target current chapter, finished state, or reset state. Use version "0" to start tracking when no personal tracking row exists.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetChapterPosition'
+      responses:
+        '200':
+          description: The actor's updated tracking state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mine'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /auth/sign-in/social:
     servers:
       - url: /api
@@ -2502,6 +2550,21 @@ components:
           minimum: 0
           maximum: 100
           description: Floor of 100 times done divided by total. Null when total is zero.
+        current_chapter_id:
+          type: string
+          format: uuid
+          description: ID of the first active unchecked chapter in position order. Omitted when finished or when the edition has no active chapters.
+        current_chapter_title:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+          description: Title of the current active unchecked chapter. Omitted when finished or when the edition has no active chapters.
+        current_chapter_position:
+          type: integer
+          minimum: 0
+          maximum: 999
+          description: Zero-based position of the current active unchecked chapter. Omitted when finished or when the edition has no active chapters.
     Mine:
       type: object
       additionalProperties: false
@@ -2526,6 +2589,21 @@ components:
           minimum: 0
           maximum: 100
           description: Floor of 100 times done divided by total. Null when total is zero.
+        current_chapter_id:
+          type: string
+          format: uuid
+          description: ID of the first active unchecked chapter in position order. Omitted when finished or when the edition has no active chapters.
+        current_chapter_title:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+          description: Title of the current active unchecked chapter. Omitted when finished or when the edition has no active chapters.
+        current_chapter_position:
+          type: integer
+          minimum: 0
+          maximum: 999
+          description: Zero-based position of the current active unchecked chapter. Omitted when finished or when the edition has no active chapters.
         version:
           $ref: '#/components/schemas/Version'
         checked_chapter_ids:
@@ -2980,6 +3058,24 @@ components:
           type: boolean
         version:
           $ref: '#/components/schemas/Version'
+        edition_version:
+          $ref: '#/components/schemas/Version'
+    SetChapterPosition:
+      type: object
+      additionalProperties: false
+      required: [mode, version, edition_version]
+      properties:
+        mode:
+          type: string
+          enum: [current, finished, reset]
+        chapter_id:
+          type: [string, 'null']
+          format: uuid
+          description: Active chapter UUID. Required and non-null when mode is current; must be null or omitted for finished and reset.
+        version:
+          type: string
+          pattern: ^(0|[1-9][0-9]{0,18})$
+          description: Decimal bigint string. Use "0" to start tracking when no personal tracking row exists.
         edition_version:
           $ref: '#/components/schemas/Version'
     Health:

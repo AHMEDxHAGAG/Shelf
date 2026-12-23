@@ -5,6 +5,11 @@ import { bookAppearance } from "./bookColor";
 import type { Card, Member, Reader, Shelf3DProps } from "./types";
 import "./shelf3d.css";
 
+function clampCoverRatio(naturalWidth: number, naturalHeight: number) {
+  const clamped = Math.max(0.64, Math.min(0.78, naturalWidth / naturalHeight));
+  return Math.round(clamped * 100) / 100;
+}
+
 function BookCover({
   book,
   onRatio,
@@ -14,15 +19,28 @@ function BookCover({
 }) {
   const [imageFailed, setImageFailed] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
+  const imgRef = useRef<HTMLImageElement>(null);
+
+  const reportRatio = useCallback(
+    (img: HTMLImageElement) => {
+      setImageLoaded(true);
+      if (!onRatio) return;
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        onRatio(book.id, clampCoverRatio(img.naturalWidth, img.naturalHeight));
+      }
+    },
+    [book.id, onRatio],
+  );
+
+  useEffect(() => {
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      reportRatio(img);
+    }
+  }, [reportRatio]);
 
   const handleLoad = (event: SyntheticEvent<HTMLImageElement>) => {
-    setImageLoaded(true);
-    if (!onRatio) return;
-    const { naturalWidth, naturalHeight } = event.currentTarget;
-    if (naturalWidth > 0 && naturalHeight > 0) {
-      const clamped = Math.max(0.63, Math.min(0.8, naturalWidth / naturalHeight));
-      onRatio(book.id, Math.round(clamped * 100) / 100);
-    }
+    reportRatio(event.currentTarget);
   };
 
   return (
@@ -35,9 +53,9 @@ function BookCover({
       </span>
       {book.cover && !imageFailed && (
         <img
+          ref={imgRef}
           src={book.cover.public_url}
           alt=""
-          loading="lazy"
           decoding="async"
           draggable={false}
           referrerPolicy="no-referrer"
@@ -126,14 +144,17 @@ function readerSummary(readers: Reader[], membersById?: Readonly<Record<string, 
   return details.join(". ");
 }
 
-const bookGap = 3;
-const facingExtraGap = 11;
+const bookGap = 4;
 const compactWidth = 600;
-const displayInterval = 13;
+const desktopSpineWidth = 52;
+const compactSpineWidth = 44;
+const uniformBookScale = 0.96;
+const defaultCoverRatio = 0.71;
 
 interface ShelfSlot {
   book: Card;
-  facing: boolean;
+  cloth: string;
+  ink: string;
   center: number;
   index: number;
   style: CSSProperties;
@@ -151,55 +172,49 @@ function arrangeBooks(
   const compact = width < compactWidth;
   const inset = compact ? 14 : 24;
   const usableWidth = Math.max(160, width - inset * 2);
+  const bookHeight = compact ? 162 : 200;
+  const spine = Math.min(usableWidth, compact ? compactSpineWidth : desktopSpineWidth);
+  const basePull = compact ? -8 : -12;
+  const maxRight = usableWidth + (compact ? 6 : 12);
+
   let left = 0;
   let row: ShelfSlot[] = [];
-  let displayIndex = -1;
 
   books.forEach((book, index) => {
-    if (index % displayInterval === 0) {
-      const end = Math.min(index + displayInterval, books.length);
-      const start = end - index > 4 ? index + 2 : index;
-      const offset = books
-        .slice(start, Math.min(index + 6, end))
-        .findIndex((candidate) => candidate.cover?.public_url);
-      displayIndex = offset >= 0 ? start + offset : Math.min(index + 3, end - 1);
-    }
     const { cloth, ink, seed } = bookAppearance(book.id);
-    const facing = index === displayIndex;
-    const height = facing
-      ? 0.94 + ((seed >>> 8) % 5) / 100
-      : 0.76 + ((seed >>> 8) % 23) / 100;
-    const defaultRatio = 0.67 + ((seed >>> 17) % 7) / 100;
-    const coverRatio = coverRatios[book.id] ?? defaultRatio;
-    const spine = (compact ? 42 : 34) + ((seed >>> 24) % (compact ? 10 : 20));
-    const coverHeightBase = compact ? 148 : 186;
-    const cover = Math.round(coverHeightBase * height * coverRatio);
-    const size = Math.min(usableWidth - facingExtraGap, facing ? cover : spine);
-    const footprint = size + (facing ? facingExtraGap : 0);
+    const coverRatio = coverRatios[book.id] ?? defaultCoverRatio;
+    const cover = Math.round(bookHeight * coverRatio);
 
-    if (row.length && left + footprint > usableWidth) {
+    if (row.length && left + spine > usableWidth) {
       rows.push(row);
       row = [];
       left = 0;
     }
+
+    const projectedRight = left + spine / 2 + (basePull + spine * 0.19 + cover * 0.93) * 1.03;
+    const overflow = Math.max(0, projectedRight - maxRight);
+    const pullX = Math.max(-left, Math.round(basePull - overflow));
+
     row.push({
       book,
-      facing,
+      cloth,
+      ink,
       index,
-      center: left + size / 2,
-      nearEdge: usableWidth - left - footprint < Math.max(cover, 140),
-      nearLeft: left < 44,
+      center: left + spine / 2,
+      nearEdge: overflow > 4 || usableWidth - left - spine < Math.max(cover, 142),
+      nearLeft: left < 56,
       binding: (seed >>> 20) % 5,
       style: {
         "--shelf-cloth": cloth,
         "--shelf-ink": ink,
-        "--shelf-book-size": `${size}px`,
+        "--shelf-book-size": `${spine}px`,
         "--shelf-book-depth": `${cover}px`,
-        "--shelf-book-scale": height,
-        "--shelf-book-lean": facing ? "0deg" : `${(((seed >>> 4) % 5) - 2) * 0.2}deg`,
+        "--shelf-book-scale": uniformBookScale,
+        "--shelf-book-lean": "0deg",
+        "--shelf-pull-x": `${pullX}px`,
       } as CSSProperties,
     });
-    left += footprint + bookGap;
+    left += spine + bookGap;
   });
 
   if (row.length) rows.push(row);
@@ -225,6 +240,7 @@ export function Shelf3D({
   const [nearRows, setNearRows] = useState<ReadonlySet<number>>(() => new Set([0]));
   const [activeBook, setActiveBook] = useState<string | null>(null);
   const [focusedBook, setFocusedBook] = useState<string | null>(null);
+  const [hoveredBook, setHoveredBook] = useState<string | null>(null);
   const [restingBook, setRestingBook] = useState<string | null>(null);
 
   const handleCoverRatio = useCallback((bookId: string, ratio: number) => {
@@ -361,7 +377,7 @@ export function Shelf3D({
           <div className="shelf3d-bay" key={row} data-shelf-row={row}>
             <ul className="shelf3d-row" role="list">
               {slots.map((slot) => {
-                const { book, facing, nearEdge, nearLeft, binding, style } = slot;
+                const { book, nearEdge, nearLeft, binding, style } = slot;
                 const descriptionId = `${shelfId}-${book.id}`;
                 const selected = selectedBookId === book.id;
                 return (
@@ -369,32 +385,27 @@ export function Shelf3D({
                     className="shelf3d-slot"
                     key={book.id}
                     data-binding={binding}
-                    data-facing={facing || undefined}
                     data-near-edge={nearEdge || undefined}
                     data-near-left={nearLeft || undefined}
+                    data-hovered={hoveredBook === book.id || undefined}
                     data-selected={selected || undefined}
                     data-resting={restingBook === book.id || undefined}
                     style={style}
                   >
                     <span className="shelf3d-volume" aria-hidden="true">
-                      {!facing && (
-                        <span className="shelf3d-spine">
-                          <bdi>{book.title}</bdi>
-                          <small>
-                            <bdi>{book.author}</bdi>
-                          </small>
-                        </span>
-                      )}
-                      {(facing || live) && (
-                        <BookCover
-                          key={book.cover?.public_url}
-                          book={book}
-                          onRatio={facing ? handleCoverRatio : undefined}
-                        />
-                      )}
-                      {facing && <span className="shelf3d-facing-pages" />}
-                      {!facing && live && (
+                      <span className="shelf3d-spine">
+                        <bdi>{book.title}</bdi>
+                        <small>
+                          <bdi>{book.author}</bdi>
+                        </small>
+                      </span>
+                      {live && (
                         <>
+                          <BookCover
+                            key={book.cover?.public_url}
+                            book={book}
+                            onRatio={handleCoverRatio}
+                          />
                           <span className="shelf3d-back" />
                           <span className="shelf3d-pages shelf3d-fore-edge" />
                           <span className="shelf3d-pages shelf3d-head-edge" />
@@ -449,7 +460,14 @@ export function Shelf3D({
                       onPointerCancel={() => {
                         if (touch.current) touch.current.moved = true;
                       }}
+                      onPointerEnter={(event) => {
+                        if (event.pointerType !== "touch") {
+                          setHoveredBook(book.id);
+                          if (restingBook === book.id) setRestingBook(null);
+                        }
+                      }}
                       onPointerLeave={() => {
+                        setHoveredBook((current) => (current === book.id ? null : current));
                         if (restingBook === book.id) setRestingBook(null);
                       }}
                       onKeyDown={(event) => handleKeyDown(event, row, slot)}
@@ -459,7 +477,20 @@ export function Shelf3D({
                         if (dragged) return;
                         setRestingBook(null);
                         onBookSound?.();
-                        onSelectBook(book.id);
+                        const anchor =
+                          event.currentTarget.closest(".shelf3d-slot") ?? event.currentTarget;
+                        const box = anchor.getBoundingClientRect();
+                        onSelectBook(book.id, {
+                          book,
+                          rect: {
+                            left: box.left,
+                            top: box.top,
+                            width: box.width,
+                            height: box.height,
+                          },
+                          cloth: slot.cloth,
+                          ink: slot.ink,
+                        });
                       }}
                     />
                     {book.readers.length > 0 && (

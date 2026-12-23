@@ -134,7 +134,7 @@ export function SpaceSwitcher({
           {spaces.length > 0 ? (
             <div
               ref={menuContainerRef}
-              className="relative ml-1 flex min-w-0 items-center border-l border-line/80 pl-2 sm:ml-2 sm:pl-3"
+              className="relative ml-1 flex min-w-0 flex-1 items-center border-l border-line/80 pl-2 sm:ml-2 sm:flex-initial sm:pl-3"
             >
               <button
                 ref={menuTriggerRef}
@@ -152,7 +152,7 @@ export function SpaceSwitcher({
                   }
                 }}
                 className={cx(
-                  "group inline-flex min-h-9 max-w-52 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm font-medium text-ink transition-all reduce-motion sm:max-w-64",
+                  "group inline-flex min-h-9 min-w-0 max-w-full items-center gap-1.5 rounded-lg border px-2 py-1.5 text-sm font-medium text-ink transition-all reduce-motion sm:max-w-64 sm:gap-2 sm:px-2.5",
                   menuOpen
                     ? "border-line bg-surface shadow-[0_2px_8px_-3px_rgba(36,40,30,0.14)]"
                     : "border-transparent bg-transparent hover:border-line/80 hover:bg-surface/80",
