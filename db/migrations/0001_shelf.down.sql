@@ -1,0 +1,14 @@
+DROP TABLE shelf.provider_gate;
+DROP TABLE shelf.provider_cache;
+DROP TABLE shelf.chapter_checks;
+DROP TABLE shelf.tracking;
+DROP TABLE shelf.chapters;
+DROP TABLE shelf.editions;
+DROP TABLE shelf.books;
+DROP TABLE shelf.covers;
+DROP TABLE shelf.invites;
+ALTER TABLE shelf.spaces DROP CONSTRAINT active_owner;
+DROP TABLE shelf.members;
+DROP TABLE shelf.spaces;
+DROP TABLE shelf.profiles;
+DROP SCHEMA shelf;

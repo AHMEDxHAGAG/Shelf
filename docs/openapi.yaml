@@ -1,0 +1,3487 @@
+openapi: 3.1.0
+info:
+  title: Shelf API
+  version: 1.0.0
+  description: Manage shared bookshelves, editions, chapter lists and personal reading progress. Shelf request
+    and response fields use snake_case. JSON request bodies are limited to 3 MiB. The auth proxy uses upstream
+    Better Auth field names. All requests are same-origin.
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+tags:
+  - name: auth
+    description: Same-origin proxy for Google sign-in and session management.
+  - name: profile
+    description: Read and synchronize the authenticated profile.
+  - name: spaces
+    description: Create and manage shared shelves.
+  - name: members
+    description: View members and manage their access.
+  - name: invites
+    description: Create, revoke and accept invitations.
+  - name: providers
+    description: Find provider metadata and edition suggestions.
+  - name: covers
+    description: Stage cover images for a space.
+  - name: books
+    description: Read and edit books on the shelf.
+  - name: editions
+    description: Read and edit individual book editions.
+  - name: chapters
+    description: Replace and reorder an edition's chapter list.
+  - name: progress
+    description: Read shared progress and update personal tracking.
+  - name: trash
+    description: Soft-delete and restore books.
+x-shelf-permissions:
+  public: Anonymous access is permitted.
+  U: Authenticated bearer subject.
+  M: Active space membership.
+  O: Active space owner.
+  A: Active member with can_add_books.
+  E: Active member with can_edit_books.
+  D: Active member with can_delete_books.
+  I: Active member with can_invite.
+  T: Active member with can_track_progress.
+  session: Valid first-party Neon Auth session cookie.
+paths:
+  /me:
+    get:
+      tags: [profile]
+      summary: Get my profile
+      operationId: getProfile
+      x-shelf-permission: U
+      responses:
+        '200':
+          description: The authenticated profile.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+              example:
+                id: user_01
+                display_name: A. Reader
+                avatar_url: null
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /me/sync:
+    post:
+      tags: [profile]
+      summary: Sync my profile
+      operationId: syncProfile
+      x-shelf-permission: U + matching session
+      description: Reads the trusted upstream session and requires its subject to match the bearer subject.
+      responses:
+        '200':
+          description: The synchronized profile.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+      security:
+        - bearerAuth: []
+          sessionCookie: []
+  /spaces:
+    get:
+      tags: [spaces]
+      summary: List my spaces
+      operationId: listSpaces
+      x-shelf-permission: U
+      responses:
+        '200':
+          description: Spaces where the actor is an active member.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Space'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [spaces]
+      summary: Create a space
+      operationId: createSpace
+      x-shelf-permission: U
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSpace'
+            example:
+              name: Reading group
+      responses:
+        '201':
+          description: The new space and the actor's owner membership.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Space'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [spaces]
+      summary: Get a space
+      operationId: getSpace
+      x-shelf-permission: M
+      responses:
+        '200':
+          description: The space and my membership.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Space'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      tags: [spaces]
+      summary: Rename a space
+      operationId: updateSpace
+      x-shelf-permission: O
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSpace'
+      responses:
+        '200':
+          description: The updated space.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Space'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/members:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [members]
+      summary: List space members
+      operationId: listMembers
+      x-shelf-permission: M
+      responses:
+        '200':
+          description: Active members and their flags.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Member'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/members/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/UserId'
+    patch:
+      tags: [members]
+      summary: Update a member's access
+      operationId: updateMember
+      x-shelf-permission: O
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMember'
+      responses:
+        '200':
+          description: The updated membership.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/MemberConflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [members]
+      summary: Remove a member
+      operationId: removeMember
+      x-shelf-permission: O
+      parameters:
+        - $ref: '#/components/parameters/Version'
+      responses:
+        '204':
+          description: The membership ended.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/MemberConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/leave:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    post:
+      tags: [members]
+      summary: Leave a space
+      operationId: leaveSpace
+      x-shelf-permission: M
+      responses:
+        '204':
+          description: The actor's membership ended.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/LastOwner'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/invites:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [invites]
+      summary: List invitations
+      operationId: listInvites
+      x-shelf-permission: I (own) | O
+      description: Owners can see all invitations. Other inviters can see invitations they created.
+      responses:
+        '200':
+          description: Invitations visible to the actor.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Invite'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [invites]
+      summary: Create an invitation
+      operationId: createInvite
+      x-shelf-permission: I
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateInvite'
+      responses:
+        '201':
+          description: The new invitation and its one-time share URL.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatedInvite'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/invites/{inviteId}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/InviteId'
+    delete:
+      tags: [invites]
+      summary: Revoke an invitation
+      operationId: revokeInvite
+      x-shelf-permission: (I & creator) | O
+      responses:
+        '204':
+          description: The invitation was revoked or was already revoked. Existing memberships are retained.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /invites/accept:
+    post:
+      tags: [invites]
+      summary: Accept an invitation
+      operationId: acceptInvite
+      x-shelf-permission: U + valid token
+      description: Joins the space as a Reader. An active member retains their existing access without consuming
+        a use. Invalid, expired, exhausted and revoked tokens all return invite_unavailable.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptInvite'
+      responses:
+        '200':
+          description: The joined space and the actor's membership.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Space'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/InviteUnavailable'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/search:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [providers]
+      summary: Search book metadata
+      operationId: searchProviders
+      x-shelf-permission: A|E
+      parameters:
+        - $ref: '#/components/parameters/SearchQuery'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of provider hits.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageHit'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/ProviderFailure'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/providers/{provider}/{providerId}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/Provider'
+      - $ref: '#/components/parameters/ProviderId'
+    get:
+      tags: [providers]
+      summary: Get provider metadata
+      operationId: getProviderPrefill
+      x-shelf-permission: A|E
+      parameters:
+        - $ref: '#/components/parameters/ProviderEditionId'
+      responses:
+        '200':
+          description: Metadata and suggested edition drafts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Prefill'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/ProviderFailure'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/covers/upload:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    post:
+      tags: [covers]
+      summary: Upload a cover
+      operationId: uploadCover
+      x-shelf-permission: A|E
+      description: The server validates and re-encodes a static image before staging it for this space.
+      requestBody:
+        required: true
+        description: Raw JPEG or WebP body from 1 to 499999 bytes. Maximum input dimensions are 4096 pixels
+          per side and 12 megapixels.
+        content:
+          image/jpeg:
+            schema:
+              format: binary
+          image/webp:
+            schema:
+              format: binary
+      responses:
+        '201':
+          description: The staged cover.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cover'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/covers/copy:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    post:
+      tags: [covers]
+      summary: Copy a provider cover
+      operationId: copyProviderCover
+      x-shelf-permission: A|E
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CopyCover'
+      responses:
+        '201':
+          description: The staged cover.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cover'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/ProviderFailure'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/shelf:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [books]
+      summary: Get the shelf snapshot
+      operationId: getShelf
+      x-shelf-permission: M
+      description: Membership is validated before evaluating the conditional request.
+      parameters:
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: The current shelf snapshot.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Cache-Control:
+              $ref: '#/components/headers/ShelfCacheControl'
+            Vary:
+              $ref: '#/components/headers/AuthorizationVary'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Snapshot'
+              example:
+                revision: '42'
+                books:
+                  - id: 6cac27bc-6d50-4348-a7eb-12e44bf03487
+                    title: Example
+                    author: A. Writer
+                    cover: null
+                    version: '1'
+                    readers: []
+        '304':
+          description: The authenticated actor's shelf snapshot is unchanged.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Cache-Control:
+              $ref: '#/components/headers/ShelfCacheControl'
+            Vary:
+              $ref: '#/components/headers/AuthorizationVary'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [books]
+      summary: List active books
+      operationId: listBooks
+      x-shelf-permission: M
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/BookQuery'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of active books.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageCard'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [books]
+      summary: Create a book with its first edition
+      operationId: createBook
+      x-shelf-permission: A
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookDraft'
+            example:
+              title: Example
+              author: A. Writer
+              description: null
+              ol_work_id: null
+              cover_id: null
+              edition:
+                label: Paperback
+                isbn13: null
+                ol_edition_id: null
+                pages: 240
+                toc_source: manual
+                chapters:
+                  - title: Introduction
+      responses:
+        '201':
+          description: The new book and its first edition summary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Book'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/CreateBookConflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+    get:
+      tags: [books]
+      summary: Get a book
+      operationId: getBook
+      x-shelf-permission: M
+      responses:
+        '200':
+          description: The book and its edition summaries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Book'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      tags: [books]
+      summary: Update book metadata
+      operationId: updateBook
+      x-shelf-permission: E
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateBook'
+      responses:
+        '200':
+          description: The updated book.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Book'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/UpdateBookConflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/delete:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+    post:
+      tags: [trash]
+      summary: Move a book to trash
+      operationId: deleteBook
+      x-shelf-permission: D
+      description: If other readers have tracking history, use the aggregate confirmation and its digest.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteBook'
+      responses:
+        '204':
+          description: The book was soft-deleted.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/DeleteBookConflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/trash:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [trash]
+      summary: List deleted books
+      operationId: listTrash
+      x-shelf-permission: D
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of deleted books.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageDeletedCard'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/restore:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+    post:
+      tags: [trash]
+      summary: Restore a deleted book
+      operationId: restoreBook
+      x-shelf-permission: D
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RestoreBook'
+      responses:
+        '200':
+          description: The restored book.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Book'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/RestoreBookConflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/editions:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+    post:
+      tags: [editions]
+      summary: Add an edition
+      operationId: createEdition
+      x-shelf-permission: A|E
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EditionDraft'
+      responses:
+        '201':
+          description: The new edition and its initial chapter list.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Edition'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/CreateEditionConflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/editions/{editionId}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+      - $ref: '#/components/parameters/EditionId'
+    get:
+      tags: [editions]
+      summary: Get an edition
+      operationId: getEdition
+      x-shelf-permission: M
+      responses:
+        '200':
+          description: The edition and its active chapters.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Edition'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      tags: [editions]
+      summary: Update edition metadata
+      operationId: updateEdition
+      x-shelf-permission: E
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateEdition'
+      responses:
+        '200':
+          description: The updated edition.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Edition'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/UpdateEditionConflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+      - $ref: '#/components/parameters/EditionId'
+    put:
+      tags: [chapters]
+      summary: Replace an edition's chapter list
+      operationId: replaceChapters
+      x-shelf-permission: E
+      description: Array order defines positions. Omitted active chapters are retired. Omitting a checked
+        chapter requires the current removal digest.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReplaceChapters'
+      responses:
+        '200':
+          description: The edition with its new active chapter list.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Edition'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/ReplaceChaptersConflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/progress:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+    get:
+      tags: [progress]
+      summary: Get book progress
+      operationId: getBookProgress
+      x-shelf-permission: M
+      responses:
+        '200':
+          description: Active readers and the actor's own tracking state when present.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Progress'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/progress/me:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+    put:
+      tags: [progress]
+      summary: Select my tracking edition
+      operationId: selectTrackingEdition
+      x-shelf-permission: T
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SelectEdition'
+      responses:
+        '200':
+          description: The actor's tracking state for the selected edition.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mine'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters/{chapterId}/check:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+      - $ref: '#/components/parameters/EditionId'
+      - $ref: '#/components/parameters/ChapterId'
+    put:
+      tags: [progress]
+      summary: Set my chapter check
+      operationId: setChapterCheck
+      x-shelf-permission: T
+      description: Requires the actor's selected edition and current tracking and edition versions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetChapterCheck'
+      responses:
+        '200':
+          description: The actor's updated tracking state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mine'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /auth/sign-in/social:
+    servers:
+      - url: /api
+    post:
+      tags: [auth]
+      summary: Start Google sign-in
+      operationId: signInSocial
+      x-shelf-permission: public
+      description: Requires the matching browser Origin. The OAuth callback is handled upstream.
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SocialSignIn'
+            example:
+              provider: google
+              callbackURL: /spaces
+              disableRedirect: true
+      responses:
+        '200':
+          description: The approved authorization URL and redirect preference.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/AuthCacheControl'
+            Set-Cookie:
+              $ref: '#/components/headers/AuthSetCookie'
+            Location:
+              description: Validated authorization URL.
+              schema:
+                type: string
+                format: uri
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SocialSignInResult'
+        '302':
+          description: Redirect to the validated authorization URL.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/AuthCacheControl'
+            Set-Cookie:
+              $ref: '#/components/headers/AuthSetCookie'
+            Location:
+              description: Validated authorization URL.
+              schema:
+                type: string
+                format: uri
+              required: true
+        '400':
+          $ref: '#/components/responses/AuthError'
+        '403':
+          $ref: '#/components/responses/AuthError'
+        '413':
+          $ref: '#/components/responses/AuthError'
+        '415':
+          $ref: '#/components/responses/AuthError'
+        '422':
+          $ref: '#/components/responses/AuthError'
+        '429':
+          $ref: '#/components/responses/AuthRateLimited'
+        '500':
+          $ref: '#/components/responses/AuthError'
+        '502':
+          $ref: '#/components/responses/AuthError'
+        '503':
+          $ref: '#/components/responses/AuthError'
+      security: []
+  /auth/get-session:
+    servers:
+      - url: /api
+    get:
+      tags: [auth]
+      summary: Get the current auth session
+      operationId: getAuthSession
+      x-shelf-permission: public
+      responses:
+        '200':
+          description: The current session, or JSON null for an anonymous caller.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/AuthCacheControl'
+            Set-Cookie:
+              $ref: '#/components/headers/AuthSetCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSessionResult'
+        '403':
+          $ref: '#/components/responses/AuthError'
+        '429':
+          $ref: '#/components/responses/AuthRateLimited'
+        '500':
+          $ref: '#/components/responses/AuthError'
+        '502':
+          $ref: '#/components/responses/AuthError'
+        '503':
+          $ref: '#/components/responses/AuthError'
+      security:
+        - {}
+        - sessionCookie: []
+  /auth/token:
+    servers:
+      - url: /api
+    get:
+      tags: [auth]
+      summary: Get an API access token
+      operationId: getAuthToken
+      x-shelf-permission: session
+      responses:
+        '200':
+          description: The access JWT.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/AuthCacheControl'
+            Set-Cookie:
+              $ref: '#/components/headers/AuthSetCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthToken'
+        '401':
+          $ref: '#/components/responses/AuthError'
+        '403':
+          $ref: '#/components/responses/AuthError'
+        '429':
+          $ref: '#/components/responses/AuthRateLimited'
+        '500':
+          $ref: '#/components/responses/AuthError'
+        '502':
+          $ref: '#/components/responses/AuthError'
+        '503':
+          $ref: '#/components/responses/AuthError'
+      security:
+        - sessionCookie: []
+  /auth/sign-out:
+    servers:
+      - url: /api
+    post:
+      tags: [auth]
+      summary: Sign out of the auth session
+      operationId: signOut
+      x-shelf-permission: session
+      description: Requires the matching browser Origin and a valid first-party session.
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      responses:
+        '200':
+          description: The session ended.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/AuthCacheControl'
+            Set-Cookie:
+              $ref: '#/components/headers/AuthSetCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSignOutResult'
+        '400':
+          $ref: '#/components/responses/AuthError'
+        '401':
+          $ref: '#/components/responses/AuthError'
+        '403':
+          $ref: '#/components/responses/AuthError'
+        '429':
+          $ref: '#/components/responses/AuthRateLimited'
+        '500':
+          $ref: '#/components/responses/AuthError'
+        '502':
+          $ref: '#/components/responses/AuthError'
+        '503':
+          $ref: '#/components/responses/AuthError'
+      security:
+        - sessionCookie: []
+  /health:
+    get:
+      tags: [auth]
+      summary: Check API health
+      operationId: getHealth
+      x-shelf-permission: public
+      responses:
+        '200':
+          description: The API process is responding.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                status: ok
+        '429':
+          $ref: '#/components/responses/RateLimited'
+      security: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Secure-neon-auth.session_token
+      description: First-party Neon Auth session cookie sent automatically by the browser.
+  parameters:
+    SpaceId:
+      name: spaceId
+      in: path
+      required: true
+      description: Space UUID.
+      schema:
+        type: string
+        format: uuid
+    InviteId:
+      name: inviteId
+      in: path
+      required: true
+      description: Invitation UUID.
+      schema:
+        type: string
+        format: uuid
+    BookId:
+      name: bookId
+      in: path
+      required: true
+      description: Book UUID.
+      schema:
+        type: string
+        format: uuid
+    EditionId:
+      name: editionId
+      in: path
+      required: true
+      description: Edition UUID.
+      schema:
+        type: string
+        format: uuid
+    ChapterId:
+      name: chapterId
+      in: path
+      required: true
+      description: Chapter UUID.
+      schema:
+        type: string
+        format: uuid
+    UserId:
+      name: userId
+      in: path
+      required: true
+      description: Opaque profile subject.
+      schema:
+        type: string
+        minLength: 1
+    Provider:
+      name: provider
+      in: path
+      required: true
+      description: Metadata provider.
+      schema:
+        type: string
+        enum: [ol, google]
+    ProviderId:
+      name: providerId
+      in: path
+      required: true
+      description: Open Library work ID or Google Books volume ID.
+      schema:
+        type: string
+        minLength: 1
+        description: Opaque provider identifier.
+    ProviderEditionId:
+      name: edition_id
+      in: query
+      required: false
+      description: Preferred Open Library edition ID.
+      schema:
+        type: string
+        pattern: ^OL[0-9]+M$
+    Version:
+      name: version
+      in: query
+      required: true
+      description: Current membership version.
+      schema:
+        $ref: '#/components/schemas/Version'
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Cursor returned by the corresponding page.
+      schema:
+        type: string
+        minLength: 1
+        description: Opaque cursor bound to the space and query.
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Maximum items per page.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 40
+    SearchQuery:
+      name: q
+      in: query
+      required: true
+      description: Title, author, ISBN or general search text.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 200
+        pattern: \S
+    BookQuery:
+      name: q
+      in: query
+      required: false
+      description: Filter books by title or author.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 200
+        pattern: \S
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      required: false
+      description: Previously returned shelf ETag.
+      schema:
+        type: string
+    Origin:
+      name: Origin
+      in: header
+      required: false
+      description: Browser-generated origin. Browser POSTs require the configured deployment origin.
+      schema:
+        type: string
+        format: uri
+  headers:
+    ETag:
+      description: Weak validator scoped to the schema version, space, subject and shelf revision.
+      required: true
+      schema:
+        type: string
+        pattern: ^W/"[^"]+"$
+        examples: [W/"shelf-v1-example"]
+    ShelfCacheControl:
+      description: Private response requiring revalidation.
+      required: true
+      schema:
+        type: string
+        const: private, no-cache
+    AuthorizationVary:
+      description: Validators vary by bearer credentials.
+      required: true
+      schema:
+        type: string
+        const: Authorization
+    RetryAfter:
+      description: Number of seconds before the request can be retried.
+      required: true
+      schema:
+        type: integer
+        minimum: 0
+    AuthCacheControl:
+      description: Auth responses must never be cached.
+      required: true
+      schema:
+        type: string
+        const: no-store
+    AuthSetCookie:
+      description: Each updated first-party cookie is sent as its own Set-Cookie header.
+      schema:
+        type: string
+  responses:
+    Malformed:
+      description: The request could not be parsed.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                $ref: '#/components/schemas/MalformedError'
+    Unauthenticated:
+      description: Authentication is missing or invalid.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                $ref: '#/components/schemas/UnauthenticatedError'
+    Forbidden:
+      description: The actor lacks the required permission.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                $ref: '#/components/schemas/ForbiddenError'
+    Unavailable:
+      description: The requested resource is unavailable.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                $ref: '#/components/schemas/UnavailableError'
+    InviteUnavailable:
+      description: The invitation is unavailable.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                $ref: '#/components/schemas/InviteUnavailableError'
+    LastOwner:
+      description: The space must retain an active owner.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                $ref: '#/components/schemas/LastOwnerError'
+    StaleVersion:
+      description: The resource changed since it was read.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                $ref: '#/components/schemas/StaleVersionError'
+    TooLarge:
+      description: The request exceeds the size limit.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                $ref: '#/components/schemas/TooLargeError'
+    UnsupportedMedia:
+      description: The request media type is unsupported.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                $ref: '#/components/schemas/UnsupportedMediaError'
+    InvalidInput:
+      description: One or more inputs are invalid.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                $ref: '#/components/schemas/InvalidInputError'
+    RateLimited:
+      description: The rate limit was exceeded.
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                $ref: '#/components/schemas/RateLimitedError'
+    ProviderFailure:
+      description: The upstream provider request failed.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                $ref: '#/components/schemas/ProviderFailureError'
+    TemporarilyUnavailable:
+      description: The service is temporarily unavailable.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                $ref: '#/components/schemas/TemporarilyUnavailableError'
+    InternalError:
+      description: An internal error occurred.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                $ref: '#/components/schemas/InternalErrorError'
+    Error:
+      description: Shelf error response.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    CreateBookConflict:
+      description: The requested mutation conflicts with current state.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                oneOf:
+                  - $ref: '#/components/schemas/DuplicateBookError'
+                  - $ref: '#/components/schemas/PossibleDuplicateError'
+                  - $ref: '#/components/schemas/IdentityConflictError'
+                  - $ref: '#/components/schemas/DeletedMatchError'
+          examples:
+            duplicateBook:
+              $ref: '#/components/examples/duplicateBook'
+            possibleDuplicate:
+              $ref: '#/components/examples/possibleDuplicate'
+    UpdateBookConflict:
+      description: The requested mutation conflicts with current state.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                oneOf:
+                  - $ref: '#/components/schemas/DuplicateBookError'
+                  - $ref: '#/components/schemas/PossibleDuplicateError'
+                  - $ref: '#/components/schemas/IdentityConflictError'
+                  - $ref: '#/components/schemas/DeletedMatchError'
+                  - $ref: '#/components/schemas/StaleVersionError'
+          examples:
+            duplicateBook:
+              $ref: '#/components/examples/duplicateBook'
+            possibleDuplicate:
+              $ref: '#/components/examples/possibleDuplicate'
+    DeleteBookConflict:
+      description: The requested mutation conflicts with current state.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                oneOf:
+                  - $ref: '#/components/schemas/ConfirmationRequiredError'
+                  - $ref: '#/components/schemas/StaleVersionError'
+    RestoreBookConflict:
+      description: The requested mutation conflicts with current state.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                oneOf:
+                  - $ref: '#/components/schemas/RestoreConflictError'
+                  - $ref: '#/components/schemas/PossibleDuplicateError'
+                  - $ref: '#/components/schemas/StaleVersionError'
+          examples:
+            possibleDuplicate:
+              $ref: '#/components/examples/possibleDuplicate'
+    CreateEditionConflict:
+      description: The requested mutation conflicts with current state.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                oneOf:
+                  - $ref: '#/components/schemas/DuplicateBookError'
+                  - $ref: '#/components/schemas/IdentityConflictError'
+          examples:
+            duplicateBook:
+              $ref: '#/components/examples/duplicateBook'
+    UpdateEditionConflict:
+      description: The requested mutation conflicts with current state.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                oneOf:
+                  - $ref: '#/components/schemas/DuplicateBookError'
+                  - $ref: '#/components/schemas/IdentityConflictError'
+                  - $ref: '#/components/schemas/StaleVersionError'
+          examples:
+            duplicateBook:
+              $ref: '#/components/examples/duplicateBook'
+    ReplaceChaptersConflict:
+      description: The requested mutation conflicts with current state.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                oneOf:
+                  - $ref: '#/components/schemas/ConfirmationRequiredError'
+                  - $ref: '#/components/schemas/StaleVersionError'
+    MemberConflict:
+      description: The requested mutation conflicts with current state.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                oneOf:
+                  - $ref: '#/components/schemas/LastOwnerError'
+                  - $ref: '#/components/schemas/StaleVersionError'
+    AuthError:
+      description: The proxy or upstream rejected the request.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/AuthCacheControl'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AuthErrorResponse'
+    AuthRateLimited:
+      description: The proxy or upstream rate limited the request.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/AuthCacheControl'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AuthErrorResponse'
+  examples:
+    duplicateBook:
+      value:
+        error:
+          code: duplicate_book
+          message: A strong identifier matches a book on this shelf.
+          request_id: r2
+          details:
+            matched_by: ol_work_id
+            candidates:
+              - book:
+                  id: 6cac27bc-6d50-4348-a7eb-12e44bf03487
+                  title: Example
+                  author: A. Writer
+                  cover: null
+                  version: '1'
+                  readers: []
+                editions:
+                  - id: 4728ea4e-ec23-4008-b8d8-3743a9a8b5a8
+                    label: Paperback
+                    isbn13: null
+                    ol_edition_id: null
+                    pages: 240
+                    toc_source: manual
+                    version: '1'
+                    total: 12
+            actions: [track_existing, add_edition]
+    possibleDuplicate:
+      value:
+        error:
+          code: possible_duplicate
+          message: A book with this title and author is already on the shelf.
+          request_id: r1
+          details:
+            matched_by: title_author
+            candidates:
+              - book:
+                  id: 6cac27bc-6d50-4348-a7eb-12e44bf03487
+                  title: Example
+                  author: A. Writer
+                  cover: null
+                  version: '1'
+                  readers: []
+                editions:
+                  - id: 4728ea4e-ec23-4008-b8d8-3743a9a8b5a8
+                    label: Paperback
+                    isbn13: null
+                    ol_edition_id: null
+                    pages: 240
+                    toc_source: manual
+                    version: '1'
+                    total: 12
+            actions: [track_existing, confirm_distinct]
+            digest: opaque-confirmation-digest
+  schemas:
+    Version:
+      type: string
+      pattern: ^[1-9][0-9]{0,18}$
+      description: Positive decimal string in the PostgreSQL signed bigint range.
+    Flags:
+      type: object
+      additionalProperties: false
+      required: [can_add_books, can_edit_books, can_delete_books, can_invite, can_track_progress]
+      properties:
+        can_add_books:
+          type: boolean
+        can_edit_books:
+          type: boolean
+        can_delete_books:
+          type: boolean
+        can_invite:
+          type: boolean
+        can_track_progress:
+          type: boolean
+    Profile:
+      type: object
+      additionalProperties: false
+      required: [id, display_name, avatar_url]
+      properties:
+        id:
+          type: string
+          minLength: 1
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        avatar_url:
+          type: [string, 'null']
+          format: uri
+          pattern: ^https://
+    Space:
+      type: object
+      additionalProperties: false
+      required: [id, name, revision, my_membership]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        revision:
+          $ref: '#/components/schemas/Version'
+        my_membership:
+          $ref: '#/components/schemas/Member'
+    Member:
+      type: object
+      additionalProperties: false
+      required: [profile, is_owner, flags, version, joined_at]
+      properties:
+        profile:
+          $ref: '#/components/schemas/Profile'
+        is_owner:
+          type: boolean
+        flags:
+          $ref: '#/components/schemas/Flags'
+        version:
+          $ref: '#/components/schemas/Version'
+        joined_at:
+          type: string
+          format: date-time
+          pattern: Z$
+    Invite:
+      type: object
+      description: Uses never exceeds max_uses. Expiration is within 720 hours of creation.
+      additionalProperties: false
+      required: [id, creator, expires_at, revoked_at, max_uses, uses, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        creator:
+          type: string
+          minLength: 1
+        expires_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        revoked_at:
+          type: [string, 'null']
+          format: date-time
+          pattern: Z$
+        max_uses:
+          type: integer
+          minimum: 1
+          maximum: 100
+        uses:
+          type: integer
+          minimum: 0
+          maximum: 100
+        created_at:
+          type: string
+          format: date-time
+          pattern: Z$
+    CreatedInvite:
+      type: object
+      additionalProperties: false
+      required: [invite, join_url]
+      properties:
+        invite:
+          $ref: '#/components/schemas/Invite'
+        join_url:
+          type: string
+          format: uri-reference
+          description: Share this URL once. The invitation token is in its fragment.
+    Cover:
+      type: object
+      additionalProperties: false
+      required: [id, public_url]
+      properties:
+        id:
+          type: string
+          format: uuid
+        public_url:
+          type: string
+          format: uri
+          pattern: ^https://
+    Metadata:
+      type: object
+      description: Book metadata accepted on creation. Null clears a nullable field.
+      additionalProperties: false
+      required: [title, author, description, ol_work_id, cover_id]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+          pattern: \S
+        author:
+          type: string
+          minLength: 1
+          maxLength: 300
+          pattern: \S
+        description:
+          type: [string, 'null']
+          maxLength: 10000
+        ol_work_id:
+          type: [string, 'null']
+          pattern: ^(?:/works/)?[Oo][Ll][0-9]+[Ww]$
+          description: Open Library work ID or work path. The server canonicalizes it to a bare uppercase
+            ID.
+        cover_id:
+          type: [string, 'null']
+          format: uuid
+    MetadataPatch:
+      type: object
+      description: Supply at least one metadata field. Null clears a nullable field.
+      additionalProperties: false
+      properties:
+        title:
+          $ref: '#/components/schemas/Metadata/properties/title'
+        author:
+          $ref: '#/components/schemas/Metadata/properties/author'
+        description:
+          $ref: '#/components/schemas/Metadata/properties/description'
+        ol_work_id:
+          $ref: '#/components/schemas/Metadata/properties/ol_work_id'
+        cover_id:
+          $ref: '#/components/schemas/Metadata/properties/cover_id'
+      minProperties: 1
+    Decision:
+      type: object
+      additionalProperties: false
+      required: [digest]
+      properties:
+        confirm_distinct:
+          type: boolean
+        create_new_after_delete:
+          type: boolean
+        digest:
+          type: string
+          minLength: 1
+          description: Opaque server-issued confirmation digest.
+    BookDraft:
+      type: object
+      additionalProperties: false
+      required: [title, author, description, ol_work_id, cover_id, edition]
+      properties:
+        title:
+          $ref: '#/components/schemas/Metadata/properties/title'
+        author:
+          $ref: '#/components/schemas/Metadata/properties/author'
+        description:
+          $ref: '#/components/schemas/Metadata/properties/description'
+        ol_work_id:
+          $ref: '#/components/schemas/Metadata/properties/ol_work_id'
+        cover_id:
+          $ref: '#/components/schemas/Metadata/properties/cover_id'
+        edition:
+          $ref: '#/components/schemas/EditionDraft'
+        decision:
+          $ref: '#/components/schemas/Decision'
+    ChapterInput:
+      type: object
+      description: Use an active chapter ID to retain it. Omit the ID to create a chapter.
+      additionalProperties: false
+      required: [title]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+    NewChapterInput:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+    Chapter:
+      type: object
+      additionalProperties: false
+      required: [id, title, position]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        position:
+          type: integer
+          minimum: 0
+          maximum: 999
+    EditionDraft:
+      type: object
+      additionalProperties: false
+      required: [label, isbn13, ol_edition_id, pages, toc_source, chapters]
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: \S
+        isbn13:
+          type: [string, 'null']
+          pattern: ^(?:[0-9](?:[ -]*[0-9]){8}[ -]*[0-9Xx]|9[ -]*7[ -]*[89](?:[ -]*[0-9]){10})$
+          description: ISBN-10 or ISBN-13 with optional spaces and hyphens. The server validates the checksum
+            and stores ISBN-13.
+        ol_edition_id:
+          type: [string, 'null']
+          pattern: ^(?:/books/)?[Oo][Ll][0-9]+[Mm]$
+          description: Open Library edition ID or edition path. The server canonicalizes it to a bare uppercase
+            ID.
+        pages:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
+        toc_source:
+          type: string
+          enum: [ol, paste, manual]
+        chapters:
+          type: array
+          items:
+            $ref: '#/components/schemas/NewChapterInput'
+          maxItems: 1000
+    EditionSummary:
+      type: object
+      additionalProperties: false
+      required: [label, isbn13, ol_edition_id, pages, toc_source, id, version, total]
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: \S
+        isbn13:
+          type: [string, 'null']
+          pattern: ^97[89][0-9]{10}$
+        ol_edition_id:
+          type: [string, 'null']
+          pattern: ^OL[0-9]+M$
+        pages:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
+        toc_source:
+          type: string
+          enum: [ol, paste, manual]
+        id:
+          type: string
+          format: uuid
+        version:
+          $ref: '#/components/schemas/Version'
+        total:
+          type: integer
+          minimum: 0
+          maximum: 1000
+    Edition:
+      type: object
+      additionalProperties: false
+      required: [label, isbn13, ol_edition_id, pages, toc_source, id, version, total, chapters]
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: \S
+        isbn13:
+          type: [string, 'null']
+          pattern: ^97[89][0-9]{10}$
+        ol_edition_id:
+          type: [string, 'null']
+          pattern: ^OL[0-9]+M$
+        pages:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
+        toc_source:
+          type: string
+          enum: [ol, paste, manual]
+        id:
+          type: string
+          format: uuid
+        version:
+          $ref: '#/components/schemas/Version'
+        total:
+          type: integer
+          minimum: 0
+          maximum: 1000
+        chapters:
+          type: array
+          items:
+            $ref: '#/components/schemas/Chapter'
+          maxItems: 1000
+    Reader:
+      type: object
+      additionalProperties: false
+      required: [user_id, edition_id, done, total, percent]
+      properties:
+        user_id:
+          type: string
+          minLength: 1
+        edition_id:
+          type: string
+          format: uuid
+        done:
+          type: integer
+          minimum: 0
+          maximum: 1000
+        total:
+          type: integer
+          minimum: 0
+          maximum: 1000
+        percent:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 100
+          description: Floor of 100 times done divided by total. Null when total is zero.
+    Mine:
+      type: object
+      additionalProperties: false
+      required: [user_id, edition_id, done, total, percent, version, checked_chapter_ids]
+      properties:
+        user_id:
+          type: string
+          minLength: 1
+        edition_id:
+          type: string
+          format: uuid
+        done:
+          type: integer
+          minimum: 0
+          maximum: 1000
+        total:
+          type: integer
+          minimum: 0
+          maximum: 1000
+        percent:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 100
+          description: Floor of 100 times done divided by total. Null when total is zero.
+        version:
+          $ref: '#/components/schemas/Version'
+        checked_chapter_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          maxItems: 1000
+          uniqueItems: true
+    Progress:
+      type: object
+      additionalProperties: false
+      required: [readers, mine]
+      properties:
+        readers:
+          type: array
+          items:
+            $ref: '#/components/schemas/Reader'
+        mine:
+          oneOf:
+            - $ref: '#/components/schemas/Mine'
+            - type: 'null'
+    Card:
+      type: object
+      additionalProperties: false
+      required: [id, title, author, cover, version, readers]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+          pattern: \S
+        author:
+          type: string
+          minLength: 1
+          maxLength: 300
+          pattern: \S
+        cover:
+          oneOf:
+            - $ref: '#/components/schemas/Cover'
+            - type: 'null'
+        version:
+          $ref: '#/components/schemas/Version'
+        readers:
+          type: array
+          items:
+            $ref: '#/components/schemas/Reader'
+    DeletedCard:
+      type: object
+      additionalProperties: false
+      required: [id, title, author, cover, version, readers, deleted_at, deleted_by]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+          pattern: \S
+        author:
+          type: string
+          minLength: 1
+          maxLength: 300
+          pattern: \S
+        cover:
+          oneOf:
+            - $ref: '#/components/schemas/Cover'
+            - type: 'null'
+        version:
+          $ref: '#/components/schemas/Version'
+        readers:
+          type: array
+          items:
+            $ref: '#/components/schemas/Reader'
+        deleted_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        deleted_by:
+          type: string
+          minLength: 1
+    Book:
+      type: object
+      additionalProperties: false
+      required: [id, title, author, cover, version, readers, description, ol_work_id, editions]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+          pattern: \S
+        author:
+          type: string
+          minLength: 1
+          maxLength: 300
+          pattern: \S
+        cover:
+          oneOf:
+            - $ref: '#/components/schemas/Cover'
+            - type: 'null'
+        version:
+          $ref: '#/components/schemas/Version'
+        readers:
+          type: array
+          items:
+            $ref: '#/components/schemas/Reader'
+        description:
+          type: [string, 'null']
+          maxLength: 10000
+        ol_work_id:
+          type: [string, 'null']
+          pattern: ^OL[0-9]+W$
+        editions:
+          type: array
+          items:
+            $ref: '#/components/schemas/EditionSummary'
+          minItems: 1
+    Snapshot:
+      type: object
+      additionalProperties: false
+      required: [revision, books]
+      properties:
+        revision:
+          $ref: '#/components/schemas/Version'
+        books:
+          type: array
+          items:
+            $ref: '#/components/schemas/Card'
+    Hit:
+      type: object
+      additionalProperties: false
+      required: [provider, provider_id, title, author, ol_work_id, isbn13, cover_ref, pages]
+      properties:
+        provider:
+          type: string
+          enum: [ol, google]
+        provider_id:
+          type: string
+          minLength: 1
+          description: Opaque provider identifier.
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+          pattern: \S
+        author:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 300
+          pattern: \S
+        ol_work_id:
+          type: [string, 'null']
+          pattern: ^OL[0-9]+W$
+        isbn13:
+          type: [string, 'null']
+          pattern: ^97[89][0-9]{10}$
+        cover_ref:
+          type: [string, 'null']
+          minLength: 1
+          description: Open Library numeric cover ID as a string or a Google volume ID. Supply the provider
+            reference from a hit.
+        pages:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
+    Prefill:
+      type: object
+      additionalProperties: false
+      required: [provider, provider_id, title, author, ol_work_id, isbn13, cover_ref, pages, description,
+        editions, warnings]
+      properties:
+        provider:
+          type: string
+          enum: [ol, google]
+        provider_id:
+          type: string
+          minLength: 1
+          description: Opaque provider identifier.
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+          pattern: \S
+        author:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 300
+          pattern: \S
+        ol_work_id:
+          type: [string, 'null']
+          pattern: ^OL[0-9]+W$
+        isbn13:
+          type: [string, 'null']
+          pattern: ^97[89][0-9]{10}$
+        cover_ref:
+          type: [string, 'null']
+          minLength: 1
+          description: Open Library numeric cover ID as a string or a Google volume ID. Supply the provider
+            reference from a hit.
+        pages:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
+        description:
+          type: [string, 'null']
+          maxLength: 10000
+        editions:
+          type: array
+          items:
+            $ref: '#/components/schemas/EditionDraft'
+        warnings:
+          type: array
+          items:
+            type: string
+    Candidate:
+      type: object
+      additionalProperties: false
+      required: [book, editions]
+      properties:
+        book:
+          $ref: '#/components/schemas/Card'
+        editions:
+          type: array
+          items:
+            $ref: '#/components/schemas/EditionSummary'
+          minItems: 1
+    PageCard:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Card'
+        next_cursor:
+          type: [string, 'null']
+          minLength: 1
+          description: Opaque cursor bound to the space and query.
+    PageDeletedCard:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeletedCard'
+        next_cursor:
+          type: [string, 'null']
+          minLength: 1
+          description: Opaque cursor bound to the space and query.
+    PageHit:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Hit'
+        next_cursor:
+          type: [string, 'null']
+          minLength: 1
+          description: Opaque cursor bound to the space and query.
+    CreateSpace:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+    UpdateSpace:
+      type: object
+      additionalProperties: false
+      required: [name, revision]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        revision:
+          $ref: '#/components/schemas/Version'
+    UpdateMember:
+      type: object
+      description: An owner has all flags enabled. Demotion supplies explicit replacement flags.
+      additionalProperties: false
+      required: [version, is_owner, flags]
+      properties:
+        version:
+          $ref: '#/components/schemas/Version'
+        is_owner:
+          type: boolean
+        flags:
+          $ref: '#/components/schemas/Flags'
+    CreateInvite:
+      type: object
+      additionalProperties: false
+      properties:
+        max_uses:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 1
+        hours:
+          type: integer
+          minimum: 1
+          maximum: 720
+          default: 72
+    AcceptInvite:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$
+          minLength: 43
+          maxLength: 43
+          description: Unpadded base64url encoding of a 32-byte invitation token.
+    CopyCover:
+      type: object
+      additionalProperties: false
+      required: [provider, cover_ref]
+      properties:
+        provider:
+          type: string
+          enum: [ol, google]
+        cover_ref:
+          type: string
+          minLength: 1
+          description: Open Library numeric cover ID as a string or a Google volume ID. Supply the provider
+            reference from a hit.
+    UpdateBook:
+      type: object
+      additionalProperties: false
+      required: [version, fields]
+      properties:
+        version:
+          $ref: '#/components/schemas/Version'
+        fields:
+          $ref: '#/components/schemas/MetadataPatch'
+        decision:
+          $ref: '#/components/schemas/Decision'
+    DeleteBook:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version:
+          $ref: '#/components/schemas/Version'
+        confirmation:
+          type: string
+          minLength: 1
+          description: Opaque server-issued confirmation digest.
+    RestoreBook:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version:
+          $ref: '#/components/schemas/Version'
+        decision:
+          $ref: '#/components/schemas/Decision'
+    UpdateEdition:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version:
+          $ref: '#/components/schemas/Version'
+        label:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: \S
+        isbn13:
+          type: [string, 'null']
+          pattern: ^(?:[0-9](?:[ -]*[0-9]){8}[ -]*[0-9Xx]|9[ -]*7[ -]*[89](?:[ -]*[0-9]){10})$
+          description: ISBN-10 or ISBN-13 with optional spaces and hyphens. The server validates the checksum
+            and stores ISBN-13.
+        ol_edition_id:
+          type: [string, 'null']
+          pattern: ^(?:/books/)?[Oo][Ll][0-9]+[Mm]$
+          description: Open Library edition ID or edition path. The server canonicalizes it to a bare uppercase
+            ID.
+        pages:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
+    ReplaceChapters:
+      type: object
+      additionalProperties: false
+      required: [version, toc_source, chapters]
+      properties:
+        version:
+          $ref: '#/components/schemas/Version'
+        toc_source:
+          type: string
+          enum: [ol, paste, manual]
+        chapters:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChapterInput'
+          maxItems: 1000
+        confirm_removal:
+          type: string
+          minLength: 1
+          description: Opaque server-issued confirmation digest.
+    SelectEdition:
+      type: object
+      additionalProperties: false
+      required: [edition_id, version]
+      properties:
+        edition_id:
+          type: string
+          format: uuid
+        version:
+          type: string
+          pattern: ^(0|[1-9][0-9]{0,18})$
+          description: Decimal bigint string. Use "0" to start tracking when no personal tracking row exists.
+    SetChapterCheck:
+      type: object
+      additionalProperties: false
+      required: [checked, version, edition_version]
+      properties:
+        checked:
+          type: boolean
+        version:
+          $ref: '#/components/schemas/Version'
+        edition_version:
+          $ref: '#/components/schemas/Version'
+    Health:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          const: ok
+    MalformedError:
+      type: object
+      description: The request could not be parsed.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: malformed
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+    UnauthenticatedError:
+      type: object
+      description: Authentication is missing or invalid.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: unauthenticated
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+    ForbiddenError:
+      type: object
+      description: The actor lacks the required permission.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: forbidden
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+    UnavailableError:
+      type: object
+      description: The requested resource is unavailable.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: unavailable
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+    InviteUnavailableError:
+      type: object
+      description: The invitation is unavailable.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: invite_unavailable
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+    DuplicateBookError:
+      type: object
+      description: A strong identifier matches a book on this shelf.
+      additionalProperties: false
+      required: [code, message, request_id, details]
+      properties:
+        code:
+          type: string
+          const: duplicate_book
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+        details:
+          type: object
+          additionalProperties: false
+          required: [matched_by, candidates, actions]
+          properties:
+            matched_by:
+              type: string
+              enum: [ol_work_id, isbn13, ol_edition_id]
+            candidates:
+              type: array
+              items:
+                $ref: '#/components/schemas/Candidate'
+              minItems: 1
+            actions:
+              type: array
+              items:
+                type: string
+                enum: [track_existing, add_edition]
+              uniqueItems: true
+    PossibleDuplicateError:
+      type: object
+      description: A book with this title and author is already on the shelf.
+      additionalProperties: false
+      required: [code, message, request_id, details]
+      properties:
+        code:
+          type: string
+          const: possible_duplicate
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+        details:
+          type: object
+          additionalProperties: false
+          required: [matched_by, candidates, actions, digest]
+          properties:
+            matched_by:
+              type: string
+              const: title_author
+            candidates:
+              type: array
+              items:
+                $ref: '#/components/schemas/Candidate'
+              minItems: 1
+            actions:
+              type: array
+              items:
+                type: string
+                enum: [track_existing, confirm_distinct]
+              uniqueItems: true
+            digest:
+              type: string
+              minLength: 1
+              description: Opaque server-issued confirmation digest.
+    IdentityConflictError:
+      type: object
+      description: The supplied identifiers conflict.
+      additionalProperties: false
+      required: [code, message, request_id, details]
+      properties:
+        code:
+          type: string
+          const: identity_conflict
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+        details:
+          type: object
+          description: Includes both candidates when strong identifiers resolve to different books.
+          additionalProperties: false
+          required: [candidates]
+          properties:
+            candidates:
+              type: array
+              items:
+                $ref: '#/components/schemas/Candidate'
+              minItems: 1
+              maxItems: 2
+    DeletedMatchError:
+      type: object
+      description: A matching book is in the trash.
+      additionalProperties: false
+      required: [code, message, request_id, details]
+      properties:
+        code:
+          type: string
+          const: deleted_match
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+        details:
+          type: object
+          additionalProperties: false
+          required: [matched_by, candidates, actions, digest]
+          properties:
+            matched_by:
+              type: string
+              enum: [ol_work_id, isbn13, ol_edition_id, title_author]
+            candidates:
+              type: array
+              items:
+                $ref: '#/components/schemas/Candidate'
+              minItems: 1
+            actions:
+              type: array
+              items:
+                type: string
+                enum: [restore, create_new_after_delete]
+              uniqueItems: true
+            digest:
+              type: string
+              minLength: 1
+              description: Opaque server-issued confirmation digest.
+    RestoreConflictError:
+      type: object
+      description: An active book conflicts with this restoration.
+      additionalProperties: false
+      required: [code, message, request_id, details]
+      properties:
+        code:
+          type: string
+          const: restore_conflict
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+        details:
+          type: object
+          additionalProperties: false
+          required: [matched_by, candidates, actions]
+          properties:
+            matched_by:
+              type: string
+              enum: [ol_work_id, isbn13, ol_edition_id]
+            candidates:
+              type: array
+              items:
+                $ref: '#/components/schemas/Candidate'
+              minItems: 1
+            actions:
+              type: array
+              items:
+                type: string
+                enum: [track_existing, add_edition]
+              uniqueItems: true
+    ConfirmationRequiredError:
+      type: object
+      description: This change requires confirmation.
+      additionalProperties: false
+      required: [code, message, request_id, details]
+      properties:
+        code:
+          type: string
+          const: confirmation_required
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+        details:
+          type: object
+          additionalProperties: false
+          required: [affected_count, digest]
+          properties:
+            affected_count:
+              type: integer
+              minimum: 1
+            digest:
+              type: string
+              minLength: 1
+              description: Opaque server-issued confirmation digest.
+    LastOwnerError:
+      type: object
+      description: The space must retain an active owner.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: last_owner
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+    StaleVersionError:
+      type: object
+      description: The resource changed since it was read.
+      additionalProperties: false
+      required: [code, message, request_id, details]
+      properties:
+        code:
+          type: string
+          const: stale_version
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+        details:
+          type: object
+          additionalProperties: false
+          required: [current_version]
+          properties:
+            current_version:
+              $ref: '#/components/schemas/Version'
+    TooLargeError:
+      type: object
+      description: The request exceeds the size limit.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: too_large
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+    UnsupportedMediaError:
+      type: object
+      description: The request media type is unsupported.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: unsupported_media
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+    InvalidInputError:
+      type: object
+      description: One or more inputs are invalid.
+      additionalProperties: false
+      required: [code, message, request_id, details]
+      properties:
+        code:
+          type: string
+          const: invalid_input
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+        details:
+          type: object
+          additionalProperties: false
+          required: [fields]
+          properties:
+            fields:
+              type: array
+              items:
+                type: string
+                minLength: 1
+              minItems: 1
+              uniqueItems: true
+              description: Paths of invalid input fields.
+    RateLimitedError:
+      type: object
+      description: The rate limit was exceeded.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: rate_limited
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+    ProviderFailureError:
+      type: object
+      description: The upstream provider request failed.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: provider_failure
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+    TemporarilyUnavailableError:
+      type: object
+      description: The service is temporarily unavailable.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: temporarily_unavailable
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+    InternalErrorError:
+      type: object
+      description: An internal error occurred.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: internal_error
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          oneOf:
+            - $ref: '#/components/schemas/MalformedError'
+            - $ref: '#/components/schemas/UnauthenticatedError'
+            - $ref: '#/components/schemas/ForbiddenError'
+            - $ref: '#/components/schemas/UnavailableError'
+            - $ref: '#/components/schemas/InviteUnavailableError'
+            - $ref: '#/components/schemas/DuplicateBookError'
+            - $ref: '#/components/schemas/PossibleDuplicateError'
+            - $ref: '#/components/schemas/IdentityConflictError'
+            - $ref: '#/components/schemas/DeletedMatchError'
+            - $ref: '#/components/schemas/RestoreConflictError'
+            - $ref: '#/components/schemas/ConfirmationRequiredError'
+            - $ref: '#/components/schemas/LastOwnerError'
+            - $ref: '#/components/schemas/StaleVersionError'
+            - $ref: '#/components/schemas/TooLargeError'
+            - $ref: '#/components/schemas/UnsupportedMediaError'
+            - $ref: '#/components/schemas/InvalidInputError'
+            - $ref: '#/components/schemas/RateLimitedError'
+            - $ref: '#/components/schemas/ProviderFailureError'
+            - $ref: '#/components/schemas/TemporarilyUnavailableError'
+            - $ref: '#/components/schemas/InternalErrorError'
+    SocialSignIn:
+      type: object
+      additionalProperties: false
+      required: [provider, callbackURL]
+      properties:
+        provider:
+          type: string
+          const: google
+        callbackURL:
+          type: string
+          minLength: 1
+          format: uri-reference
+          description: Approved app-local destination checked against the configured deployment origin and
+            allowed return paths.
+        errorCallbackURL:
+          type: string
+          minLength: 1
+          format: uri-reference
+          description: Approved app-local destination checked against the configured deployment origin and
+            allowed return paths.
+        disableRedirect:
+          type: boolean
+    SocialSignInResult:
+      type: object
+      additionalProperties: false
+      required: [url, redirect]
+      properties:
+        url:
+          type: string
+          format: uri
+        redirect:
+          type: boolean
+    AuthUser:
+      type: object
+      required: [id, name, email, emailVerified, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          minLength: 1
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        emailVerified:
+          type: boolean
+        image:
+          type: [string, 'null']
+          format: uri
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    AuthSession:
+      type: object
+      required: [id, userId, token, expiresAt, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          minLength: 1
+        userId:
+          type: string
+          minLength: 1
+        token:
+          type: string
+          minLength: 1
+        expiresAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        ipAddress:
+          type: [string, 'null']
+        userAgent:
+          type: [string, 'null']
+    AuthSessionResult:
+      oneOf:
+        - type: object
+          required: [session, user]
+          properties:
+            session:
+              $ref: '#/components/schemas/AuthSession'
+            user:
+              $ref: '#/components/schemas/AuthUser'
+        - type: 'null'
+    AuthToken:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token:
+          type: string
+          minLength: 1
+          description: Short-lived JWT for bearer-authenticated Shelf calls.
+    AuthSignOutResult:
+      type: object
+      additionalProperties: false
+      required: [success]
+      properties:
+        success:
+          type: boolean
+          const: true
+    UpstreamAuthError:
+      type: object
+      required: [message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+    AuthErrorResponse:
+      oneOf:
+        - $ref: '#/components/schemas/UpstreamAuthError'
+        - $ref: '#/components/schemas/ErrorResponse'

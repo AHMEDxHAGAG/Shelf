@@ -1,0 +1,12 @@
+/beui-bookshelf/
+/vanilla-javascript-and-css-library/
+/3d-book-browsing/
+/3d-book-browsing v2/
+/dist/
+node_modules/
+.env
+.env.*
+!.env.example
+.vercel/
+coverage/
+*.log
