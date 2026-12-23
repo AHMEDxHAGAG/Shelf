@@ -3,6 +3,7 @@ import { Check, Copy, Link2, Trash2 } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { Button, ErrorBanner, cx } from "@/ui";
+import { extractTokenFromHash } from "./inviteStorage";
 
 type CreatedInvite = components["schemas"]["CreatedInvite"];
 type Invite = components["schemas"]["Invite"];
@@ -10,6 +11,7 @@ type Invite = components["schemas"]["Invite"];
 export interface InvitesPanelProps {
   spaceId: string;
   invites: readonly Invite[];
+  canInvite?: boolean;
   onInviteCreated?: (created: CreatedInvite) => void;
   onInviteRevoked?: (inviteId: string) => void;
   className?: string;
@@ -50,11 +52,12 @@ function formatExpiry(iso: string): string {
 }
 
 function resolveJoinUrl(joinUrl: string): string {
-  if (joinUrl.startsWith("/")) {
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
-    return `${origin}${joinUrl}`;
+  const url = new URL(joinUrl, window.location.origin);
+  if (url.origin !== window.location.origin || url.pathname !== "/join" ||
+      url.search || url.username || url.password || !extractTokenFromHash(url.hash)) {
+    throw new Error("Invalid invite link.");
   }
-  return joinUrl;
+  return url.href;
 }
 
 const DEFAULT_MAX_USES = 1;
@@ -67,6 +70,7 @@ const MAX_HOURS = 720;
 export function InvitesPanel({
   spaceId,
   invites,
+  canInvite = true,
   onInviteCreated,
   onInviteRevoked,
   className,
@@ -83,7 +87,7 @@ export function InvitesPanel({
 
   async function handleCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (creating) return;
+    if (!canInvite || creating) return;
 
     const parsedUses = Number(maxUses.trim());
     const parsedHours = Number(hours.trim());
@@ -154,7 +158,7 @@ export function InvitesPanel({
         <ErrorBanner message={error} onDismiss={() => setError(null)} />
       ) : null}
 
-      <form
+      {canInvite && <form
         onSubmit={(event) => void handleCreate(event)}
         noValidate
         className="space-y-4 rounded-xl border border-line bg-surface p-4"
@@ -207,7 +211,7 @@ export function InvitesPanel({
           <Link2 className="h-4 w-4" aria-hidden="true" />
           <span>{creating ? "Creating invite..." : "Create invite link"}</span>
         </Button>
-      </form>
+      </form>}
 
       {createdUrl ? (
         <div

@@ -17,7 +17,10 @@ import (
 	"time"
 
 	migrations "github.com/AHMEDxHAGAG/Shelf/db"
+	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
+	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
+	"github.com/AHMEDxHAGAG/Shelf/internal/spaces"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -132,6 +135,12 @@ func localProviderDB(config *pgx.ConnConfig) bool {
 	return local
 }
 
+type providerFixtureVerifier struct{}
+
+func (providerFixtureVerifier) Verify(_ context.Context, _ string) (string, error) {
+	return "owner", nil
+}
+
 func TestProviderSearchPrefillAndDisabledGoogle(t *testing.T) {
 	database := providerDatabase(t)
 	var googleCalls atomic.Int32
@@ -211,6 +220,48 @@ func TestProviderSearchPrefillAndDisabledGoogle(t *testing.T) {
 		prefill.Editions[2].TOCSource != "manual" || len(prefill.Editions[2].Chapters) != 0 ||
 		len(prefill.Warnings) != 1 || !strings.Contains(prefill.Warnings[0], "Audiobook") {
 		t.Fatalf("edition drafts = %+v, warnings=%v", prefill.Editions, prefill.Warnings)
+	}
+
+	// Confirm both registered HTTP handlers serialize the cached provider results.
+	if _, err := database.Exec(t.Context(), `INSERT INTO shelf.profiles (id, display_name) VALUES ('owner','Owner')`); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	router := policy.Router{Mux: mux, DB: database, Subject: auth.Subject}
+	spaces.Register(router, database)
+	Register(router, client)
+	handler := auth.Authenticate(providerFixtureVerifier{}, mux)
+	request := func(method, path, body string, wantStatus int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer owner")
+		if body != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != wantStatus {
+			t.Fatalf("%s %s returned %d: %s", method, path, w.Code, w.Body)
+		}
+		return w
+	}
+	var space spaces.Space
+	created := request("POST", "/api/v1/spaces", `{"name":"Provider fixtures"}`, http.StatusCreated)
+	if err := json.Unmarshal(created.Body.Bytes(), &space); err != nil {
+		t.Fatal(err)
+	}
+	root := "/api/v1/spaces/" + space.ID.String()
+	searchResponse := request("GET", root+"/search?q=A+book", "", http.StatusOK)
+	var hits PageHit
+	if err := json.Unmarshal(searchResponse.Body.Bytes(), &hits); err != nil ||
+		len(hits.Items) != 1 || hits.Items[0].ProviderID != "OL1W" || hits.NextCursor == nil {
+		t.Fatalf("search response = %s, err=%v", searchResponse.Body, err)
+	}
+	detailResponse := request("GET", root+"/providers/ol/OL1W?edition_id=OL3M", "", http.StatusOK)
+	var detail Prefill
+	if err := json.Unmarshal(detailResponse.Body.Bytes(), &detail); err != nil ||
+		detail.ProviderID != "OL1W" || len(detail.Editions) != 3 {
+		t.Fatalf("prefill response = %s, err=%v", detailResponse.Body, err)
 	}
 
 	_, err = database.Exec(t.Context(), `UPDATE shelf.provider_cache SET expires_at=now()-interval '1h',

@@ -82,7 +82,8 @@ function getSafeCallbackURL(callbackURL?: string): string {
     ? new URL(callbackURL, current)
     : current;
   const allowedPaths = ["/", "/login", "/join", "/spaces"];
-  if (url.origin !== current.origin || !allowedPaths.includes(url.pathname)) return "/";
+  if (url.origin !== current.origin ||
+    (!allowedPaths.includes(url.pathname) && !/^\/spaces\/[A-Za-z0-9_-]+$/.test(url.pathname))) return "/";
   url.searchParams.delete(VERIFIER_PARAM);
   return `${url.pathname}${url.search}`;
 }

@@ -175,7 +175,7 @@ func (h *Handler) downloadImage(ctx context.Context, rawURL string, ol bool) ([]
 		return nil, coverDownloadFailure
 	}
 	if res.ContentLength > maxDownloadBytes {
-		return nil, imageTooLarge(5)
+		return nil, imageTooLarge(maxDownloadBytes)
 	}
 	return processImage(res.Body, res.Header.Get("Content-Type"), maxDownloadBytes)
 }

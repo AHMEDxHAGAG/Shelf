@@ -1,3 +1,4 @@
+import { handleTabKeys } from "@/ui/tabKeys";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import type { components } from "@/api/generated/schema";
@@ -178,7 +179,7 @@ export function ChapterEditor({
           </p>
         </div>
 
-        <div role="tablist" aria-label="Chapter input source" className="flex flex-wrap gap-1">
+        <div role="tablist" onKeyDown={handleTabKeys} aria-label="Chapter input source" className="flex flex-wrap gap-1">
           {tabs.map((tab) => {
             const selected = activeTab === tab.id;
             return (
@@ -186,6 +187,7 @@ export function ChapterEditor({
                 key={tab.id}
                 role="tab"
                 aria-selected={selected}
+                tabIndex={selected ? 0 : -1}
                 size="sm"
                 variant={selected ? "primary" : "secondary"}
                 disabled={disabled}

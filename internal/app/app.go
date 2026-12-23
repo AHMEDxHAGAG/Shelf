@@ -10,11 +10,13 @@ import (
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/books"
+	"github.com/AHMEDxHAGAG/Shelf/internal/covers"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/AHMEDxHAGAG/Shelf/internal/invites"
 	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
 	"github.com/AHMEDxHAGAG/Shelf/internal/progress"
+	"github.com/AHMEDxHAGAG/Shelf/internal/providers"
 	"github.com/AHMEDxHAGAG/Shelf/internal/spaces"
 )
 
@@ -68,34 +70,7 @@ func newHandler(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerifier)
 }
 
 func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerifier, handlers Handlers) http.Handler {
-	api := http.NewServeMux()
-	if database != nil {
-		router := policy.Router{Mux: api, DB: database, Subject: auth.Subject}
-		spaces.Register(router, database)
-		books.Register(router, database)
-		progress.Register(router, database)
-		origin := func(r *http.Request) string {
-			if proxy == nil {
-				return ""
-			}
-			return proxy.Origin(r)
-		}
-		invites.Register(router, database, origin)
-		if proxy != nil {
-			auth.RegisterProfiles(router, database, proxy)
-		}
-		if handlers.ProvidersHandler != nil {
-			router.HandleFunc("GET /api/v1/spaces/{spaceId}/search", handlers.ProvidersHandler.ServeHTTP)
-			router.HandleFunc("GET /api/v1/spaces/{spaceId}/providers/{provider}/{providerId}", handlers.ProvidersHandler.ServeHTTP)
-		}
-		if handlers.CoversHandler != nil {
-			router.HandleFunc("POST /api/v1/spaces/{spaceId}/covers/upload", handlers.CoversHandler.ServeHTTP)
-			router.HandleFunc("POST /api/v1/spaces/{spaceId}/covers/copy", handlers.CoversHandler.ServeHTTP)
-		}
-	}
-	api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		httpx.WriteError(w, r, httpx.Unavailable)
-	})
+	api := protectedRoutes(database, proxy, handlers)
 	protected := auth.Authenticate(verifier, api)
 	return httpx.RequestID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -126,4 +101,49 @@ func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerif
 			httpx.WriteError(w, r, httpx.Unavailable)
 		}
 	}))
+}
+
+func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *http.ServeMux {
+	api := http.NewServeMux()
+	if database != nil {
+		router := policy.Router{Mux: api, DB: database, Subject: auth.Subject}
+		spaces.Register(router, database)
+		books.Register(router, database)
+		progress.Register(router, database)
+		origin := func(r *http.Request) string {
+			if proxy == nil {
+				return ""
+			}
+			return proxy.Origin(r)
+		}
+		invites.Register(router, database, origin)
+		if proxy != nil {
+			auth.RegisterProfiles(router, database, proxy)
+		}
+		contact := os.Getenv("OPENLIBRARY_CONTACT_EMAIL")
+		if strings.TrimSpace(contact) == "" {
+			contact = os.Getenv("OPEN_LIBRARY_CONTACT")
+		}
+		providerClient := providers.New(database, providers.Config{
+			OpenLibraryContact: contact,
+			GoogleBooksAPIKey:  os.Getenv("GOOGLE_BOOKS_API_KEY"),
+		})
+		if handlers.ProvidersHandler == nil {
+			providers.Register(router, providerClient)
+		} else {
+			router.HandleFunc("GET /api/v1/spaces/{spaceId}/search", handlers.ProvidersHandler.ServeHTTP)
+			router.HandleFunc("GET /api/v1/spaces/{spaceId}/providers/{provider}/{providerId}", handlers.ProvidersHandler.ServeHTTP)
+		}
+		if handlers.CoversHandler == nil {
+			blob := covers.NewBlobClient(os.Getenv("BLOB_READ_WRITE_TOKEN"), os.Getenv("BLOB_PUBLIC_HOST"))
+			covers.Register(router, covers.New(database, blob, providerClient, contact))
+		} else {
+			router.HandleFunc("POST /api/v1/spaces/{spaceId}/covers/upload", handlers.CoversHandler.ServeHTTP)
+			router.HandleFunc("POST /api/v1/spaces/{spaceId}/covers/copy", handlers.CoversHandler.ServeHTTP)
+		}
+	}
+	api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteError(w, r, httpx.Unavailable)
+	})
+	return api
 }

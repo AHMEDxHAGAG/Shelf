@@ -232,7 +232,7 @@ func prepareSignIn(w http.ResponseWriter, r *http.Request, origin string) error 
 
 func appCallback(value, origin string) (string, bool) {
 	u, err := url.Parse(value)
-	if err != nil || value == "" || u.User != nil || u.Opaque != "" || u.RawPath != "" || strings.Contains(value, "\\") {
+	if err != nil || value == "" || u.User != nil || u.Opaque != "" || u.RawPath != "" || u.Fragment != "" || strings.Contains(value, "\\") {
 		return "", false
 	}
 	if u.IsAbs() {
@@ -245,16 +245,18 @@ func appCallback(value, origin string) (string, bool) {
 	switch u.Path {
 	case "", "/", "/login", "/join", "/spaces":
 	default:
-		return "", false
+		id := strings.TrimPrefix(u.Path, "/spaces/")
+		if id == u.Path || !spaceCallbackID(id) {
+			return "", false
+		}
 	}
-	return origin + u.RequestURI() + fragment(u), true
+	return origin + u.RequestURI(), true
 }
 
-func fragment(u *url.URL) string {
-	if u.Fragment == "" {
-		return ""
-	}
-	return "#" + u.EscapedFragment()
+func spaceCallbackID(id string) bool {
+	return id != "" && strings.IndexFunc(id, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-')
+	}) == -1
 }
 
 func isAuthCookie(name string) bool {

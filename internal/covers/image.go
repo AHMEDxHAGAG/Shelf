@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	maxUploadBytes   = 4 << 20
+	maxUploadBytes   = 499999
 	maxDownloadBytes = 5 << 20
 	maxImageSide     = 4096
 	maxPixels        = 12000000
@@ -28,10 +28,10 @@ const (
 var unsupportedImage = &httpx.Error{Status: http.StatusUnsupportedMediaType, Code: "unsupported_media",
 	Message: "Use a static JPEG, WebP, or PNG image."}
 
-func imageTooLarge(maxMiB int) *httpx.Error {
+func imageTooLarge(limit int) *httpx.Error {
 	message := "The provider cover exceeds 5 MiB."
-	if maxMiB == 4 {
-		message = "The cover upload exceeds 4 MiB."
+	if limit == maxUploadBytes {
+		message = "The cover upload must be smaller than 500,000 bytes."
 	}
 	return &httpx.Error{Status: http.StatusRequestEntityTooLarge, Code: "too_large", Message: message}
 }
@@ -46,7 +46,7 @@ func processImage(reader io.Reader, contentType string, limit int) ([]byte, erro
 		return nil, httpx.Invalid("image")
 	}
 	if len(body) > limit {
-		return nil, imageTooLarge(limit >> 20)
+		return nil, imageTooLarge(limit)
 	}
 	if http.DetectContentType(body) != mediaType {
 		return nil, unsupportedImage

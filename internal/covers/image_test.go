@@ -130,7 +130,9 @@ func TestCoverReencodeDownscalesAndFlattens(t *testing.T) {
 	if input.Len() <= maxJPEGBytes {
 		t.Fatalf("image fixture must begin over the JPEG output limit: %d bytes", input.Len())
 	}
-	result, err = processImage(&input, "image/jpeg", maxUploadBytes)
+	_, tooLarge := processImage(bytes.NewReader(input.Bytes()), "image/jpeg", maxUploadBytes)
+	requireImageStatus(t, tooLarge, http.StatusRequestEntityTooLarge)
+	result, err = processImage(&input, "image/jpeg", maxDownloadBytes)
 	if err != nil || len(result) >= maxJPEGBytes {
 		t.Fatalf("large JPEG result = %d bytes, err=%v", len(result), err)
 	}

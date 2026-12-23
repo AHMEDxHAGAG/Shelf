@@ -2,6 +2,7 @@ package covers
 
 import (
 	"context"
+	"mime"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -33,7 +34,7 @@ func New(database *db.DB, blob *BlobClient, google ThumbnailCache, openLibraryCo
 		userAgent: "Shelf/1.0 (" + strings.TrimSpace(openLibraryContact) + ")"}
 }
 
-func Register(mux *http.ServeMux, handler *Handler) {
+func Register(mux policy.Registrar, handler *Handler) {
 	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/covers/upload", handler.HandleUpload)
 	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/covers/copy", handler.HandleCopy)
 }
@@ -50,10 +51,16 @@ func (h *Handler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.ContentLength > maxUploadBytes {
-		httpx.WriteError(w, r, imageTooLarge(4))
+		httpx.WriteError(w, r, imageTooLarge(maxUploadBytes))
 		return
 	}
-	jpeg, err := processImage(r.Body, r.Header.Get("Content-Type"), maxUploadBytes)
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "image/jpeg" && mediaType != "image/webp" {
+		httpx.WriteError(w, r, &httpx.Error{Status: http.StatusUnsupportedMediaType, Code: "unsupported_media",
+			Message: "Upload a static JPEG or WebP image."})
+		return
+	}
+	jpeg, err := processImage(r.Body, mediaType, maxUploadBytes)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return

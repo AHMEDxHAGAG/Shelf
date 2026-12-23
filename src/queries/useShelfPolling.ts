@@ -11,7 +11,7 @@ const maxBackoff = 120_000;
 const visible = () => document.visibilityState !== "hidden";
 
 export function useShelfPolling(spaceId: string, cache: ShelfCache) {
-  const [error, setError] = useState<{ spaceId: string; message: string }>();
+  const [error, setError] = useState<{ spaceId: string; message: string; status?: number }>();
   const [resultState, setResultState] = useState(
     () => ({ spaceId, snapshot: cache.get(spaceId)?.snapshot }),
   );
@@ -48,7 +48,7 @@ export function useShelfPolling(spaceId: string, cache: ShelfCache) {
       } catch (cause) {
         if (signal.aborted) return;
         const status = cause instanceof ApiError ? cause.status : undefined;
-        if (status === 401 || status === 404) {
+        if (status === 401 || status === 403 || status === 404) {
           cache.delete(spaceId);
           setResultState({ spaceId, snapshot: undefined });
         }
@@ -59,6 +59,7 @@ export function useShelfPolling(spaceId: string, cache: ShelfCache) {
         failures += 1;
         setError({
           spaceId,
+          status,
           message: cause instanceof ApiError ? cause.message : "Could not refresh the shelf.",
         });
       } finally {
@@ -108,6 +109,7 @@ export function useShelfPolling(spaceId: string, cache: ShelfCache) {
   return {
     snapshot: resultState.spaceId === spaceId ? resultState.snapshot : cache.get(spaceId)?.snapshot,
     error: error?.spaceId === spaceId ? error.message : null,
+    unavailable: error?.spaceId === spaceId && (error.status === 403 || error.status === 404),
     invalidate,
   };
 }

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -14,7 +15,19 @@ const referencePaths = referenceDirectories.map((directory) =>
 );
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      name: "shelf-license-notices",
+      apply: "build",
+      generateBundle() {
+        const fileName = "THIRD_PARTY_NOTICES.md";
+        const source = readFileSync(new URL(fileName, import.meta.url), "utf8");
+        this.emitFile({ type: "asset", fileName, source });
+      },
+    },
+  ],
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },

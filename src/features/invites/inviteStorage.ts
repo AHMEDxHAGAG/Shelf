@@ -40,10 +40,11 @@ export function clearInviteToken(): void {
 export function captureInviteTokenFromUrl(): string | null {
   if (typeof window === "undefined") return null;
   const hashToken = extractTokenFromHash(window.location.hash);
-  if (hashToken) {
+  if (window.location.hash) {
     const strippedUrl = `${window.location.pathname}${window.location.search}`;
     window.history.replaceState(window.history.state, "", strippedUrl);
-    saveInviteToken(hashToken);
+    if (hashToken) saveInviteToken(hashToken);
+    else clearInviteToken();
     return hashToken;
   }
   return getStoredInviteToken();

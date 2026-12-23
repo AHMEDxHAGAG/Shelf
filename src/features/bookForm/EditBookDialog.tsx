@@ -10,9 +10,12 @@ type Decision = components["schemas"]["Decision"];
 type MetadataPatch = components["schemas"]["MetadataPatch"];
 
 export interface EditBookCoverPickerHelpers {
+  cover: Cover | null;
+  title: string;
   coverId: string | null;
   coverUrl: string | null;
   onChange: (cover: Cover | null) => void;
+  onBusyChange: (busy: boolean) => void;
   disabled: boolean;
 }
 
@@ -42,6 +45,7 @@ export function EditBookDialog({
   const [description, setDescription] = useState(book.description ?? "");
   const [olWorkId, setOlWorkId] = useState(book.ol_work_id ?? "");
   const [cover, setCover] = useState<Cover | null>(book.cover);
+  const [coverBusy, setCoverBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [possibleDuplicate, setPossibleDuplicate] = useState<{
@@ -67,7 +71,7 @@ export function EditBookDialog({
   }, [open, book]);
 
   async function submitPatch(decision?: Decision) {
-    if (saving) return;
+    if (saving || coverBusy) return;
 
     const trimmedTitle = title.trim();
     const trimmedAuthor = author.trim();
@@ -178,7 +182,7 @@ export function EditBookDialog({
               <Button
                 size="sm"
                 variant="primary"
-                disabled={saving}
+                disabled={saving || coverBusy}
                 onClick={() =>
                   void submitPatch({
                     confirm_distinct: true,
@@ -276,9 +280,12 @@ export function EditBookDialog({
         {renderCoverPicker ? (
           <div>
             {renderCoverPicker({
+              cover,
+              title,
               coverId: cover?.id ?? null,
               coverUrl: cover?.public_url ?? null,
               onChange: setCover,
+              onBusyChange: setCoverBusy,
               disabled: saving,
             })}
           </div>
@@ -288,7 +295,7 @@ export function EditBookDialog({
           <Button variant="secondary" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
-          <Button type="submit" variant="primary" disabled={saving}>
+          <Button type="submit" variant="primary" disabled={saving || coverBusy}>
             {saving ? "Saving..." : "Save changes"}
           </Button>
         </div>

@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
+import { EditBookDialog } from "@/features/bookForm";
+import { EditChaptersDialog } from "@/features/chapters";
+import { CoverPicker } from "@/features/search";
+import type { OpenLibraryTocEntry } from "@/lib/toc";
 import { BookDetailDialog } from "./BookDetailDialog";
 
 type Book = components["schemas"]["Book"];
@@ -17,7 +21,11 @@ interface SelectedBookProps {
   userId: string;
   membersById: Readonly<Record<string, Member>>;
   canTrackProgress: boolean;
-  onClose: () => void;
+  canAddBooks: boolean;
+  canEditBooks: boolean;
+  canDeleteBooks: boolean;
+  shelfRevision?: string;
+  onClose: (deleted?: boolean) => void;
   onChanged: () => void;
 }
 
@@ -44,35 +52,46 @@ function withMine(progress: Progress, mine: Mine): Progress {
 }
 
 export function SelectedBook({
-  bookId, spaceId, userId, membersById, canTrackProgress, onClose, onChanged,
+  bookId, spaceId, userId, membersById, canTrackProgress,
+  canAddBooks, canEditBooks, canDeleteBooks, shelfRevision, onClose, onChanged,
 }: SelectedBookProps) {
   const [detail, setDetail] = useState<Detail>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [writing, setWriting] = useState(false);
+  const [editor, setEditor] = useState<"metadata" | "chapters">();
+  const [olToc, setOlToc] = useState<OpenLibraryTocEntry[]>();
+  const viewedEdition = useRef<string>(null);
+  const refreshedRevision = useRef(shelfRevision);
   const [pendingCheck, setPendingCheck] = useState<ChapterChange>();
   const read = useRef<AbortController>(null);
   const writeInProgress = useRef(false);
   const mounted = useRef(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (background = false) => {
     read.current?.abort();
     const controller = new AbortController();
     read.current = controller;
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
     const params = { path: { spaceId, bookId } };
-    setLoading(true);
+    if (!background) setLoading(true);
     try {
       const [{ data: book }, { data: progress }] = await Promise.all([
         api.GET("/spaces/{spaceId}/books/{bookId}", { params, signal }),
         api.GET("/spaces/{spaceId}/books/{bookId}/progress", { params, signal }),
       ]);
       if (!book || !progress) throw new Error("Could not load the book and its progress.");
-      const editionId = progress.mine?.edition_id ?? book.editions[0]?.id;
+      const preferredEdition = viewedEdition.current;
+      const editionId = book.editions.find((item) => item.id === preferredEdition)?.id ??
+        progress.mine?.edition_id ?? book.editions[0]?.id;
       const edition = editionId ? await fetchEdition(spaceId, bookId, editionId, signal) : null;
-      if (!controller.signal.aborted) setDetail({ book, progress, edition });
+      if (!controller.signal.aborted) {
+        setDetail({ book, progress, edition });
+        setError(undefined);
+      }
     } catch (cause) {
       if (!controller.signal.aborted) {
+        if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) setDetail(undefined);
         setError(cause instanceof ApiError ? cause.message : "Could not load the book details.");
       }
     } finally {
@@ -94,11 +113,46 @@ export function SelectedBook({
     };
   }, [load]);
 
+  useEffect(() => {
+    if (writing || editor || !shelfRevision || shelfRevision === refreshedRevision.current) return;
+    refreshedRevision.current = shelfRevision;
+    void load(true);
+  }, [editor, load, shelfRevision, writing]);
+
+  useEffect(() => {
+    if (!canEditBooks) setEditor(undefined);
+  }, [canEditBooks]);
+
+  const olWorkId = detail?.book.ol_work_id;
+  const olEditionId = detail?.edition?.ol_edition_id;
+  useEffect(() => {
+    setOlToc(undefined);
+    if (editor !== "chapters" || !olWorkId) return;
+    const controller = new AbortController();
+    void api.GET("/spaces/{spaceId}/providers/{provider}/{providerId}", {
+      params: {
+        path: { spaceId, provider: "ol", providerId: olWorkId },
+        query: olEditionId ? { edition_id: olEditionId } : undefined,
+      },
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+    }).then(({ data }) => {
+      if (controller.signal.aborted) return;
+      const source = data?.editions.find((item) => item.ol_edition_id === olEditionId) ?? data?.editions[0];
+      if (source?.toc_source === "ol") {
+        setOlToc(source.chapters.map(({ title }) => ({ title, level: 0 })));
+      }
+    }).catch(() => {
+      // Manual entry and paste remain available if the provider is unavailable.
+    });
+    return () => controller.abort();
+  }, [editor, spaceId, olWorkId, olEditionId]);
+
   async function saveProgress(
     action: (signal: AbortSignal) => Promise<Mine | undefined>,
     chapterChange?: ChapterChange,
   ) {
     if (!canTrackProgress || !detail || writeInProgress.current || loading) return;
+    read.current?.abort();
     writeInProgress.current = true;
     setWriting(true);
     setPendingCheck(chapterChange);
@@ -135,7 +189,13 @@ export function SelectedBook({
   }
 
   const mine = detail?.progress.mine;
-  function selectEdition(editionId: string) {
+  function browseEdition(editionId: string) {
+    viewedEdition.current = editionId;
+    void load();
+  }
+
+  function trackEdition(editionId: string) {
+    viewedEdition.current = editionId;
     return saveProgress((signal) =>
       api.PUT("/spaces/{spaceId}/books/{bookId}/progress/me", {
         params: { path: { spaceId, bookId } },
@@ -155,28 +215,65 @@ export function SelectedBook({
       }).then(({ data }) => data), { id: chapterId, checked });
   }
 
+  function changed() {
+    setEditor(undefined);
+    onChanged();
+    void load(true);
+  }
+
   return (
-    <BookDetailDialog
-      open
-      onClose={onClose}
-      book={detail?.book ?? null}
-      progress={detail?.progress ?? null}
-      edition={detail?.edition ?? null}
-      membersById={membersById}
-      currentUserId={userId}
-      canTrackProgress={canTrackProgress}
-      isLoading={loading}
-      error={error}
-      onRetry={() => {
-        setError(undefined);
-        void load();
-      }}
-      onTrackProgress={selectEdition}
-      onSelectEdition={selectEdition}
-      onToggleChapter={toggleChapter}
-      optimisticCheck={pendingCheck}
-      isTrackingPending={writing && !pendingCheck}
-      progressBusy={writing || loading}
-    />
+    <>
+      <BookDetailDialog
+        open
+        onClose={() => onClose()}
+        book={detail?.book ?? null}
+        progress={detail?.progress ?? null}
+        edition={detail?.edition ?? null}
+        membersById={membersById}
+        currentUserId={userId}
+        spaceId={spaceId}
+        canTrackProgress={canTrackProgress}
+        canAddBooks={canAddBooks}
+        canEditBooks={canEditBooks}
+        canDeleteBooks={canDeleteBooks}
+        isLoading={loading}
+        error={error}
+        onRetry={() => void load()}
+        onTrackProgress={trackEdition}
+        onSelectEdition={browseEdition}
+        onToggleChapter={toggleChapter}
+        onEditMetadata={() => setEditor("metadata")}
+        onEditChapters={() => setEditor("chapters")}
+        onEditionCreated={(edition) => {
+          viewedEdition.current = edition.id;
+          changed();
+        }}
+        onDeleted={() => {
+          onChanged();
+          onClose(true);
+        }}
+        optimisticCheck={pendingCheck}
+        isTrackingPending={writing && !pendingCheck}
+        progressBusy={writing || loading}
+      />
+      {canEditBooks && editor === "metadata" && detail && (
+        <EditBookDialog
+          open spaceId={spaceId} book={detail.book}
+          onClose={() => setEditor(undefined)}
+          onSaved={(book) => {
+            setDetail({ ...detail, book });
+            changed();
+          }}
+          renderCoverPicker={({ cover, title, onChange, onBusyChange, disabled }) => (
+            <CoverPicker spaceId={spaceId} bookId={bookId} title={title}
+              value={cover} onChange={onChange} onBusyChange={onBusyChange} disabled={disabled} />
+          )}
+        />
+      )}
+      {canEditBooks && editor === "chapters" && detail?.edition && (
+        <EditChaptersDialog open spaceId={spaceId} bookId={bookId} edition={detail.edition}
+          olEntries={olToc} onClose={() => setEditor(undefined)} onSaved={changed} />
+      )}
+    </>
   );
 }

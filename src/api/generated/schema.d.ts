@@ -2129,8 +2129,8 @@ export interface operations {
         /** @description Raw JPEG or WebP body from 1 to 499999 bytes. Maximum input dimensions are 4096 pixels per side and 12 megapixels. */
         requestBody: {
             content: {
-                "image/jpeg": unknown;
-                "image/webp": unknown;
+                "image/jpeg": string;
+                "image/webp": string;
             };
         };
         responses: {
@@ -2883,7 +2883,10 @@ export interface operations {
     };
     getAuthSession: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description One-time verifier returned after managed Google sign-in, at most 4096 bytes. */
+                neon_auth_session_verifier?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2901,6 +2904,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthSessionResult"];
                 };
             };
+            400: components["responses"]["AuthError"];
             403: components["responses"]["AuthError"];
             429: components["responses"]["AuthRateLimited"];
             500: components["responses"]["AuthError"];
@@ -2928,6 +2932,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthToken"];
                 };
             };
+            400: components["responses"]["AuthError"];
             401: components["responses"]["AuthError"];
             403: components["responses"]["AuthError"];
             429: components["responses"]["AuthRateLimited"];

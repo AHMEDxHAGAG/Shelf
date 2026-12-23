@@ -20,6 +20,7 @@ export interface CoverPickerProps {
   onChange: (cover: Cover | null) => void;
   providerCover?: ProviderCoverOption | null;
   onSkip?: () => void;
+  onBusyChange?: (busy: boolean) => void;
   disabled?: boolean;
   className?: string;
 }
@@ -46,6 +47,7 @@ export function CoverPicker({
   onChange,
   providerCover = null,
   onSkip,
+  onBusyChange,
   disabled = false,
   className,
 }: CoverPickerProps) {
@@ -62,6 +64,12 @@ export function CoverPicker({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
   const [lastFile, setLastFile] = useState<File | null>(null);
+
+  useEffect(() => {
+    onBusyChange?.(isCopying || isUploading);
+  }, [isCopying, isUploading, onBusyChange]);
+
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
 
   const revokeLocalPreview = useCallback(() => {
     if (previewUrlRef.current) {
@@ -82,7 +90,7 @@ export function CoverPicker({
   }, [revokeLocalPreview]);
 
   const handleCopyProviderCover = useCallback(async () => {
-    if (!providerCover?.cover_ref || disabled) return;
+    if (!providerCover?.cover_ref || disabled || uploadAbortRef.current) return;
 
     copyAbortRef.current?.abort();
     const controller = new AbortController();
@@ -128,7 +136,7 @@ export function CoverPicker({
 
   const uploadFile = useCallback(
     async (file: File) => {
-      if (disabled) return;
+      if (disabled || copyAbortRef.current) return;
 
       uploadAbortRef.current?.abort();
       const controller = new AbortController();
@@ -153,7 +161,7 @@ export function CoverPicker({
 
         const { data } = await api.POST("/spaces/{spaceId}/covers/upload", {
           params: { path: { spaceId } },
-          body: resized.blob as unknown as undefined,
+          body: resized.blob as unknown as string,
           bodySerializer: () => resized.blob,
           headers: { "Content-Type": resized.mime },
           signal: controller.signal,
@@ -254,7 +262,7 @@ export function CoverPicker({
             {providerCover?.cover_ref ? (
               <Button
                 variant="secondary"
-                disabled={disabled || isCopying}
+                disabled={disabled || isCopying || isUploading}
                 onClick={() => void handleCopyProviderCover()}
               >
                 {isCopying ? (
@@ -281,13 +289,13 @@ export function CoverPicker({
               id={inputId}
               type="file"
               accept="image/jpeg,image/png,image/webp"
-              disabled={disabled || isUploading}
+              disabled={disabled || isCopying || isUploading}
               onChange={handleFileChange}
               className="sr-only"
             />
             <Button
               variant="secondary"
-              disabled={disabled || isUploading}
+              disabled={disabled || isCopying || isUploading}
               onClick={() => fileInputRef.current?.click()}
             >
               {isUploading ? (

@@ -24,7 +24,7 @@ const (
 	maxOffset = 10000
 )
 
-func Register(mux *http.ServeMux, client *Client) {
+func Register(mux policy.Registrar, client *Client) {
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/search", client.HandleSearch)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/providers/{provider}/{providerId}", client.HandlePrefill)
 }

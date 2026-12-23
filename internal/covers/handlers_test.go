@@ -119,7 +119,12 @@ func TestCoverHandlersCheckPermissionAndStageOrCleanUp(t *testing.T) {
 	defer mock.Close()
 	blob := NewBlobClient("test-token", "shelf-test.public.blob.vercel-storage.com")
 	blob.endpoint = mock.URL
-	pngData := pngBytes(t, image.NewNRGBA(image.Rect(0, 0, 4, 4)))
+	source := image.NewNRGBA(image.Rect(0, 0, 4, 4))
+	pngData := pngBytes(t, source)
+	jpegData, err := encodeJPEG(source)
+	if err != nil {
+		t.Fatal(err)
+	}
 	handler := New(database, blob, nil, "covers@example.test")
 	handler.download.Transport = coverTransport(func(r *http.Request) (*http.Response, error) {
 		downloads.Add(1)
@@ -150,7 +155,7 @@ func TestCoverHandlersCheckPermissionAndStageOrCleanUp(t *testing.T) {
 		action, media string
 		body          []byte
 	}{
-		{"upload", "image/png", pngData},
+		{"upload", "image/jpeg", jpegData},
 		{"copy", "application/json", []byte(`{"provider":"ol","cover_ref":"42"}`)},
 	} {
 		result := request(test.action, test.media, test.body)
@@ -178,7 +183,7 @@ func TestCoverHandlersCheckPermissionAndStageOrCleanUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	revokeAtPut.Store(true)
-	failed := request("upload", "image/png", pngData)
+	failed := request("upload", "image/jpeg", jpegData)
 	if failed.Code != 403 || deletes.Load() != 1 || puts.Load() != 3 {
 		t.Fatalf("upload after revocation returned %d, blob PUTs=%d, cleanup deletes=%d", failed.Code, puts.Load(), deletes.Load())
 	}

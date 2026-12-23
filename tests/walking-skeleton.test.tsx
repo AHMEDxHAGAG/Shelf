@@ -12,6 +12,7 @@ afterEach(() => {
   cleanup();
   clearAccessToken();
   localStorage.clear();
+  window.history.replaceState(null, "", "/");
   vi.unstubAllGlobals();
 });
 
@@ -116,6 +117,7 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
 
   fireEvent.click(screen.getByRole("button", { name: "Add Book" }));
   const addDialog = screen.getByRole("dialog");
+  fireEvent.click(within(addDialog).getByRole("tab", { name: "Manual entry" }));
   fireEvent.change(within(addDialog).getByLabelText(/title/i, { selector: 'input[required]' }),
     { target: { value: "Walden" } });
   fireEvent.change(within(addDialog).getByLabelText(/author/i), { target: { value: "Thoreau" } });

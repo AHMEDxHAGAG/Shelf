@@ -28,7 +28,7 @@ func TestProxyAllowlistAndCookieRewrite(t *testing.T) {
 			t.Error("unexpected upstream headers")
 		}
 		for _, c := range r.Cookies() {
-			if c.Name != "__Secure-neon-auth.session_challenge" {
+			if c.Name != "__Secure-neon-auth.session_challenge" && c.Name != "__Secure-neon-auth.session_token" {
 				t.Errorf("unexpected upstream cookie: %s", c.Name)
 			}
 		}
@@ -57,6 +57,10 @@ func TestProxyAllowlistAndCookieRewrite(t *testing.T) {
 			}
 			w.Header().Set("Location", "https://accounts.google.com/o/oauth2/v2/auth")
 			w.WriteHeader(http.StatusFound)
+		case "/neondb/auth/token":
+			fmt.Fprint(w, `{"token":"fixture-token"}`)
+		case "/neondb/auth/sign-out":
+			fmt.Fprint(w, `{"success":true}`)
 		default:
 			t.Errorf("unexpected upstream path %s", r.URL.Path)
 		}
@@ -166,6 +170,22 @@ func TestProxyAllowlistAndCookieRewrite(t *testing.T) {
 		len(cookies) != 1 || cookies[0].Name != "__Secure-neon-auth.session_challange" || cookies[0].Partitioned {
 		t.Fatalf("expected Neon initializer and first-party challenge, got %d, %s", w.Code, w.Body)
 	}
+
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodGet, "/api/auth/token", `{"token":"fixture-token"}`},
+		{http.MethodPost, "/api/auth/sign-out", `{"success":true}`},
+	} {
+		r := httptest.NewRequest(tc.method, tc.path, nil)
+		r.Host = "shelf.example"
+		r.Header.Set("Origin", "https://shelf.example")
+		r.Header.Set("Cookie", "__Secure-neon-auth.session_token=fixture")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != http.StatusOK || w.Body.String() != tc.body || w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: got %d %s", tc.path, w.Code, w.Body)
+		}
+	}
+
 }
 
 func TestVerifyEdDSAJWKS(t *testing.T) {

@@ -608,9 +608,11 @@ paths:
         content:
           image/jpeg:
             schema:
+              type: string
               format: binary
           image/webp:
             schema:
+              type: string
               format: binary
       responses:
         '201':
@@ -1402,6 +1404,14 @@ paths:
       summary: Get the current auth session
       operationId: getAuthSession
       x-shelf-permission: public
+      parameters:
+        - in: query
+          name: neon_auth_session_verifier
+          description: One-time verifier returned after managed Google sign-in, at most 4096 bytes.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 4096
       responses:
         '200':
           description: The current session, or JSON null for an anonymous caller.
@@ -1414,6 +1424,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuthSessionResult'
+        '400':
+          $ref: '#/components/responses/AuthError'
         '403':
           $ref: '#/components/responses/AuthError'
         '429':
@@ -1447,6 +1459,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuthToken'
+        '400':
+          $ref: '#/components/responses/AuthError'
         '401':
           $ref: '#/components/responses/AuthError'
         '403':

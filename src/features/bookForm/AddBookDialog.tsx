@@ -1,3 +1,4 @@
+import { handleTabKeys } from "@/ui/tabKeys";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
@@ -32,7 +33,11 @@ export interface AddBookSearchStepHelpers {
 export interface AddBookCoverPickerHelpers {
   coverId: string | null;
   coverUrl: string | null;
+  cover: Cover | null;
+  title: string;
+  providerCover: { provider: Prefill["provider"]; cover_ref: string } | null;
   onChange: (cover: Cover | null) => void;
+  onBusyChange: (busy: boolean) => void;
   disabled: boolean;
 }
 
@@ -46,7 +51,7 @@ export interface AddBookDialogProps {
   onCreated?: (book: Book) => void;
   onEditionAdded?: (bookId: string, edition: Edition) => void;
   onTrackExisting?: (bookId: string) => void;
-  onRestoreDeleted?: (bookId: string) => void;
+  onRestoreDeleted?: (bookId: string, candidate: Candidate["book"]) => void;
   renderSearchStep?: (helpers: AddBookSearchStepHelpers) => ReactNode;
   renderCoverPicker?: (helpers: AddBookCoverPickerHelpers) => ReactNode;
   initialMode?: "search" | "manual";
@@ -126,6 +131,7 @@ export function AddBookDialog({
   const [description, setDescription] = useState("");
   const [olWorkId, setOlWorkId] = useState("");
   const [cover, setCover] = useState<Cover | null>(null);
+  const [providerCover, setProviderCover] = useState<AddBookCoverPickerHelpers["providerCover"]>(null);
   const [editionLabel, setEditionLabel] = useState(DEFAULT_EDITION_LABEL);
   const [isbn13, setIsbn13] = useState("");
   const [olEditionId, setOlEditionId] = useState("");
@@ -133,6 +139,7 @@ export function AddBookDialog({
   const [chapterRows, setChapterRows] = useState<ChapterEditorRow[]>(createInitialRows);
   const [tocSource, setTocSource] = useState<EditionDraft["toc_source"]>("manual");
   const [olTocEntries, setOlTocEntries] = useState<readonly OpenLibraryTocEntry[] | undefined>(undefined);
+  const [coverBusy, setCoverBusy] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<ConflictState | null>(null);
@@ -150,12 +157,13 @@ export function AddBookDialog({
 
   useEffect(() => {
     if (!open) return;
-    setMode(renderSearchStep ? (initialMode ?? "search") : "manual");
+    setMode(defaultMode);
     setTitle("");
     setAuthor("");
     setDescription("");
     setOlWorkId("");
     setCover(null);
+    setProviderCover(null);
     setEditionLabel(DEFAULT_EDITION_LABEL);
     setIsbn13("");
     setOlEditionId("");
@@ -167,12 +175,18 @@ export function AddBookDialog({
     setError(null);
     setConflict(null);
     setPendingEditionBookId(null);
-  }, [open, renderSearchStep, initialMode]);
+  }, [open, defaultMode]);
+
+  useEffect(() => {
+    if (open && mode === "manual") titleInputRef.current?.focus();
+  }, [open, mode]);
 
   function handleSelectPrefill(prefill: AddBookPrefill) {
     setTitle(prefill.title);
     setAuthor(prefill.author ?? "");
     setDescription(prefill.description ?? "");
+    setCover(null);
+    setProviderCover(prefill.cover_ref ? { provider: prefill.provider, cover_ref: prefill.cover_ref } : null);
     setOlWorkId(prefill.ol_work_id ?? "");
     const firstEdition = prefill.editions[0];
     setEditionLabel(firstEdition?.label ?? DEFAULT_EDITION_LABEL);
@@ -192,7 +206,10 @@ export function AddBookDialog({
       setChapterRows(createInitialRows());
       setTocSource("manual");
     }
-    setOlTocEntries(prefill.ol_toc_entries);
+    const providerToc = prefill.provider === "ol" && firstEdition?.toc_source === "ol"
+      ? firstEdition.chapters.map(({ title: chapterTitle }) => ({ title: chapterTitle, level: 0 }))
+      : undefined;
+    setOlTocEntries(prefill.ol_toc_entries ?? providerToc);
     setConflict(null);
     setError(null);
     setMode("manual");
@@ -266,7 +283,7 @@ export function AddBookDialog({
   }
 
   async function submitDraft(decision?: Decision) {
-    if (submitting) return;
+    if (submitting || coverBusy) return;
     const draft = buildBookDraft(decision);
     if (typeof draft === "string") {
       setError(draft);
@@ -372,15 +389,16 @@ export function AddBookDialog({
           : "Enter book details, edition info, and optional chapters."
       }
       size="xl"
-      initialFocusRef={mode === "manual" ? titleInputRef : undefined}
+      initialFocusRef={titleInputRef}
       dismissible={!submitting && !pendingEditionBookId}
     >
       <div className="space-y-5">
         {renderSearchStep ? (
-          <div role="tablist" aria-label="Add book mode" className="flex gap-1.5 border-b border-line/80 pb-3">
+          <div role="tablist" onKeyDown={handleTabKeys} aria-label="Add book mode" className="flex gap-1.5 border-b border-line/80 pb-3">
             <Button
               role="tab"
               aria-selected={mode === "search"}
+              tabIndex={mode === "search" ? 0 : -1}
               size="sm"
               variant={mode === "search" ? "primary" : "secondary"}
               onClick={() => setMode("search")}
@@ -390,6 +408,7 @@ export function AddBookDialog({
             <Button
               role="tab"
               aria-selected={mode === "manual"}
+              tabIndex={mode === "manual" ? 0 : -1}
               size="sm"
               variant={mode === "manual" ? "primary" : "secondary"}
               onClick={() => setMode("manual")}
@@ -403,7 +422,7 @@ export function AddBookDialog({
 
         {conflict ? (
           <div
-            role="alertdialog"
+            role="region"
             aria-label="Duplicate or conflict notice"
             className="space-y-3 rounded-xl border border-accent/40 bg-accent/10 p-4"
           >
@@ -500,7 +519,7 @@ export function AddBookDialog({
                         <Button
                           size="sm"
                           variant="primary"
-                          onClick={() => onRestoreDeleted(candidate.book.id)}
+                          onClick={() => onRestoreDeleted(candidate.book.id, candidate.book)}
                         >
                           Restore deleted book
                         </Button>
@@ -516,7 +535,7 @@ export function AddBookDialog({
                 <Button
                   size="sm"
                   variant="secondary"
-                  disabled={submitting}
+                  disabled={submitting || coverBusy}
                   onClick={() =>
                     void submitDraft({
                       confirm_distinct: true,
@@ -532,7 +551,7 @@ export function AddBookDialog({
                 <Button
                   size="sm"
                   variant="secondary"
-                  disabled={submitting}
+                  disabled={submitting || coverBusy}
                   onClick={() =>
                     void submitDraft({
                       create_new_after_delete: true,
@@ -642,9 +661,13 @@ export function AddBookDialog({
               {renderCoverPicker ? (
                 <div>
                   {renderCoverPicker({
+                    cover,
+                    title,
+                    providerCover,
                     coverId: cover?.id ?? null,
                     coverUrl: cover?.public_url ?? null,
                     onChange: setCover,
+                    onBusyChange: setCoverBusy,
                     disabled: submitting,
                   })}
                 </div>
@@ -747,7 +770,7 @@ export function AddBookDialog({
               <Button variant="secondary" onClick={onClose} disabled={submitting}>
                 Cancel
               </Button>
-              <Button type="submit" variant="primary" disabled={submitting}>
+              <Button type="submit" variant="primary" disabled={submitting || coverBusy}>
                 {submitting ? "Adding book..." : "Add book"}
               </Button>
             </div>

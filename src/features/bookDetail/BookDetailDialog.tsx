@@ -290,7 +290,6 @@ export function BookDetailDialog({
   const editionSelectId = useId();
   const friendsHeadingId = useId();
   const progressHeadingId = useId();
-  const [selectedEditionId, setSelectedEditionId] = useState<string>("");
   const [addEditionOpen, setAddEditionOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -298,23 +297,15 @@ export function BookDetailDialog({
     affectedCount: number;
     digest: string;
   } | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   const firstEditionId = book?.editions[0]?.id ?? "";
   const mine = progress?.mine ?? null;
 
   useEffect(() => {
-    if (mine?.edition_id) {
-      setSelectedEditionId(mine.edition_id);
-    } else if (firstEditionId) {
-      setSelectedEditionId(firstEditionId);
-    } else {
-      setSelectedEditionId("");
-    }
-  }, [mine?.edition_id, firstEditionId, book?.id]);
-
-  useEffect(() => {
     if (!open) {
       setAddEditionOpen(false);
+      setDeleteOpen(false);
       setDeleteConfirm(null);
       setDeleteError(null);
       setDeleting(false);
@@ -344,7 +335,8 @@ export function BookDetailDialog({
   }, [edition]);
 
   const readers = progress?.readers ?? book?.readers ?? [];
-  const trackTargetEditionId = selectedEditionId || firstEditionId;
+  const trackTargetEditionId = edition?.id ?? firstEditionId;
+  const trackingViewedEdition = mine?.edition_id === trackTargetEditionId;
   const showManagementActions =
     Boolean(book) &&
     (Boolean(spaceId && (canAddBooks || canEditBooks)) ||
@@ -364,6 +356,7 @@ export function BookDetailDialog({
         },
       });
       setDeleteConfirm(null);
+      setDeleteOpen(false);
       onDeleted?.(book.id);
     } catch (cause) {
       if (
@@ -420,19 +413,18 @@ export function BookDetailDialog({
                 className="mx-auto sm:mx-0"
               />
               <div className="min-w-0 flex-1 space-y-3">
-                {book.editions.length > 0 ? (
-                  <div className="flex flex-wrap gap-2">
-                    {book.editions.map((item) => (
-                      <span
-                        key={item.id}
-                        className="inline-flex items-center rounded-full border border-line bg-canvas/70 px-3 py-1 text-xs font-medium text-muted"
-                      >
-                        {item.label}
-                        {item.pages ? ` · ${item.pages} pp.` : ""}
-                      </span>
-                    ))}
+                {book.editions.length > 1 && onSelectEdition ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label htmlFor={editionSelectId} className="text-sm font-medium text-ink">Edition</label>
+                    <select id={editionSelectId} value={trackTargetEditionId} disabled={progressBusy}
+                      onChange={(event) => void onSelectEdition(event.target.value)}
+                      className="min-h-11 rounded-md border border-line bg-surface px-2.5 py-1 text-sm text-ink">
+                      {book.editions.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                    </select>
                   </div>
-                ) : null}
+                ) : book.editions.length > 0 && (
+                  <p className="text-sm text-muted">{edition?.label ?? book.editions[0]?.label}</p>
+                )}
 
                 {book.description ? (
                   <p
@@ -474,7 +466,7 @@ export function BookDetailDialog({
                         size="sm"
                         variant="ghost"
                         disabled={deleting}
-                        onClick={() => void handleDelete()}
+                        onClick={() => { setDeleteConfirm(null); setDeleteOpen(true); }}
                         className="text-muted hover:text-accent"
                       >
                         <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -559,142 +551,58 @@ export function BookDetailDialog({
                 ) : null}
               </div>
 
-              {!canTrackProgress ? (
+              {mine?.percent != null && <div className="mt-3">
+                <ProgressBar percent={mine.percent} label="My reading progress" />
+              </div>}
+              {canTrackProgress && !trackingViewedEdition && trackTargetEditionId && (
                 <div className="mt-3 space-y-2">
-                  {mine ? (
-                    <>
-                      {mine.total > 0 && mine.percent !== null ? (
-                        <ProgressBar percent={mine.percent} label="My progress" />
-                      ) : null}
-                      <p className="text-xs text-muted">
-                        Tracking is read-only with your current shelf permissions.
-                      </p>
-                    </>
-                  ) : (
-                    <p className="rounded-lg border border-dashed border-line px-4 py-3 text-sm text-muted">
-                      You have view-only access to this shelf.
-                    </p>
-                  )}
-                </div>
-              ) : !mine ? (
-                <div className="mt-3 flex flex-col gap-3 rounded-lg border border-dashed border-line bg-canvas/40 p-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="space-y-2">
-                    <p className="text-sm text-muted">Not tracking this book yet.</p>
-                    {book.editions.length > 1 ? (
-                      <div className="flex items-center gap-2">
-                        <label htmlFor={editionSelectId} className="text-xs font-medium text-ink">
-                          Edition
-                        </label>
-                        <select
-                          id={editionSelectId}
-                          value={trackTargetEditionId}
-                          disabled={isTrackingPending || progressBusy}
-                          onChange={(event) => setSelectedEditionId(event.target.value)}
-                          className="min-h-11 rounded-md border border-line bg-surface px-2.5 py-1 text-sm text-ink sm:min-h-9"
-                        >
-                          {book.editions.map((item) => (
-                            <option key={item.id} value={item.id}>
-                              {item.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    ) : null}
-                  </div>
-                  <Button
-                    variant="primary"
-                    disabled={!trackTargetEditionId || isTrackingPending || progressBusy || !onTrackProgress}
-                    onClick={() => {
-                      if (trackTargetEditionId) {
-                        void onTrackProgress?.(trackTargetEditionId);
-                      }
-                    }}
-                  >
-                    {isTrackingPending ? "Starting..." : "Track my progress"}
+                  {mine && <p className="text-sm text-muted">Tracking {editionLabelsById.get(mine.edition_id) ?? "another edition"}.</p>}
+                  <Button variant="primary" disabled={progressBusy || isTrackingPending || !onTrackProgress}
+                    onClick={() => void onTrackProgress?.(trackTargetEditionId)}>
+                    {isTrackingPending ? "Saving..." : mine ? "Track this edition" : "Track my progress"}
                   </Button>
                 </div>
-              ) : (
-                <div className="mt-3 space-y-4">
-                  {mine.total > 0 && mine.percent !== null ? (
-                    <ProgressBar percent={mine.percent} label="My reading progress" />
-                  ) : null}
-
-                  {book.editions.length > 1 && onSelectEdition ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <label htmlFor={editionSelectId} className="text-xs font-medium text-muted">
-                        Tracking edition
-                      </label>
-                      <select
-                        id={editionSelectId}
-                        value={mine.edition_id}
-                        disabled={isTrackingPending || progressBusy}
-                        onChange={(event) => void onSelectEdition(event.target.value)}
-                        className="min-h-11 rounded-md border border-line bg-surface px-2.5 py-1 text-sm text-ink sm:min-h-9"
-                      >
-                        {book.editions.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  ) : null}
-
-                  {!edition || edition.id !== mine.edition_id ? (
-                    !error && <LoadingState label="Loading chapters..." compact />
-                  ) : sortedChapters.length === 0 ? (
-                    <p className="rounded-lg border border-dashed border-line px-4 py-3 text-sm text-muted">
-                      No chapters yet
-                    </p>
-                  ) : (
-                    <ul aria-label="Chapters" className="divide-y divide-line/70 rounded-lg border border-line bg-canvas/40">
-                      {sortedChapters.map((chapter) => {
-                        const updating = optimisticCheck?.id === chapter.id;
-                        const isChecked = updating ? optimisticCheck.checked : checkedSet.has(chapter.id);
-                        const isPending = updating || pendingSet.has(chapter.id);
-
-                        return (
-                          <li key={chapter.id}>
-                            <label
-                              className={cx(
-                                "flex min-h-11 cursor-pointer items-center gap-3 px-4 py-2.5 transition-colors hover:bg-canvas/80 reduce-motion",
-                                isPending && "opacity-65",
-                              )}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={isChecked}
-                                aria-disabled={isPending || progressBusy || !onToggleChapter}
+              )}
+              {!canTrackProgress && <p className="mt-3 text-xs text-muted">{mine ? "Progress is read-only with your current permissions." : "You have view-only access for reading progress."}</p>}
+              {edition && (
+                sortedChapters.length === 0 ? (
+                  <p className="mt-3 rounded-lg border border-dashed border-line px-4 py-3 text-sm text-muted">No chapters yet</p>
+                ) : (
+                  <ul aria-label="Chapters" className="mt-3 divide-y divide-line/70 rounded-lg border border-line bg-canvas/40">
+                    {sortedChapters.map((chapter) => {
+                      const updating = optimisticCheck?.id === chapter.id;
+                      const isChecked = trackingViewedEdition && (updating ? optimisticCheck.checked : checkedSet.has(chapter.id));
+                      const isPending = updating || pendingSet.has(chapter.id);
+                      const interactive = trackingViewedEdition && canTrackProgress;
+                      return (
+                        <li key={chapter.id}>
+                          <label className={cx("flex min-h-11 items-center gap-3 px-4 py-2.5",
+                            interactive && "cursor-pointer hover:bg-canvas/80", isPending && "opacity-65")}>
+                            {trackingViewedEdition && (
+                              <input type="checkbox" checked={isChecked} disabled={!interactive}
+                                aria-disabled={!interactive || isPending || progressBusy || !onToggleChapter}
                                 onChange={(event) => {
-                                  if (!isPending && !progressBusy) {
-                                    void onToggleChapter?.(chapter.id, event.target.checked);
-                                  }
+                                  if (interactive && !isPending && !progressBusy) void onToggleChapter?.(chapter.id, event.target.checked);
                                 }}
-                                className="h-5 w-5 shrink-0 cursor-pointer rounded border-line accent-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed"
+                                className="h-5 w-5 shrink-0 rounded border-line accent-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                               />
-                              <span
-                                dir="auto"
-                                className={cx(
-                                  "min-w-0 flex-1 text-sm",
-                                  isChecked ? "text-muted line-through" : "text-ink",
-                                )}
-                              >
-                                {chapter.title}
-                              </span>
-                            </label>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </div>
+                            )}
+                            <span dir="auto" className={cx("min-w-0 flex-1 text-sm", isChecked ? "text-muted line-through" : "text-ink")}>
+                              {chapter.title}
+                            </span>
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )
               )}
             </section>
           </div>
         )}
       </Dialog>
 
-      {spaceId && book ? (
+      {spaceId && book && (canAddBooks || canEditBooks) ? (
         <AddEditionModal
           open={addEditionOpen}
           onClose={() => setAddEditionOpen(false)}
@@ -708,32 +616,31 @@ export function BookDetailDialog({
       ) : null}
 
       <Dialog
-        open={Boolean(deleteConfirm && book)}
-        onClose={() => setDeleteConfirm(null)}
+        open={Boolean(deleteOpen && book && canDeleteBooks)}
+        onClose={() => setDeleteOpen(false)}
         title="Move book to trash?"
         description="Readers will no longer see it on the shelf, but history is preserved if restored."
         size="sm"
         dismissible={!deleting}
       >
-        {deleteConfirm && book ? (
+        {book ? (
           <div className="space-y-4">
-            <p className="text-sm text-ink">
-              <strong className="font-semibold">{deleteConfirm.affectedCount}</strong>{" "}
-              {deleteConfirm.affectedCount === 1 ? "friend has" : "friends have"} tracking history
-              for &ldquo;{book.title}&rdquo;. Move it to trash anyway?
-            </p>
+            {deleteError && <ErrorBanner message={deleteError} />}
+            {deleteConfirm && <p className="text-sm text-ink">
+              <strong>{deleteConfirm.affectedCount}</strong> {deleteConfirm.affectedCount === 1 ? "reader has" : "readers have"} tracking history for this book.
+            </p>}
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
               <Button
                 variant="secondary"
                 disabled={deleting}
-                onClick={() => setDeleteConfirm(null)}
+                onClick={() => setDeleteOpen(false)}
               >
                 Cancel
               </Button>
               <Button
                 variant="danger"
                 disabled={deleting}
-                onClick={() => void handleDelete(deleteConfirm.digest)}
+                onClick={() => void handleDelete(deleteConfirm?.digest)}
               >
                 {deleting ? "Moving to trash..." : "Move to trash"}
               </Button>

@@ -6,24 +6,26 @@ import { BookCover, Button, EmptyState, ErrorBanner, LoadingState, cx } from "@/
 
 type Book = components["schemas"]["Book"];
 type Candidate = components["schemas"]["Candidate"];
+type Restorable = Pick<components["schemas"]["Card"], "id" | "title" | "version">;
 type DeletedCard = components["schemas"]["DeletedCard"];
 
 export interface TrashPanelProps {
   spaceId: string;
   canDeleteBooks: boolean;
+  candidate?: Restorable;
   onRestored?: (book: Book) => void;
   onSelectExisting?: (bookId: string) => void;
   className?: string;
 }
 
 interface PendingRestoreConfirmation {
-  book: DeletedCard;
+  book: Restorable;
   candidates: Candidate[];
   digest: string;
 }
 
 interface RestoreConflictState {
-  book: DeletedCard;
+  book: Restorable;
   matchedBy: "ol_work_id" | "isbn13" | "ol_edition_id";
   candidates: Candidate[];
 }
@@ -54,6 +56,7 @@ function describeConflictField(field: RestoreConflictState["matchedBy"]): string
 export function TrashPanel({
   spaceId,
   canDeleteBooks,
+  candidate,
   onRestored,
   onSelectExisting,
   className,
@@ -94,7 +97,7 @@ export function TrashPanel({
     void loadTrash();
   }, [loadTrash]);
 
-  async function handleRestore(book: DeletedCard, confirmDistinctDigest?: string) {
+  async function handleRestore(book: Restorable, confirmDistinctDigest?: string) {
     if (restoringId) return;
     setRestoringId(book.id);
     setError(null);
@@ -141,6 +144,9 @@ export function TrashPanel({
     }
   }
 
+  const featured = candidate && (items.find((book) => book.id === candidate.id) ?? candidate);
+  const remaining = featured ? items.filter((book) => book.id !== featured.id) : items;
+
   if (!canDeleteBooks) {
     return (
       <section aria-label="Trash" className={cx("space-y-4", className)}>
@@ -164,6 +170,15 @@ export function TrashPanel({
       {error ? (
         <ErrorBanner message={error} onRetry={() => void loadTrash()} onDismiss={() => setError(null)} />
       ) : null}
+
+      {featured && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line p-4">
+          <bdi>{featured.title}</bdi>
+          <Button disabled={restoringId !== null} onClick={() => void handleRestore(featured)}>
+            {restoringId === featured.id ? "Restoring..." : "Restore deleted book"}
+          </Button>
+        </div>
+      )}
 
       {conflict ? (
         <div
@@ -208,7 +223,7 @@ export function TrashPanel({
 
       {pendingConfirm ? (
         <div
-          role="alertdialog"
+          role="region"
           aria-label="Confirm restore as distinct book"
           className="space-y-3 rounded-xl border border-[#7c5c2f]/40 bg-[#7c5c2f]/10 p-4"
         >
@@ -265,7 +280,7 @@ export function TrashPanel({
 
       {loading ? (
         <LoadingState label="Loading trash..." />
-      ) : items.length === 0 ? (
+      ) : remaining.length === 0 && !nextCursor ? (
         <EmptyState
           icon={<Trash2 className="h-7 w-7" />}
           title="Trash is empty"
@@ -274,7 +289,7 @@ export function TrashPanel({
       ) : (
         <div className="space-y-4">
           <ul className="space-y-3">
-            {items.map((book) => {
+            {remaining.map((book) => {
               const isRestoring = restoringId === book.id;
               return (
                 <li

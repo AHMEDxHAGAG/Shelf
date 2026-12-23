@@ -105,7 +105,7 @@ export function SpaceSwitcher({
                   aria-current={isActive ? "true" : undefined}
                   onClick={() => onSelectSpace(space.id)}
                   className={cx(
-                    "min-h-11 shrink-0 cursor-pointer rounded-full border px-4 py-1.5 text-sm font-medium transition-colors reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:min-h-9",
+                    "min-h-11 shrink-0 cursor-pointer rounded-full border px-4 py-1.5 text-sm font-medium transition-colors reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
                     isActive
                       ? "border-accent bg-accent text-surface dark:text-[#231b16]"
                       : "border-line bg-canvas/60 text-ink hover:border-ink/40 hover:bg-canvas",

@@ -177,7 +177,7 @@ export async function resizeCover(
   const qualitySteps = options.qualitySteps ?? QUALITY_STEPS;
   const preferredMime: CoverMime = options.preferredMime ?? "image/webp";
 
-  if (!file.type || !file.type.startsWith("image/")) {
+  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
     throw new CoverImageError(
       "not_image",
       "Please select an image file (JPEG, PNG, or WebP).",
