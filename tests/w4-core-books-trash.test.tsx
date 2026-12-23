@@ -324,6 +324,47 @@ describe("AddBookDialog duplicate handling", () => {
     expect(screen.getByLabelText("Chapter 2 title")).toHaveValue("There Will Be Code");
     expect(screen.getByLabelText("Chapter 3 title")).toHaveValue("Meaningful Names");
   });
+
+  it("fetches suggested chapters on demand from /chapters/suggest", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const req = input as Request;
+        const url = new URL(req.url);
+        if (url.pathname === "/api/v1/spaces/s1/chapters/suggest") {
+          expect(url.searchParams.get("title")).toBe("Designing Data-Intensive Applications");
+          expect(url.searchParams.get("author")).toBe("Martin Kleppmann");
+          return Response.json({
+            source: "catalog",
+            chapters: [
+              { title: "1. Reliable, Scalable, and Maintainable Applications" },
+              { title: "2. Data Models and Query Languages" },
+            ],
+          });
+        }
+        return new Response("Not found", { status: 404 });
+      }),
+    );
+
+    render(<AddBookDialog open onClose={() => {}} spaceId="s1" />);
+    fireEvent.change(screen.getByLabelText(/^title/i), {
+      target: { value: "Designing Data-Intensive Applications" },
+    });
+    fireEvent.change(screen.getByLabelText(/^author/i), {
+      target: { value: "Martin Kleppmann" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /fetch chapters/i }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Chapter 1 title")).toHaveValue(
+        "1. Reliable, Scalable, and Maintainable Applications",
+      );
+      expect(screen.getByLabelText("Chapter 2 title")).toHaveValue(
+        "2. Data Models and Query Languages",
+      );
+    });
+  });
 });
 
 describe("EditChaptersDialog", () => {

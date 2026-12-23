@@ -1,5 +1,5 @@
-import { useId, useRef, useState, type MouseEvent } from "react";
-import { ChevronDown, LogOut, Plus } from "lucide-react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { Check, ChevronDown, Library, LogOut, Plus } from "lucide-react";
 import type { components } from "@/api/generated/schema";
 import { Avatar, Button, cx } from "@/ui";
 import { CreateSpaceDialog } from "./CreateSpaceDialog";
@@ -21,7 +21,7 @@ export interface SpaceSwitcherProps {
   className?: string;
 }
 
-const quietButton = "gap-1.5 rounded-sm px-2 text-muted hover:bg-ink/6 hover:text-ink sm:px-2.5";
+const quietButton = "gap-1.5 rounded-lg px-2.5 text-muted hover:bg-ink/6 hover:text-ink";
 
 export function SpaceSwitcher({
   spaces,
@@ -36,64 +36,240 @@ export function SpaceSwitcher({
   className,
 }: SpaceSwitcherProps) {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
-  const createTrigger = useRef<HTMLButtonElement>(null);
-  const formId = useId();
-  const selectedId = spaces.find((space) => space.id === currentSpaceId)?.id ?? "";
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
 
-  function openCreation(event: MouseEvent<HTMLButtonElement>) {
-    createTrigger.current = event.currentTarget;
+  const createTrigger = useRef<HTMLButtonElement | null>(null);
+  const menuContainerRef = useRef<HTMLDivElement>(null);
+  const menuTriggerRef = useRef<HTMLButtonElement>(null);
+  const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  const formId = useId();
+  const listboxId = useId();
+
+  const currentSpace = spaces.find((space) => space.id === currentSpaceId) ?? spaces[0] ?? null;
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function handlePointerDown(event: globalThis.MouseEvent) {
+      if (!menuContainerRef.current?.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    }
+    function handleKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+        menuTriggerRef.current?.focus();
+      }
+    }
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [menuOpen]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const selectedIdx = Math.max(
+      0,
+      spaces.findIndex((space) => space.id === currentSpace?.id),
+    );
+    setActiveIndex(selectedIdx);
+    requestAnimationFrame(() => optionRefs.current[selectedIdx]?.focus());
+  }, [menuOpen, spaces, currentSpace?.id]);
+
+  function openCreation(event?: MouseEvent<HTMLButtonElement>) {
+    setMenuOpen(false);
+    createTrigger.current = event?.currentTarget ?? menuTriggerRef.current;
     setIsCreateOpen(true);
   }
 
   function closeCreation() {
     setIsCreateOpen(false);
-    createTrigger.current?.focus();
+    requestAnimationFrame(() => createTrigger.current?.focus());
+  }
+
+  function handleOptionKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    if (spaces.length === 0) return;
+    let next: number | null = null;
+    if (event.key === "ArrowDown") next = (index + 1) % spaces.length;
+    else if (event.key === "ArrowUp") next = (index - 1 + spaces.length) % spaces.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = spaces.length - 1;
+    else if (event.key === "Escape") {
+      event.preventDefault();
+      setMenuOpen(false);
+      menuTriggerRef.current?.focus();
+      return;
+    } else if (event.key === "Tab") {
+      setMenuOpen(false);
+      return;
+    }
+    if (next !== null) {
+      event.preventDefault();
+      setActiveIndex(next);
+      optionRefs.current[next]?.focus();
+    }
+  }
+
+  function handleSelect(spaceId: string) {
+    setMenuOpen(false);
+    onSelectSpace(spaceId);
+    menuTriggerRef.current?.focus();
   }
 
   return (
     <>
-      <header className={cx("border-b border-line bg-canvas text-ink", className)}>
-        <div className="mx-auto flex min-h-[3.25rem] max-w-6xl items-center gap-1 px-4 sm:gap-3 sm:px-6">
+      <header
+        className={cx(
+          "sticky top-0 z-30 border-b border-line/90 bg-canvas/92 text-ink backdrop-blur-md",
+          className,
+        )}
+      >
+        <div className="mx-auto flex min-h-14 max-w-6xl items-center gap-2 px-4 sm:gap-3 sm:px-6">
           <ShelfBrand />
+
           {spaces.length > 0 ? (
-            <div className="relative ml-1 min-w-0 max-w-60 border-l border-line sm:ml-2 sm:pl-1">
-              <select
+            <div
+              ref={menuContainerRef}
+              className="relative ml-1 flex min-w-0 items-center border-l border-line/80 pl-2 sm:ml-2 sm:pl-3"
+            >
+              <button
+                ref={menuTriggerRef}
+                type="button"
+                role="combobox"
                 aria-label="Your spaces"
-                value={selectedId}
-                onChange={(event) => onSelectSpace(event.target.value)}
-                className="min-h-11 w-full cursor-pointer appearance-none truncate rounded-sm bg-transparent pr-6 pl-2 text-sm text-ink sm:pl-3"
+                aria-haspopup="listbox"
+                aria-expanded={menuOpen}
+                aria-controls={menuOpen ? listboxId : undefined}
+                onClick={() => setMenuOpen((prev) => !prev)}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                    event.preventDefault();
+                    setMenuOpen(true);
+                  }
+                }}
+                className={cx(
+                  "group inline-flex min-h-9 max-w-52 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm font-medium text-ink transition-all reduce-motion sm:max-w-64",
+                  menuOpen
+                    ? "border-line bg-surface shadow-[0_2px_8px_-3px_rgba(36,40,30,0.14)]"
+                    : "border-transparent bg-transparent hover:border-line/80 hover:bg-surface/80",
+                )}
               >
-                <option value="" disabled>Select a space</option>
-                {spaces.map((space) => (
-                  <option key={space.id} value={space.id} dir="auto">{space.name}</option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute top-1/2 right-1 h-3.5 w-3.5 -translate-y-1/2 text-muted" aria-hidden="true" />
+                <Library
+                  className="h-3.5 w-3.5 shrink-0 text-accent/80"
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
+                <span className="truncate" dir="auto">
+                  {currentSpace?.name ?? "Spaces"}
+                </span>
+                <ChevronDown
+                  className={cx(
+                    "ml-0.5 h-3.5 w-3.5 shrink-0 text-muted transition-transform duration-150 reduce-motion",
+                    menuOpen && "rotate-180 text-ink",
+                  )}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {menuOpen ? (
+                <div
+                  className="absolute top-full left-2 z-40 mt-2 w-64 origin-top-left overflow-hidden rounded-xl border border-line bg-surface shadow-[0_18px_40px_-14px_rgba(24,20,14,0.24)] ring-1 ring-ink/5 sm:left-3"
+                >
+                  <div className="px-3 pt-2.5 pb-1.5">
+                    <p className="text-[10px] font-semibold tracking-[0.14em] text-muted uppercase">
+                      Reading spaces
+                    </p>
+                  </div>
+                  <ul
+                    id={listboxId}
+                    role="listbox"
+                    aria-label="Your spaces"
+                    className="max-h-64 space-y-0.5 overflow-y-auto px-1.5 pb-1.5"
+                  >
+                    {spaces.map((space, index) => {
+                      const selected = space.id === currentSpace?.id;
+                      return (
+                        <li key={space.id} role="presentation">
+                          <button
+                            ref={(el) => {
+                              optionRefs.current[index] = el;
+                            }}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            tabIndex={index === activeIndex ? 0 : -1}
+                            onClick={() => handleSelect(space.id)}
+                            onKeyDown={(event) => handleOptionKeyDown(event, index)}
+                            className={cx(
+                              "flex w-full items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors reduce-motion focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
+                              selected
+                                ? "bg-accent/10 font-medium text-accent"
+                                : "text-ink hover:bg-canvas",
+                            )}
+                          >
+                            <span className="min-w-0 flex-1 truncate" dir="auto">
+                              {space.name}
+                            </span>
+                            <span className="flex shrink-0 items-center gap-1.5">
+                              {space.my_membership.is_owner ? (
+                                <span className="rounded-full bg-canvas px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                                  Owner
+                                </span>
+                              ) : null}
+                              {selected ? (
+                                <Check className="h-3.5 w-3.5 text-accent" strokeWidth={2.2} aria-hidden="true" />
+                              ) : null}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+
+                  {!showWelcome ? (
+                    <div className="border-t border-line/70 bg-canvas/50 p-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openCreation()}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-accent transition-colors hover:bg-accent/10"
+                      >
+                        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Create new space</span>
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           ) : null}
+
           <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
             {!showWelcome ? (
               <Button
-                variant="ghost"
+                variant="secondary"
                 size="sm"
                 onClick={openCreation}
                 aria-expanded={isCreateOpen}
                 aria-controls={isCreateOpen ? formId : undefined}
-                className={quietButton}
+                className="min-h-9 gap-1.5 rounded-lg border-line/90 bg-surface px-2.5 text-xs font-medium text-ink shadow-[0_1px_2px_rgba(36,40,30,0.04)] hover:border-accent/40 hover:text-accent sm:px-3"
               >
-                <Plus className="h-4 w-4" aria-hidden="true" />
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span className="sr-only sm:not-sr-only">New space</span>
               </Button>
             ) : null}
             {profile ? (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 rounded-full border border-transparent py-0.5 pr-1 pl-0.5 sm:border-line/60 sm:bg-surface/70 sm:pr-2.5">
                 <Avatar
                   name={profile.display_name}
                   avatarUrl={profile.avatar_url}
                   size="sm"
                   className="bg-[#e7e9dd] text-[#23382c] dark:bg-[#e7e9dd] dark:text-[#23382c]"
                 />
-                <span aria-hidden="true" className="hidden max-w-32 truncate text-sm text-muted md:inline" dir="auto">
+                <span aria-hidden="true" className="hidden max-w-28 truncate text-xs font-medium text-ink/80 md:inline" dir="auto">
                   {profile.display_name}
                 </span>
               </div>
@@ -103,61 +279,64 @@ export function SpaceSwitcher({
               size="sm"
               onClick={() => void onSignOut()}
               disabled={isSigningOut}
-              className={quietButton}
+              className={cx(quietButton, "min-h-9 text-xs")}
             >
-              <LogOut className="h-4 w-4" aria-hidden="true" />
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="sr-only sm:not-sr-only">{isSigningOut ? "Signing out…" : "Sign out"}</span>
             </Button>
           </div>
         </div>
       </header>
-      {showWelcome || isCreateOpen ? (
-        <div
-          role={showWelcome ? "main" : undefined}
-          className={showWelcome ? "bg-canvas" : "border-b border-line bg-surface"}
-        >
-          <div className={cx(
-            "mx-auto max-w-6xl px-4 sm:px-6",
-            showWelcome
-              ? "grid items-center gap-9 py-12 sm:py-16 md:grid-cols-[1fr_0.85fr] md:gap-14 lg:py-20"
-              : "py-5",
-          )}>
+
+      {!showWelcome && isCreateOpen ? (
+        <div id={formId}>
+          <CreateSpaceDialog
+            open={isCreateOpen}
+            variant="modal"
+            onClose={closeCreation}
+            onCreate={onCreateSpace}
+            onCreated={onSpaceCreated}
+          />
+        </div>
+      ) : null}
+
+      {showWelcome ? (
+        <div role="main" className="bg-canvas">
+          <div className="mx-auto grid max-w-6xl items-center gap-9 px-4 py-12 sm:px-6 sm:py-16 md:grid-cols-[1fr_0.85fr] md:gap-14 lg:py-20">
             <div>
-              {showWelcome ? (
-                <>
-                  <h1 className="font-serif text-5xl leading-[1.02] tracking-[-0.045em] text-accent sm:text-6xl">
-                    Welcome to Shelf
-                  </h1>
-                  <p className="mt-4 max-w-sm text-base leading-relaxed text-muted">
-                    Give your first space a name to start collecting books and reading together.
-                  </p>
-                </>
-              ) : null}
+              <p className="text-[11px] font-semibold tracking-[0.16em] text-muted uppercase">
+                Shared reading spaces
+              </p>
+              <h1 className="mt-2 font-serif text-5xl leading-[1.02] tracking-[-0.035em] text-accent sm:text-6xl">
+                Welcome to Shelf
+              </h1>
+              <p className="mt-4 max-w-sm text-base leading-relaxed text-muted">
+                Give your first space a name to start collecting books and reading together.
+              </p>
               {isCreateOpen ? (
-                <div id={formId} className={showWelcome ? "mt-7" : undefined}>
+                <div id={formId} className="mt-7">
                   <CreateSpaceDialog
                     open={isCreateOpen}
+                    variant="inline"
                     onClose={closeCreation}
                     onCreate={onCreateSpace}
                     onCreated={onSpaceCreated}
                   />
                 </div>
               ) : null}
-              {showWelcome ? (
-                <Button
-                  variant="primary"
-                  onClick={openCreation}
-                  aria-expanded={isCreateOpen}
-                  aria-hidden={isCreateOpen || undefined}
-                  className={cx("mt-7 rounded-sm", isCreateOpen && "sr-only")}
-                  tabIndex={isCreateOpen ? -1 : undefined}
-                >
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                  Create space
-                </Button>
-              ) : null}
+              <Button
+                variant="primary"
+                onClick={openCreation}
+                aria-expanded={isCreateOpen}
+                aria-hidden={isCreateOpen || undefined}
+                className={cx("mt-7 rounded-lg px-5", isCreateOpen && "sr-only")}
+                tabIndex={isCreateOpen ? -1 : undefined}
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Create space
+              </Button>
             </div>
-            {showWelcome ? <ShelfBookplate className="w-full max-w-md justify-self-center md:justify-self-end" /> : null}
+            <ShelfBookplate className="w-full max-w-md justify-self-center md:justify-self-end" />
           </div>
         </div>
       ) : null}

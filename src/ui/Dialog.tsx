@@ -69,7 +69,7 @@ export function Dialog({
           onClose();
         }
       }}
-      className={cx("reading-page mx-auto w-full pb-10", sizeClasses[size], className)}
+      className={cx("reading-page mx-auto w-full pb-12", sizeClasses[size], className)}
     >
       <Button
         ref={closeButtonRef}
@@ -77,16 +77,16 @@ export function Dialog({
         size="sm"
         disabled={!dismissible}
         onClick={onClose}
-        className="-ml-3 mb-4 text-muted"
+        className="-ml-2.5 mb-5 text-muted hover:text-ink"
       >
-        <ArrowLeft size={16} /> Back
+        <ArrowLeft size={16} aria-hidden="true" /> Back
       </Button>
-      <div className="mb-6 border-b border-line pb-5">
-        <h2 id={titleId} dir="auto" className="font-serif text-4xl tracking-tight wrap-anywhere sm:text-5xl">
+      <div className="mb-7 border-b border-line pb-5">
+        <h2 id={titleId} dir="auto" className="font-serif text-3xl leading-tight tracking-[-0.025em] text-ink wrap-anywhere sm:text-4xl">
           {title}
         </h2>
         {description ? (
-          <p id={descriptionId} className="mt-1 text-sm text-muted">
+          <p id={descriptionId} className="mt-1.5 text-sm text-muted">
             {description}
           </p>
         ) : null}

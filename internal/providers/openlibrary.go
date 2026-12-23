@@ -252,14 +252,16 @@ func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefi
 	list, listStale, listErr := get[struct {
 		Entries []olEdition `json:"entries"`
 	}](ctx, c, openLibrary,
-		workPath+"/editions.json", url.Values{"limit": {"20"}}, detailTTL)
+		workPath+"/editions.json", url.Values{"limit": {"100"}}, detailTTL)
 	stale = stale || listStale
 	if listErr != nil {
 		prefill.Warnings = append(prefill.Warnings, "Some Open Library edition choices are temporarily unavailable.")
 	}
-	list.Entries = list.Entries[:min(len(list.Entries), 20)]
-	linked := make(map[string]bool, len(list.Entries))
-	for _, edition := range list.Entries {
+	allEntries := list.Entries[:min(len(list.Entries), 100)]
+	bestWorkTOC, extraAudio := bestOpenLibraryTOC(allEntries)
+	list.Entries = allEntries[:min(len(allEntries), 20)]
+	linked := make(map[string]bool, len(allEntries))
+	for _, edition := range allEntries {
 		linked[olID(edition.Key, "/books/", editionIDPattern)] = true
 	}
 	seen := make(map[string]bool)
@@ -293,7 +295,7 @@ func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefi
 			add(edition)
 		}
 		if id == requested && !seen[id] {
-			for _, candidate := range list.Entries {
+			for _, candidate := range allEntries {
 				if olID(candidate.Key, "/books/", editionIDPattern) == id {
 					add(candidate)
 					break
@@ -314,6 +316,36 @@ func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefi
 			}](ctx, c, openLibrary, "/authors/"+authorID+".json", nil, detailTTL)
 			stale = stale || authorStale
 			prefill.Author = nullable(textValue(author.Name, 300))
+		}
+	}
+	// If the primary edition has no chapters, adopt the richest English TOC from the work's
+	// editions (up to 100 scanned) or fall back to the Audible/Audnexus chapter catalog.
+	hasPrimaryTOC := len(prefill.Editions) > 0 && len(prefill.Editions[0].Chapters) > 0
+	if !hasPrimaryTOC {
+		suggested := bestWorkTOC
+		if len(suggested) > 0 {
+			audioSkipped = audioSkipped || extraAudio
+		}
+		if len(suggested) == 0 && prefill.Title != "" {
+			authorName := ""
+			if prefill.Author != nil {
+				authorName = *prefill.Author
+			}
+			suggested = c.fetchAudibleChapters(ctx, prefill.Title, authorName)
+		}
+		if len(suggested) > 0 {
+			if len(prefill.Editions) > 0 {
+				prefill.Editions[0].Chapters = suggested
+				prefill.Editions[0].TOCSource = "ol"
+			} else {
+				prefill.Editions = append(prefill.Editions, EditionDraft{
+					Label:     "Default Edition",
+					ISBN13:    prefill.ISBN13,
+					Pages:     prefill.Pages,
+					TOCSource: "ol",
+					Chapters:  suggested,
+				})
+			}
 		}
 	}
 	if stale {

@@ -1,6 +1,6 @@
 import { handleTabKeys } from "@/ui/tabKeys";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, Loader2, Plus, Sparkles, Trash2 } from "lucide-react";
 import type { components } from "@/api/generated/schema";
 import { ApiError, api } from "@/api/client";
 import { parseToc, type OpenLibraryTocEntry } from "@/lib/toc";
@@ -24,6 +24,8 @@ export interface ChapterEditorProps {
   tocSource: TocSource;
   onChange: (rows: ChapterEditorRow[], tocSource: TocSource) => void;
   olEntries?: readonly OpenLibraryTocEntry[];
+  onFetchChapters?: () => Promise<{ chapters: readonly { title: string }[]; source: "ol" | "catalog" | null }>;
+  canFetchChapters?: boolean;
   disabled?: boolean;
   className?: string;
 }
@@ -65,6 +67,8 @@ export function ChapterEditor({
   tocSource,
   onChange,
   olEntries,
+  onFetchChapters,
+  canFetchChapters = true,
   disabled = false,
   className,
 }: ChapterEditorProps) {
@@ -72,6 +76,8 @@ export function ChapterEditor({
   const [activeTab, setActiveTab] = useState<EditorTab>("manual");
   const [pasteText, setPasteText] = useState("");
   const [showAllOlSubheadings, setShowAllOlSubheadings] = useState(false);
+  const [isFetchingChapters, setIsFetchingChapters] = useState(false);
+  const [fetchStatus, setFetchStatus] = useState<string | null>(null);
 
   const chapterInputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
   const addButtonRef = useRef<HTMLButtonElement>(null);
@@ -161,6 +167,29 @@ export function ChapterEditor({
     setActiveTab("manual");
   }
 
+  async function handleFetchChapters() {
+    if (!onFetchChapters || isFetchingChapters || disabled) return;
+    setIsFetchingChapters(true);
+    setFetchStatus(null);
+    try {
+      const result = await onFetchChapters();
+      if (result.chapters.length > 0) {
+        const nextRows = result.chapters.map((chapter) => createChapterRow(chapter.title));
+        onChange(nextRows, "ol");
+        setActiveTab("manual");
+        setFetchStatus(
+          `Found ${nextRows.length} ${nextRows.length === 1 ? "chapter" : "chapters"}. Review or edit below.`,
+        );
+      } else {
+        setFetchStatus("No chapter list found in catalogs. Paste a table of contents or add chapters manually.");
+      }
+    } catch {
+      setFetchStatus("Could not fetch chapters right now. Paste a table of contents or add them manually.");
+    } finally {
+      setIsFetchingChapters(false);
+    }
+  }
+
   const tabs: { id: EditorTab; label: string }[] = [
     ...(hasOlEntries ? [{ id: "ol" as const, label: "Open Library" }] : []),
     { id: "paste", label: "Paste TOC" },
@@ -179,26 +208,55 @@ export function ChapterEditor({
           </p>
         </div>
 
-        <div role="tablist" onKeyDown={handleTabKeys} aria-label="Chapter input source" className="flex flex-wrap gap-1">
-          {tabs.map((tab) => {
-            const selected = activeTab === tab.id;
-            return (
-              <Button
-                key={tab.id}
-                role="tab"
-                aria-selected={selected}
-                tabIndex={selected ? 0 : -1}
-                size="sm"
-                variant={selected ? "primary" : "secondary"}
-                disabled={disabled}
-                onClick={() => setActiveTab(tab.id)}
-              >
-                {tab.label}
-              </Button>
-            );
-          })}
+        <div className="flex flex-wrap items-center gap-2">
+          {onFetchChapters ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={disabled || isFetchingChapters || !canFetchChapters}
+              onClick={() => void handleFetchChapters()}
+            >
+              {isFetchingChapters ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" aria-hidden="true" />
+                  Fetching...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+                  Fetch chapters
+                </>
+              )}
+            </Button>
+          ) : null}
+
+          <div role="tablist" onKeyDown={handleTabKeys} aria-label="Chapter input source" className="flex flex-wrap gap-1">
+            {tabs.map((tab) => {
+              const selected = activeTab === tab.id;
+              return (
+                <Button
+                  key={tab.id}
+                  role="tab"
+                  aria-selected={selected}
+                  tabIndex={selected ? 0 : -1}
+                  size="sm"
+                  variant={selected ? "primary" : "secondary"}
+                  disabled={disabled}
+                  onClick={() => setActiveTab(tab.id)}
+                >
+                  {tab.label}
+                </Button>
+              );
+            })}
+          </div>
         </div>
       </div>
+
+      {fetchStatus ? (
+        <p role="status" className="rounded-lg border border-line bg-canvas/70 px-3 py-2 text-xs text-muted">
+          {fetchStatus}
+        </p>
+      ) : null}
 
       {activeTab === "ol" && hasOlEntries ? (
         <div role="tabpanel" aria-label="Open Library TOC preview" className="space-y-3 rounded-lg border border-line bg-canvas/40 p-4">
@@ -408,6 +466,9 @@ export interface EditChaptersDialogProps {
   spaceId: string;
   bookId: string;
   edition: Edition;
+  bookTitle?: string;
+  bookAuthor?: string;
+  olWorkId?: string | null;
   olEntries?: readonly OpenLibraryTocEntry[];
   onSaved: (edition: Edition) => void;
 }
@@ -418,6 +479,9 @@ export function EditChaptersDialog({
   spaceId,
   bookId,
   edition,
+  bookTitle,
+  bookAuthor,
+  olWorkId,
   olEntries,
   onSaved,
 }: EditChaptersDialogProps) {
@@ -528,6 +592,27 @@ export function EditChaptersDialog({
           rows={rows}
           tocSource={tocSource}
           olEntries={olEntries}
+          onFetchChapters={
+            bookTitle?.trim()
+              ? async () => {
+                  const { data } = await api.GET("/spaces/{spaceId}/chapters/suggest", {
+                    params: {
+                      path: { spaceId },
+                      query: {
+                        title: bookTitle.trim(),
+                        ...(bookAuthor?.trim() ? { author: bookAuthor.trim() } : {}),
+                        ...(olWorkId?.trim() ? { ol_work_id: olWorkId.trim() } : {}),
+                      },
+                    },
+                  });
+                  return {
+                    chapters: data?.chapters ?? [],
+                    source: data?.source ?? null,
+                  };
+                }
+              : undefined
+          }
+          canFetchChapters={Boolean(bookTitle?.trim())}
           disabled={saving}
           onChange={(nextRows, nextSource) => {
             setRows(nextRows);

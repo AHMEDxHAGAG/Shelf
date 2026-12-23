@@ -41,6 +41,7 @@ var routeRules = map[string]routeRule{
 	"POST /api/v1/invites/accept":                         {"U + valid token", NoMembership},
 	"GET " + space + "/search":                            {"A|E", AddOrEdit},
 	"GET " + space + "/providers/{provider}/{providerId}": {"A|E", AddOrEdit},
+	"GET " + space + "/chapters/suggest":                  {"A|E", AddOrEdit},
 	"POST " + space + "/covers/upload":                    {"A|E", AddOrEdit},
 	"POST " + space + "/covers/copy":                      {"A|E", AddOrEdit},
 	"GET " + space + "/shelf":                             {"M", Membership},

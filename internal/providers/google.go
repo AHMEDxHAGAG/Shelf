@@ -127,6 +127,19 @@ func (c *Client) googlePrefill(ctx context.Context, id string) (Prefill, error) 
 	} else if err := c.rememberGoogleCovers(ctx, []googleVolume{volume}); err != nil {
 		return Prefill{}, err
 	}
+	authorName := ""
+	if prefill.Author != nil {
+		authorName = *prefill.Author
+	}
+	if chapters := c.fetchAudibleChapters(ctx, prefill.Title, authorName); len(chapters) > 0 {
+		prefill.Editions = append(prefill.Editions, EditionDraft{
+			Label:     "Default Edition",
+			ISBN13:    prefill.ISBN13,
+			Pages:     prefill.Pages,
+			TOCSource: "ol",
+			Chapters:  chapters,
+		})
+	}
 	return prefill, nil
 }
 

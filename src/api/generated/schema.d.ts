@@ -253,6 +253,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/spaces/{spaceId}/chapters/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        /** Suggest book chapters */
+        get: operations["suggestChapters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spaces/{spaceId}/covers/upload": {
         parameters: {
             query?: never;
@@ -903,6 +923,11 @@ export interface components {
             description: string | null;
             editions: components["schemas"]["EditionDraft"][];
             warnings: string[];
+        };
+        ChapterSuggestion: {
+            /** @enum {string|null} */
+            source: "ol" | "catalog" | null;
+            chapters: components["schemas"]["NewChapterInput"][];
         };
         Candidate: {
             book: components["schemas"]["Card"];
@@ -2112,6 +2137,42 @@ export interface operations {
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             502: components["responses"]["ProviderFailure"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    suggestChapters: {
+        parameters: {
+            query: {
+                title: string;
+                author?: string;
+                ol_work_id?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Suggested chapter titles from Open Library or book catalogs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChapterSuggestion"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
             default: components["responses"]["Error"];
         };

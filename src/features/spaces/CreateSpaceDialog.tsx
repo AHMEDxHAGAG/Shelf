@@ -1,18 +1,27 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { Library, Plus, X } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
-import { Button, ErrorBanner } from "@/ui";
+import { Button, ErrorBanner, cx } from "@/ui";
 
 type Space = components["schemas"]["Space"];
 
 export const SPACE_NAME_MIN_LENGTH = 1;
 export const SPACE_NAME_MAX_LENGTH = 120;
 
+const SUGGESTED_NAMES = [
+  "Weekend Book Club",
+  "Engineering Reads",
+  "Personal Library",
+  "Sci-Fi Shelf",
+] as const;
+
 export interface CreateSpaceDialogProps {
   open: boolean;
   onClose: () => void;
   onCreate?: (name: string) => Promise<Space | void> | void;
   onCreated?: (space: Space) => void;
+  variant?: "inline" | "modal";
 }
 
 export function CreateSpaceDialog({
@@ -20,6 +29,7 @@ export function CreateSpaceDialog({
   onClose,
   onCreate,
   onCreated,
+  variant = "inline",
 }: CreateSpaceDialogProps) {
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -28,13 +38,14 @@ export function CreateSpaceDialog({
   const inputRef = useRef<HTMLInputElement>(null);
   const inputId = useId();
   const titleId = useId();
+  const descId = useId();
 
   useEffect(() => {
     if (open) {
       setName("");
       setError(null);
       setIsSubmitting(false);
-      inputRef.current?.focus();
+      requestAnimationFrame(() => inputRef.current?.focus());
     }
   }, [open]);
 
@@ -86,9 +97,10 @@ export function CreateSpaceDialog({
 
   if (!open) return null;
 
-  return (
+  const formCard = (
     <form
       aria-labelledby={titleId}
+      aria-describedby={descId}
       onSubmit={(event) => void handleSubmit(event)}
       onKeyDown={(event) => {
         if (event.key === "Escape" && !submitting.current) {
@@ -97,38 +109,122 @@ export function CreateSpaceDialog({
         }
       }}
       noValidate
-      className="max-w-lg"
+      className={cx(
+        "overflow-hidden rounded-2xl border border-line bg-surface text-ink",
+        variant === "modal"
+          ? "w-full max-w-md shadow-[0_24px_64px_-16px_rgba(24,20,14,0.38)] ring-1 ring-ink/5"
+          : "max-w-lg shadow-[0_4px_20px_-8px_rgba(36,40,30,0.12)]",
+      )}
     >
-      <h2 id={titleId} className="font-serif text-xl tracking-tight text-ink">New space</h2>
-      {error ? <ErrorBanner message={error} className="mt-3" /> : null}
-      <label htmlFor={inputId} className="mt-3 block text-sm font-medium text-ink">
-        Space name
-      </label>
-      <div className="mt-1.5 flex flex-wrap items-center gap-2">
-        <input
-          ref={inputRef}
-          id={inputId}
-          type="text"
-          value={name}
-          onChange={(event) => {
-            setName(event.target.value);
-            if (error) setError(null);
-          }}
-          readOnly={isSubmitting}
-          required
-          dir="auto"
-          placeholder="e.g. Weekend Book Club"
-          className="min-h-11 min-w-40 flex-1 basis-44 rounded-sm border border-line bg-surface px-3 py-2 text-base text-ink placeholder:text-muted/80"
-        />
-        <div className="flex items-center gap-1">
-          <Button type="submit" variant="primary" disabled={isSubmitting} className="rounded-sm px-3">
-            {isSubmitting ? "Creating…" : "Create space"}
-          </Button>
-          <Button variant="ghost" onClick={onClose} disabled={isSubmitting} className="rounded-sm px-2 text-muted">
-            Cancel
-          </Button>
+      <div className="flex items-start justify-between gap-4 border-b border-line/80 bg-canvas/70 px-6 py-5">
+        <div className="flex items-start gap-3.5">
+          <span
+            aria-hidden="true"
+            className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-accent/15 bg-accent/10 text-accent"
+          >
+            <Library className="h-5 w-5" strokeWidth={1.7} />
+          </span>
+          <div>
+            <h2 id={titleId} className="font-serif text-2xl leading-tight tracking-tight text-ink">
+              New reading space
+            </h2>
+            <p id={descId} className="mt-1 text-xs leading-relaxed text-muted">
+              A shared bookshelf for your reading group, friends, or personal collection.
+            </p>
+          </div>
         </div>
+        {variant === "modal" ? (
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={isSubmitting}
+            aria-label="Close"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-ink/8 hover:text-ink disabled:opacity-50"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        ) : null}
+      </div>
+
+      <div className="space-y-4 px-6 py-5">
+        {error ? <ErrorBanner message={error} /> : null}
+
+        <div>
+          <label htmlFor={inputId} className="block text-sm font-medium text-ink">
+            Space name
+          </label>
+          <input
+            ref={inputRef}
+            id={inputId}
+            type="text"
+            value={name}
+            onChange={(event) => {
+              setName(event.target.value);
+              if (error) setError(null);
+            }}
+            readOnly={isSubmitting}
+            required
+            dir="auto"
+            maxLength={SPACE_NAME_MAX_LENGTH}
+            placeholder="e.g. Weekend Book Club"
+            className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2.5 text-sm text-ink shadow-[inset_0_1px_2px_rgba(36,40,30,0.03)] transition-colors placeholder:text-muted/70 focus:border-accent focus:bg-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/25"
+          />
+
+          <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Name ideas">
+            {SUGGESTED_NAMES.map((idea) => (
+              <button
+                key={idea}
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => {
+                  setName(idea);
+                  if (error) setError(null);
+                  inputRef.current?.focus();
+                }}
+                className="rounded-full border border-line/90 bg-canvas/70 px-2.5 py-1 text-[11px] font-medium text-muted transition-colors hover:border-accent/40 hover:bg-accent/8 hover:text-ink disabled:opacity-50"
+              >
+                {idea}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center justify-end gap-2 border-t border-line/70 bg-canvas/40 px-6 py-3.5">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onClose}
+          disabled={isSubmitting}
+          className="text-muted hover:text-ink"
+        >
+          Cancel
+        </Button>
+        <Button type="submit" variant="primary" size="sm" disabled={isSubmitting} className="px-4">
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          {isSubmitting ? "Creating…" : "Create space"}
+        </Button>
       </div>
     </form>
   );
+
+  if (variant === "modal") {
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="fixed inset-0 z-50 flex items-center justify-center bg-[#1e1a15]/40 p-4 backdrop-blur-[3px]"
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !submitting.current) {
+            onClose();
+          }
+        }}
+      >
+        {formCard}
+      </div>
+    );
+  }
+
+  return formCard;
 }

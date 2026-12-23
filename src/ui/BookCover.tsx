@@ -9,6 +9,7 @@ export interface BookCoverProps {
   title: string;
   cover: Cover | null;
   size?: "sm" | "md" | "lg";
+  decorative?: boolean;
   className?: string;
 }
 
@@ -35,7 +36,7 @@ const sizeClasses: Record<NonNullable<BookCoverProps["size"]>, string> = {
   lg: "h-44 w-30 text-base rounded-[5px]",
 };
 
-export function BookCover({ id, title, cover, size = "md", className }: BookCoverProps) {
+export function BookCover({ id, title, cover, size = "md", decorative = false, className }: BookCoverProps) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const coverUrl = cover?.public_url ?? null;
 
@@ -50,7 +51,8 @@ export function BookCover({ id, title, cover, size = "md", className }: BookCove
     return (
       <img
         src={coverUrl}
-        alt={`Cover of ${title}`}
+        alt={decorative ? "" : `Cover of ${title}`}
+        aria-hidden={decorative || undefined}
         referrerPolicy="no-referrer"
         loading="lazy"
         decoding="async"
@@ -82,15 +84,22 @@ export function BookCover({ id, title, cover, size = "md", className }: BookCove
         className="h-0.5 w-3/4 rounded-full opacity-70"
         style={{ backgroundColor: swatch.accent }}
       />
-      <span
-        dir="auto"
-        className={cx(
-          "font-serif leading-tight font-medium",
-          size === "sm" ? "line-clamp-2 text-[9px]" : "line-clamp-4 text-xs",
-        )}
-      >
-        {title}
-      </span>
+      {decorative ? (
+        <span
+          className="h-2.5 w-2.5 rotate-45 border opacity-55"
+          style={{ borderColor: swatch.accent }}
+        />
+      ) : (
+        <span
+          dir="auto"
+          className={cx(
+            "font-serif leading-tight font-medium",
+            size === "sm" ? "line-clamp-2 text-[9px]" : "line-clamp-4 text-xs",
+          )}
+        >
+          {title}
+        </span>
+      )}
       <span
         className="h-0.5 w-1/2 rounded-full opacity-70"
         style={{ backgroundColor: swatch.accent }}

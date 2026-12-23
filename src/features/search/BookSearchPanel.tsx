@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { BookOpen, Loader2, PenLine, Search } from "lucide-react";
+import { BookOpen, ChevronRight, Loader2, PenLine, Search } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
-import { Button, EmptyState, ErrorBanner, LoadingState, cx } from "@/ui";
+import { BookCover, Button, EmptyState, ErrorBanner, LoadingState, cx } from "@/ui";
+import { providerCoverPreviewUrl } from "./coverPreview";
 
 type Hit = components["schemas"]["Hit"];
 type Prefill = components["schemas"]["Prefill"];
@@ -198,8 +199,8 @@ export function BookSearchPanel({
     activeQuery !== null && !isSearching && !searchError && hits.length === 0;
 
   return (
-    <section aria-label="Search for a book" className={cx("space-y-4", className)}>
-      <form onSubmit={handleSubmit} className="flex flex-col gap-2 sm:flex-row">
+    <section aria-label="Search for a book" className={cx("space-y-5", className)}>
+      <form onSubmit={handleSubmit} className="flex flex-col gap-2.5 sm:flex-row">
         <div className="relative flex-1">
           <label htmlFor="book-search-input" className="sr-only">
             Search by title, author, or ISBN
@@ -216,10 +217,10 @@ export function BookSearchPanel({
             placeholder="Search by title, author, or ISBN"
             maxLength={MAX_QUERY_LENGTH}
             autoComplete="off"
-            className="min-h-11 w-full rounded-lg border border-line bg-surface py-2 pr-3 pl-10 text-sm text-ink placeholder:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            className="min-h-11 w-full rounded-lg border border-line bg-surface py-2 pr-3.5 pl-10 text-sm text-ink shadow-[0_1px_2px_rgba(36,40,30,0.04)] placeholder:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           />
         </div>
-        <Button type="submit" variant="primary" disabled={isSearching} className="shrink-0">
+        <Button type="submit" variant="primary" disabled={isSearching} className="shrink-0 px-5">
           {isSearching ? (
             <>
               <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" />
@@ -262,12 +263,13 @@ export function BookSearchPanel({
         <div className="space-y-3">
           <ul
             aria-label="Search results"
-            className="divide-y divide-line/80 overflow-hidden rounded-xl border border-line bg-surface"
+            className="divide-y divide-line/80 overflow-hidden rounded-xl border border-line bg-surface shadow-[0_2px_10px_-6px_rgba(36,40,30,0.12)]"
           >
             {hits.map((hit) => {
               const key = hitKey(hit);
               const isLoading = loadingHitKey === key;
               const isDisabled = loadingHitKey !== null && !isLoading;
+              const previewUrl = providerCoverPreviewUrl(hit.provider, hit.cover_ref);
 
               return (
                 <li key={key}>
@@ -276,19 +278,28 @@ export function BookSearchPanel({
                     onClick={() => void handleSelectHit(hit)}
                     disabled={isLoading || isDisabled}
                     aria-busy={isLoading}
-                    className="flex min-h-14 w-full cursor-pointer items-start justify-between gap-3 px-4 py-3 text-left transition-colors reduce-motion hover:bg-canvas/70 focus-visible:relative focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-wait disabled:opacity-70"
+                    className="group flex min-h-20 w-full cursor-pointer items-center gap-3.5 px-4 py-3 text-left transition-colors reduce-motion hover:bg-canvas/80 focus-visible:relative focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-wait disabled:opacity-70"
                   >
+                    <BookCover
+                      id={key}
+                      title={hit.title}
+                      cover={previewUrl ? { id: key, public_url: previewUrl } : null}
+                      size="sm"
+                      decorative
+                      className="h-16 w-11 rounded-[3px] shadow-[1px_2px_6px_rgba(24,20,14,0.2)] transition-transform duration-200 reduce-motion group-hover:-translate-y-0.5"
+                    />
+
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span dir="auto" className="font-serif text-base font-medium text-ink">
+                        <span dir="auto" className="font-serif text-[1.0625rem] leading-snug font-medium text-ink">
                           {hit.title}
                         </span>{" "}
                         <span
                           className={cx(
                             "inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-medium",
                             hit.provider === "ol"
-                              ? "border-line bg-canvas text-ink"
-                              : "border-accent/40 bg-accent/10 text-ink",
+                              ? "border-line bg-canvas text-muted"
+                              : "border-accent/30 bg-accent/10 text-accent",
                           )}
                         >
                           {providerLabel(hit.provider)}
@@ -296,12 +307,12 @@ export function BookSearchPanel({
                       </div>
 
                       {hit.author ? (
-                        <p dir="auto" className="mt-0.5 text-sm text-muted">
+                        <p dir="auto" className="mt-0.5 truncate text-sm text-muted">
                           {hit.author}
                         </p>
                       ) : null}
 
-                      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted tabular-nums">
+                      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted/90 tabular-nums">
                         {hit.isbn13 ? <span>ISBN {hit.isbn13}</span> : null}
                         {hit.pages !== null ? <span>{hit.pages} pages</span> : null}
                       </div>
@@ -315,7 +326,12 @@ export function BookSearchPanel({
                         />
                         Loading...
                       </span>
-                    ) : null}
+                    ) : (
+                      <ChevronRight
+                        className="h-4 w-4 shrink-0 text-muted/60 transition-transform duration-150 reduce-motion group-hover:translate-x-0.5 group-hover:text-ink"
+                        aria-hidden="true"
+                      />
+                    )}
                   </button>
                 </li>
               );
@@ -354,9 +370,8 @@ export function BookSearchPanel({
         </div>
       ) : null}
 
-      <div className="flex justify-center">
-
-        <Button variant="ghost" onClick={onManualEntry}>
+      <div className="flex justify-center pt-1">
+        <Button variant="ghost" onClick={onManualEntry} className="text-muted hover:text-ink">
           <PenLine className="h-4 w-4" aria-hidden="true" />
           Enter book manually
         </Button>

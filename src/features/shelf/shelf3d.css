@@ -1,83 +1,167 @@
 .shelf3d {
-  --shelf-row: 210px;
-  --shelf-plank: 15px;
-  --shelf-floor: 7px;
-  --shelf-frame: 10px;
-  --shelf-spine-type-size: 14px;
+  --shelf-row: 232px;
+  --shelf-plank: 22px;
+  --shelf-floor: 11px;
+  --shelf-frame: 14px;
+  --shelf-inset: 24px;
+  --shelf-spine-type-size: 13.5px;
   --walnut-grain:
-    repeating-linear-gradient(1deg, #24120829 0 1px, transparent 1px 4px, #cb8c4f16 5px 6px, transparent 6px 9px),
-    repeating-linear-gradient(-.7deg, transparent 0 3px, #210f091a 4px 5px, transparent 7px 12px),
-    radial-gradient(ellipse at 18% 42%, #bc82523b, transparent 58%),
-    radial-gradient(ellipse at 84% 5%, #22120c44, transparent 57%);
+    repeating-linear-gradient(
+      0.8deg,
+      rgba(26, 13, 7, 0.14) 0 1px,
+      transparent 1px 5px,
+      rgba(205, 146, 86, 0.08) 6px 7px,
+      transparent 7px 12px
+    ),
+    repeating-linear-gradient(
+      -0.6deg,
+      transparent 0 4px,
+      rgba(20, 10, 5, 0.09) 5px 6px,
+      transparent 8px 15px
+    ),
+    radial-gradient(ellipse at 22% 45%, rgba(182, 126, 76, 0.18), transparent 58%),
+    radial-gradient(ellipse at 82% 10%, rgba(28, 14, 9, 0.25), transparent 55%);
+
   position: relative;
   isolation: isolate;
   margin: 0;
-  padding: 10px var(--shelf-frame) 0;
-  border: 1px solid #321c12;
-  border-radius: 3px;
+  padding: 13px var(--shelf-frame) 0;
+  border: 1px solid #2b170e;
+  border-radius: 6px;
   background:
-    linear-gradient(90deg, #160a06a6, transparent 5px, #c7894b30 9px, #2a160d 12px calc(100% - 12px), #bd885045 calc(100% - 8px), #170b07a6),
-    repeating-linear-gradient(89deg, #a66d3f30 0 1px, transparent 1px 3px, #17090445 4px 5px),
-    linear-gradient(105deg, #6a4128, #4e2a19 43%, #794b2e);
+    linear-gradient(
+      90deg,
+      rgba(20, 10, 5, 0.72),
+      rgba(148, 98, 56, 0.18) 5px,
+      rgba(210, 152, 92, 0.22) 11px,
+      #27140c 14px calc(100% - 14px),
+      rgba(204, 148, 88, 0.26) calc(100% - 10px),
+      rgba(18, 9, 5, 0.72)
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(166, 112, 64, 0.15) 0 1px,
+      transparent 1px 4px,
+      rgba(22, 10, 5, 0.2) 5px 6px
+    ),
+    linear-gradient(108deg, #653d24, #492817 44%, #6e4328);
   box-shadow:
-    inset 0 1px #dca46b6b,
-    inset 0 -1px #210e08,
-    0 1px 2px #25160e36,
-    0 12px 24px -17px #2d1a10ba;
+    inset 0 1px 0 rgba(232, 184, 128, 0.42),
+    inset 0 -1px 0 #1f0e07,
+    0 2px 4px rgba(34, 20, 12, 0.16),
+    0 22px 44px -22px rgba(32, 18, 10, 0.56);
 }
 
+/* Sculpted top walnut crown edge */
 .shelf3d::before {
   position: absolute;
   inset: 0 0 auto;
-  height: 9px;
-  border-radius: inherit;
-  background: var(--walnut-grain), linear-gradient(#a77243, #60371f 53%, #351d12);
-  box-shadow: 0 2px 4px #190d08aa;
+  z-index: 2;
+  height: 13px;
+  border-radius: 5px 5px 0 0;
+  background:
+    linear-gradient(180deg, rgba(238, 192, 138, 0.45), transparent 2px, transparent 62%, rgba(20, 10, 5, 0.55)),
+    var(--walnut-grain),
+    linear-gradient(92deg, #6f462a, #8b5c39 32%, #684026 65%, #7e5132);
+  box-shadow: 0 4px 10px rgba(14, 7, 4, 0.55);
   content: "";
+}
+
+.shelf3d-bay {
+  position: relative;
 }
 
 .shelf3d-row {
   position: relative;
   display: flex;
-  align-items: end;
+  align-items: flex-end;
   gap: var(--shelf-gap);
-  height: var(--shelf-row);
+  height: calc(var(--shelf-row) - var(--shelf-plank));
   margin: 0;
-  padding: 0 0 calc(var(--shelf-plank) + 3px);
+  padding: 0 var(--shelf-inset) 5px;
   list-style: none;
   background:
-    radial-gradient(ellipse at 52% 69%, #b4793b21, transparent 77%),
-    linear-gradient(180deg, #170b07e6, #24110b77 13%, transparent 42%, #be814832 78%, #170d08bb),
+    radial-gradient(ellipse 80% 65% at 50% 62%, rgba(164, 108, 58, 0.16), transparent 76%),
+    linear-gradient(
+      180deg,
+      rgba(16, 8, 4, 0.88) 0%,
+      rgba(26, 13, 8, 0.52) 12%,
+      transparent 38%,
+      rgba(176, 118, 66, 0.14) 76%,
+      rgba(18, 9, 5, 0.72) 100%
+    ),
     var(--walnut-grain),
-    linear-gradient(110deg, #42291c, #4e2d20 54%, #362116);
-  box-shadow: inset 9px 0 12px -9px #0e0704, inset -10px 0 14px -10px #0e0704;
+    linear-gradient(112deg, #3c2317, #4a2c1e 52%, #321d13);
+  box-shadow:
+    inset 12px 0 18px -10px rgba(10, 5, 2, 0.85),
+    inset -12px 0 18px -10px rgba(10, 5, 2, 0.85),
+    inset 0 12px 18px -10px rgba(10, 5, 2, 0.75);
 }
 
-.shelf3d-row:nth-child(even) {
-  background-position: 0 0, 0 0, 38px 12px, -20px 8px, 75px 0, -67px 10px, 0 0;
+.shelf3d-bay:nth-child(even) .shelf3d-row {
+  background-position: 0 0, 0 0, 42px 10px, -18px 8px, 70px 0, -64px 10px, 0 0;
 }
 
-.shelf3d-row::before,
-.shelf3d-row::after {
+/* Horizontal shelf deck floor where books rest */
+.shelf3d-row::before {
   position: absolute;
+  inset: auto 0 0;
+  height: var(--shelf-floor);
   pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(22, 11, 6, 0.65), rgba(92, 56, 33, 0.55) 45%, rgba(176, 126, 78, 0.42)),
+    var(--walnut-grain),
+    linear-gradient(#382013, #6e452b 65%, #956440);
+  box-shadow: inset 0 1px 3px rgba(12, 6, 3, 0.55);
   content: "";
 }
 
-.shelf3d-row::before {
-  inset: auto 0 var(--shelf-plank);
-  height: var(--shelf-floor);
-  background: var(--walnut-grain), linear-gradient(#321b10, #825438 68%, #ac7b50);
+/* Sculpted front wooden shelf edge / lip with engraved plaque */
+.shelf3d-plank {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--shelf-plank);
+  margin-inline: calc(-1 * var(--shelf-frame));
+  background:
+    linear-gradient(
+      180deg,
+      rgba(238, 192, 138, 0.52) 0%,
+      rgba(238, 192, 138, 0.14) 2px,
+      transparent 4px,
+      transparent 68%,
+      rgba(22, 10, 5, 0.68) 100%
+    ),
+    var(--walnut-grain),
+    linear-gradient(94deg, #5e3922, #7f5132 28%, #633d25 56%, #7d4f30 82%, #57331d);
+  box-shadow:
+    inset 0 -1px 0 #26130a,
+    0 5px 10px rgba(14, 7, 4, 0.5);
 }
 
-.shelf3d-row::after {
-  inset: auto calc(-1 * var(--shelf-frame)) 0;
-  height: var(--shelf-plank);
-  background:
-    linear-gradient(180deg, #d9a16c78, transparent 2px, transparent 57%, #211009ba),
-    var(--walnut-grain),
-    linear-gradient(94deg, #684128, #875734 29%, #69452d 58%, #845334 82%, #603921);
-  box-shadow: inset 0 -1px #321a10, 0 3px 5px #160b06a6;
+.shelf3d-bay:last-child .shelf3d-plank {
+  border-radius: 0 0 5px 5px;
+  box-shadow: inset 0 -1px 0 #26130a;
+}
+
+.shelf3d-plaque {
+  padding: 1px 10px;
+  border: 1px solid rgba(226, 188, 132, 0.24);
+  border-radius: 2px;
+  background: linear-gradient(180deg, rgba(32, 18, 11, 0.72), rgba(22, 12, 7, 0.85));
+  color: rgba(242, 224, 192, 0.82);
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  line-height: 1.35;
+  text-transform: uppercase;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 228, 184, 0.12),
+    0 1px 0 rgba(235, 190, 132, 0.18);
+  user-select: none;
 }
 
 .shelf3d-slot {
@@ -85,21 +169,37 @@
   position: relative;
   flex: 0 0 var(--shelf-book-size);
   min-width: 0;
-  height: calc((var(--shelf-row) - var(--shelf-plank) - 26px) * var(--shelf-book-scale));
+  height: calc((var(--shelf-row) - var(--shelf-plank) - 24px) * var(--shelf-book-scale));
   scroll-margin-block: 24px;
+}
+
+.shelf3d-slot[data-facing] {
+  margin-right: 11px;
+  --shelf-pull-x: 0px;
 }
 
 .shelf3d-slot[data-near-edge] {
   --shelf-pull-x: -56px;
 }
 
+/* Grounding shadow cast onto shelf deck and adjacent book */
 .shelf3d-slot::before {
   position: absolute;
-  inset: 2px -2px -2px 0;
+  inset: 3px -3px -3px 0;
   border-radius: 3px 4px 2px 2px;
-  box-shadow: 3px 1px 4px #1a0c069c, 0 3px 2px #1a0c06d4;
+  box-shadow:
+    3px 2px 6px rgba(18, 9, 4, 0.6),
+    0 4px 4px rgba(16, 8, 4, 0.82);
   content: "";
   pointer-events: none;
+}
+
+.shelf3d-slot[data-facing]::before {
+  inset: 4px -10px -4px 2px;
+  border-radius: 3px 5px 3px 3px;
+  box-shadow:
+    10px 8px 18px -2px rgba(12, 6, 3, 0.72),
+    0 6px 8px -2px rgba(12, 6, 3, 0.85);
 }
 
 .shelf3d-volume {
@@ -109,7 +209,12 @@
   transform: rotateZ(var(--shelf-book-lean));
   transform-origin: center bottom;
   transform-style: preserve-3d;
-  transition: transform 240ms cubic-bezier(.2, .75, .2, 1);
+  transition: transform 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.shelf3d-slot[data-facing] .shelf3d-volume {
+  transform: perspective(900px) rotateY(-8deg) rotateX(1deg);
+  transform-origin: left bottom;
 }
 
 .shelf3d-spine,
@@ -125,23 +230,33 @@
   inset: 0;
   display: flex;
   flex-direction: column;
-  align-items: start;
+  align-items: flex-start;
   justify-content: center;
   gap: 3px;
   padding: 15px 4px 17px;
   overflow: hidden;
   color: var(--shelf-ink);
   background:
-    linear-gradient(90deg, #160e0c77, #fff4 8%, #fff1 22%, transparent 60%, #08050466 94%, #080504a6),
-    repeating-linear-gradient(0deg, #fff1 0 1px, transparent 1px 3px),
-    repeating-linear-gradient(90deg, #0d090921 0 1px, transparent 1px 3px),
+    linear-gradient(
+      90deg,
+      rgba(16, 10, 8, 0.56),
+      rgba(255, 255, 255, 0.22) 10%,
+      rgba(255, 255, 255, 0.08) 26%,
+      transparent 60%,
+      rgba(8, 5, 4, 0.36) 91%,
+      rgba(8, 5, 4, 0.65)
+    ),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.05) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, rgba(12, 8, 8, 0.12) 0 1px, transparent 1px 3px),
     var(--shelf-cloth);
-  box-shadow: inset 0 1px #faf0d666, inset 0 -2px #0b080650;
+  box-shadow:
+    inset 0 2px 0 rgba(250, 240, 214, 0.34),
+    inset 0 -2px 0 rgba(10, 6, 4, 0.38);
   border-radius: 4px 4px 2px 2px / 3px 3px 2px 2px;
   writing-mode: vertical-rl;
   text-align: start;
-  font: 600 var(--shelf-spine-type-size)/1 Georgia, serif;
-  transform: translateZ(.5px);
+  font: 600 var(--shelf-spine-type-size)/1.05 var(--font-serif);
+  transform: translateZ(0.5px);
 }
 
 .shelf3d-spine::before,
@@ -152,16 +267,16 @@
   right: 4px;
   height: 4px;
   border-block: 1px solid currentColor;
-  opacity: .47;
+  opacity: 0.45;
   content: "";
 }
 
 .shelf3d-spine::before {
-  top: 6px;
+  top: 7px;
 }
 
 .shelf3d-spine::after {
-  bottom: 6px;
+  bottom: 7px;
 }
 
 .shelf3d-spine > bdi,
@@ -174,14 +289,15 @@
 }
 
 .shelf3d-spine > small {
-  font: 600 8px/1 system-ui, sans-serif;
-  letter-spacing: .04em;
+  font: 600 8px/1 var(--font-sans);
+  letter-spacing: 0.05em;
+  opacity: 0.85;
 }
 
 .shelf3d-slot[data-binding="1"] .shelf3d-spine {
   align-items: center;
-  font: 720 11px/1 system-ui, sans-serif;
-  letter-spacing: .07em;
+  font: 700 11px/1 var(--font-sans);
+  letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
@@ -207,15 +323,15 @@
 }
 
 .shelf3d-slot[data-binding="3"] .shelf3d-spine {
-  font: 750 12px/1 ui-monospace, monospace;
-  letter-spacing: -.015em;
+  font: 600 12px/1 var(--font-sans);
+  letter-spacing: 0.02em;
 }
 
 .shelf3d-slot[data-binding="4"] .shelf3d-spine {
   padding-top: 24px;
   background:
-    linear-gradient(90deg, #14090677, #fff3 9%, transparent 35%, #170b0866),
-    linear-gradient(0deg, transparent 14%, #0002 14% 85%, transparent 85%),
+    linear-gradient(90deg, rgba(20, 9, 6, 0.5), rgba(255, 255, 255, 0.18) 10%, transparent 38%, rgba(22, 10, 6, 0.45)),
+    linear-gradient(0deg, transparent 14%, rgba(0, 0, 0, 0.14) 14% 85%, transparent 85%),
     var(--shelf-cloth);
   font-variant: small-caps;
   font-weight: 700;
@@ -225,52 +341,89 @@
 .shelf3d-back {
   inset-block: 0;
   width: var(--shelf-book-depth);
-  border-radius: 2px 3px 3px 2px;
+  border-radius: 2px 4px 4px 2px;
   color: var(--shelf-ink);
   background:
-    repeating-linear-gradient(0deg, #fff1 0 1px, transparent 1px 3px),
-    linear-gradient(100deg, #10090655, transparent 26%, #ffffff14),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.05) 0 1px, transparent 1px 3px),
+    linear-gradient(100deg, rgba(16, 9, 6, 0.34), transparent 28%, rgba(255, 255, 255, 0.08)),
     var(--shelf-cloth);
 }
 
 .shelf3d-cover {
   left: 100%;
   overflow: hidden;
-  box-shadow: inset 0 0 0 1px #f8e6c33d, 2px 6px 9px #1a0b083d;
+  box-shadow:
+    inset 0 0 0 1px rgba(248, 230, 195, 0.24),
+    2px 6px 12px rgba(16, 8, 4, 0.38);
   transform: rotateY(90deg);
   transform-origin: left center;
 }
 
+/* Tactile bookbinding spine crease, edge specular highlight, and studio sheen */
 .shelf3d-cover::after {
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, #1d100a88, #fff4 3%, #170c0a44 6%, transparent 11%, transparent 92%, #0003);
-  box-shadow: inset 0 1px #ffefca55, inset 0 -1px #190e0b77;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      90deg,
+      rgba(22, 12, 8, 0.46) 0%,
+      rgba(255, 250, 240, 0.24) 2.5%,
+      rgba(18, 10, 6, 0.26) 5.5%,
+      rgba(255, 255, 255, 0.08) 7.5%,
+      transparent 13%,
+      transparent 93%,
+      rgba(0, 0, 0, 0.16) 100%
+    ),
+    linear-gradient(180deg, rgba(255, 248, 232, 0.14) 0%, transparent 18%, transparent 88%, rgba(16, 9, 5, 0.24) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 242, 214, 0.38),
+    inset 0 -1px 0 rgba(20, 10, 6, 0.5);
   content: "";
-}
-
-.shelf3d-slot[data-facing] {
-  --shelf-pull-x: 0px;
 }
 
 .shelf3d-slot[data-facing] .shelf3d-cover {
   left: 0;
+  z-index: 2;
   width: 100%;
-  transform: translateZ(.5px);
+  border-radius: 2px 5px 5px 2px;
+  transform: translateZ(0.5px);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 248, 236, 0.18),
+    0 2px 6px rgba(14, 7, 3, 0.45);
+}
+
+/* Visible 3D hardcover paper fore-edge + back-board lip for face-out books */
+.shelf3d-facing-pages {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  right: -9px;
+  z-index: 1;
+  width: 10px;
+  border-radius: 0 3px 3px 0;
+  background:
+    linear-gradient(180deg, rgba(26, 16, 10, 0.26), transparent 12%, transparent 86%, rgba(22, 12, 8, 0.34)),
+    repeating-linear-gradient(90deg, #ede2cd 0 1px, #d7c7aa 1px 2px, #f7f0e0 2px 3px);
+  box-shadow:
+    inset 2px 0 3px rgba(32, 20, 12, 0.32),
+    2px 0 0 #2c1e16,
+    3px 0 2px rgba(14, 7, 4, 0.55);
+  pointer-events: none;
 }
 
 .shelf3d-cover-type {
   position: absolute;
-  inset: 7px;
+  inset: 8px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 8px;
   overflow: hidden;
-  padding: 11px 5px 14px;
-  border: 1px solid currentColor;
+  padding: 12px 7px 14px;
+  border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
   text-align: center;
-  font: 600 16px/1.12 Georgia, serif;
+  font: 600 15px/1.16 var(--font-serif);
   overflow-wrap: anywhere;
 }
 
@@ -282,9 +435,10 @@
 }
 
 .shelf3d-cover-type small {
-  font: 650 8px/1.25 system-ui, sans-serif;
-  letter-spacing: .06em;
+  font: 600 8px/1.25 var(--font-sans);
+  letter-spacing: 0.08em;
   text-transform: uppercase;
+  opacity: 0.82;
 }
 
 .shelf3d-cover > img {
@@ -293,6 +447,17 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: center;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+.shelf3d-cover[data-loaded] > img {
+  opacity: 1;
+}
+
+.shelf3d-cover[data-loaded] > .shelf3d-cover-type {
+  opacity: 0;
 }
 
 .shelf3d-back {
@@ -301,9 +466,9 @@
   transform-origin: right center;
 }
 
-/* Paper edges and plank are inspired by Shirin Manzari's CSS bookshelf (MIT). */
+/* Paper edges inspired by Shirin Manzari's CSS bookshelf (MIT). */
 .shelf3d-pages {
-  background: repeating-linear-gradient(90deg, #bba98b 0 1px, #e9dcc4 1px 3px, #d6c6a9 3px 4px);
+  background: repeating-linear-gradient(90deg, #bba98b 0 1px, #eee2cc 1px 3px, #d7c6a9 3px 4px);
 }
 
 .shelf3d-fore-edge {
@@ -320,13 +485,69 @@
   transform-origin: center top;
 }
 
+/* Archival floating hover/focus bookplate tooltip */
+.shelf3d-tooltip {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 132px;
+  max-width: 220px;
+  padding: 6px 10px;
+  border: 1px solid #e2dfd5;
+  border-radius: 7px;
+  background: #fffdf8;
+  color: #22251d;
+  box-shadow:
+    0 10px 26px -8px rgba(24, 18, 12, 0.36),
+    0 2px 6px rgba(24, 18, 12, 0.14);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 5px);
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+
+.shelf3d-slot[data-near-left] .shelf3d-tooltip {
+  left: 0;
+  transform: translate(0, 5px);
+}
+
+.shelf3d-slot[data-near-edge] .shelf3d-tooltip {
+  left: auto;
+  right: 0;
+  transform: translate(0, 5px);
+}
+
+.shelf3d-tooltip > strong {
+  overflow: hidden;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shelf3d-tooltip > span {
+  overflow: hidden;
+  color: #66655c;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .shelf3d-hit {
   position: absolute;
   inset: 0;
-  z-index: 2;
+  z-index: 3;
   padding: 0;
   border: 0;
-  border-radius: 3px;
+  border-radius: 4px;
   background: transparent;
   cursor: pointer;
   touch-action: pan-y pinch-zoom;
@@ -334,52 +555,83 @@
 
 .shelf3d-hit:focus-visible,
 .shelf3d-slot[data-selected] .shelf3d-hit {
-  outline: 2px solid #ffe1aa;
-  outline-offset: 2px;
+  outline: 2px solid #f6dca6;
+  outline-offset: 3px;
   box-shadow: 0 0 0 2px #26150e;
 }
 
 .shelf3d-slot:has(.shelf3d-hit:focus-visible),
 .shelf3d-slot[data-selected] {
-  z-index: 2;
+  z-index: 4;
 }
 
 .shelf3d-slot:not([data-resting]):is(:has(.shelf3d-hit:focus-visible), [data-selected]) .shelf3d-volume {
-  transform: perspective(650px) translate3d(var(--shelf-pull-x), -11px, 19px) rotateY(-47deg) rotateX(5deg);
+  transform: perspective(750px) translate3d(var(--shelf-pull-x), -10px, 20px) rotateY(-48deg) rotateX(4deg);
 }
 
 .shelf3d-slot[data-facing]:not([data-resting]):is(:has(.shelf3d-hit:focus-visible), [data-selected]) .shelf3d-volume {
-  transform: perspective(650px) translate3d(0, -9px, 16px) rotateY(-9deg) rotateX(5deg);
+  transform: perspective(900px) translate3d(0, -8px, 16px) rotateY(-14deg) rotateX(3deg);
+}
+
+.shelf3d-slot:not([data-resting]):has(.shelf3d-hit:focus-visible) .shelf3d-tooltip {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.shelf3d-slot[data-near-left]:not([data-resting]):has(.shelf3d-hit:focus-visible) .shelf3d-tooltip,
+.shelf3d-slot[data-near-edge]:not([data-resting]):has(.shelf3d-hit:focus-visible) .shelf3d-tooltip {
+  transform: translate(0, 0);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .shelf3d-slot:not([data-resting]):has(.shelf3d-hit:hover) {
-    z-index: 3;
+    z-index: 5;
   }
 
   .shelf3d-slot:not([data-resting]):has(.shelf3d-hit:hover) .shelf3d-volume {
-    transform: perspective(650px) translate3d(var(--shelf-pull-x), -13px, 26px) rotateY(-55deg) rotateX(5deg);
+    transform: perspective(750px) translate3d(var(--shelf-pull-x), -12px, 26px) rotateY(-54deg) rotateX(4deg);
   }
 
   .shelf3d-slot[data-facing]:not([data-resting]):has(.shelf3d-hit:hover) .shelf3d-volume {
-    transform: perspective(650px) translate3d(0, -10px, 19px) rotateY(-11deg) rotateX(5deg);
+    transform: perspective(900px) translate3d(0, -10px, 20px) rotateY(-15deg) rotateX(3deg);
+  }
+
+  .shelf3d-slot:not([data-resting]):has(.shelf3d-hit:hover) .shelf3d-tooltip {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+
+  .shelf3d-slot[data-near-left]:not([data-resting]):has(.shelf3d-hit:hover) .shelf3d-tooltip,
+  .shelf3d-slot[data-near-edge]:not([data-resting]):has(.shelf3d-hit:hover) .shelf3d-tooltip {
+    transform: translate(0, 0);
   }
 }
 
 .shelf3d[data-compact] {
-  --shelf-row: 175px;
-  --shelf-plank: 12px;
-  --shelf-floor: 5px;
-  --shelf-spine-type-size: 13px;
+  --shelf-row: 192px;
+  --shelf-plank: 18px;
+  --shelf-floor: 8px;
+  --shelf-frame: 10px;
+  --shelf-inset: 14px;
+  --shelf-spine-type-size: 12.5px;
 }
 
 .shelf3d[data-compact] .shelf3d-cover-type {
-  font-size: 14px;
+  font-size: 13.5px;
+}
+
+.shelf3d[data-compact] .shelf3d-plaque {
+  font-size: 8.5px;
+  padding: 0 8px;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .shelf3d .shelf3d-slot .shelf3d-volume {
     transform: rotateZ(var(--shelf-book-lean)) !important;
+    transition: none;
+  }
+
+  .shelf3d-tooltip {
     transition: none;
   }
 
@@ -392,10 +644,10 @@
 
 .shelf3d-readers {
   position: absolute;
-  right: 1px;
-  bottom: 1px;
-  left: 1px;
-  z-index: 1;
+  right: 2px;
+  bottom: 4px;
+  left: 2px;
+  z-index: 4;
   display: flex;
   justify-content: center;
   align-items: center;
@@ -408,33 +660,34 @@
   place-items: center;
   box-sizing: border-box;
   flex: 0 0 auto;
-  min-width: 14px;
-  height: 15px;
+  min-width: 16px;
+  height: 17px;
   border-radius: 50%;
   color: #fff6e4;
   background: #30251d;
-  font: 650 7px/1 system-ui, sans-serif;
+  font: 650 7.5px/1 var(--font-sans);
+  box-shadow: 0 1px 3px rgba(14, 8, 4, 0.65);
 }
 
 .shelf3d-reader {
-  width: 15px;
-  padding: 1px;
+  width: 17px;
+  padding: 1.5px;
   background: conic-gradient(#eac786 var(--shelf-reader-progress), #30251d 0);
 }
 
 .shelf3d-reader > * {
   display: grid;
   place-items: center;
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   object-fit: cover;
   background: #30251d;
 }
 
 .shelf3d-overflow {
-  padding-inline: 2px;
-  border-radius: 8px;
+  padding-inline: 3px;
+  border-radius: 9px;
 }
 
 .shelf3d-readers > * + * {

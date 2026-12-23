@@ -404,26 +404,40 @@ export function BookDetailDialog({
           <p className="py-6 text-center text-sm text-muted">Book details are unavailable.</p>
         ) : (
           <div className="space-y-6">
-            <section className="flex flex-col gap-5 sm:flex-row">
-              <BookCover
-                id={book.id}
-                title={book.title}
-                cover={book.cover}
-                size="lg"
-                className="mx-auto rounded-sm shadow-lg sm:mx-0 sm:h-60 sm:w-40"
-              />
-              <div className="min-w-0 flex-1 space-y-3">
+            <section className="grid gap-6 sm:grid-cols-[13.5rem_1fr] sm:items-start">
+              <div className="flex items-center justify-center rounded-xl border border-line/80 bg-[#eeeae0]/70 px-6 py-7">
+                <div className="book-stage-volume">
+                  <span className="book-stage-face">
+                    <BookCover
+                      id={book.id}
+                      title={book.title}
+                      cover={book.cover}
+                      size="lg"
+                      className="h-56 w-40 rounded-none shadow-none ring-0"
+                    />
+                  </span>
+                  <span className="book-stage-pages" aria-hidden="true" />
+                </div>
+              </div>
+              <div className="min-w-0 flex-1 space-y-4">
                 {book.editions.length > 1 && onSelectEdition ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label htmlFor={editionSelectId} className="text-sm font-medium text-ink">Edition</label>
-                    <select id={editionSelectId} value={trackTargetEditionId} disabled={progressBusy}
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <label htmlFor={editionSelectId} className="text-xs font-semibold tracking-[0.08em] text-muted uppercase">Edition</label>
+                    <select
+                      id={editionSelectId}
+                      value={trackTargetEditionId}
+                      disabled={progressBusy}
                       onChange={(event) => void onSelectEdition(event.target.value)}
-                      className="min-h-11 rounded-md border border-line bg-surface px-2.5 py-1 text-sm text-ink">
+                      className="min-h-10 rounded-lg border border-line bg-surface px-3 py-1.5 text-sm font-medium text-ink shadow-[0_1px_2px_rgba(36,40,30,0.04)] focus:border-accent focus:outline-none"
+                    >
                       {book.editions.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
                     </select>
                   </div>
                 ) : book.editions.length > 0 && (
-                  <p className="text-sm text-muted">{edition?.label ?? book.editions[0]?.label}</p>
+                  <p className="text-xs font-medium tracking-[0.06em] text-muted uppercase">
+                    {edition?.label ?? book.editions[0]?.label}
+                    {edition?.pages ? ` · ${edition.pages} pages` : ""}
+                  </p>
                 )}
 
                 {book.description ? (
@@ -512,7 +526,7 @@ export function BookDetailDialog({
                 sortedChapters.length === 0 ? (
                   <p className="mt-3 text-sm text-muted">No chapters yet</p>
                 ) : (
-                  <ul aria-label="Chapters" className="mt-3 divide-y divide-line">
+                  <ul aria-label="Chapters" className="mt-3 divide-y divide-line/80 overflow-hidden rounded-xl border border-line bg-surface">
                     {sortedChapters.map((chapter) => {
                       const updating = optimisticCheck?.id === chapter.id;
                       const isChecked = trackingViewedEdition && (updating ? optimisticCheck.checked : checkedSet.has(chapter.id));
@@ -520,8 +534,8 @@ export function BookDetailDialog({
                       const interactive = trackingViewedEdition && canTrackProgress;
                       return (
                         <li key={chapter.id}>
-                          <label className={cx("flex min-h-11 items-center gap-3 px-4 py-2.5",
-                            interactive && "cursor-pointer hover:bg-canvas/80", isPending && "opacity-65")}>
+                          <label className={cx("flex min-h-11 items-center gap-3 px-4 py-2.5 transition-colors reduce-motion",
+                            interactive && "cursor-pointer hover:bg-canvas/75", isPending && "opacity-65")}>
                             {trackingViewedEdition && (
                               <input type="checkbox" checked={isChecked} disabled={!interactive}
                                 aria-disabled={!interactive || isPending || progressBusy || !onToggleChapter}

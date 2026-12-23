@@ -271,8 +271,18 @@ export function SelectedBook({
         />
       )}
       {canEditBooks && editor === "chapters" && detail?.edition && (
-        <EditChaptersDialog open spaceId={spaceId} bookId={bookId} edition={detail.edition}
-          olEntries={olToc} onClose={() => setEditor(undefined)} onSaved={changed} />
+        <EditChaptersDialog
+          open
+          spaceId={spaceId}
+          bookId={bookId}
+          edition={detail.edition}
+          bookTitle={detail.book.title}
+          bookAuthor={detail.book.author}
+          olWorkId={detail.book.ol_work_id}
+          olEntries={olToc}
+          onClose={() => setEditor(undefined)}
+          onSaved={changed}
+        />
       )}
     </>
   );

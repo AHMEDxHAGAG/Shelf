@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Plus, Search, Settings2, Volume2, VolumeX } from "lucide-react";
+import { Mail, Pencil, Plus, Search, Settings2, Trash2, Users, Volume2, VolumeX } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { SignInScreen, useAuth } from "@/auth";
@@ -300,42 +300,121 @@ function SpaceWorkspace({
     <main className={workspaceLayout}>
       {error && <ErrorBanner className="mb-5" message={error} onRetry={invalidate} />}
       <div hidden={!browsing}>
-        <div className="flex items-end justify-between gap-4 pb-5 sm:pt-6 sm:pb-7">
+        <div className="flex flex-col gap-5 pb-6 sm:flex-row sm:items-end sm:justify-between sm:pt-4 sm:pb-8">
           <div className="min-w-0">
-            <h1 ref={heading} tabIndex={-1} dir="auto" className="font-serif text-[clamp(2.2rem,5vw,4.4rem)] leading-none tracking-[-.055em] wrap-anywhere">
+            <p className="text-[11px] font-semibold tracking-[0.16em] text-muted uppercase">
+              Reading space
+            </p>
+            <h1
+              ref={heading}
+              tabIndex={-1}
+              dir="auto"
+              className="mt-1.5 font-serif text-[clamp(2.35rem,5vw,4.1rem)] leading-[1.02] tracking-[-0.035em] text-ink wrap-anywhere"
+            >
               {space.name}
             </h1>
-            <p className="mt-3 text-sm text-muted">
-              {snapshot && <>{snapshot.books.length} {snapshot.books.length === 1 ? "book" : "books"} · </>}
-              {directory.members.length} {directory.members.length === 1 ? "reader" : "readers"}
+            <p className="mt-2.5 text-sm text-muted">
+              Click any book on the shelf to inspect editions and track chapters together.
             </p>
           </div>
-          {flags.can_add_books && (
-            <Button variant="primary" aria-label="Add Book" className="shrink-0 mb-1 px-3 sm:px-5" onClick={() => setAddOpen(true)}>
-              <Plus size={16} aria-hidden="true" /> Add book
-            </Button>
-          )}
+
+          <div className="flex flex-wrap items-end gap-5 sm:shrink-0 sm:gap-7">
+            <div className="flex items-baseline gap-6 border-r border-line/80 pr-5 sm:pr-7">
+              {snapshot ? (
+                <div>
+                  <div className="font-serif text-3xl leading-none tracking-tight text-ink tabular-nums">
+                    {snapshot.books.length}
+                  </div>
+                  <div className="mt-1 text-xs text-muted">
+                    {snapshot.books.length === 1 ? "book" : "books"}
+                  </div>
+                </div>
+              ) : null}
+              <div>
+                <div className="font-serif text-3xl leading-none tracking-tight text-ink tabular-nums">
+                  {directory.members.length}
+                </div>
+                <div className="mt-1 text-xs text-muted">
+                  {directory.members.length === 1 ? "reader" : "readers"}
+                </div>
+              </div>
+            </div>
+
+            {flags.can_add_books && (
+              <Button
+                variant="primary"
+                aria-label="Add Book"
+                className="shrink-0 px-4 sm:px-5"
+                onClick={() => setAddOpen(true)}
+              >
+                <Plus size={16} aria-hidden="true" /> Add book
+              </Button>
+            )}
+          </div>
         </div>
-        <div className="mb-4 flex items-center gap-1 border-y border-line py-1">
-          <label className="flex min-w-0 flex-1 items-center gap-3 text-muted">
-            <Search size={18} aria-hidden="true" />
-            <input type="search" aria-label="Search shelf" placeholder="Search by title or author"
-              className="h-11 min-w-0 flex-1 text-ink placeholder:text-muted sm:text-sm"
-              value={query} onChange={event => setQuery(event.target.value)} />
+
+        <div className="mb-5 flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-1.5 shadow-[0_2px_10px_-6px_rgba(36,40,30,0.12)]">
+          <label className="flex min-w-0 flex-1 items-center gap-2.5 text-muted">
+            <Search size={17} className="shrink-0" aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="Search shelf"
+              placeholder="Find a title or author on this shelf..."
+              className="h-9 min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-muted/80 focus:outline-none"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
           </label>
-          {!reducedMotion && <Button size="sm" variant="ghost" aria-label="Sound" title="Book sounds" aria-pressed={sound} onClick={onToggleSound}>
-            {sound ? <Volume2 size={17}/> : <VolumeX size={17}/>}
-          </Button>}
-          <Button size="sm" variant="ghost" aria-label="Shelf settings" aria-expanded={settings} onClick={() => setSettings(!settings)}>
-            <Settings2 size={17}/><span className="hidden sm:inline">Settings</span>
-          </Button>
+          <div className="flex shrink-0 items-center gap-1 border-l border-line/80 pl-1.5">
+            {!reducedMotion && (
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label="Sound"
+                title="Book sounds"
+                aria-pressed={sound}
+                onClick={onToggleSound}
+                className="min-h-9 min-w-9 px-2 text-muted hover:text-ink"
+              >
+                {sound ? <Volume2 size={16} /> : <VolumeX size={16} />}
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label="Shelf settings"
+              aria-expanded={settings}
+              onClick={() => setSettings(!settings)}
+              className="min-h-9 px-2.5 text-xs font-medium text-muted hover:text-ink"
+            >
+              <Settings2 size={15} />
+              <span className="hidden sm:inline">Manage</span>
+            </Button>
+          </div>
         </div>
-        {settings && <div className="mb-4 flex flex-wrap justify-end gap-1">
-          {membership.is_owner && <Button size="sm" variant="ghost" onClick={() => setPanel("rename")}>Rename space</Button>}
-          <Button size="sm" variant="ghost" onClick={() => setPanel("members")}>Members</Button>
-          {canSeeInvites && <Button size="sm" variant="ghost" onClick={() => setPanel("invites")}>Invites</Button>}
-          {flags.can_delete_books && <Button size="sm" variant="ghost" onClick={() => setPanel("trash")}>Trash</Button>}
-        </div>}
+
+        {settings && (
+          <div className="mb-5 flex flex-wrap items-center justify-end gap-1.5 rounded-xl border border-line/90 bg-surface/85 p-2 shadow-[0_6px_18px_-10px_rgba(36,40,30,0.14)]">
+            {membership.is_owner && (
+              <Button size="sm" variant="ghost" onClick={() => setPanel("rename")} className="min-h-9 text-xs text-muted hover:text-ink">
+                <Pencil size={14} aria-hidden="true" /> Rename space
+              </Button>
+            )}
+            <Button size="sm" variant="ghost" onClick={() => setPanel("members")} className="min-h-9 text-xs text-muted hover:text-ink">
+              <Users size={14} aria-hidden="true" /> Members
+            </Button>
+            {canSeeInvites && (
+              <Button size="sm" variant="ghost" onClick={() => setPanel("invites")} className="min-h-9 text-xs text-muted hover:text-ink">
+                <Mail size={14} aria-hidden="true" /> Invites
+              </Button>
+            )}
+            {flags.can_delete_books && (
+              <Button size="sm" variant="ghost" onClick={() => setPanel("trash")} className="min-h-9 text-xs text-muted hover:text-ink">
+                <Trash2 size={14} aria-hidden="true" /> Trash
+              </Button>
+            )}
+          </div>
+        )}
       </div>
       {addOpen && !selectedBookId && flags.can_add_books && (
         <AddBookDialog
@@ -409,9 +488,25 @@ function SpaceWorkspace({
             onSelectBook={selectBook} onBookSound={onBookOpenSound} />
         ) : (
           <div className="shelf3d" role="status">
-            <div className="shelf3d-row"><div className="m-auto text-center font-serif text-xl text-[#fff3dc] italic">
-            {term ? <>No matching books <button className="underline" onClick={() => setQuery("")}>Clear search</button></> : "This shelf is empty"}
-            </div></div>
+            <div className="shelf3d-bay">
+              <div className="shelf3d-row">
+                <div className="m-auto text-center font-serif text-xl text-[#f5e7cb] italic">
+                  {term ? (
+                    <>
+                      No matching books{" "}
+                      <button className="underline underline-offset-4 hover:text-white" onClick={() => setQuery("")}>
+                        Clear search
+                      </button>
+                    </>
+                  ) : (
+                    "This shelf is empty"
+                  )}
+                </div>
+              </div>
+              <div className="shelf3d-plank" aria-hidden="true">
+                <span className="shelf3d-plaque">Shelf 01 · 0 books</span>
+              </div>
+            </div>
           </div>
         ) : !error && <LoadingState label="Loading the shelf..." />}
       </div>

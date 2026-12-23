@@ -34,23 +34,27 @@ type Config struct {
 }
 
 type Client struct {
-	database  *db.DB
-	olURL     string
-	googleURL string
-	userAgent string
-	googleKey string
-	http      *http.Client
-	flights   singleflight.Group
-	nextPrune atomic.Int64
+	database   *db.DB
+	olURL      string
+	googleURL  string
+	audibleURL string
+	audnexURL  string
+	userAgent  string
+	googleKey  string
+	http       *http.Client
+	flights    singleflight.Group
+	nextPrune  atomic.Int64
 }
 
 func New(database *db.DB, config Config) *Client {
 	return &Client{
-		database:  database,
-		olURL:     "https://openlibrary.org",
-		googleURL: "https://www.googleapis.com",
-		userAgent: "Shelf/1.0 (" + strings.TrimSpace(config.OpenLibraryContact) + ")",
-		googleKey: strings.TrimSpace(config.GoogleBooksAPIKey),
+		database:   database,
+		olURL:      "https://openlibrary.org",
+		googleURL:  "https://www.googleapis.com",
+		audibleURL: defaultAudibleURL,
+		audnexURL:  defaultAudnexURL,
+		userAgent:  "Shelf/1.0 (" + strings.TrimSpace(config.OpenLibraryContact) + ")",
+		googleKey:  strings.TrimSpace(config.GoogleBooksAPIKey),
 		http: &http.Client{
 			Timeout:       8 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

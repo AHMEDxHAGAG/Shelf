@@ -188,6 +188,7 @@ export function AddBookDialog({
     setProviderCover(prefill.cover_ref ? { provider: prefill.provider, cover_ref: prefill.cover_ref } : null);
     setOlWorkId(prefill.ol_work_id ?? "");
     const firstEdition = prefill.editions[0];
+    const tocEdition = prefill.editions.find((ed) => ed.chapters.length > 0) ?? firstEdition;
     setEditionLabel(firstEdition?.label ?? DEFAULT_EDITION_LABEL);
     setIsbn13(firstEdition?.isbn13 ?? prefill.isbn13 ?? "");
     setOlEditionId(firstEdition?.ol_edition_id ?? "");
@@ -198,15 +199,15 @@ export function AddBookDialog({
           ? String(prefill.pages)
           : "",
     );
-    if (firstEdition && firstEdition.chapters.length > 0) {
-      setChapterRows(firstEdition.chapters.map((ch) => createChapterRow(ch.title)));
-      setTocSource(firstEdition.toc_source);
+    if (tocEdition && tocEdition.chapters.length > 0) {
+      setChapterRows(tocEdition.chapters.map((ch) => createChapterRow(ch.title)));
+      setTocSource(tocEdition.toc_source);
     } else {
       setChapterRows(createInitialRows());
       setTocSource("manual");
     }
-    const providerToc = prefill.provider === "ol" && firstEdition?.toc_source === "ol"
-      ? firstEdition.chapters.map(({ title: chapterTitle }) => ({ title: chapterTitle, level: 0 }))
+    const providerToc = tocEdition && tocEdition.chapters.length > 0
+      ? tocEdition.chapters.map(({ title: chapterTitle }) => ({ title: chapterTitle, level: 0 }))
       : undefined;
     setOlTocEntries(prefill.ol_toc_entries ?? providerToc);
     setConflict(null);
@@ -724,6 +725,23 @@ export function AddBookDialog({
               rows={chapterRows}
               tocSource={tocSource}
               olEntries={olTocEntries}
+              onFetchChapters={async () => {
+                const { data } = await api.GET("/spaces/{spaceId}/chapters/suggest", {
+                  params: {
+                    path: { spaceId },
+                    query: {
+                      title: title.trim(),
+                      ...(author.trim() ? { author: author.trim() } : {}),
+                      ...(olWorkId.trim() ? { ol_work_id: olWorkId.trim() } : {}),
+                    },
+                  },
+                });
+                return {
+                  chapters: data?.chapters ?? [],
+                  source: data?.source ?? null,
+                };
+              }}
+              canFetchChapters={Boolean(title.trim())}
               disabled={submitting}
               onChange={(nextRows, nextSource) => {
                 setChapterRows(nextRows);

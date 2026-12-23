@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useId, useRef, useState, type ChangeEvent } from "react";
-import { ImagePlus, Loader2, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { ImagePlus, Loader2, RefreshCw, Sparkles, Type } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { CoverImageError, resizeCover } from "@/lib/images";
 import { BookCover, Button, ErrorBanner, cx } from "@/ui";
+import { providerCoverPreviewUrl } from "./coverPreview";
 
 type Cover = components["schemas"]["Cover"];
 
@@ -57,6 +58,7 @@ export function CoverPicker({
   const uploadAbortRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
   const previewUrlRef = useRef<string | null>(null);
+  const autoCopiedKeyRef = useRef<string | null>(null);
 
   const [isCopying, setIsCopying] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
@@ -64,6 +66,14 @@ export function CoverPicker({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
   const [lastFile, setLastFile] = useState<File | null>(null);
+  const [useTextFallback, setUseTextFallback] = useState(false);
+
+  const providerKey = providerCover?.cover_ref
+    ? `${providerCover.provider}:${providerCover.cover_ref}`
+    : null;
+  const providerPreviewUrl = providerCover
+    ? providerCoverPreviewUrl(providerCover.provider, providerCover.cover_ref)
+    : null;
 
   useEffect(() => {
     onBusyChange?.(isCopying || isUploading);
@@ -97,6 +107,7 @@ export function CoverPicker({
     copyAbortRef.current = controller;
     const seq = (requestSeqRef.current += 1);
 
+    setUseTextFallback(false);
     setIsCopying(true);
     setCopyError(null);
     setUploadError(null);
@@ -123,7 +134,7 @@ export function CoverPicker({
       setCopyError(
         formatError(
           error,
-          "Could not fetch the provider cover. Try again, upload an image, or continue without a cover.",
+          "Could not fetch the provider cover. Retry, upload an image, or use a text cover instead.",
         ),
       );
     } finally {
@@ -134,15 +145,32 @@ export function CoverPicker({
     }
   }, [disabled, onChange, providerCover, revokeLocalPreview, spaceId]);
 
+  // Automatically stage the search-result cover so real cover art is primary, not text fallback.
+  useEffect(() => {
+    if (!providerKey) {
+      autoCopiedKeyRef.current = null;
+      return;
+    }
+    if (disabled || value || useTextFallback) return;
+    if (autoCopiedKeyRef.current === providerKey) return;
+    autoCopiedKeyRef.current = providerKey;
+    void handleCopyProviderCover();
+  }, [disabled, handleCopyProviderCover, providerKey, useTextFallback, value]);
+
   const uploadFile = useCallback(
     async (file: File) => {
-      if (disabled || copyAbortRef.current) return;
+      if (disabled) return;
+
+      copyAbortRef.current?.abort();
+      copyAbortRef.current = null;
+      setIsCopying(false);
 
       uploadAbortRef.current?.abort();
       const controller = new AbortController();
       uploadAbortRef.current = controller;
       const seq = (requestSeqRef.current += 1);
 
+      setUseTextFallback(false);
       setLastFile(file);
       setIsUploading(true);
       setUploadError(null);
@@ -179,7 +207,7 @@ export function CoverPicker({
         setUploadError(
           formatError(
             error,
-            "Could not upload this cover image. Try again or continue without a cover.",
+            "Could not upload this cover image. Try again or use a text cover instead.",
           ),
         );
       } finally {
@@ -200,7 +228,7 @@ export function CoverPicker({
     void uploadFile(file);
   };
 
-  const handleRemoveCover = () => {
+  const handleUseManualText = () => {
     copyAbortRef.current?.abort();
     uploadAbortRef.current?.abort();
     requestSeqRef.current += 1;
@@ -210,41 +238,53 @@ export function CoverPicker({
     setUploadError(null);
     setIsCopying(false);
     setIsUploading(false);
+    setUseTextFallback(true);
     onChange(null);
   };
 
+  const hasImageCover = Boolean(
+    localPreviewUrl || value || (!useTextFallback && !copyError && providerPreviewUrl && isCopying),
+  );
+
   const previewCover: Cover | null = localPreviewUrl
     ? { id: "local-preview", public_url: localPreviewUrl }
-    : value;
+    : value
+      ? value
+      : !useTextFallback && !copyError && providerPreviewUrl
+        ? { id: "provider-preview", public_url: providerPreviewUrl }
+        : null;
+
+  const displayTitle = title.trim() || "Untitled book";
   const providerName = providerCover?.provider === "google" ? "Google Books" : "Open Library";
 
   return (
     <div
       className={cx(
-        "border-t border-line pt-4",
+        "rounded-xl border border-line bg-surface p-4 shadow-[0_1px_3px_rgba(36,40,30,0.04)]",
         className,
       )}
     >
-      <div className="flex items-center gap-4">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
         <div className="relative shrink-0 self-start">
           <BookCover
             id={bookId}
-            title={title.trim() || "Untitled book"}
+            title={displayTitle}
             cover={previewCover}
             size="md"
+            className="h-32 w-[5.5rem] rounded-[4px] shadow-[2px_6px_14px_-4px_rgba(24,20,14,0.3)]"
           />
           {isUploading || isCopying ? (
             <div
               role="status"
               aria-live="polite"
-              className="absolute inset-0 flex items-center justify-center rounded-[4px] bg-canvas/75"
+              className="absolute inset-0 flex items-center justify-center rounded-[4px] bg-canvas/70 backdrop-blur-[1px]"
             >
               <Loader2
                 className="h-5 w-5 text-accent motion-safe:animate-spin"
                 aria-hidden="true"
               />
               <span className="sr-only">
-                {isCopying ? "Fetching provider cover..." : "Uploading cover..."}
+                {isCopying ? "Saving cover image..." : "Uploading cover..."}
               </span>
             </div>
           ) : null}
@@ -252,50 +292,33 @@ export function CoverPicker({
 
         <div className="min-w-0 flex-1 space-y-3">
           <div>
-            <p className="text-sm font-medium text-ink">Book cover</p>
+            <p className="text-sm font-semibold text-ink">Book cover</p>
             <p className="mt-0.5 text-xs text-muted">
-              Optional. Large images resize automatically.
+              {isCopying
+                ? `Saving ${providerName} cover automatically…`
+                : isUploading
+                  ? "Resizing and uploading your cover…"
+                  : hasImageCover
+                    ? "Cover image ready. You can upload a different image or fall back to a text cover."
+                    : "Using text cover fallback. Upload an image to replace it."}
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            {providerCover?.cover_ref ? (
-              <Button
-                variant="secondary"
-                disabled={disabled || isCopying || isUploading}
-                onClick={() => void handleCopyProviderCover()}
-              >
-                {isCopying ? (
-                  <>
-                    <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" />
-                    Fetching cover...
-                  </>
-                ) : copyError ? (
-                  <>
-                    <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                    Retry provider cover
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="h-4 w-4" aria-hidden="true" />
-                    Use {providerName} cover
-                  </>
-                )}
-              </Button>
-            ) : null}
+          <input
+            ref={fileInputRef}
+            id={inputId}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            disabled={disabled || isUploading}
+            onChange={handleFileChange}
+            className="sr-only"
+          />
 
-            <input
-              ref={fileInputRef}
-              id={inputId}
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              disabled={disabled || isCopying || isUploading}
-              onChange={handleFileChange}
-              className="sr-only"
-            />
+          <div className="flex flex-wrap gap-2">
             <Button
               variant="secondary"
-              disabled={disabled || isCopying || isUploading}
+              size="sm"
+              disabled={disabled || isUploading}
               onClick={() => fileInputRef.current?.click()}
             >
               {isUploading ? (
@@ -311,15 +334,42 @@ export function CoverPicker({
               )}
             </Button>
 
-            {value || localPreviewUrl ? (
-              <Button variant="ghost" disabled={disabled} onClick={handleRemoveCover}>
-                <Trash2 className="h-4 w-4" aria-hidden="true" />
-                Remove cover
+            {hasImageCover ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={disabled}
+                onClick={handleUseManualText}
+              >
+                <Type className="h-4 w-4" aria-hidden="true" />
+                Use text cover
+              </Button>
+            ) : null}
+
+            {providerCover?.cover_ref && (useTextFallback || copyError) ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={disabled || isCopying || isUploading}
+                onClick={() => void handleCopyProviderCover()}
+                className="text-accent"
+              >
+                {copyError ? (
+                  <>
+                    <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                    Retry {providerName} cover
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-4 w-4" aria-hidden="true" />
+                    Use {providerName} cover
+                  </>
+                )}
               </Button>
             ) : null}
 
             {onSkip ? (
-              <Button variant="ghost" disabled={disabled} onClick={onSkip}>
+              <Button variant="ghost" size="sm" disabled={disabled} onClick={onSkip}>
                 Continue without cover
               </Button>
             ) : null}

@@ -27,6 +27,7 @@ const (
 func Register(mux policy.Registrar, client *Client) {
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/search", client.HandleSearch)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/providers/{provider}/{providerId}", client.HandlePrefill)
+	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/chapters/suggest", client.HandleSuggestChapters)
 }
 
 func (c *Client) HandleSearch(w http.ResponseWriter, r *http.Request) {
@@ -117,6 +118,47 @@ func (c *Client) HandlePrefill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, prefill)
+}
+
+func (c *Client) HandleSuggestChapters(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	if _, err := c.requireAccess(ctx, r); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	params, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		httpx.WriteError(w, r, httpx.Malformed)
+		return
+	}
+	title := params.Get("title")
+	if len(params["title"]) != 1 || !utf8.ValidString(title) || !httpx.ValidText(title, 300) {
+		httpx.WriteError(w, r, httpx.Invalid("title"))
+		return
+	}
+	author := params.Get("author")
+	if params.Has("author") && (len(params["author"]) != 1 || !utf8.ValidString(author) || utf8.RuneCountInString(author) > 300) {
+		httpx.WriteError(w, r, httpx.Invalid("author"))
+		return
+	}
+	workID := ""
+	if params.Has("ol_work_id") {
+		rawWork := strings.TrimSpace(params.Get("ol_work_id"))
+		if len(params["ol_work_id"]) != 1 {
+			httpx.WriteError(w, r, httpx.Invalid("ol_work_id"))
+			return
+		}
+		if rawWork != "" {
+			workID = olID(rawWork, "/works/", workIDPattern)
+			if workID == "" {
+				httpx.WriteError(w, r, httpx.Invalid("ol_work_id"))
+				return
+			}
+		}
+	}
+	suggestion := c.suggestChapters(ctx, strings.TrimSpace(title), strings.TrimSpace(author), workID)
+	httpx.JSON(w, http.StatusOK, suggestion)
 }
 
 func (c *Client) requireAccess(ctx context.Context, r *http.Request) (uuid.UUID, error) {

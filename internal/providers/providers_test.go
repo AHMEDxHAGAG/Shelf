@@ -177,8 +177,8 @@ func TestProviderSearchPrefillAndDisabledGoogle(t *testing.T) {
 		case "/books/OL3M.json":
 			fmt.Fprint(w, `{"key":"/books/OL3M","title":"Requested printing","isbn_10":["0306406152"],"number_of_pages":320,"works":[{"key":"/works/OL1W"}],"table_of_contents":[{"title":" "},{"label":"Chapter 2","pagenum":"00:08:00.000"},{"title":"A real chapter","level":0}]}`)
 		case "/works/OL1W/editions.json":
-			if r.URL.Query().Get("limit") != "20" {
-				t.Error("edition scan must be limited to 20")
+			if r.URL.Query().Get("limit") != "100" {
+				t.Error("edition scan must be limited to 100")
 			}
 			fmt.Fprint(w, `{"entries":[{"key":"/books/OL4M","title":"Foreign printing","languages":[{"key":"/languages/fre"}]},{"key":"/books/OL3M"},{"key":"/books/OL5M","title":"Other printing","languages":[{"key":"/languages/eng"}]}]}`)
 		default:
@@ -189,6 +189,7 @@ func TestProviderSearchPrefillAndDisabledGoogle(t *testing.T) {
 	defer ol.Close()
 	client := New(database, Config{OpenLibraryContact: "books@example.test"})
 	client.olURL, client.googleURL = ol.URL, google.URL
+	client.audibleURL, client.audnexURL = "", ""
 
 	page, next, err := client.search(t.Context(), "A book", "", 0)
 	if err != nil || next != 1 || len(page.Items) != 1 || page.Items[0].ProviderID != "OL1W" {
@@ -274,6 +275,7 @@ func TestProviderSearchPrefillAndDisabledGoogle(t *testing.T) {
 	// Use a separate instance, like a subsequent Vercel invocation.
 	staleClient := New(database, Config{OpenLibraryContact: "books@example.test"})
 	staleClient.olURL = outage.URL
+	staleClient.audibleURL, staleClient.audnexURL = "", ""
 	prefill, err = staleClient.olPrefill(t.Context(), "OL1W", "OL3M")
 	if err != nil || !strings.Contains(strings.Join(prefill.Warnings, " "), "cached result") {
 		t.Fatalf("stale prefill warnings = %v, err=%v", prefill.Warnings, err)
@@ -320,6 +322,7 @@ func TestGoogleFallbackAndCoverCache(t *testing.T) {
 	defer google.Close()
 	client := New(database, Config{OpenLibraryContact: "library@example.test", GoogleBooksAPIKey: "test-key"})
 	client.olURL, client.googleURL = ol.URL, google.URL
+	client.audibleURL, client.audnexURL = "", ""
 	if page, _, err := client.search(t.Context(), "complete", "", 0); err != nil || len(page.Items) != 1 ||
 		page.Items[0].Provider != openLibrary || googleCalls.Load() != 0 {
 		t.Fatalf("complete OL search = %+v, err=%v, Google calls=%d", page, err, googleCalls.Load())

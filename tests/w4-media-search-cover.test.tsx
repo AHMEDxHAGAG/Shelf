@@ -153,6 +153,8 @@ describe("BookSearchPanel", () => {
     expect(screen.getByText("Open Library")).toBeInTheDocument();
     expect(screen.getByText("ISBN 9780441172719")).toBeInTheDocument();
     expect(screen.getByText("658 pages")).toBeInTheDocument();
+    const coverImgs = document.querySelectorAll('img[src*="covers.openlibrary.org/b/id/12345-M.jpg"]');
+    expect(coverImgs.length).toBe(1);
 
     fireEvent.click(screen.getByRole("button", { name: /load more/i }));
     expect(await screen.findByText("Dune Messiah")).toBeInTheDocument();
@@ -256,7 +258,7 @@ describe("BookSearchPanel", () => {
 });
 
 describe("CoverPicker", () => {
-  it("copies provider cover, supports retry after failure, and lets user continue without cover", async () => {
+  it("automatically stages provider cover, supports retry after failure, and lets user fall back to text cover", async () => {
     let attempts = 0;
     const onChange = vi.fn();
     const onSkip = vi.fn();
@@ -279,7 +281,7 @@ describe("CoverPicker", () => {
       return new Response("Not found", { status: 404 });
     });
 
-    render(
+    const { rerender } = render(
       <CoverPicker
         spaceId={spaceId}
         title="Dune"
@@ -290,7 +292,7 @@ describe("CoverPicker", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /use open library cover/i }));
+    // Auto-fetches on mount; first attempt fails and exposes retry banner.
     expect(await screen.findByText(/open library cover timed out/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /try again/i }));
@@ -300,6 +302,22 @@ describe("CoverPicker", () => {
         public_url: "https://blob.example/copied.webp",
       }),
     );
+
+    rerender(
+      <CoverPicker
+        spaceId={spaceId}
+        title="Dune"
+        value={{ id: "cov-copied", public_url: "https://blob.example/copied.webp" }}
+        onChange={onChange}
+        providerCover={{ provider: "ol", cover_ref: "998877" }}
+        onSkip={onSkip}
+      />,
+    );
+
+    // Once staged, primary options are Upload cover and Use text cover (fallback).
+    expect(screen.getByRole("button", { name: /upload cover/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /use text cover/i }));
+    expect(onChange).toHaveBeenCalledWith(null);
 
     fireEvent.click(screen.getByRole("button", { name: /continue without cover/i }));
     expect(onSkip).toHaveBeenCalledOnce();
@@ -369,7 +387,7 @@ describe("CoverPicker", () => {
     );
 
     expect(screen.getByAltText("Cover of Dune")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /remove cover/i }));
+    fireEvent.click(screen.getByRole("button", { name: /use text cover/i }));
     expect(onChange).toHaveBeenCalledWith(null);
   });
 

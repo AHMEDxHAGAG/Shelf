@@ -111,9 +111,11 @@ describe("SpaceSwitcher", () => {
     fireEvent.error(avatar);
     expect(screen.getByRole("img", { name: "Nadia Mansour" })).toHaveTextContent("NM");
 
-    const switcher = screen.getByRole("combobox");
-    expect(switcher).toHaveDisplayValue("Home Shelf");
-    fireEvent.change(switcher, { target: { value: "s2" } });
+    const switcher = screen.getByRole("combobox", { name: /your spaces/i });
+    expect(switcher).toHaveTextContent("Home Shelf");
+    fireEvent.click(switcher);
+    const option = screen.getByRole("option", { name: /book club/i });
+    fireEvent.click(option);
     expect(onSelectSpace).toHaveBeenCalledWith("s2");
 
     fireEvent.click(screen.getByRole("button", { name: /new space/i }));

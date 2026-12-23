@@ -592,6 +592,59 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/chapters/suggest:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [providers]
+      summary: Suggest book chapters
+      operationId: suggestChapters
+      x-shelf-permission: A|E
+      parameters:
+        - name: title
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 300
+        - name: author
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 300
+        - name: ol_work_id
+          in: query
+          required: false
+          schema:
+            type: string
+            pattern: ^(?:/works/)?[Oo][Ll][0-9]+[Ww]$
+      responses:
+        '200':
+          description: Suggested chapter titles from Open Library or book catalogs.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChapterSuggestion'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /spaces/{spaceId}/covers/upload:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
@@ -2694,6 +2747,19 @@ components:
           type: array
           items:
             type: string
+    ChapterSuggestion:
+      type: object
+      additionalProperties: false
+      required: [source, chapters]
+      properties:
+        source:
+          type: [string, 'null']
+          enum: [ol, catalog, null]
+        chapters:
+          type: array
+          items:
+            $ref: '#/components/schemas/NewChapterInput'
+          maxItems: 1000
     Candidate:
       type: object
       additionalProperties: false
