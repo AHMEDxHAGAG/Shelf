@@ -1,0 +1,374 @@
+import "./setup-jest-dom";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearAccessToken, setAccessToken } from "../src/api/client";
+import type { components } from "../src/api/generated/schema";
+import { AuthContext, type AuthContextValue } from "../src/auth/AuthProvider";
+import {
+  INVITE_STORAGE_KEY,
+  InvitesPanel,
+  JoinSpacePage,
+} from "../src/features/invites";
+import { MembersPanel, derivePreset } from "../src/features/members";
+
+type Invite = components["schemas"]["Invite"];
+type Member = components["schemas"]["Member"];
+type Space = components["schemas"]["Space"];
+
+const validToken = `hdr.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 600 })).replace(/=+$/, "")}.sig`;
+
+const ownerMember: Member = {
+  profile: {
+    id: "u-owner",
+    display_name: "Maya Lin",
+    avatar_url: "https://lh3.googleusercontent.com/maya.png",
+  },
+  is_owner: true,
+  flags: {
+    can_add_books: true,
+    can_edit_books: true,
+    can_delete_books: true,
+    can_invite: true,
+    can_track_progress: true,
+  },
+  version: "1",
+  joined_at: "2026-12-01T00:00:00Z",
+};
+
+const readerMember: Member = {
+  profile: {
+    id: "u-reader",
+    display_name: "Omar Farouk",
+    avatar_url: null,
+  },
+  is_owner: false,
+  flags: {
+    can_add_books: false,
+    can_edit_books: false,
+    can_delete_books: false,
+    can_invite: false,
+    can_track_progress: true,
+  },
+  version: "2",
+  joined_at: "2026-12-02T00:00:00Z",
+};
+
+beforeEach(() => {
+  setAccessToken(validToken);
+  sessionStorage.clear();
+  window.history.replaceState(null, "", "/");
+});
+
+afterEach(() => {
+  cleanup();
+  clearAccessToken();
+  sessionStorage.clear();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
+});
+
+function makeAuthValue(overrides: Partial<AuthContextValue>): AuthContextValue {
+  return {
+    status: "unauthenticated",
+    profile: null,
+    error: null,
+    isSigningIn: false,
+    signInWithGoogle: vi.fn().mockResolvedValue(undefined),
+    signOut: vi.fn().mockResolvedValue(undefined),
+    retryAuth: vi.fn().mockResolvedValue(undefined),
+    clearError: vi.fn(),
+    ...overrides,
+  };
+}
+
+describe("MembersPanel", () => {
+  it("derives exact presets and Custom accurately", () => {
+    expect(derivePreset(true, ownerMember.flags)).toBe("Owner");
+    expect(derivePreset(false, readerMember.flags)).toBe("Reader");
+    expect(
+      derivePreset(false, {
+        can_add_books: true,
+        can_edit_books: true,
+        can_delete_books: true,
+        can_invite: false,
+        can_track_progress: true,
+      }),
+    ).toBe("Editor");
+    expect(
+      derivePreset(false, {
+        can_add_books: false,
+        can_edit_books: false,
+        can_delete_books: false,
+        can_invite: false,
+        can_track_progress: false,
+      }),
+    ).toBe("Viewer");
+    expect(
+      derivePreset(false, {
+        can_add_books: true,
+        can_edit_books: false,
+        can_delete_books: false,
+        can_invite: false,
+        can_track_progress: true,
+      }),
+    ).toBe("Custom");
+  });
+
+  it("renders avatars with no-referrer, toggles individual switches, and handles last_owner", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const req = input as Request;
+      const path = new URL(req.url).pathname;
+      if (req.method === "PATCH" && path === "/api/v1/spaces/s1/members/u-reader") {
+        const body = await req.json();
+        expect(body).toEqual({
+          version: "2",
+          is_owner: false,
+          flags: { ...readerMember.flags, can_add_books: true },
+        });
+        return Response.json({
+          ...readerMember,
+          version: "3",
+          flags: body.flags,
+        });
+      }
+      if (req.method === "POST" && path === "/api/v1/spaces/s1/leave") {
+        return Response.json(
+          {
+            error: {
+              code: "last_owner",
+              message: "Cannot leave as last owner",
+              request_id: "req-1",
+            },
+          },
+          { status: 409 },
+        );
+      }
+      throw new Error(`Unexpected ${req.method} ${path}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onMemberUpdated = vi.fn();
+    render(
+      <MembersPanel
+        spaceId="s1"
+        members={[ownerMember, readerMember]}
+        currentUserId="u-owner"
+        canManage
+        onMemberUpdated={onMemberUpdated}
+      />,
+    );
+
+    expect(screen.getByAltText("Maya Lin")).toHaveAttribute("referrerpolicy", "no-referrer");
+    expect(screen.getAllByText("Owner").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("Reader").length).toBeGreaterThanOrEqual(1);
+
+    const addSwitch = screen.getByRole("switch", { name: "Add books for Omar Farouk" });
+    expect(addSwitch).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(addSwitch);
+
+    await waitFor(() => {
+      expect(onMemberUpdated).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /leave space/i }));
+    fireEvent.click(screen.getByRole("button", { name: /confirm leave/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /promote another owner before leaving or demoting yourself/i,
+    );
+  });
+
+  it("handles stale_version and triggers refresh", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          {
+            error: {
+              code: "stale_version",
+              message: "Stale",
+              request_id: "req-2",
+              details: { current_version: "5" },
+            },
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+    const onRefresh = vi.fn();
+
+    render(
+      <MembersPanel
+        spaceId="s1"
+        members={[ownerMember, readerMember]}
+        currentUserId="u-owner"
+        canManage
+        onRefresh={onRefresh}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("switch", { name: "Edit books for Omar Farouk" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/changed elsewhere/i);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("InvitesPanel", () => {
+  it("creates an invite with defaults, shows one-time URL warning, and revokes active invites", async () => {
+    const activeInvite: Invite = {
+      id: "inv-1",
+      creator: "u-owner",
+      created_at: "2026-12-20T00:00:00Z",
+      expires_at: "2027-01-20T00:00:00Z",
+      revoked_at: null,
+      max_uses: 5,
+      uses: 1,
+    };
+    const revokedInvite: Invite = {
+      ...activeInvite,
+      id: "inv-2",
+      revoked_at: "2026-12-21T00:00:00Z",
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const req = input as Request;
+      const path = new URL(req.url).pathname;
+      if (req.method === "POST" && path === "/api/v1/spaces/s1/invites") {
+        expect(await req.json()).toEqual({ max_uses: 1, hours: 72 });
+        return Response.json(
+          {
+            invite: { ...activeInvite, id: "inv-new", max_uses: 1, uses: 0 },
+            join_url: "/join#token=secret-token-123",
+          },
+          { status: 201 },
+        );
+      }
+      if (req.method === "DELETE" && path === "/api/v1/spaces/s1/invites/inv-1") {
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected ${req.method} ${path}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onInviteCreated = vi.fn();
+    const onInviteRevoked = vi.fn();
+    render(
+      <InvitesPanel
+        spaceId="s1"
+        invites={[activeInvite, revokedInvite]}
+        onInviteCreated={onInviteCreated}
+        onInviteRevoked={onInviteRevoked}
+      />,
+    );
+
+    expect(screen.getByLabelText(/max uses/i)).toHaveValue(1);
+    expect(screen.getByLabelText(/expires in/i)).toHaveValue(72);
+    expect(screen.getByText("Active")).toBeInTheDocument();
+    expect(screen.getByText("Revoked")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /create invite link/i }));
+    expect(await screen.findByText(/won't be shown again/i)).toBeInTheDocument();
+    expect(screen.getByLabelText("Invite join URL")).toHaveValue(
+      `${window.location.origin}/join#token=secret-token-123`,
+    );
+    expect(onInviteCreated).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /revoke invite/i }));
+    await waitFor(() => {
+      expect(onInviteRevoked).toHaveBeenCalledWith("inv-1");
+    });
+  });
+});
+
+describe("JoinSpacePage", () => {
+  it("immediately strips #token= from URL, stores only in sessionStorage, and prompts Google sign-in", async () => {
+    window.history.replaceState(null, "", "/join#token=tok-abc-xyz");
+    const signInWithGoogle = vi.fn().mockResolvedValue(undefined);
+    const auth = makeAuthValue({ status: "unauthenticated", signInWithGoogle });
+
+    render(
+      <AuthContext.Provider value={auth}>
+        <JoinSpacePage />
+      </AuthContext.Provider>,
+    );
+
+    const signInBtn = await screen.findByRole("button", { name: /sign in with google to join/i });
+    expect(window.location.hash).toBe("");
+    expect(sessionStorage.getItem(INVITE_STORAGE_KEY)).toBe("tok-abc-xyz");
+
+    fireEvent.click(signInBtn);
+    expect(signInWithGoogle).toHaveBeenCalledWith("/join");
+  });
+
+  it("accepts token when signed in, calls onJoined, and clears sessionStorage", async () => {
+    sessionStorage.setItem(INVITE_STORAGE_KEY, "tok-ready");
+    const space: Space = {
+      id: "s-joined",
+      name: "Cozy Club",
+      revision: "1",
+      my_membership: readerMember,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const req = input as Request;
+        expect(new URL(req.url).pathname).toBe("/api/v1/invites/accept");
+        expect(await req.json()).toEqual({ token: "tok-ready" });
+        return Response.json(space);
+      }),
+    );
+
+    const onJoined = vi.fn();
+    const auth = makeAuthValue({
+      status: "authenticated",
+      profile: readerMember.profile,
+    });
+
+    render(
+      <AuthContext.Provider value={auth}>
+        <JoinSpacePage onJoined={onJoined} />
+      </AuthContext.Provider>,
+    );
+
+    await waitFor(() => {
+      expect(onJoined).toHaveBeenCalledWith(space);
+    });
+    expect(sessionStorage.getItem(INVITE_STORAGE_KEY)).toBeNull();
+  });
+
+  it("shows clear message and clears sessionStorage on 404 invite_unavailable", async () => {
+    window.history.replaceState(null, "", "/join#token=expired-tok");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          {
+            error: {
+              code: "invite_unavailable",
+              message: "Unavailable",
+              request_id: "req-404",
+            },
+          },
+          { status: 404 },
+        ),
+      ),
+    );
+
+    const auth = makeAuthValue({
+      status: "authenticated",
+      profile: readerMember.profile,
+    });
+
+    render(
+      <AuthContext.Provider value={auth}>
+        <JoinSpacePage />
+      </AuthContext.Provider>,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /invalid, expired, or revoked/i,
+    );
+    expect(window.location.hash).toBe("");
+    expect(sessionStorage.getItem(INVITE_STORAGE_KEY)).toBeNull();
+  });
+});

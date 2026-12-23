@@ -1,0 +1,759 @@
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ApiError, api } from "@/api/client";
+import type { components } from "@/api/generated/schema";
+import {
+  ChapterEditor,
+  MAX_CHAPTER_TITLE_LENGTH,
+  createChapterRow,
+  rowsToChapterInputs,
+  type ChapterEditorRow,
+} from "@/features/chapters";
+import type { OpenLibraryTocEntry } from "@/lib/toc";
+import { Button, Dialog, ErrorBanner } from "@/ui";
+
+type Book = components["schemas"]["Book"];
+type BookDraft = components["schemas"]["BookDraft"];
+type Candidate = components["schemas"]["Candidate"];
+type Cover = components["schemas"]["Cover"];
+type Decision = components["schemas"]["Decision"];
+type Edition = components["schemas"]["Edition"];
+type EditionDraft = components["schemas"]["EditionDraft"];
+type Prefill = components["schemas"]["Prefill"];
+
+export interface AddBookPrefill extends Prefill {
+  ol_toc_entries?: readonly OpenLibraryTocEntry[];
+}
+
+export interface AddBookSearchStepHelpers {
+  onSelectPrefill: (prefill: AddBookPrefill) => void;
+  onSwitchToManual: () => void;
+}
+
+export interface AddBookCoverPickerHelpers {
+  coverId: string | null;
+  coverUrl: string | null;
+  onChange: (cover: Cover | null) => void;
+  disabled: boolean;
+}
+
+export interface AddBookDialogProps {
+  open: boolean;
+  onClose: () => void;
+  spaceId: string;
+  canAddBooks?: boolean;
+  canEditBooks?: boolean;
+  canTrackProgress?: boolean;
+  onCreated?: (book: Book) => void;
+  onEditionAdded?: (bookId: string, edition: Edition) => void;
+  onTrackExisting?: (bookId: string) => void;
+  onRestoreDeleted?: (bookId: string) => void;
+  renderSearchStep?: (helpers: AddBookSearchStepHelpers) => ReactNode;
+  renderCoverPicker?: (helpers: AddBookCoverPickerHelpers) => ReactNode;
+  initialMode?: "search" | "manual";
+}
+
+type ConflictState =
+  | {
+      kind: "duplicate_book";
+      matchedBy: "ol_work_id" | "isbn13" | "ol_edition_id";
+      candidates: Candidate[];
+      actions: ("track_existing" | "add_edition")[];
+    }
+  | {
+      kind: "possible_duplicate";
+      candidates: Candidate[];
+      actions: ("track_existing" | "confirm_distinct")[];
+      digest: string;
+    }
+  | {
+      kind: "deleted_match";
+      matchedBy: "ol_work_id" | "isbn13" | "ol_edition_id" | "title_author";
+      candidates: Candidate[];
+      actions: ("restore" | "create_new_after_delete")[];
+      digest: string;
+    }
+  | {
+      kind: "identity_conflict";
+      message: string;
+      candidates: Candidate[];
+    };
+
+const DEFAULT_EDITION_LABEL = "Default Edition";
+const MAX_TITLE_LENGTH = 300;
+const MAX_AUTHOR_LENGTH = 300;
+const MAX_DESCRIPTION_LENGTH = 10_000;
+const MAX_EDITION_LABEL_LENGTH = 200;
+const MAX_PAGES = 100_000;
+
+function createInitialRows(): ChapterEditorRow[] {
+  return [createChapterRow(), createChapterRow()];
+}
+
+function describeMatchField(field: "ol_work_id" | "isbn13" | "ol_edition_id" | "title_author"): string {
+  switch (field) {
+    case "ol_work_id":
+      return "Open Library work ID";
+    case "isbn13":
+      return "ISBN-13";
+    case "ol_edition_id":
+      return "Open Library edition ID";
+    case "title_author":
+      return "title and author";
+  }
+}
+
+export function AddBookDialog({
+  open,
+  onClose,
+  spaceId,
+  canAddBooks = true,
+  canEditBooks = false,
+  canTrackProgress = false,
+  onCreated,
+  onEditionAdded,
+  onTrackExisting,
+  onRestoreDeleted,
+  renderSearchStep,
+  renderCoverPicker,
+  initialMode,
+}: AddBookDialogProps) {
+  const defaultMode: "search" | "manual" =
+    renderSearchStep ? (initialMode ?? "search") : "manual";
+
+  const [mode, setMode] = useState<"search" | "manual">(defaultMode);
+  const [title, setTitle] = useState("");
+  const [author, setAuthor] = useState("");
+  const [description, setDescription] = useState("");
+  const [olWorkId, setOlWorkId] = useState("");
+  const [cover, setCover] = useState<Cover | null>(null);
+  const [editionLabel, setEditionLabel] = useState(DEFAULT_EDITION_LABEL);
+  const [isbn13, setIsbn13] = useState("");
+  const [olEditionId, setOlEditionId] = useState("");
+  const [pages, setPages] = useState("");
+  const [chapterRows, setChapterRows] = useState<ChapterEditorRow[]>(createInitialRows);
+  const [tocSource, setTocSource] = useState<EditionDraft["toc_source"]>("manual");
+  const [olTocEntries, setOlTocEntries] = useState<readonly OpenLibraryTocEntry[] | undefined>(undefined);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<ConflictState | null>(null);
+  const [pendingEditionBookId, setPendingEditionBookId] = useState<string | null>(null);
+
+  const titleInputRef = useRef<HTMLInputElement>(null);
+  const titleId = useId();
+  const authorId = useId();
+  const descriptionId = useId();
+  const workIdId = useId();
+  const editionLabelId = useId();
+  const isbnId = useId();
+  const olEditionIdId = useId();
+  const pagesId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    setMode(renderSearchStep ? (initialMode ?? "search") : "manual");
+    setTitle("");
+    setAuthor("");
+    setDescription("");
+    setOlWorkId("");
+    setCover(null);
+    setEditionLabel(DEFAULT_EDITION_LABEL);
+    setIsbn13("");
+    setOlEditionId("");
+    setPages("");
+    setChapterRows(createInitialRows());
+    setTocSource("manual");
+    setOlTocEntries(undefined);
+    setSubmitting(false);
+    setError(null);
+    setConflict(null);
+    setPendingEditionBookId(null);
+  }, [open, renderSearchStep, initialMode]);
+
+  function handleSelectPrefill(prefill: AddBookPrefill) {
+    setTitle(prefill.title);
+    setAuthor(prefill.author ?? "");
+    setDescription(prefill.description ?? "");
+    setOlWorkId(prefill.ol_work_id ?? "");
+    const firstEdition = prefill.editions[0];
+    setEditionLabel(firstEdition?.label ?? DEFAULT_EDITION_LABEL);
+    setIsbn13(firstEdition?.isbn13 ?? prefill.isbn13 ?? "");
+    setOlEditionId(firstEdition?.ol_edition_id ?? "");
+    setPages(
+      firstEdition?.pages != null
+        ? String(firstEdition.pages)
+        : prefill.pages != null
+          ? String(prefill.pages)
+          : "",
+    );
+    if (firstEdition && firstEdition.chapters.length > 0) {
+      setChapterRows(firstEdition.chapters.map((ch) => createChapterRow(ch.title)));
+      setTocSource(firstEdition.toc_source);
+    } else {
+      setChapterRows(createInitialRows());
+      setTocSource("manual");
+    }
+    setOlTocEntries(prefill.ol_toc_entries);
+    setConflict(null);
+    setError(null);
+    setMode("manual");
+  }
+
+  function buildEditionDraft(): EditionDraft | string {
+    const trimmedLabel = editionLabel.trim();
+    if (!trimmedLabel) return "Edition label is required.";
+    if (Array.from(trimmedLabel).length > MAX_EDITION_LABEL_LENGTH) {
+      return `Edition label must be ${MAX_EDITION_LABEL_LENGTH} characters or fewer.`;
+    }
+
+    let parsedPages: number | null = null;
+    const trimmedPages = pages.trim();
+    if (trimmedPages.length > 0) {
+      const numericPages = Number(trimmedPages);
+      if (!Number.isInteger(numericPages) || numericPages < 1 || numericPages > MAX_PAGES) {
+        return `Pages must be a whole number between 1 and ${MAX_PAGES.toLocaleString()}.`;
+      }
+      parsedPages = numericPages;
+    }
+
+    const chapters = rowsToChapterInputs(chapterRows).map(({ title: chTitle }) => ({ title: chTitle }));
+    if (chapters.some((ch) => Array.from(ch.title).length > MAX_CHAPTER_TITLE_LENGTH)) {
+      return `Each chapter title must be ${MAX_CHAPTER_TITLE_LENGTH} characters or fewer.`;
+    }
+
+    return {
+      label: trimmedLabel,
+      isbn13: isbn13.trim() || null,
+      ol_edition_id: olEditionId.trim() || null,
+      pages: parsedPages,
+      toc_source: tocSource,
+      chapters,
+    };
+  }
+
+  function buildBookDraft(decision?: Decision): BookDraft | string {
+    const trimmedTitle = title.trim();
+    const trimmedAuthor = author.trim();
+    const trimmedDescription = description.trim();
+    const trimmedWorkId = olWorkId.trim();
+
+    if (!trimmedTitle) {
+      titleInputRef.current?.focus();
+      return "Title is required.";
+    }
+    if (Array.from(trimmedTitle).length > MAX_TITLE_LENGTH) {
+      return `Title must be ${MAX_TITLE_LENGTH} characters or fewer.`;
+    }
+    if (!trimmedAuthor) return "Author is required.";
+    if (Array.from(trimmedAuthor).length > MAX_AUTHOR_LENGTH) {
+      return `Author must be ${MAX_AUTHOR_LENGTH} characters or fewer.`;
+    }
+    if (Array.from(trimmedDescription).length > MAX_DESCRIPTION_LENGTH) {
+      return `Description must be ${MAX_DESCRIPTION_LENGTH} characters or fewer.`;
+    }
+
+    const edition = buildEditionDraft();
+    if (typeof edition === "string") return edition;
+
+    return {
+      title: trimmedTitle,
+      author: trimmedAuthor,
+      description: trimmedDescription || null,
+      ol_work_id: trimmedWorkId || null,
+      cover_id: cover?.id ?? null,
+      edition,
+      ...(decision ? { decision } : {}),
+    };
+  }
+
+  async function submitDraft(decision?: Decision) {
+    if (submitting) return;
+    const draft = buildBookDraft(decision);
+    if (typeof draft === "string") {
+      setError(draft);
+      return;
+    }
+
+    setError(null);
+    setConflict(null);
+    setSubmitting(true);
+    try {
+      const { data } = await api.POST("/spaces/{spaceId}/books", {
+        params: { path: { spaceId } },
+        body: draft,
+      });
+      if (!data) throw new Error("Could not add book.");
+      onCreated?.(data);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) {
+        const { payload } = cause;
+        if (payload.code === "duplicate_book") {
+          setConflict({
+            kind: "duplicate_book",
+            matchedBy: payload.details.matched_by,
+            candidates: payload.details.candidates,
+            actions: payload.details.actions,
+          });
+          return;
+        }
+        if (payload.code === "possible_duplicate") {
+          setConflict({
+            kind: "possible_duplicate",
+            candidates: payload.details.candidates,
+            actions: payload.details.actions,
+            digest: payload.details.digest,
+          });
+          return;
+        }
+        if (payload.code === "deleted_match") {
+          setConflict({
+            kind: "deleted_match",
+            matchedBy: payload.details.matched_by,
+            candidates: payload.details.candidates,
+            actions: payload.details.actions,
+            digest: payload.details.digest,
+          });
+          return;
+        }
+        if (payload.code === "identity_conflict") {
+          setConflict({
+            kind: "identity_conflict",
+            message: cause.message,
+            candidates: payload.details.candidates,
+          });
+          return;
+        }
+      }
+      setError(cause instanceof ApiError ? cause.message : "Could not add the book. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleAddEditionToExisting(bookId: string) {
+    if (pendingEditionBookId) return;
+    const edition = buildEditionDraft();
+    if (typeof edition === "string") {
+      setError(edition);
+      return;
+    }
+
+    setError(null);
+    setPendingEditionBookId(bookId);
+    try {
+      const { data } = await api.POST("/spaces/{spaceId}/books/{bookId}/editions", {
+        params: { path: { spaceId, bookId } },
+        body: edition,
+      });
+      if (!data) throw new Error("Could not add edition.");
+      setConflict(null);
+      onEditionAdded?.(bookId, data);
+    } catch (cause) {
+      setError(cause instanceof ApiError ? cause.message : "Could not add another edition.");
+    } finally {
+      setPendingEditionBookId(null);
+    }
+  }
+
+  function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void submitDraft();
+  }
+
+  const canAttachEdition = canAddBooks || canEditBooks;
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Add a book"
+      description={
+        renderSearchStep
+          ? "Search for a book or enter its details and chapters manually."
+          : "Enter book details, edition info, and optional chapters."
+      }
+      size="xl"
+      initialFocusRef={mode === "manual" ? titleInputRef : undefined}
+      dismissible={!submitting && !pendingEditionBookId}
+    >
+      <div className="space-y-5">
+        {renderSearchStep ? (
+          <div role="tablist" aria-label="Add book mode" className="flex gap-1.5 border-b border-line/80 pb-3">
+            <Button
+              role="tab"
+              aria-selected={mode === "search"}
+              size="sm"
+              variant={mode === "search" ? "primary" : "secondary"}
+              onClick={() => setMode("search")}
+            >
+              Search
+            </Button>
+            <Button
+              role="tab"
+              aria-selected={mode === "manual"}
+              size="sm"
+              variant={mode === "manual" ? "primary" : "secondary"}
+              onClick={() => setMode("manual")}
+            >
+              Manual entry
+            </Button>
+          </div>
+        ) : null}
+
+        {error ? <ErrorBanner message={error} onDismiss={() => setError(null)} /> : null}
+
+        {conflict ? (
+          <div
+            role="alertdialog"
+            aria-label="Duplicate or conflict notice"
+            className="space-y-3 rounded-xl border border-accent/40 bg-accent/10 p-4"
+          >
+            {conflict.kind === "duplicate_book" ? (
+              <>
+                <h3 className="font-serif text-lg font-semibold text-ink">
+                  Already on this shelf
+                </h3>
+                <p className="text-sm text-ink/90">
+                  A book on this shelf matches this {describeMatchField(conflict.matchedBy)}.
+                </p>
+              </>
+            ) : conflict.kind === "possible_duplicate" ? (
+              <>
+                <h3 className="font-serif text-lg font-semibold text-ink">
+                  Possible duplicate
+                </h3>
+                <p className="text-sm text-ink/90">
+                  A book with this title and author is already on the shelf. Track the existing
+                  book or add this anyway as a distinct book.
+                </p>
+              </>
+            ) : conflict.kind === "deleted_match" ? (
+              <>
+                <h3 className="font-serif text-lg font-semibold text-ink">
+                  Matching book found in trash
+                </h3>
+                <p className="text-sm text-ink/90">
+                  A deleted book matches this {describeMatchField(conflict.matchedBy)}. Restore it
+                  or create a new book.
+                </p>
+              </>
+            ) : (
+              <>
+                <h3 className="font-serif text-lg font-semibold text-ink">
+                  Conflicting book identifiers
+                </h3>
+                <p className="text-sm text-ink/90">
+                  {conflict.message || "The Open Library work ID and ISBN point to different books. Please verify your metadata."}
+                </p>
+              </>
+            )}
+
+            {conflict.candidates.length > 0 ? (
+              <ul className="space-y-2">
+                {conflict.candidates.map((candidate) => (
+                  <li
+                    key={candidate.book.id}
+                    className="space-y-2 rounded-lg border border-line bg-surface p-3"
+                  >
+                    <div>
+                      <p dir="auto" className="font-serif text-base font-semibold text-ink">
+                        {candidate.book.title}
+                      </p>
+                      <p dir="auto" className="text-xs text-muted">
+                        {candidate.book.author}
+                      </p>
+                      {candidate.editions.length > 0 ? (
+                        <p className="mt-1 text-xs text-muted">
+                          Editions: {candidate.editions.map((ed) => ed.label).join(", ")}
+                        </p>
+                      ) : null}
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {(conflict.kind === "duplicate_book" || conflict.kind === "possible_duplicate") &&
+                      canTrackProgress &&
+                      onTrackExisting ? (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() => onTrackExisting(candidate.book.id)}
+                        >
+                          {conflict.kind === "possible_duplicate"
+                            ? "Track existing book"
+                            : "Track my progress"}
+                        </Button>
+                      ) : null}
+
+                      {conflict.kind === "duplicate_book" && canAttachEdition ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={pendingEditionBookId !== null}
+                          onClick={() => void handleAddEditionToExisting(candidate.book.id)}
+                        >
+                          {pendingEditionBookId === candidate.book.id
+                            ? "Adding edition..."
+                            : "Add another edition"}
+                        </Button>
+                      ) : null}
+
+                      {conflict.kind === "deleted_match" && onRestoreDeleted ? (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() => onRestoreDeleted(candidate.book.id)}
+                        >
+                          Restore deleted book
+                        </Button>
+                      ) : null}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+
+            <div className="flex flex-wrap gap-2 pt-1">
+              {conflict.kind === "possible_duplicate" ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={submitting}
+                  onClick={() =>
+                    void submitDraft({
+                      confirm_distinct: true,
+                      digest: conflict.digest,
+                    })
+                  }
+                >
+                  {submitting ? "Adding..." : "Add anyway as distinct book"}
+                </Button>
+              ) : null}
+
+              {conflict.kind === "deleted_match" ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={submitting}
+                  onClick={() =>
+                    void submitDraft({
+                      create_new_after_delete: true,
+                      digest: conflict.digest,
+                    })
+                  }
+                >
+                  {submitting ? "Creating..." : "Create as new book"}
+                </Button>
+              ) : null}
+
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={submitting}
+                onClick={() => setConflict(null)}
+              >
+                Edit details
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        {mode === "search" && renderSearchStep ? (
+          <div>
+            {renderSearchStep({
+              onSelectPrefill: handleSelectPrefill,
+              onSwitchToManual: () => setMode("manual"),
+            })}
+          </div>
+        ) : (
+          <form onSubmit={handleFormSubmit} noValidate className="space-y-5">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor={titleId} className="block text-sm font-medium text-ink">
+                  Title <span className="text-accent">*</span>
+                </label>
+                <input
+                  ref={titleInputRef}
+                  id={titleId}
+                  type="text"
+                  required
+                  value={title}
+                  onChange={(event) => {
+                    setTitle(event.target.value);
+                    if (error) setError(null);
+                  }}
+                  placeholder="e.g. The Left Hand of Darkness"
+                  className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-base text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                />
+              </div>
+
+              <div>
+                <label htmlFor={authorId} className="block text-sm font-medium text-ink">
+                  Author <span className="text-accent">*</span>
+                </label>
+                <input
+                  id={authorId}
+                  type="text"
+                  required
+                  value={author}
+                  onChange={(event) => {
+                    setAuthor(event.target.value);
+                    if (error) setError(null);
+                  }}
+                  placeholder="e.g. Ursula K. Le Guin"
+                  className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-base text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor={descriptionId} className="block text-sm font-medium text-ink">
+                Description <span className="font-normal text-muted">(optional)</span>
+              </label>
+              <textarea
+                id={descriptionId}
+                rows={2}
+                value={description}
+                onChange={(event) => {
+                  setDescription(event.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder="Short synopsis or reading note"
+                className="mt-1.5 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-base text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+              />
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor={workIdId} className="block text-sm font-medium text-ink">
+                  Open Library work ID <span className="font-normal text-muted">(optional)</span>
+                </label>
+                <input
+                  id={workIdId}
+                  type="text"
+                  value={olWorkId}
+                  onChange={(event) => {
+                    setOlWorkId(event.target.value);
+                    if (error) setError(null);
+                  }}
+                  placeholder="e.g. OL45804W"
+                  className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                />
+              </div>
+
+              {renderCoverPicker ? (
+                <div>
+                  {renderCoverPicker({
+                    coverId: cover?.id ?? null,
+                    coverUrl: cover?.public_url ?? null,
+                    onChange: setCover,
+                    disabled: submitting,
+                  })}
+                </div>
+              ) : null}
+            </div>
+
+            <div className="space-y-4 border-t border-line/80 pt-5">
+              <h3 className="font-serif text-base font-semibold text-ink">First edition</h3>
+              <div className="grid gap-4 sm:grid-cols-[1fr_9rem]">
+                <div>
+                  <label htmlFor={editionLabelId} className="block text-sm font-medium text-ink">
+                    Edition label <span className="text-accent">*</span>
+                  </label>
+                  <input
+                    id={editionLabelId}
+                    type="text"
+                    required
+                    value={editionLabel}
+                    onChange={(event) => {
+                      setEditionLabel(event.target.value);
+                      if (error) setError(null);
+                    }}
+                    className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-base text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor={pagesId} className="block text-sm font-medium text-ink">
+                    Pages <span className="font-normal text-muted">(optional)</span>
+                  </label>
+                  <input
+                    id={pagesId}
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={MAX_PAGES}
+                    step={1}
+                    value={pages}
+                    onChange={(event) => {
+                      setPages(event.target.value);
+                      if (error) setError(null);
+                    }}
+                    placeholder="e.g. 304"
+                    className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-base text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor={isbnId} className="block text-sm font-medium text-ink">
+                    ISBN-10 or ISBN-13 <span className="font-normal text-muted">(optional)</span>
+                  </label>
+                  <input
+                    id={isbnId}
+                    type="text"
+                    value={isbn13}
+                    onChange={(event) => {
+                      setIsbn13(event.target.value);
+                      if (error) setError(null);
+                    }}
+                    placeholder="e.g. 9780441478125"
+                    className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor={olEditionIdId} className="block text-sm font-medium text-ink">
+                    Open Library edition ID <span className="font-normal text-muted">(optional)</span>
+                  </label>
+                  <input
+                    id={olEditionIdId}
+                    type="text"
+                    value={olEditionId}
+                    onChange={(event) => {
+                      setOlEditionId(event.target.value);
+                      if (error) setError(null);
+                    }}
+                    placeholder="e.g. OL7353617M"
+                    className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <ChapterEditor
+              rows={chapterRows}
+              tocSource={tocSource}
+              olEntries={olTocEntries}
+              disabled={submitting}
+              onChange={(nextRows, nextSource) => {
+                setChapterRows(nextRows);
+                setTocSource(nextSource);
+                if (error) setError(null);
+              }}
+              className="border-t border-line/80 pt-5"
+            />
+
+            <div className="flex flex-col-reverse gap-2 border-t border-line/80 pt-4 sm:flex-row sm:justify-end">
+              <Button variant="secondary" onClick={onClose} disabled={submitting}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" disabled={submitting}>
+                {submitting ? "Adding book..." : "Add book"}
+              </Button>
+            </div>
+          </form>
+        )}
+      </div>
+    </Dialog>
+  );
+}
