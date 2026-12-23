@@ -221,11 +221,11 @@ export function CoverPicker({
   return (
     <div
       className={cx(
-        "rounded-xl border border-line bg-surface/70 p-4",
+        "border-t border-line pt-4",
         className,
       )}
     >
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+      <div className="flex items-center gap-4">
         <div className="relative shrink-0 self-start">
           <BookCover
             id={bookId}
@@ -254,7 +254,7 @@ export function CoverPicker({
           <div>
             <p className="text-sm font-medium text-ink">Book cover</p>
             <p className="mt-0.5 text-xs text-muted">
-              Optional — images are resized in your browser to WebP or JPEG under 480 KB.
+              Optional. Large images resize automatically.
             </p>
           </div>
 

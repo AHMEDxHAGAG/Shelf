@@ -494,7 +494,7 @@ export function EditChaptersDialog({
 
         {confirmState ? (
           <div
-            role="alertdialog"
+            role="alert"
             aria-label="Confirm chapter removal"
             className="space-y-3 rounded-xl border border-accent/40 bg-accent/10 p-4"
           >

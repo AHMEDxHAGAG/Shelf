@@ -15,34 +15,22 @@
 
 :root {
   color-scheme: light;
-  --shelf-canvas: #f6efe4;
-  --shelf-surface: #fff9ef;
-  --shelf-ink: #30241b;
-  --shelf-muted: #655447;
-  --shelf-line: #d8c5af;
-  --shelf-accent: #8c3c29;
+  --shelf-canvas: #f8f7f0;
+  --shelf-surface: #fffef9;
+  --shelf-ink: #24281e;
+  --shelf-muted: #65685d;
+  --shelf-line: #dcdcd0;
+  --shelf-accent: #244b38;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --shelf-canvas: #231b16;
-    --shelf-surface: #30251e;
-    --shelf-ink: #f1e4d2;
-    --shelf-muted: #c6b19a;
-    --shelf-line: #634d3e;
-    --shelf-accent: #f3a286;
-  }
+.reading-page:has(~ .reading-page) {
+  display: none;
 }
-
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --shelf-canvas: #231b16;
-  --shelf-surface: #30251e;
-  --shelf-ink: #f1e4d2;
-  --shelf-muted: #c6b19a;
-  --shelf-line: #634d3e;
-  --shelf-accent: #f3a286;
+.shelf3d-slot:not(:hover, :focus-within) .shelf3d-readers {
+  visibility: hidden;
+}
+button:not(:disabled) {
+  cursor: pointer;
 }
 
 @layer base {

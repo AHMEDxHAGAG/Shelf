@@ -170,7 +170,7 @@ export function EditBookDialog({
 
         {possibleDuplicate ? (
           <div
-            role="alertdialog"
+            role="alert"
             aria-label="Possible duplicate title and author"
             className="space-y-3 rounded-xl border border-accent/40 bg-accent/10 p-4"
           >

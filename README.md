@@ -8,7 +8,7 @@ Shelf is a shared, social 3D bookshelf web app where friends organize reading sp
 - **Role & capability permissions:** Each space tracks active membership and five boolean flags (`can_add_books`, `can_edit_books`, `can_delete_books`, `can_invite`, `can_track_progress`) plus `is_owner`. Presets map to **Owner**, **Editor**, **Reader** (default on invite join), and **Viewer**. A deferred composite foreign key (`spaces.owner_witness`) guarantees every space retains at least one active owner.
 - **Book deduplication & trash:** Go normalizes titles, authors, and ISBN-10/13 identifiers; PostgreSQL partial unique indexes prevent duplicate active Open Library works and ISBNs while supporting digest-guarded confirmation for intentional title-only duplicates, soft-delete, and safe restore.
 - **Multi-edition chapters:** Each book holds one or more editions with stable chapter UUIDs. Members track progress on their selected edition; switching editions or editing a table of contents never corrupts prior checks.
-- **3D shelf & accessible list view:** Pure DOM + CSS `preserve-3d` bookshelf with `motion/react`, keyboard navigation, `prefers-reduced-motion` support, opt-in procedural sound effects, and a feature-equivalent semantic list view.
+- **Bookshelf:** Search titles and authors directly on the shelf. Browse with the keyboard, use reduced motion, or turn on optional book sounds.
 
 ## Architecture
 

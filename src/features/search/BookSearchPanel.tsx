@@ -9,6 +9,7 @@ type Prefill = components["schemas"]["Prefill"];
 
 export interface BookSearchPanelProps {
   spaceId: string;
+  initialQuery?: string;
   onSelectPrefill: (prefill: Prefill) => void;
   onManualEntry: () => void;
   className?: string;
@@ -52,11 +53,12 @@ function dedupeHits(existing: Hit[], incoming: Hit[]): Hit[] {
 
 export function BookSearchPanel({
   spaceId,
+  initialQuery = "",
   onSelectPrefill,
   onManualEntry,
   className,
 }: BookSearchPanelProps) {
-  const [queryInput, setQueryInput] = useState("");
+  const [queryInput, setQueryInput] = useState(initialQuery);
   const [activeQuery, setActiveQuery] = useState<string | null>(null);
   const [hits, setHits] = useState<Hit[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -248,14 +250,6 @@ export function BookSearchPanel({
 
       {isSearching ? <LoadingState label="Searching book catalogs..." compact /> : null}
 
-      {activeQuery === null && !isSearching && !searchError ? (
-        <EmptyState
-          icon={<BookOpen className="h-7 w-7" />}
-          title="Find a book to add"
-          description="Search by title, author, or ISBN to prefill details, editions, and chapters when available."
-        />
-      ) : null}
-
       {showEmptyResults ? (
         <EmptyState
           icon={<BookOpen className="h-7 w-7" />}
@@ -360,8 +354,8 @@ export function BookSearchPanel({
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-3">
-        <p className="text-xs text-muted">Can’t find the right edition?</p>
+      <div className="flex justify-center">
+
         <Button variant="ghost" onClick={onManualEntry}>
           <PenLine className="h-4 w-4" aria-hidden="true" />
           Enter book manually

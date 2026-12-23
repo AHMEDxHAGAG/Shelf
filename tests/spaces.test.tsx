@@ -63,7 +63,7 @@ describe("CreateSpaceDialog", () => {
     });
   });
 
-  it("shows server error without closing the dialog", async () => {
+  it("shows server error without closing the form", async () => {
     const onCreate = vi.fn().mockRejectedValue(new Error("Space service unavailable"));
     const onClose = vi.fn();
 
@@ -81,13 +81,13 @@ describe("CreateSpaceDialog", () => {
   it("closes on Escape", () => {
     const onClose = vi.fn();
     render(<CreateSpaceDialog open onClose={onClose} />);
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    fireEvent.keyDown(screen.getByLabelText("Space name"), { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("SpaceSwitcher", () => {
-  it("shows current space, switches spaces, falls back to initials avatar, and opens New Space dialog", async () => {
+  it("shows current space, switches spaces, falls back to initials avatar, and opens New Space form", async () => {
     const spaces = [makeSpace("s1", "Home Shelf"), makeSpace("s2", "Book Club")];
     const onSelectSpace = vi.fn();
     const onCreateSpace = vi.fn().mockResolvedValue(makeSpace("s3", "Travel Reads"));
@@ -111,10 +111,9 @@ describe("SpaceSwitcher", () => {
     fireEvent.error(avatar);
     expect(screen.getByRole("img", { name: "Nadia Mansour" })).toHaveTextContent("NM");
 
-    const activeBtn = screen.getByRole("button", { name: "Home Shelf" });
-    expect(activeBtn).toHaveAttribute("aria-current", "true");
-
-    fireEvent.click(screen.getByRole("button", { name: "Book Club" }));
+    const switcher = screen.getByRole("combobox");
+    expect(switcher).toHaveDisplayValue("Home Shelf");
+    fireEvent.change(switcher, { target: { value: "s2" } });
     expect(onSelectSpace).toHaveBeenCalledWith("s2");
 
     fireEvent.click(screen.getByRole("button", { name: /new space/i }));

@@ -11,13 +11,13 @@ export interface ButtonProps extends ComponentPropsWithRef<"button"> {
 
 const variantClasses: Record<ButtonVariant, string> = {
   primary:
-    "bg-accent text-surface border border-transparent hover:opacity-90 dark:text-[#231b16]",
+    "bg-accent text-surface border border-transparent hover:opacity-90",
   secondary:
     "bg-surface text-ink border border-line hover:border-ink/40 hover:bg-canvas/70",
   ghost:
     "bg-transparent text-ink border border-transparent hover:bg-ink/8",
   danger:
-    "bg-[#a23225] text-[#fff9f5] border border-transparent hover:opacity-90 dark:bg-[#d9695b] dark:text-[#231b16]",
+    "bg-[#a23225] text-[#fff9f5] border border-transparent hover:opacity-90",
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
@@ -37,7 +37,7 @@ export function Button({
     <button
       type={type}
       className={cx(
-        "inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg font-medium transition-colors reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-55",
+        "inline-flex cursor-pointer items-center justify-center gap-2 rounded-md font-medium transition-colors reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-55",
         variantClasses[variant],
         sizeClasses[size],
         className,

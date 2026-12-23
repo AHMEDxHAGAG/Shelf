@@ -410,7 +410,7 @@ export function BookDetailDialog({
                 title={book.title}
                 cover={book.cover}
                 size="lg"
-                className="mx-auto sm:mx-0"
+                className="mx-auto rounded-sm shadow-lg sm:mx-0 sm:h-60 sm:w-40"
               />
               <div className="min-w-0 flex-1 space-y-3">
                 {book.editions.length > 1 && onSelectEdition ? (
@@ -434,15 +434,17 @@ export function BookDetailDialog({
                     {book.description}
                   </p>
                 ) : (
-                  <p className="text-sm italic text-muted">No description yet.</p>
+                  null
                 )}
 
                 {showManagementActions ? (
+                  <details>
+                    <summary className="cursor-pointer py-3 text-sm font-medium text-accent">Manage book</summary>
                   <div className="flex flex-wrap gap-2 pt-2">
                     {spaceId && (canAddBooks || canEditBooks) ? (
                       <Button
                         size="sm"
-                        variant="secondary"
+                        variant="ghost"
                         onClick={() => setAddEditionOpen(true)}
                       >
                         <Plus className="h-4 w-4" aria-hidden="true" />
@@ -450,13 +452,13 @@ export function BookDetailDialog({
                       </Button>
                     ) : null}
                     {canEditBooks && onEditMetadata ? (
-                      <Button size="sm" variant="secondary" onClick={onEditMetadata}>
+                      <Button size="sm" variant="ghost" onClick={onEditMetadata}>
                         <Pencil className="h-4 w-4" aria-hidden="true" />
-                        <span>Edit Metadata</span>
+                        <span>Edit details</span>
                       </Button>
                     ) : null}
                     {canEditBooks && edition && onEditChapters ? (
-                      <Button size="sm" variant="secondary" onClick={onEditChapters}>
+                      <Button size="sm" variant="ghost" onClick={onEditChapters}>
                         <ListOrdered className="h-4 w-4" aria-hidden="true" />
                         <span>Edit Chapters</span>
                       </Button>
@@ -474,8 +476,71 @@ export function BookDetailDialog({
                       </Button>
                     ) : null}
                   </div>
+                  </details>
                 ) : null}
               </div>
+            </section>
+
+            <section aria-labelledby={progressHeadingId} className="border-t border-line/80 pt-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 id={progressHeadingId} className="font-serif text-lg font-semibold text-ink">
+                  My Progress
+                </h3>
+                {mine ? (
+                  <span className="text-sm font-semibold text-accent tabular-nums">
+                    {mine.total === 0 || mine.percent === null
+                      ? "No chapters yet"
+                      : `${mine.done}/${mine.total} (${mine.percent}%)`}
+                  </span>
+                ) : null}
+              </div>
+
+              {mine?.percent != null && <div className="mt-3">
+                <ProgressBar percent={mine.percent} label="My reading progress" />
+              </div>}
+              {canTrackProgress && !trackingViewedEdition && trackTargetEditionId && (
+                <div className="mt-3 space-y-2">
+                  {mine && <p className="text-sm text-muted">Tracking {editionLabelsById.get(mine.edition_id) ?? "another edition"}.</p>}
+                  <Button variant="primary" disabled={progressBusy || isTrackingPending || !onTrackProgress}
+                    onClick={() => void onTrackProgress?.(trackTargetEditionId)}>
+                    {isTrackingPending ? "Saving..." : mine ? "Track this edition" : "Track my progress"}
+                  </Button>
+                </div>
+              )}
+              {!canTrackProgress && <p className="mt-3 text-xs text-muted">{mine ? "Progress is read-only with your current permissions." : "You have view-only access for reading progress."}</p>}
+              {edition && (
+                sortedChapters.length === 0 ? (
+                  <p className="mt-3 text-sm text-muted">No chapters yet</p>
+                ) : (
+                  <ul aria-label="Chapters" className="mt-3 divide-y divide-line">
+                    {sortedChapters.map((chapter) => {
+                      const updating = optimisticCheck?.id === chapter.id;
+                      const isChecked = trackingViewedEdition && (updating ? optimisticCheck.checked : checkedSet.has(chapter.id));
+                      const isPending = updating || pendingSet.has(chapter.id);
+                      const interactive = trackingViewedEdition && canTrackProgress;
+                      return (
+                        <li key={chapter.id}>
+                          <label className={cx("flex min-h-11 items-center gap-3 px-4 py-2.5",
+                            interactive && "cursor-pointer hover:bg-canvas/80", isPending && "opacity-65")}>
+                            {trackingViewedEdition && (
+                              <input type="checkbox" checked={isChecked} disabled={!interactive}
+                                aria-disabled={!interactive || isPending || progressBusy || !onToggleChapter}
+                                onChange={(event) => {
+                                  if (interactive && !isPending && !progressBusy) void onToggleChapter?.(chapter.id, event.target.checked);
+                                }}
+                                className="h-5 w-5 shrink-0 rounded border-line accent-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                              />
+                            )}
+                            <span dir="auto" className={cx("min-w-0 flex-1 text-sm", isChecked ? "text-muted line-through" : "text-ink")}>
+                              {chapter.title}
+                            </span>
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )
+              )}
             </section>
 
             <section aria-labelledby={friendsHeadingId} className="border-t border-line/80 pt-5">
@@ -501,7 +566,7 @@ export function BookDetailDialog({
                     return (
                       <li
                         key={reader.user_id}
-                        className="rounded-lg border border-line/80 bg-canvas/45 px-3.5 py-3"
+                        className="py-2"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex min-w-0 items-center gap-2.5">
@@ -534,68 +599,6 @@ export function BookDetailDialog({
                     );
                   })}
                 </ul>
-              )}
-            </section>
-
-            <section aria-labelledby={progressHeadingId} className="border-t border-line/80 pt-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 id={progressHeadingId} className="font-serif text-lg font-semibold text-ink">
-                  My Progress
-                </h3>
-                {mine ? (
-                  <span className="text-sm font-semibold text-accent tabular-nums">
-                    {mine.total === 0 || mine.percent === null
-                      ? "No chapters yet"
-                      : `${mine.done}/${mine.total} (${mine.percent}%)`}
-                  </span>
-                ) : null}
-              </div>
-
-              {mine?.percent != null && <div className="mt-3">
-                <ProgressBar percent={mine.percent} label="My reading progress" />
-              </div>}
-              {canTrackProgress && !trackingViewedEdition && trackTargetEditionId && (
-                <div className="mt-3 space-y-2">
-                  {mine && <p className="text-sm text-muted">Tracking {editionLabelsById.get(mine.edition_id) ?? "another edition"}.</p>}
-                  <Button variant="primary" disabled={progressBusy || isTrackingPending || !onTrackProgress}
-                    onClick={() => void onTrackProgress?.(trackTargetEditionId)}>
-                    {isTrackingPending ? "Saving..." : mine ? "Track this edition" : "Track my progress"}
-                  </Button>
-                </div>
-              )}
-              {!canTrackProgress && <p className="mt-3 text-xs text-muted">{mine ? "Progress is read-only with your current permissions." : "You have view-only access for reading progress."}</p>}
-              {edition && (
-                sortedChapters.length === 0 ? (
-                  <p className="mt-3 rounded-lg border border-dashed border-line px-4 py-3 text-sm text-muted">No chapters yet</p>
-                ) : (
-                  <ul aria-label="Chapters" className="mt-3 divide-y divide-line/70 rounded-lg border border-line bg-canvas/40">
-                    {sortedChapters.map((chapter) => {
-                      const updating = optimisticCheck?.id === chapter.id;
-                      const isChecked = trackingViewedEdition && (updating ? optimisticCheck.checked : checkedSet.has(chapter.id));
-                      const isPending = updating || pendingSet.has(chapter.id);
-                      const interactive = trackingViewedEdition && canTrackProgress;
-                      return (
-                        <li key={chapter.id}>
-                          <label className={cx("flex min-h-11 items-center gap-3 px-4 py-2.5",
-                            interactive && "cursor-pointer hover:bg-canvas/80", isPending && "opacity-65")}>
-                            {trackingViewedEdition && (
-                              <input type="checkbox" checked={isChecked} disabled={!interactive}
-                                aria-disabled={!interactive || isPending || progressBusy || !onToggleChapter}
-                                onChange={(event) => {
-                                  if (interactive && !isPending && !progressBusy) void onToggleChapter?.(chapter.id, event.target.checked);
-                                }}
-                                className="h-5 w-5 shrink-0 rounded border-line accent-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                              />
-                            )}
-                            <span dir="auto" className={cx("min-w-0 flex-1 text-sm", isChecked ? "text-muted line-through" : "text-ink")}>
-                              {chapter.title}
-                            </span>
-                          </label>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )
               )}
             </section>
           </div>

@@ -1,4 +1,3 @@
-import { handleTabKeys } from "@/ui/tabKeys";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
@@ -381,43 +380,13 @@ export function AddBookDialog({
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={mode === "manual" && renderSearchStep && !conflict ? () => setMode("search") : onClose}
       title="Add a book"
-      description={
-        renderSearchStep
-          ? "Search for a book or enter its details and chapters manually."
-          : "Enter book details, edition info, and optional chapters."
-      }
       size="xl"
       initialFocusRef={titleInputRef}
       dismissible={!submitting && !pendingEditionBookId}
     >
       <div className="space-y-5">
-        {renderSearchStep ? (
-          <div role="tablist" onKeyDown={handleTabKeys} aria-label="Add book mode" className="flex gap-1.5 border-b border-line/80 pb-3">
-            <Button
-              role="tab"
-              aria-selected={mode === "search"}
-              tabIndex={mode === "search" ? 0 : -1}
-              size="sm"
-              variant={mode === "search" ? "primary" : "secondary"}
-              onClick={() => setMode("search")}
-            >
-              Search
-            </Button>
-            <Button
-              role="tab"
-              aria-selected={mode === "manual"}
-              tabIndex={mode === "manual" ? 0 : -1}
-              size="sm"
-              variant={mode === "manual" ? "primary" : "secondary"}
-              onClick={() => setMode("manual")}
-            >
-              Manual entry
-            </Button>
-          </div>
-        ) : null}
-
         {error ? <ErrorBanner message={error} onDismiss={() => setError(null)} /> : null}
 
         {conflict ? (
@@ -623,6 +592,23 @@ export function AddBookDialog({
               </div>
             </div>
 
+              {renderCoverPicker ? (
+                <div>
+                  {renderCoverPicker({
+                    cover,
+                    title,
+                    providerCover,
+                    coverId: cover?.id ?? null,
+                    coverUrl: cover?.public_url ?? null,
+                    onChange: setCover,
+                    onBusyChange: setCoverBusy,
+                    disabled: submitting,
+                  })}
+                </div>
+              ) : null}
+
+            <details className="space-y-4 border-t border-line pt-4">
+              <summary className="cursor-pointer text-sm font-medium text-accent">Description and edition details</summary>
             <div>
               <label htmlFor={descriptionId} className="block text-sm font-medium text-ink">
                 Description <span className="font-normal text-muted">(optional)</span>
@@ -640,7 +626,6 @@ export function AddBookDialog({
               />
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
               <div>
                 <label htmlFor={workIdId} className="block text-sm font-medium text-ink">
                   Open Library work ID <span className="font-normal text-muted">(optional)</span>
@@ -658,24 +643,6 @@ export function AddBookDialog({
                 />
               </div>
 
-              {renderCoverPicker ? (
-                <div>
-                  {renderCoverPicker({
-                    cover,
-                    title,
-                    providerCover,
-                    coverId: cover?.id ?? null,
-                    coverUrl: cover?.public_url ?? null,
-                    onChange: setCover,
-                    onBusyChange: setCoverBusy,
-                    disabled: submitting,
-                  })}
-                </div>
-              ) : null}
-            </div>
-
-            <div className="space-y-4 border-t border-line/80 pt-5">
-              <h3 className="font-serif text-base font-semibold text-ink">First edition</h3>
               <div className="grid gap-4 sm:grid-cols-[1fr_9rem]">
                 <div>
                   <label htmlFor={editionLabelId} className="block text-sm font-medium text-ink">
@@ -751,7 +718,7 @@ export function AddBookDialog({
                   />
                 </div>
               </div>
-            </div>
+            </details>
 
             <ChapterEditor
               rows={chapterRows}

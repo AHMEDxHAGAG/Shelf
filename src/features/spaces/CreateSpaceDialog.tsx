@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
-import { Button, Dialog, ErrorBanner } from "@/ui";
+import { Button, ErrorBanner } from "@/ui";
 
 type Space = components["schemas"]["Space"];
 
@@ -27,13 +27,14 @@ export function CreateSpaceDialog({
   const submitting = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const inputId = useId();
-  const hintId = useId();
+  const titleId = useId();
 
   useEffect(() => {
     if (open) {
       setName("");
       setError(null);
       setIsSubmitting(false);
+      inputRef.current?.focus();
     }
   }, [open]);
 
@@ -83,55 +84,51 @@ export function CreateSpaceDialog({
     }
   }
 
+  if (!open) return null;
+
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title="New space"
-      description="Create a shared bookshelf for you and your friends."
-      size="sm"
-      initialFocusRef={inputRef}
-      dismissible={!isSubmitting}
+    <form
+      aria-labelledby={titleId}
+      onSubmit={(event) => void handleSubmit(event)}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !submitting.current) {
+          event.preventDefault();
+          onClose();
+        }
+      }}
+      noValidate
+      className="max-w-lg"
     >
-      <form onSubmit={(event) => void handleSubmit(event)} noValidate className="space-y-5">
-        {error ? <ErrorBanner message={error} /> : null}
-
-        <div>
-          <label htmlFor={inputId} className="block text-sm font-medium text-ink">
-            Space name
-          </label>
-          <input
-            ref={inputRef}
-            id={inputId}
-            type="text"
-            value={name}
-            onChange={(event) => {
-              setName(event.target.value);
-              if (error) setError(null);
-            }}
-            readOnly={isSubmitting}
-            required
-            placeholder="e.g. Weekend Book Club"
-            aria-describedby={hintId}
-            className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-base text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-          />
-          <div id={hintId} className="mt-1.5 flex items-center justify-between text-xs text-muted">
-            <span>Between 1 and {SPACE_NAME_MAX_LENGTH} characters.</span>
-            <span>
-              {Array.from(name.trim()).length}/{SPACE_NAME_MAX_LENGTH}
-            </span>
-          </div>
-        </div>
-
-        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <Button variant="secondary" onClick={onClose} disabled={isSubmitting}>
+      <h2 id={titleId} className="font-serif text-xl tracking-tight text-ink">New space</h2>
+      {error ? <ErrorBanner message={error} className="mt-3" /> : null}
+      <label htmlFor={inputId} className="mt-3 block text-sm font-medium text-ink">
+        Space name
+      </label>
+      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+        <input
+          ref={inputRef}
+          id={inputId}
+          type="text"
+          value={name}
+          onChange={(event) => {
+            setName(event.target.value);
+            if (error) setError(null);
+          }}
+          readOnly={isSubmitting}
+          required
+          dir="auto"
+          placeholder="e.g. Weekend Book Club"
+          className="min-h-11 min-w-40 flex-1 basis-44 rounded-sm border border-line bg-surface px-3 py-2 text-base text-ink placeholder:text-muted/80"
+        />
+        <div className="flex items-center gap-1">
+          <Button type="submit" variant="primary" disabled={isSubmitting} className="rounded-sm px-3">
+            {isSubmitting ? "Creating…" : "Create space"}
+          </Button>
+          <Button variant="ghost" onClick={onClose} disabled={isSubmitting} className="rounded-sm px-2 text-muted">
             Cancel
           </Button>
-          <Button type="submit" variant="primary" disabled={isSubmitting}>
-            {isSubmitting ? "Creating..." : "Create space"}
-          </Button>
         </div>
-      </form>
-    </Dialog>
+      </div>
+    </form>
   );
 }

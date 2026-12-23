@@ -11,6 +11,7 @@ import {
 import { ApiError, api, clearAccessToken, confirmSession, onSessionInvalidated, setAccessToken } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { clearInviteToken } from "@/features/invites/inviteStorage";
+import { ShelfBookplate, ShelfBrand } from "@/features/spaces/ShelfBookplate";
 import { Button, ErrorBanner, cx } from "@/ui";
 import { useAuth } from "./useAuth";
 
@@ -448,59 +449,43 @@ export function SignInScreen({ callbackURL, className }: SignInScreenProps) {
   const { error, isSigningIn, signInWithGoogle, retryAuth, clearError } = useAuth();
 
   return (
-    <main
-      className={cx(
-        "flex min-h-dvh flex-col items-center justify-center px-6 py-16 sm:px-10",
-        className,
-      )}
-    >
-      <div className="w-full max-w-md rounded-2xl border border-line bg-surface p-8 shadow-sm sm:p-10">
-        <div className="mb-8 border-b border-line/80 pb-6">
-          <p className="text-xs font-medium tracking-[0.2em] text-muted uppercase">
-            Shared Bookshelf
-          </p>
-          <h1 className="mt-2 font-serif text-5xl font-semibold tracking-tight text-ink sm:text-6xl">
-            Shelf
+    <div className={cx("min-h-dvh bg-canvas text-ink", className)}>
+      <header className="border-b border-line">
+        <div className="mx-auto flex min-h-[3.25rem] max-w-6xl items-center px-4 sm:px-6">
+          <ShelfBrand />
+        </div>
+      </header>
+      <main className="mx-auto grid max-w-6xl items-center gap-9 px-4 py-12 sm:px-6 sm:py-16 md:grid-cols-[0.9fr_1fr] md:gap-14 lg:py-20">
+        <div className="max-w-md">
+          <h1 className="font-serif text-[clamp(3rem,7vw,5.5rem)] leading-[0.98] tracking-[-0.05em] text-accent">
+            A shelf to <em className="font-normal">share.</em>
           </h1>
-          <p className="mt-3 text-base leading-relaxed text-muted">
-            Gather books with friends, keep editions tidy, and follow each other&apos;s reading
-            chapter by chapter.
+          <p className="mt-5 max-w-sm text-base leading-relaxed text-muted">
+            Keep the books you read with friends in one place and follow each other’s progress, chapter by chapter.
           </p>
+
+          {error ? (
+            <ErrorBanner
+              message={error}
+              onRetry={() => void retryAuth()}
+              onDismiss={clearError}
+              className="mt-6"
+            />
+          ) : null}
+
+          <Button
+            variant="secondary"
+            size="lg"
+            onClick={() => void signInWithGoogle(callbackURL)}
+            disabled={isSigningIn}
+            className="mt-7 justify-center gap-3 rounded-sm border-[#a5ae98] bg-surface text-sm hover:border-accent hover:bg-[#eeefe4]"
+          >
+            <GoogleMark />
+            <span>{isSigningIn ? "Redirecting to Google…" : "Continue with Google"}</span>
+          </Button>
         </div>
-
-        {error ? (
-          <ErrorBanner
-            message={error}
-            onRetry={() => void retryAuth()}
-            onDismiss={clearError}
-            className="mb-6"
-          />
-        ) : null}
-
-        <Button
-          variant="secondary"
-          size="lg"
-          onClick={() => void signInWithGoogle(callbackURL)}
-          disabled={isSigningIn}
-          className="w-full justify-center gap-3 border-line bg-canvas/50 hover:bg-canvas"
-        >
-          <GoogleMark />
-          <span>{isSigningIn ? "Redirecting to Google..." : "Continue with Google"}</span>
-        </Button>
-
-        <p className="mt-5 text-center text-xs leading-relaxed text-muted">
-          Sign in with your Google account. Shelf never stores passwords.
-        </p>
-
-        <div className="mt-8 flex items-end justify-center gap-1.5 opacity-65" aria-hidden="true">
-          <span className="h-8 w-2.5 rounded-t-[2px] bg-[#6f3326]" />
-          <span className="h-11 w-3 rounded-t-[2px] bg-[#2f4a3f]" />
-          <span className="h-9 w-2.5 rounded-t-[2px] bg-[#6c4f28]" />
-          <span className="h-12 w-3.5 rounded-t-[2px] bg-[#324461]" />
-          <span className="h-7 w-2.5 rounded-t-[2px] bg-[#573952]" />
-          <span className="h-10 w-3 rounded-t-[2px] bg-[#4a433d]" />
-        </div>
-      </div>
-    </main>
+        <ShelfBookplate className="w-full max-w-lg justify-self-center md:justify-self-end" />
+      </main>
+    </div>
   );
 }

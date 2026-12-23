@@ -426,7 +426,7 @@ describe("BookDetailDialog delete confirmation", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /delete book/i }));
     const confirmHeading = await screen.findByRole("heading", { name: /move book to trash\?/i });
-    const confirmDialog = confirmHeading.closest("dialog")!;
+    const confirmDialog = confirmHeading.closest("section")!;
     expect(calls).toBe(0);
     fireEvent.click(within(confirmDialog).getByRole("button", { name: /move to trash/i }));
     await within(confirmDialog).findByText(/readers have tracking history/i);

@@ -1,8 +1,9 @@
-import { useState } from "react";
-import { LogOut, Plus } from "lucide-react";
+import { useId, useRef, useState, type MouseEvent } from "react";
+import { ChevronDown, LogOut, Plus } from "lucide-react";
 import type { components } from "@/api/generated/schema";
-import { Avatar, Button, EmptyState, cx } from "@/ui";
+import { Avatar, Button, cx } from "@/ui";
 import { CreateSpaceDialog } from "./CreateSpaceDialog";
+import { ShelfBookplate, ShelfBrand } from "./ShelfBookplate";
 
 type Space = components["schemas"]["Space"];
 type Profile = components["schemas"]["Profile"];
@@ -20,6 +21,8 @@ export interface SpaceSwitcherProps {
   className?: string;
 }
 
+const quietButton = "gap-1.5 rounded-sm px-2 text-muted hover:bg-ink/6 hover:text-ink sm:px-2.5";
+
 export function SpaceSwitcher({
   spaces,
   currentSpaceId,
@@ -33,110 +36,131 @@ export function SpaceSwitcher({
   className,
 }: SpaceSwitcherProps) {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
-  const currentSpace = spaces.find((space) => space.id === currentSpaceId) ?? null;
+  const createTrigger = useRef<HTMLButtonElement>(null);
+  const formId = useId();
+  const selectedId = spaces.find((space) => space.id === currentSpaceId)?.id ?? "";
+
+  function openCreation(event: MouseEvent<HTMLButtonElement>) {
+    createTrigger.current = event.currentTarget;
+    setIsCreateOpen(true);
+  }
+
+  function closeCreation() {
+    setIsCreateOpen(false);
+    createTrigger.current?.focus();
+  }
 
   return (
     <>
-      <header
-        className={cx(
-          "border-b border-line bg-surface/90 backdrop-blur-sm",
-          className,
-        )}
-      >
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="font-serif text-2xl font-semibold tracking-tight text-ink">
-              Shelf
-            </span>
-            <span className="h-5 w-px bg-line" aria-hidden="true" />
-            <span className="truncate text-sm font-medium text-ink" dir="auto">
-              {currentSpace ? currentSpace.name : "No space selected"}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2 sm:gap-3">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setIsCreateOpen(true)}
-              className="shrink-0"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>New Space</span>
-            </Button>
-
+      <header className={cx("border-b border-line bg-canvas text-ink", className)}>
+        <div className="mx-auto flex min-h-[3.25rem] max-w-6xl items-center gap-1 px-4 sm:gap-3 sm:px-6">
+          <ShelfBrand />
+          {spaces.length > 0 ? (
+            <div className="relative ml-1 min-w-0 max-w-60 border-l border-line sm:ml-2 sm:pl-1">
+              <select
+                aria-label="Your spaces"
+                value={selectedId}
+                onChange={(event) => onSelectSpace(event.target.value)}
+                className="min-h-11 w-full cursor-pointer appearance-none truncate rounded-sm bg-transparent pr-6 pl-2 text-sm text-ink sm:pl-3"
+              >
+                <option value="" disabled>Select a space</option>
+                {spaces.map((space) => (
+                  <option key={space.id} value={space.id} dir="auto">{space.name}</option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute top-1/2 right-1 h-3.5 w-3.5 -translate-y-1/2 text-muted" aria-hidden="true" />
+            </div>
+          ) : null}
+          <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
+            {!showWelcome ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={openCreation}
+                aria-expanded={isCreateOpen}
+                aria-controls={isCreateOpen ? formId : undefined}
+                className={quietButton}
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span className="sr-only sm:not-sr-only">New space</span>
+              </Button>
+            ) : null}
             {profile ? (
               <div className="flex items-center gap-2">
                 <Avatar
                   name={profile.display_name}
                   avatarUrl={profile.avatar_url}
                   size="sm"
+                  className="bg-[#e7e9dd] text-[#23382c] dark:bg-[#e7e9dd] dark:text-[#23382c]"
                 />
-                <span className="hidden max-w-36 truncate text-sm text-muted sm:inline">
+                <span aria-hidden="true" className="hidden max-w-32 truncate text-sm text-muted md:inline" dir="auto">
                   {profile.display_name}
                 </span>
               </div>
             ) : null}
-
             <Button
               variant="ghost"
               size="sm"
               onClick={() => void onSignOut()}
               disabled={isSigningOut}
-              className="shrink-0 text-muted hover:text-ink"
+              className={quietButton}
             >
               <LogOut className="h-4 w-4" aria-hidden="true" />
-              <span>{isSigningOut ? "Signing out..." : "Sign out"}</span>
+              <span className="sr-only sm:not-sr-only">{isSigningOut ? "Signing out…" : "Sign out"}</span>
             </Button>
           </div>
         </div>
-
-        {spaces.length > 0 ? (
-          <nav
-            aria-label="Your spaces"
-            className="mx-auto flex max-w-6xl gap-2 overflow-x-auto px-4 pb-3 sm:px-6"
-          >
-            {spaces.map((space) => {
-              const isActive = space.id === currentSpaceId;
-              return (
-                <button
-                  key={space.id}
-                  type="button"
-                  aria-current={isActive ? "true" : undefined}
-                  onClick={() => onSelectSpace(space.id)}
-                  className={cx(
-                    "min-h-11 shrink-0 cursor-pointer rounded-full border px-4 py-1.5 text-sm font-medium transition-colors reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
-                    isActive
-                      ? "border-accent bg-accent text-surface dark:text-[#231b16]"
-                      : "border-line bg-canvas/60 text-ink hover:border-ink/40 hover:bg-canvas",
-                  )}
-                >
-                  <span dir="auto">{space.name}</span>
-                </button>
-              );
-            })}
-          </nav>
-        ) : null}
-
-        <CreateSpaceDialog
-          open={isCreateOpen}
-          onClose={() => setIsCreateOpen(false)}
-          onCreate={onCreateSpace}
-          onCreated={(space) => {
-            onSpaceCreated?.(space);
-          }}
-        />
       </header>
-      {showWelcome && (
-        <main className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
-          <h1 className="mb-5 font-serif text-3xl font-semibold text-ink">Welcome to Shelf</h1>
-          <EmptyState
-            title="Create your first space"
-            description="Give your bookshelf a name to start adding books."
-            action={<Button variant="primary" onClick={() => setIsCreateOpen(true)}>Create Space</Button>}
-          />
-        </main>
-      )}
+      {showWelcome || isCreateOpen ? (
+        <div
+          role={showWelcome ? "main" : undefined}
+          className={showWelcome ? "bg-canvas" : "border-b border-line bg-surface"}
+        >
+          <div className={cx(
+            "mx-auto max-w-6xl px-4 sm:px-6",
+            showWelcome
+              ? "grid items-center gap-9 py-12 sm:py-16 md:grid-cols-[1fr_0.85fr] md:gap-14 lg:py-20"
+              : "py-5",
+          )}>
+            <div>
+              {showWelcome ? (
+                <>
+                  <h1 className="font-serif text-5xl leading-[1.02] tracking-[-0.045em] text-accent sm:text-6xl">
+                    Welcome to Shelf
+                  </h1>
+                  <p className="mt-4 max-w-sm text-base leading-relaxed text-muted">
+                    Give your first space a name to start collecting books and reading together.
+                  </p>
+                </>
+              ) : null}
+              {isCreateOpen ? (
+                <div id={formId} className={showWelcome ? "mt-7" : undefined}>
+                  <CreateSpaceDialog
+                    open={isCreateOpen}
+                    onClose={closeCreation}
+                    onCreate={onCreateSpace}
+                    onCreated={onSpaceCreated}
+                  />
+                </div>
+              ) : null}
+              {showWelcome ? (
+                <Button
+                  variant="primary"
+                  onClick={openCreation}
+                  aria-expanded={isCreateOpen}
+                  aria-hidden={isCreateOpen || undefined}
+                  className={cx("mt-7 rounded-sm", isCreateOpen && "sr-only")}
+                  tabIndex={isCreateOpen ? -1 : undefined}
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Create space
+                </Button>
+              ) : null}
+            </div>
+            {showWelcome ? <ShelfBookplate className="w-full max-w-md justify-self-center md:justify-self-end" /> : null}
+          </div>
+        </div>
+      ) : null}
     </>
   );
 }

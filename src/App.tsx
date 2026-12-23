@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Plus } from "lucide-react";
+import { Plus, Search, Settings2, Volume2, VolumeX } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { SignInScreen, useAuth } from "@/auth";
@@ -9,20 +9,18 @@ import { InvitesPanel, JoinSpacePage, clearInviteToken } from "@/features/invite
 import { MembersPanel } from "@/features/members";
 import { BookSearchPanel, CoverPicker } from "@/features/search";
 import { Shelf3D } from "@/features/shelf/Shelf3D";
-import { ShelfListView } from "@/features/shelf/ShelfListView";
 import { SPACE_NAME_MAX_LENGTH, SpaceSwitcher } from "@/features/spaces";
 import { TrashPanel } from "@/features/trash";
 import { createBookSounds, prefersReducedMotion, type BookSounds } from "@/lib/audio";
 import { useShelfPolling, type ShelfCache } from "@/queries/useShelfPolling";
 import { useSpaceMembers } from "@/queries/useSpaceMembers";
 import { useShelfRoute } from "@/router/useShelfRoute";
-import { Button, Dialog, EmptyState, ErrorBanner, LoadingState } from "@/ui";
+import { Button, Dialog, ErrorBanner, LoadingState } from "@/ui";
 
 type Space = components["schemas"]["Space"];
 type Profile = components["schemas"]["Profile"];
 type Invite = components["schemas"]["Invite"];
 type Card = components["schemas"]["Card"];
-type ShelfView = "3d" | "list";
 type Panel = "members" | "invites" | "trash" | "rename";
 type Navigation = ReturnType<typeof useShelfRoute>["navigate"];
 
@@ -42,11 +40,6 @@ function writePreference(key: string, value: string) {
   } catch {
     // Settings still apply for this visit.
   }
-}
-
-function supports3D() {
-  return globalThis.CSS?.supports?.("transform-style", "preserve-3d") &&
-    CSS.supports("selector(:has(*))");
 }
 
 export default function App() {
@@ -87,7 +80,6 @@ function AuthenticatedShelf({ profile, onSignOut, joinedSpace, route, navigate }
   const [spaces, setSpaces] = useState<Space[] | undefined>(() => joinedSpace ? [joinedSpace] : undefined);
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
-  const [view, setView] = useState<ShelfView>(() => readPreference("shelf.view") === "list" ? "list" : "3d");
   const [sound, setSound] = useState(() => readPreference("shelf.sound") === "on");
   const [reducedMotion, setReducedMotion] = useState(prefersReducedMotion);
   const [cache] = useState<ShelfCache>(() => new Map());
@@ -137,8 +129,6 @@ function AuthenticatedShelf({ profile, onSignOut, joinedSpace, route, navigate }
   useEffect(() => () => cache.clear(), [cache]);
 
   const space = route.spaceId ? spaces?.find((item) => item.id === route.spaceId) : spaces?.[0];
-  const has3D = Boolean(supports3D());
-
   function saveSpace(saved: Space) {
     localSpaces.current.set(saved.id, saved);
     setSpaces((items) => {
@@ -177,12 +167,6 @@ function AuthenticatedShelf({ profile, onSignOut, joinedSpace, route, navigate }
           cache={cache}
           selectedBookId={route.bookId}
           onSelectBook={(id) => navigate(space.id, id ?? undefined, id === null)}
-          has3D={has3D}
-          show3D={has3D && view === "3d"}
-          onViewChange={(next) => {
-            setView(next);
-            writePreference("shelf.view", next);
-          }}
           sound={sound && !reducedMotion}
           reducedMotion={reducedMotion}
           onToggleSound={() => {
@@ -220,9 +204,6 @@ interface SpaceWorkspaceProps {
   cache: ShelfCache;
   selectedBookId: string | null;
   onSelectBook: (id: string | null) => void;
-  has3D: boolean;
-  show3D: boolean;
-  onViewChange: (next: ShelfView) => void;
   sound: boolean;
   reducedMotion: boolean;
   onToggleSound: () => void;
@@ -234,7 +215,7 @@ interface SpaceWorkspaceProps {
 }
 
 function SpaceWorkspace({
-  space, profile, cache, selectedBookId, onSelectBook, has3D, show3D, onViewChange,
+  space, profile, cache, selectedBookId, onSelectBook,
   sound, reducedMotion, onToggleSound, onBookOpenSound, onBookCloseSound,
   onSpaceSaved, onLeft, onUnavailable,
 }: SpaceWorkspaceProps) {
@@ -245,10 +226,13 @@ function SpaceWorkspace({
   ), [directory.members]);
   const membership = membersById[profile.id] ?? space.my_membership;
   const flags = membership.flags;
+  const [query, setQuery] = useState("");
+  const [settings, setSettings] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [panel, setPanel] = useState<Panel>();
   const [restoreCandidate, setRestoreCandidate] = useState<Card>();
   const heading = useRef<HTMLHeadingElement>(null);
+  const shelfScroll = useRef(0);
   const shelfTrigger = useRef<HTMLElement>(null);
   const lastMemberRevision = useRef<string>(null);
   const lostAccess = unavailable || directory.unavailable;
@@ -279,15 +263,17 @@ function SpaceWorkspace({
   }
 
   function selectBook(id: string) {
+    shelfScroll.current = window.scrollY;
     shelfTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     onSelectBook(id);
   }
 
   function closeBook(deleted = false) {
-    if (show3D) onBookCloseSound();
+    onBookCloseSound();
     onSelectBook(null);
-    // The native dialog restores focus after closing. Deep links and deleted books have no opener.
+    // Deep links and deleted books have no opener.
     requestAnimationFrame(() => {
+      if (shelfScroll.current !== window.scrollY) window.scrollTo(0, shelfScroll.current);
       if (document.activeElement !== document.body) return;
       const trigger = shelfTrigger.current;
       if (!deleted && trigger?.isConnected) trigger.focus({ preventScroll: true });
@@ -297,59 +283,61 @@ function SpaceWorkspace({
 
   function afterBookMutation(bookId?: string) {
     setAddOpen(false);
+    setQuery("");
     closePanel();
     invalidate();
     if (bookId) selectBook(bookId);
   }
 
-  const shelfProps = snapshot && {
-    books: snapshot.books,
-    membersById,
-    onSelectBook: selectBook,
-    selectedBookId,
-  };
+  const term = query.trim().toLocaleLowerCase();
+  const books = snapshot?.books.filter(book =>
+    !term || (book.title + " " + book.author).toLocaleLowerCase().includes(term));
+  const browsing = !addOpen && !selectedBookId && !panel;
 
   if (lostAccess) return <main className={workspaceLayout}><ErrorBanner message="This space is unavailable." /></main>;
 
   return (
     <main className={workspaceLayout}>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <h1 ref={heading} tabIndex={-1} dir="auto" className="font-serif text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
-          {space.name}
-        </h1>
-        <div role="group" aria-label="Shelf controls" className="flex flex-wrap items-center gap-2">
-          <div role="group" aria-label="Shelf view" className="flex gap-1.5">
-            <Button size="sm" variant={show3D ? "primary" : "secondary"}
-              aria-pressed={show3D} disabled={!has3D} onClick={() => onViewChange("3d")}>
-              3D Shelf
-            </Button>
-            <Button size="sm" variant={show3D ? "secondary" : "primary"}
-              aria-pressed={!show3D} onClick={() => onViewChange("list")}>
-              List View
-            </Button>
+      {error && <ErrorBanner className="mb-5" message={error} onRetry={invalidate} />}
+      <div hidden={!browsing}>
+        <div className="flex items-end justify-between gap-4 pb-5 sm:pt-6 sm:pb-7">
+          <div className="min-w-0">
+            <h1 ref={heading} tabIndex={-1} dir="auto" className="font-serif text-[clamp(2.2rem,5vw,4.4rem)] leading-none tracking-[-.055em] wrap-anywhere">
+              {space.name}
+            </h1>
+            <p className="mt-3 text-sm text-muted">
+              {snapshot && <>{snapshot.books.length} {snapshot.books.length === 1 ? "book" : "books"} · </>}
+              {directory.members.length} {directory.members.length === 1 ? "reader" : "readers"}
+            </p>
           </div>
-          {show3D && <Button size="sm" aria-pressed={sound} disabled={reducedMotion} onClick={onToggleSound}>Sound</Button>}
-          {membership.is_owner &&
-            <Button size="sm" onClick={() => setPanel("rename")} aria-haspopup="dialog">Rename space</Button>}
-          <Button size="sm" onClick={() => setPanel("members")} aria-haspopup="dialog">Members</Button>
-          {canSeeInvites && <Button size="sm" onClick={() => setPanel("invites")} aria-haspopup="dialog">Invites</Button>}
-          {flags.can_delete_books && <Button size="sm" onClick={() => setPanel("trash")} aria-haspopup="dialog">Trash</Button>}
           {flags.can_add_books && (
-            <Button size="sm" onClick={() => setAddOpen(true)} aria-haspopup="dialog">
-              <Plus className="h-4 w-4" aria-hidden="true" /> Add Book
+            <Button variant="primary" aria-label="Add Book" className="shrink-0 mb-1 px-3 sm:px-5" onClick={() => setAddOpen(true)}>
+              <Plus size={16} aria-hidden="true" /> Add book
             </Button>
           )}
         </div>
+        <div className="mb-4 flex items-center gap-1 border-y border-line py-1">
+          <label className="flex min-w-0 flex-1 items-center gap-3 text-muted">
+            <Search size={18} aria-hidden="true" />
+            <input type="search" aria-label="Search shelf" placeholder="Search by title or author"
+              className="h-11 min-w-0 flex-1 text-ink placeholder:text-muted sm:text-sm"
+              value={query} onChange={event => setQuery(event.target.value)} />
+          </label>
+          {!reducedMotion && <Button size="sm" variant="ghost" aria-label="Sound" title="Book sounds" aria-pressed={sound} onClick={onToggleSound}>
+            {sound ? <Volume2 size={17}/> : <VolumeX size={17}/>}
+          </Button>}
+          <Button size="sm" variant="ghost" aria-label="Shelf settings" aria-expanded={settings} onClick={() => setSettings(!settings)}>
+            <Settings2 size={17}/><span className="hidden sm:inline">Settings</span>
+          </Button>
+        </div>
+        {settings && <div className="mb-4 flex flex-wrap justify-end gap-1">
+          {membership.is_owner && <Button size="sm" variant="ghost" onClick={() => setPanel("rename")}>Rename space</Button>}
+          <Button size="sm" variant="ghost" onClick={() => setPanel("members")}>Members</Button>
+          {canSeeInvites && <Button size="sm" variant="ghost" onClick={() => setPanel("invites")}>Invites</Button>}
+          {flags.can_delete_books && <Button size="sm" variant="ghost" onClick={() => setPanel("trash")}>Trash</Button>}
+        </div>}
       </div>
-      {error && <ErrorBanner className="mb-5" message={error} onRetry={invalidate} />}
-      {shelfProps ? (
-        shelfProps.books.length === 0 ? <EmptyState title="This shelf is empty" /> : show3D ? (
-          <Shelf3D {...shelfProps} onBookSound={onBookOpenSound} />
-        ) : (
-          <ShelfListView {...shelfProps} currentUserId={profile.id} />
-        )
-      ) : !error ? <LoadingState label="Loading the shelf..." /> : null}
-      {addOpen && flags.can_add_books && (
+      {addOpen && !selectedBookId && flags.can_add_books && (
         <AddBookDialog
           open
           spaceId={space.id}
@@ -360,11 +348,12 @@ function SpaceWorkspace({
           onEditionAdded={afterBookMutation}
           onTrackExisting={afterBookMutation}
           onRestoreDeleted={flags.can_delete_books ? (_id, candidate) => {
+            setAddOpen(false);
             setRestoreCandidate(candidate);
             setPanel("trash");
           } : undefined}
           renderSearchStep={({ onSelectPrefill, onSwitchToManual }) => (
-            <BookSearchPanel spaceId={space.id} onSelectPrefill={onSelectPrefill} onManualEntry={onSwitchToManual} />
+            <BookSearchPanel initialQuery={query} spaceId={space.id} onSelectPrefill={onSelectPrefill} onManualEntry={onSwitchToManual} />
           )}
           renderCoverPicker={({ cover, title, providerCover, onChange, onBusyChange, disabled }) => (
             <CoverPicker spaceId={space.id} title={title} value={cover} providerCover={providerCover}
@@ -388,13 +377,13 @@ function SpaceWorkspace({
           onChanged={invalidate}
         />
       )}
-      {panel === "rename" && membership.is_owner && (
+      {!selectedBookId && panel === "rename" && membership.is_owner && (
         <RenameSpaceDialog space={space} latestRevision={snapshot?.revision ?? space.revision} onClose={closePanel} onSaved={(saved) => {
           onSpaceSaved(saved);
           invalidate();
         }} />
       )}
-      {panel === "members" && (
+      {!selectedBookId && panel === "members" && (
         <Dialog open onClose={closePanel} title="Space members" size="lg">
           {directory.error && <ErrorBanner message={directory.error} onRetry={() => void directory.refresh()} />}
           <MembersPanel spaceId={space.id} members={directory.members} currentUserId={profile.id}
@@ -403,17 +392,29 @@ function SpaceWorkspace({
             onMemberRemoved={(id) => { directory.remove(id); invalidate(); }} />
         </Dialog>
       )}
-      {panel === "invites" && canSeeInvites && (
+      {!selectedBookId && panel === "invites" && canSeeInvites && (
         <Dialog open onClose={closePanel} title="Space invites" size="lg">
           <SpaceInvites spaceId={space.id} canInvite={flags.can_invite} onChanged={invalidate} />
         </Dialog>
       )}
-      {panel === "trash" && flags.can_delete_books && (
+      {!selectedBookId && panel === "trash" && flags.can_delete_books && (
         <Dialog open onClose={closePanel} title="Deleted books" size="lg">
           <TrashPanel spaceId={space.id} canDeleteBooks candidate={restoreCandidate}
             onRestored={(book) => afterBookMutation(book.id)} onSelectExisting={afterBookMutation} />
         </Dialog>
       )}
+      <div hidden={!browsing}>
+        {books ? books.length ? (
+          <Shelf3D books={books} membersById={membersById} selectedBookId={selectedBookId}
+            onSelectBook={selectBook} onBookSound={onBookOpenSound} />
+        ) : (
+          <div className="shelf3d" role="status">
+            <div className="shelf3d-row"><div className="m-auto text-center font-serif text-xl text-[#fff3dc] italic">
+            {term ? <>No matching books <button className="underline" onClick={() => setQuery("")}>Clear search</button></> : "This shelf is empty"}
+            </div></div>
+          </div>
+        ) : !error && <LoadingState label="Loading the shelf..." />}
+      </div>
     </main>
   );
 }
@@ -484,7 +485,7 @@ function RenameSpaceDialog({ space, latestRevision, onClose, onSaved }: {
             onSaved(data);
           }
         } catch {
-          // Keep the dialog open so the typed name can be copied or retried.
+          // Keep the form open so the typed name can be copied or retried.
         }
       }
     } finally {

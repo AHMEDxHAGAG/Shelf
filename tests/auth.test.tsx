@@ -224,7 +224,7 @@ describe("AuthProvider and SignInScreen", () => {
 
     render(<AuthProvider><App /></AuthProvider>);
     const bookButton = await screen.findByRole("button", { name: /Walden/ });
-    expect(bookButton).toHaveTextContent("50%");
+    expect(bookButton).toHaveAccessibleDescription(/50%/);
     const late = api.GET("/spaces/{spaceId}/books/{bookId}/progress", { params });
     const lateRejected = expect(late).rejects.toMatchObject({ name: "AbortError" });
 
@@ -247,7 +247,7 @@ describe("AuthProvider and SignInScreen", () => {
       await lateRejected;
     });
     const rehydratedBook = await screen.findByRole("button", { name: /Walden/ });
-    expect(rehydratedBook).toHaveTextContent("Not tracking");
+    expect(rehydratedBook).not.toHaveAccessibleDescription();
     expect(shelfReads).toEqual([{ subject: "ada", etag: null }, { subject: "grace", etag: null }]);
     expect(writes).toEqual(["ada"]);
   });

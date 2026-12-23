@@ -1,7 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent } from "react";
 import { getInitials } from "@/ui/Avatar";
-import { bookColor } from "./bookColor";
+import { bookAppearance } from "./bookColor";
 import type { Card, Member, Reader, Shelf3DProps } from "./types";
 import "./shelf3d.css";
 
@@ -82,10 +82,69 @@ function readerSummary(readers: Reader[], membersById?: Readonly<Record<string, 
   return details.join(". ");
 }
 
-const rowHeight = 216;
-const minSpine = 60;
-const maxSpine = 78;
-const gap = 5;
+const bookGap = 2;
+const compactWidth = 600;
+const displayInterval = 13;
+
+interface ShelfSlot {
+  book: Card;
+  facing: boolean;
+  center: number;
+  index: number;
+  style: CSSProperties;
+  binding: number;
+  nearEdge: boolean;
+}
+
+function arrangeBooks(books: Card[], width: number) {
+  const rows: ShelfSlot[][] = [];
+  const compact = width < compactWidth;
+  let left = 0;
+  let row: ShelfSlot[] = [];
+  let displayIndex = -1;
+
+  books.forEach((book, index) => {
+    if (index % displayInterval === 0) {
+      const end = Math.min(index + displayInterval, books.length);
+      const start = end - index > 4 ? index + 2 : index;
+      const offset = books.slice(start, Math.min(index + 6, end)).findIndex((candidate) => candidate.cover?.public_url);
+      displayIndex = offset >= 0 ? start + offset : Math.min(index + 3, end - 1);
+    }
+    const { cloth, ink, seed } = bookAppearance(book.id);
+    const facing = index === displayIndex;
+    const height = facing ? .94 + ((seed >>> 8) % 6) / 100 : .74 + ((seed >>> 8) % 27) / 100;
+    const coverRatio = .54 + ((seed >>> 17) % 12) / 100;
+    const spine = (compact ? 44 : 30) + ((seed >>> 24) % (compact ? 9 : 23));
+    const cover = Math.round((compact ? 145 : 178) * height * coverRatio);
+    const size = Math.min(width, facing ? cover : spine);
+
+    if (row.length && left + size > width) {
+      rows.push(row);
+      row = [];
+      left = 0;
+    }
+    row.push({
+      book,
+      facing,
+      index,
+      center: left + size / 2,
+      nearEdge: width - left - size < cover,
+      binding: (seed >>> 20) % 5,
+      style: {
+        "--shelf-cloth": cloth,
+        "--shelf-ink": ink,
+        "--shelf-book-size": `${size}px`,
+        "--shelf-book-depth": `${cover}px`,
+        "--shelf-book-scale": height,
+        "--shelf-book-lean": `${((seed >>> 4) % 5 - 2) * .22}deg`,
+      } as CSSProperties,
+    });
+    left += size + bookGap;
+  });
+
+  if (row.length) rows.push(row);
+  return rows;
+}
 
 // The flat button and keyboard browsing are adapted from BeUI Bookshelf (MIT).
 // https://beui.dev/components/motion/bookshelf
@@ -95,35 +154,50 @@ export function Shelf3D({
   const shelfId = useId();
   const shelf = useRef<HTMLElement>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const restoreFocus = useRef<string | null>(null);
   const touch = useRef<{ x: number; y: number; moved: boolean }>(null);
   const [width, setWidth] = useState(0);
   const [nearRows, setNearRows] = useState<ReadonlySet<number>>(() => new Set([0]));
   const [activeBook, setActiveBook] = useState<string | null>(null);
   const [focusedBook, setFocusedBook] = useState<string | null>(null);
   const [restingBook, setRestingBook] = useState<string | null>(null);
-  const [hoveredBook, setHoveredBook] = useState<string | null>(null);
 
-  const columns = Math.max(1, Math.floor((width + gap) / (minSpine + gap)));
-  const spine = width ? Math.min(maxSpine, Math.floor((width - (columns - 1) * gap) / columns)) : minSpine;
-  const rowCount = Math.ceil(books.length / columns);
-  const hasBooks = rowCount > 0;
+  const rows = useMemo(() => arrangeBooks(books, width || 600), [books, width]);
+  const hasBooks = rows.length > 0;
   const tabBook = books.find((book) => book.id === activeBook)?.id ?? books[0]?.id;
 
   useLayoutEffect(() => {
     const element = shelf.current;
     if (!element) return;
-    const measure = () => setWidth(element.clientWidth);
+    let lastWidth = 0;
+    const measure = () => {
+      const { paddingLeft, paddingRight } = getComputedStyle(element);
+      const padding = (parseFloat(paddingLeft) || 0) + (parseFloat(paddingRight) || 0);
+      const nextWidth = Math.floor(element.clientWidth - padding);
+      if (nextWidth <= 0 || nextWidth === lastWidth) return;
+      lastWidth = nextWidth;
+      if (element.contains(document.activeElement)) {
+        restoreFocus.current = (document.activeElement as HTMLElement).dataset.bookTrigger ?? null;
+      }
+      setWidth(nextWidth);
+    };
     measure();
     if (typeof ResizeObserver === "undefined") {
       window.addEventListener("resize", measure);
       return () => window.removeEventListener("resize", measure);
     }
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry) setWidth(Math.floor(entry.contentRect.width));
-    });
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
   }, [hasBooks]);
+
+  useLayoutEffect(() => {
+    const bookId = restoreFocus.current;
+    restoreFocus.current = null;
+    if (bookId && document.activeElement === document.body) {
+      buttons.current.get(bookId)?.focus({ preventScroll: true });
+    }
+  }, [width]);
 
   useEffect(() => {
     if (!shelf.current || typeof IntersectionObserver === "undefined") return;
@@ -137,59 +211,67 @@ export function Shelf3D({
         }
         return next;
       });
-    }, { rootMargin: `${rowHeight}px 0px` });
+    }, { rootMargin: "210px 0px" });
     shelf.current.querySelectorAll("[data-shelf-row]").forEach((row) => observer.observe(row));
     return () => observer.disconnect();
-  }, [rowCount, columns]);
+  }, [rows.length]);
 
-  function handleKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+  function handleKeyDown(event: KeyboardEvent<HTMLButtonElement>, row: number, slot: ShelfSlot) {
     if (event.key === "Escape") {
-      setRestingBook(books[index]?.id ?? null);
+      setRestingBook(slot.book.id);
       return;
     }
-    let next: number;
+    let nextBook: Card | undefined;
     switch (event.key) {
-      case "ArrowRight": next = index + 1; break;
-      case "ArrowLeft": next = index - 1; break;
-      case "ArrowDown": next = index + columns; break;
-      case "ArrowUp": next = index - columns; break;
-      case "Home": next = 0; break;
-      case "End": next = books.length - 1; break;
+      case "ArrowRight": nextBook = books[slot.index + 1]; break;
+      case "ArrowLeft": nextBook = books[slot.index - 1]; break;
+      case "ArrowDown":
+      case "ArrowUp": {
+        const adjacentRow = rows[row + (event.key === "ArrowDown" ? 1 : -1)];
+        const nearest = adjacentRow?.reduce((best, candidate) =>
+          Math.abs(candidate.center - slot.center) < Math.abs(best.center - slot.center) ? candidate : best);
+        nextBook = nearest?.book;
+        break;
+      }
+      case "Home": nextBook = books[0]; break;
+      case "End": nextBook = books.at(-1); break;
       default: return;
     }
     event.preventDefault();
-    const nextBook = books[Math.max(0, Math.min(books.length - 1, next))];
     if (nextBook) buttons.current.get(nextBook.id)?.focus();
   }
 
-  if (rowCount === 0) return null;
+  if (!hasBooks) return null;
 
   return (
-    <section ref={shelf} className="shelf3d" aria-label="Bookshelf"
-      style={{ "--shelf-row": `${rowHeight}px`, "--shelf-spine": `${spine}px`, "--shelf-gap": `${gap}px` } as CSSProperties}>
-      {Array.from({ length: rowCount }, (_, row) => {
-        const first = row * columns;
-        const rowBooks = books.slice(first, first + columns);
+    <section ref={shelf} className="shelf3d" aria-label="Bookshelf" dir="ltr" data-compact={width < compactWidth || undefined}
+      style={{ "--shelf-gap": `${bookGap}px` } as CSSProperties}>
+      {rows.map((slots, row) => {
         const live = typeof IntersectionObserver === "undefined" || nearRows.has(row) ||
-          rowBooks.some(({ id }) => id === focusedBook || id === selectedBookId);
+          slots.some(({ book }) => book.id === focusedBook || book.id === selectedBookId);
         return (
-          <ul className="shelf3d-row" key={row} data-shelf-row={row} data-live={live || undefined} role="list">
-            {rowBooks.map((book, column) => {
+          <ul className="shelf3d-row" key={row} data-shelf-row={row} role="list">
+            {slots.map((slot) => {
+              const { book, facing, nearEdge, binding, style } = slot;
               const descriptionId = `${shelfId}-${book.id}`;
               const selected = selectedBookId === book.id;
               return (
                 <li className="shelf3d-slot" key={book.id}
+                  data-binding={binding}
+                  data-facing={facing || undefined}
+                  data-near-edge={nearEdge || undefined}
                   data-selected={selected || undefined}
                   data-resting={restingBook === book.id || undefined}
-                  data-hovered={hoveredBook === book.id || undefined}
-                  style={{ "--shelf-cloth": bookColor(book.id) } as CSSProperties}>
+                  style={style}>
                   <span className="shelf3d-volume" aria-hidden="true">
-                    <span className="shelf3d-spine">
-                      <bdi>{book.title}</bdi>
-                      <small><bdi>{book.author}</bdi></small>
-                    </span>
-                    {live && <>
-                      <BookCover key={book.cover?.public_url} book={book} />
+                    {!facing && (
+                      <span className="shelf3d-spine">
+                        <bdi>{book.title}</bdi>
+                        <small><bdi>{book.author}</bdi></small>
+                      </span>
+                    )}
+                    {(facing || live) && <BookCover key={book.cover?.public_url} book={book} />}
+                    {!facing && live && <>
                       <span className="shelf3d-back" />
                       <span className="shelf3d-pages shelf3d-fore-edge" />
                       <span className="shelf3d-pages shelf3d-head-edge" />
@@ -207,7 +289,6 @@ export function Shelf3D({
                     tabIndex={book.id === tabBook ? 0 : -1}
                     aria-label={`${book.title}, ${book.author}`}
                     aria-pressed={selected}
-                    aria-haspopup="dialog"
                     aria-describedby={book.readers.length > 0 ? descriptionId : undefined}
                     onFocus={() => {
                       setFocusedBook(book.id);
@@ -215,11 +296,6 @@ export function Shelf3D({
                       setRestingBook(null);
                     }}
                     onBlur={() => setFocusedBook(null)}
-                    onPointerEnter={(event) => {
-                      if (event.pointerType === "mouse" && window.matchMedia?.("(hover: hover) and (pointer: fine)").matches) {
-                        setHoveredBook(book.id);
-                      }
-                    }}
                     onPointerDown={(event) => {
                       touch.current = event.pointerType === "touch" ? { x: event.clientX, y: event.clientY, moved: false } : null;
                     }}
@@ -232,10 +308,9 @@ export function Shelf3D({
                       if (touch.current) touch.current.moved = true;
                     }}
                     onPointerLeave={() => {
-                      setHoveredBook(null);
                       if (restingBook === book.id) setRestingBook(null);
                     }}
-                    onKeyDown={(event) => handleKeyDown(event, first + column)}
+                    onKeyDown={(event) => handleKeyDown(event, row, slot)}
                     onClick={(event) => {
                       const dragged = event.detail > 0 && touch.current?.moved;
                       touch.current = null;
