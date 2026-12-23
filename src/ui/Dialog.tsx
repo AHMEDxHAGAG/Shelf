@@ -10,6 +10,7 @@ export interface DialogProps {
   description?: string;
   size?: "sm" | "md" | "lg" | "xl";
   initialFocusRef?: RefObject<HTMLElement | null>;
+  dismissible?: boolean;
   className?: string;
   children: ReactNode;
 }
@@ -28,63 +29,33 @@ export function Dialog({
   description,
   size = "md",
   initialFocusRef,
+  dismissible = true,
   className,
   children,
 }: DialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const descriptionId = useId();
 
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (!dialog) return;
-
-    if (open) {
-      if (document.activeElement instanceof HTMLElement) {
-        previousFocusRef.current = document.activeElement;
-      }
-      if (!dialog.open) {
-        if (typeof dialog.showModal === "function") {
-          dialog.showModal();
-        } else {
-          dialog.setAttribute("open", "");
-        }
-      }
-      initialFocusRef?.current?.focus();
+    if (!open || !dialog) return;
+    const previous = document.activeElement;
+    if (typeof dialog.showModal === "function") {
+      dialog.showModal();
     } else {
-      if (dialog.open || dialog.hasAttribute("open")) {
-        if (typeof dialog.close === "function" && dialog.open) {
-          dialog.close();
-        } else {
-          dialog.removeAttribute("open");
-        }
-      }
-      const previous = previousFocusRef.current;
-      previousFocusRef.current = null;
-      if (previous && previous.isConnected) {
-        previous.focus();
-      }
+      dialog.setAttribute("open", "");
     }
-  }, [open, initialFocusRef]);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
+    (initialFocusRef?.current ?? closeButtonRef.current)?.focus();
     return () => {
-      if (dialog && (dialog.open || dialog.hasAttribute("open"))) {
-        if (typeof dialog.close === "function" && dialog.open) {
-          dialog.close();
-        } else {
-          dialog.removeAttribute("open");
-        }
-      }
-      const previous = previousFocusRef.current;
-      previousFocusRef.current = null;
-      if (previous && previous.isConnected) {
-        previous.focus();
+      if (dialog.open && typeof dialog.close === "function") dialog.close();
+      else dialog.removeAttribute("open");
+      if (previous instanceof HTMLElement && previous.isConnected) {
+        previous.focus({ preventScroll: true });
       }
     };
-  }, []);
+  }, [open, initialFocusRef]);
 
   if (!open) {
     return null;
@@ -94,7 +65,21 @@ export function Dialog({
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      onClose();
+      if (dismissible) onClose();
+    }
+    if (event.key === "Tab" && typeof event.currentTarget.showModal !== "function") {
+      const controls = event.currentTarget.querySelectorAll<HTMLElement>(
+        'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]',
+      );
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
+      }
     }
   }
 
@@ -106,11 +91,11 @@ export function Dialog({
       aria-describedby={description ? descriptionId : undefined}
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        if (dismissible) onClose();
       }}
       onKeyDown={handleKeyDown}
       onClick={(event) => {
-        if (event.target === dialogRef.current) {
+        if (dismissible && event.target === dialogRef.current) {
           onClose();
         }
       }}
@@ -132,9 +117,11 @@ export function Dialog({
           ) : null}
         </div>
         <Button
+          ref={closeButtonRef}
           variant="ghost"
           size="sm"
           onClick={onClose}
+          disabled={!dismissible}
           aria-label="Close dialog"
           className="h-11 w-11 shrink-0 p-0 text-muted hover:text-ink"
         >

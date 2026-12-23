@@ -8,5 +8,5 @@ export interface Shelf3DProps {
   books: Card[];
   selectedBookId?: string | null;
   onSelectBook: (id: string) => void;
-  membersById?: Record<string, Member>;
+  membersById?: Readonly<Record<string, Member>>;
 }

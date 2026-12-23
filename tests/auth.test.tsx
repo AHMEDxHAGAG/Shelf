@@ -1,4 +1,5 @@
 import "./setup-jest-dom";
+import { StrictMode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken } from "../src/api/client";
@@ -15,7 +16,7 @@ function makeJwt(sub: string, seconds = 600) {
 function AuthConsumer() {
   const { status, profile, signOut } = useAuth();
   if (status === "loading") return <p>Checking session...</p>;
-  if (status === "unauthenticated") return <SignInScreen callbackURL="/shelf" />;
+  if (status === "unauthenticated") return <SignInScreen callbackURL="/spaces" />;
   return (
     <div>
       <p>Signed in as {profile?.display_name}</p>
@@ -44,14 +45,18 @@ describe("AuthProvider and SignInScreen", () => {
     let syncAuthHeader: string | null = null;
     let sessionRequestURL = "";
     let sessionCredentials: RequestCredentials | undefined;
+    let sessionRequests = 0;
+    let referrerPolicy: ReferrerPolicy | undefined;
 
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = input instanceof Request ? input.url : String(input);
         if (url.includes("/api/auth/get-session")) {
+          sessionRequests += 1;
           sessionRequestURL = url;
           sessionCredentials = input instanceof Request ? input.credentials : init?.credentials;
+          referrerPolicy = input instanceof Request ? input.referrerPolicy : init?.referrerPolicy;
           return Response.json({
             session: {
               id: "sess_1",
@@ -90,14 +95,18 @@ describe("AuthProvider and SignInScreen", () => {
     );
 
     render(
-      <AuthProvider>
-        <AuthConsumer />
-      </AuthProvider>,
+      <StrictMode>
+        <AuthProvider>
+          <AuthConsumer />
+        </AuthProvider>
+      </StrictMode>,
     );
 
     await screen.findByText("Signed in as Ada Lovelace");
     expect(sessionRequestURL).toContain("neon_auth_session_verifier=ver_123");
     expect(sessionCredentials).toBe("include");
+    expect(referrerPolicy).toBe("no-referrer");
+    expect(sessionRequests).toBe(1);
     expect(syncAuthHeader).toBe(`Bearer ${jwt}`);
     expect(window.location.search).toBe("?tab=list");
     expect(replaceStateSpy).toHaveBeenCalled();
@@ -143,7 +152,8 @@ describe("AuthProvider and SignInScreen", () => {
     });
     expect(capturedBody).toEqual({
       provider: "google",
-      callbackURL: "/shelf",
+      callbackURL: "/spaces",
+      disableRedirect: true,
     });
   });
 

@@ -51,6 +51,7 @@ export function BookCover({ id, title, cover, size = "md", className }: BookCove
       <img
         src={coverUrl}
         alt={`Cover of ${title}`}
+        referrerPolicy="no-referrer"
         loading="lazy"
         decoding="async"
         onError={() => setFailedUrl(coverUrl)}

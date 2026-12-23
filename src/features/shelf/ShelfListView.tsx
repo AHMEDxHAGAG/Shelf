@@ -47,6 +47,7 @@ export function ShelfListView({
             <button
               type="button"
               aria-pressed={isSelected}
+              aria-haspopup="dialog"
               onClick={() => onSelectBook(book.id)}
               className={cx(
                 "flex min-h-20 w-full cursor-pointer items-center gap-4 px-4 py-3 text-left transition-colors reduce-motion focus-visible:relative focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:px-5",

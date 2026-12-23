@@ -18,11 +18,14 @@ export interface BookDetailDialogProps {
   canTrackProgress: boolean;
   isLoading?: boolean;
   error?: string | null;
+  onRetry?: () => void;
   onTrackProgress?: (editionId: string) => Promise<void> | void;
   onToggleChapter?: (chapterId: string, checked: boolean) => Promise<void> | void;
   onSelectEdition?: (editionId: string) => Promise<void> | void;
   pendingChapterIds?: ReadonlySet<string> | readonly string[];
   isTrackingPending?: boolean;
+  progressBusy?: boolean;
+  optimisticCheck?: { id: string; checked: boolean };
 }
 
 function formatPercent(done: number, total: number, percent: number | null): string {
@@ -60,13 +63,18 @@ export function BookDetailDialog({
   canTrackProgress,
   isLoading = false,
   error = null,
+  onRetry,
   onTrackProgress,
   onToggleChapter,
   onSelectEdition,
   pendingChapterIds,
   isTrackingPending = false,
+  progressBusy = false,
+  optimisticCheck,
 }: BookDetailDialogProps) {
   const editionSelectId = useId();
+  const friendsHeadingId = useId();
+  const progressHeadingId = useId();
   const [selectedEditionId, setSelectedEditionId] = useState<string>("");
 
   const firstEditionId = book?.editions[0]?.id ?? "";
@@ -115,7 +123,9 @@ export function BookDetailDialog({
       description={book ? book.author : undefined}
       size="lg"
     >
-      {error ? <ErrorBanner message={error} className="mb-5" /> : null}
+      {error ? (
+        <ErrorBanner message={error} onRetry={progressBusy ? undefined : onRetry} className="mb-5" />
+      ) : null}
 
       {isLoading && !book ? (
         <LoadingState label="Loading book details..." />
@@ -159,9 +169,9 @@ export function BookDetailDialog({
             </div>
           </section>
 
-          <section aria-labelledby="friends-progress-heading" className="border-t border-line/80 pt-5">
+          <section aria-labelledby={friendsHeadingId} className="border-t border-line/80 pt-5">
             <h3
-              id="friends-progress-heading"
+              id={friendsHeadingId}
               className="font-serif text-lg font-semibold text-ink"
             >
               Friends&apos; Progress
@@ -218,9 +228,9 @@ export function BookDetailDialog({
             )}
           </section>
 
-          <section aria-labelledby="my-progress-heading" className="border-t border-line/80 pt-5">
+          <section aria-labelledby={progressHeadingId} className="border-t border-line/80 pt-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 id="my-progress-heading" className="font-serif text-lg font-semibold text-ink">
+              <h3 id={progressHeadingId} className="font-serif text-lg font-semibold text-ink">
                 My Progress
               </h3>
               {mine ? (
@@ -261,6 +271,7 @@ export function BookDetailDialog({
                       <select
                         id={editionSelectId}
                         value={trackTargetEditionId}
+                        disabled={isTrackingPending || progressBusy}
                         onChange={(event) => setSelectedEditionId(event.target.value)}
                         className="min-h-11 rounded-md border border-line bg-surface px-2.5 py-1 text-sm text-ink sm:min-h-9"
                       >
@@ -275,7 +286,7 @@ export function BookDetailDialog({
                 </div>
                 <Button
                   variant="primary"
-                  disabled={!trackTargetEditionId || isTrackingPending || !onTrackProgress}
+                  disabled={!trackTargetEditionId || isTrackingPending || progressBusy || !onTrackProgress}
                   onClick={() => {
                     if (trackTargetEditionId) {
                       void onTrackProgress?.(trackTargetEditionId);
@@ -299,7 +310,7 @@ export function BookDetailDialog({
                     <select
                       id={editionSelectId}
                       value={mine.edition_id}
-                      disabled={isTrackingPending}
+                      disabled={isTrackingPending || progressBusy}
                       onChange={(event) => void onSelectEdition(event.target.value)}
                       className="min-h-11 rounded-md border border-line bg-surface px-2.5 py-1 text-sm text-ink sm:min-h-9"
                     >
@@ -312,8 +323,8 @@ export function BookDetailDialog({
                   </div>
                 ) : null}
 
-                {!edition ? (
-                  <LoadingState label="Loading chapters..." compact />
+                {!edition || edition.id !== mine.edition_id ? (
+                  !error && <LoadingState label="Loading chapters..." compact />
                 ) : sortedChapters.length === 0 ? (
                   <p className="rounded-lg border border-dashed border-line px-4 py-3 text-sm text-muted">
                     No chapters yet
@@ -321,8 +332,9 @@ export function BookDetailDialog({
                 ) : (
                   <ul aria-label="Chapters" className="divide-y divide-line/70 rounded-lg border border-line bg-canvas/40">
                     {sortedChapters.map((chapter) => {
-                      const isChecked = checkedSet.has(chapter.id);
-                      const isPending = pendingSet.has(chapter.id);
+                      const updating = optimisticCheck?.id === chapter.id;
+                      const isChecked = updating ? optimisticCheck.checked : checkedSet.has(chapter.id);
+                      const isPending = updating || pendingSet.has(chapter.id);
 
                       return (
                         <li key={chapter.id}>
@@ -335,9 +347,11 @@ export function BookDetailDialog({
                             <input
                               type="checkbox"
                               checked={isChecked}
-                              disabled={isPending || !onToggleChapter}
+                              aria-disabled={isPending || progressBusy || !onToggleChapter}
                               onChange={(event) => {
-                                void onToggleChapter?.(chapter.id, event.target.checked);
+                                if (!isPending && !progressBusy) {
+                                  void onToggleChapter?.(chapter.id, event.target.checked);
+                                }
                               }}
                               className="h-5 w-5 shrink-0 cursor-pointer rounded border-line accent-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed"
                             />

@@ -95,6 +95,12 @@ const origin = globalThis.location?.origin ?? "";
 let accessToken: AccessToken | null = null;
 let refreshFlight: Promise<AccessToken | null> | undefined;
 let sessionVersion = 0;
+const unauthorized = new EventTarget();
+
+export function onUnauthorized(listener: () => void) {
+  unauthorized.addEventListener("unauthorized", listener);
+  return () => unauthorized.removeEventListener("unauthorized", listener);
+}
 
 function readAccessToken(value: string): AccessToken {
   // The server verifies JWTs. The client reads expiry to schedule refresh.
@@ -133,6 +139,7 @@ export const authApi = createClient<Pick<paths, AuthPath>>({
   baseUrl: `${origin}/api`,
   credentials: "same-origin",
   cache: "no-store",
+  referrerPolicy: "no-referrer",
   fetch: async (request) => checkedResponse(await fetch(request)),
 });
 
@@ -212,8 +219,16 @@ async function fetchShelf(request: Request): Promise<Response> {
         void response.body?.cancel().catch(() => {});
         retry.headers.set("Authorization", `Bearer ${replacement.value}`);
         response = await fetch(retry);
-        assertCurrentSession(version, signal);
+        signal.throwIfAborted();
+        if (response.status !== 401) assertCurrentSession(version, signal);
       }
+    }
+    if (response.status === 401) {
+      if (version === sessionVersion) {
+        clearAccessToken();
+        unauthorized.dispatchEvent(new Event("unauthorized"));
+      }
+      throw await ApiError.fromResponse(response);
     }
     return checkedResponse(response);
   } finally {
@@ -224,6 +239,7 @@ async function fetchShelf(request: Request): Promise<Response> {
 export const api = createClient<ShelfPaths>({
   baseUrl: `${origin}/api/v1`,
   credentials: "same-origin",
+  cache: "no-store",
   redirect: "error",
   fetch: fetchShelf,
 });

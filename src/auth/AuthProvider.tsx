@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ApiError, api, clearAccessToken, setAccessToken } from "@/api/client";
+import { ApiError, api, clearAccessToken, onUnauthorized, setAccessToken } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { Button, ErrorBanner, cx } from "@/ui";
 import { useAuth } from "./useAuth";
@@ -39,6 +39,36 @@ export interface AuthProviderProps {
 export const AuthContext = createContext<AuthContextValue | null>(null);
 
 const VERIFIER_PARAM = "neon_auth_session_verifier";
+let verifierExchange: { verifier: string; response: Promise<Response> } | undefined;
+
+function getSession(verifier: string | null, signal: AbortSignal) {
+  const options: RequestInit = {
+    credentials: "include",
+    cache: "no-store",
+    referrerPolicy: "no-referrer",
+    redirect: "error",
+    headers: { Accept: "application/json" },
+  };
+  if (!verifier) {
+    return fetch("/api/auth/get-session", {
+      ...options,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
+    });
+  }
+
+  // A verifier can only be consumed once, including during Strict Mode's effect replay.
+  if (verifierExchange?.verifier !== verifier) {
+    const query = new URLSearchParams({ [VERIFIER_PARAM]: verifier });
+    const response = fetch(`/api/auth/get-session?${query}`, {
+      ...options,
+      signal: AbortSignal.timeout(12_000),
+    }).finally(() => {
+      if (verifierExchange?.response === response) verifierExchange = undefined;
+    });
+    verifierExchange = { verifier, response };
+  }
+  return verifierExchange.response.then((response) => response.clone());
+}
 
 function getErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiError) return error.message;
@@ -47,21 +77,21 @@ function getErrorMessage(error: unknown, fallback: string): string {
 }
 
 function getSafeCallbackURL(callbackURL?: string): string {
-  if (callbackURL && callbackURL.startsWith("/") && !callbackURL.startsWith("//")) {
-    return callbackURL;
-  }
-  if (typeof window === "undefined") return "/";
-  const url = new URL(window.location.href);
+  const current = new URL(window.location.href);
+  const url = callbackURL?.startsWith("/") && !callbackURL.startsWith("//") && !callbackURL.includes("\\")
+    ? new URL(callbackURL, current)
+    : current;
+  const allowedPaths = ["/", "/login", "/join", "/spaces"];
+  if (url.origin !== current.origin || !allowedPaths.includes(url.pathname)) return "/";
   url.searchParams.delete(VERIFIER_PARAM);
-  const candidate = `${url.pathname}${url.search}`;
-  return candidate.startsWith("/") && !candidate.startsWith("//") ? candidate : "/";
+  return `${url.pathname}${url.search}`;
 }
 
 function isSafeRedirectURL(target: string): boolean {
-  if (target.startsWith("/") && !target.startsWith("//")) return true;
   try {
     const parsed = new URL(target);
-    return parsed.protocol === "https:" || parsed.protocol === "http:";
+    // The same-origin proxy validates the Google URL or the configured Neon initializer.
+    return parsed.protocol === "https:" && !parsed.username && !parsed.password;
   } catch {
     return false;
   }
@@ -72,8 +102,7 @@ function stripVerifierFromURL(): void {
   const url = new URL(window.location.href);
   if (!url.searchParams.has(VERIFIER_PARAM)) return;
   url.searchParams.delete(VERIFIER_PARAM);
-  const cleaned = `${url.pathname}${url.search}${url.hash}`;
-  window.history.replaceState(window.history.state, "", cleaned);
+  window.history.replaceState(window.history.state, "", url);
 }
 
 function isAbortError(error: unknown): boolean {
@@ -97,6 +126,17 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
     onNavigateRef.current = onNavigate;
   }, [onNavigate]);
 
+  const endSession = useCallback(() => {
+    activeAbortRef.current?.abort();
+    clearAccessToken();
+    setProfile(null);
+    setStatus("unauthenticated");
+    setIsSigningIn(false);
+    onSignOutRef.current?.();
+  }, []);
+
+  useEffect(() => onUnauthorized(endSession), [endSession]);
+
   const hydrateSession = useCallback(async (signal?: AbortSignal) => {
     const controller = new AbortController();
     const linkedAbort = () => controller.abort(signal?.reason);
@@ -116,23 +156,14 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
 
     const currentURL = typeof window !== "undefined" ? new URL(window.location.href) : null;
     const verifier = currentURL?.searchParams.get(VERIFIER_PARAM) ?? null;
-    const sessionEndpoint = verifier
-      ? `/api/auth/get-session?${new URLSearchParams({ [VERIFIER_PARAM]: verifier }).toString()}`
-      : "/api/auth/get-session";
-
     try {
-      const sessionResponse = await fetch(sessionEndpoint, {
-        method: "GET",
-        credentials: "include",
-        cache: "no-store",
-        headers: { Accept: "application/json" },
-        signal: controller.signal,
-      });
+      const sessionResponse = await getSession(verifier, controller.signal);
 
       if (controller.signal.aborted) return;
 
-      // Strip the one-time OAuth verifier only after get-session has exchanged it.
-      if (verifier) {
+      // Keep the verifier available for retry on transient transport or service errors.
+      if (verifier && (sessionResponse.ok ||
+        (sessionResponse.status >= 400 && sessionResponse.status < 500 && sessionResponse.status !== 429))) {
         stripVerifierFromURL();
       }
 
@@ -161,8 +192,10 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
         method: "GET",
         credentials: "include",
         cache: "no-store",
+        referrerPolicy: "no-referrer",
+        redirect: "error",
         headers: { Accept: "application/json" },
-        signal: controller.signal,
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
       });
 
       if (controller.signal.aborted) return;
@@ -179,6 +212,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       }
 
       const tokenData = (await tokenResponse.json()) as Partial<AuthToken>;
+      controller.signal.throwIfAborted();
       if (!tokenData.token) {
         throw new Error("Auth token response is missing a token");
       }
@@ -218,6 +252,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
     void hydrateSession(controller.signal);
     return () => {
       controller.abort();
+      activeAbortRef.current?.abort();
     };
   }, [hydrateSession]);
 
@@ -229,6 +264,8 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
         method: "POST",
         credentials: "include",
         cache: "no-store",
+        referrerPolicy: "no-referrer",
+        redirect: "error",
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
@@ -236,6 +273,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
         body: JSON.stringify({
           provider: "google",
           callbackURL: getSafeCallbackURL(callbackURL),
+          disableRedirect: true,
         }),
       });
 
@@ -243,20 +281,15 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
         throw await ApiError.fromResponse(response);
       }
 
-      let targetURL = response.headers.get("Location");
-      if (!targetURL) {
-        const result = (await response.json()) as Partial<SocialSignInResult>;
-        targetURL = result.url ?? null;
-      }
-
-      if (!targetURL || !isSafeRedirectURL(targetURL)) {
+      const result = (await response.json()) as Partial<SocialSignInResult>;
+      if (!result?.url || !isSafeRedirectURL(result.url)) {
         throw new Error("Sign-in response did not include a valid redirect URL.");
       }
 
       if (onNavigateRef.current) {
-        onNavigateRef.current(targetURL);
+        onNavigateRef.current(result.url);
       } else {
-        window.location.assign(targetURL);
+        window.location.assign(result.url);
       }
     } catch (err: unknown) {
       setIsSigningIn(false);
@@ -265,7 +298,8 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
   }, []);
 
   const signOut = useCallback(async () => {
-    activeAbortRef.current?.abort();
+    endSession();
+    setStatus("loading");
     setError(null);
     let signOutError: string | null = null;
     try {
@@ -273,6 +307,9 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
         method: "POST",
         credentials: "include",
         cache: "no-store",
+        referrerPolicy: "no-referrer",
+        redirect: "error",
+        signal: AbortSignal.timeout(12_000),
         headers: { Accept: "application/json" },
       });
       if (!response.ok && response.status !== 401) {
@@ -281,16 +318,12 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
     } catch (err: unknown) {
       signOutError = getErrorMessage(err, "Signed out locally, but the server request failed.");
     } finally {
-      clearAccessToken();
-      setProfile(null);
       setStatus("unauthenticated");
-      setIsSigningIn(false);
-      onSignOutRef.current?.();
       if (signOutError) {
         setError(signOutError);
       }
     }
-  }, []);
+  }, [endSession]);
 
   const retryAuth = useCallback(async () => {
     await hydrateSession();

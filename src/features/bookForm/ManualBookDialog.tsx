@@ -56,9 +56,11 @@ export function ManualBookDialog({
   const [chapterRows, setChapterRows] = useState<ChapterRow[]>(createInitialRows);
   const [localError, setLocalError] = useState<string | null>(null);
   const [localSubmitting, setLocalSubmitting] = useState(false);
+  const submitting = useRef(false);
 
   const titleInputRef = useRef<HTMLInputElement>(null);
   const chapterInputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
+  const addChapterRef = useRef<HTMLButtonElement>(null);
   const pendingFocusKeyRef = useRef<string | null>(null);
 
   const titleId = useId();
@@ -116,6 +118,7 @@ export function ManualBookDialog({
 
   function handleMoveChapter(index: number, direction: -1 | 1) {
     const targetIndex = index + direction;
+    pendingFocusKeyRef.current = chapterRows[index]?.key ?? null;
     setChapterRows((current) => {
       if (targetIndex < 0 || targetIndex >= current.length) return current;
       const next = [...current];
@@ -129,12 +132,16 @@ export function ManualBookDialog({
   }
 
   function handleRemoveChapter(key: string) {
+    const index = chapterRows.findIndex((row) => row.key === key);
+    pendingFocusKeyRef.current = chapterRows[index + 1]?.key ?? chapterRows[index - 1]?.key ?? null;
+    if (!pendingFocusKeyRef.current) addChapterRef.current?.focus();
     setChapterRows((current) => current.filter((row) => row.key !== key));
     chapterInputRefs.current.delete(key);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitting.current || externalSubmitting) return;
 
     const trimmedTitle = title.trim();
     const trimmedAuthor = author.trim();
@@ -147,7 +154,7 @@ export function ManualBookDialog({
       titleInputRef.current?.focus();
       return;
     }
-    if (trimmedTitle.length > MAX_TITLE_LENGTH) {
+    if (Array.from(trimmedTitle).length > MAX_TITLE_LENGTH) {
       setLocalError(`Title must be ${MAX_TITLE_LENGTH} characters or fewer.`);
       return;
     }
@@ -155,11 +162,11 @@ export function ManualBookDialog({
       setLocalError("Author is required.");
       return;
     }
-    if (trimmedAuthor.length > MAX_AUTHOR_LENGTH) {
+    if (Array.from(trimmedAuthor).length > MAX_AUTHOR_LENGTH) {
       setLocalError(`Author must be ${MAX_AUTHOR_LENGTH} characters or fewer.`);
       return;
     }
-    if (trimmedDescription.length > MAX_DESCRIPTION_LENGTH) {
+    if (Array.from(trimmedDescription).length > MAX_DESCRIPTION_LENGTH) {
       setLocalError(`Description must be ${MAX_DESCRIPTION_LENGTH} characters or fewer.`);
       return;
     }
@@ -167,7 +174,7 @@ export function ManualBookDialog({
       setLocalError("Edition label is required.");
       return;
     }
-    if (trimmedEditionLabel.length > MAX_EDITION_LABEL_LENGTH) {
+    if (Array.from(trimmedEditionLabel).length > MAX_EDITION_LABEL_LENGTH) {
       setLocalError(`Edition label must be ${MAX_EDITION_LABEL_LENGTH} characters or fewer.`);
       return;
     }
@@ -190,7 +197,7 @@ export function ManualBookDialog({
       .map((row) => row.title.trim())
       .filter((chapterTitle) => chapterTitle.length > 0);
 
-    if (chapters.some((chapterTitle) => chapterTitle.length > MAX_CHAPTER_TITLE_LENGTH)) {
+    if (chapters.some((chapterTitle) => Array.from(chapterTitle).length > MAX_CHAPTER_TITLE_LENGTH)) {
       setLocalError(`Each chapter title must be ${MAX_CHAPTER_TITLE_LENGTH} characters or fewer.`);
       return;
     }
@@ -212,6 +219,7 @@ export function ManualBookDialog({
     };
 
     setLocalError(null);
+    submitting.current = true;
     setLocalSubmitting(true);
     try {
       await onSubmit(draft);
@@ -222,6 +230,7 @@ export function ManualBookDialog({
         setLocalError("Could not add the book. Please try again.");
       }
     } finally {
+      submitting.current = false;
       setLocalSubmitting(false);
     }
   }
@@ -234,6 +243,7 @@ export function ManualBookDialog({
       description="Enter book details, edition info, and optional chapters."
       size="lg"
       initialFocusRef={titleInputRef}
+      dismissible={!busy}
     >
       <form onSubmit={(event) => void handleSubmit(event)} noValidate className="space-y-5">
         {displayedError ? <ErrorBanner message={displayedError} /> : null}
@@ -248,7 +258,6 @@ export function ManualBookDialog({
               id={titleId}
               type="text"
               required
-              maxLength={MAX_TITLE_LENGTH}
               value={title}
               onChange={(event) => {
                 setTitle(event.target.value);
@@ -267,7 +276,6 @@ export function ManualBookDialog({
               id={authorId}
               type="text"
               required
-              maxLength={MAX_AUTHOR_LENGTH}
               value={author}
               onChange={(event) => {
                 setAuthor(event.target.value);
@@ -288,7 +296,6 @@ export function ManualBookDialog({
               id={editionLabelId}
               type="text"
               required
-              maxLength={MAX_EDITION_LABEL_LENGTH}
               value={editionLabel}
               onChange={(event) => {
                 setEditionLabel(event.target.value);
@@ -327,7 +334,6 @@ export function ManualBookDialog({
           <textarea
             id={descriptionId}
             rows={2}
-            maxLength={MAX_DESCRIPTION_LENGTH}
             value={description}
             onChange={(event) => {
               setDescription(event.target.value);
@@ -351,6 +357,7 @@ export function ManualBookDialog({
             <Button
               variant="secondary"
               size="sm"
+              ref={addChapterRef}
               onClick={handleAddChapter}
               disabled={busy || chapterRows.length >= MAX_CHAPTERS}
             >
@@ -376,7 +383,6 @@ export function ManualBookDialog({
                     }}
                     type="text"
                     aria-label={`Chapter ${index + 1} title`}
-                    maxLength={MAX_CHAPTER_TITLE_LENGTH}
                     value={row.title}
                     onChange={(event) => handleRenameChapter(row.key, event.target.value)}
                     placeholder={`Chapter ${index + 1}`}

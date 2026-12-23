@@ -24,6 +24,7 @@ export function CreateSpaceDialog({
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitting = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const inputId = useId();
   const hintId = useId();
@@ -38,19 +39,21 @@ export function CreateSpaceDialog({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitting.current) return;
     const trimmed = name.trim();
     if (trimmed.length < SPACE_NAME_MIN_LENGTH) {
       setError("Please enter a space name.");
       inputRef.current?.focus();
       return;
     }
-    if (trimmed.length > SPACE_NAME_MAX_LENGTH) {
+    if (Array.from(trimmed).length > SPACE_NAME_MAX_LENGTH) {
       setError(`Space name must be ${SPACE_NAME_MAX_LENGTH} characters or fewer.`);
       inputRef.current?.focus();
       return;
     }
 
     setError(null);
+    submitting.current = true;
     setIsSubmitting(true);
     try {
       if (onCreate) {
@@ -75,6 +78,7 @@ export function CreateSpaceDialog({
         setError("Could not create the space. Please try again.");
       }
     } finally {
+      submitting.current = false;
       setIsSubmitting(false);
     }
   }
@@ -87,6 +91,7 @@ export function CreateSpaceDialog({
       description="Create a shared bookshelf for you and your friends."
       size="sm"
       initialFocusRef={inputRef}
+      dismissible={!isSubmitting}
     >
       <form onSubmit={(event) => void handleSubmit(event)} noValidate className="space-y-5">
         {error ? <ErrorBanner message={error} /> : null}
@@ -104,7 +109,7 @@ export function CreateSpaceDialog({
               setName(event.target.value);
               if (error) setError(null);
             }}
-            maxLength={SPACE_NAME_MAX_LENGTH}
+            readOnly={isSubmitting}
             required
             placeholder="e.g. Weekend Book Club"
             aria-describedby={hintId}
@@ -113,7 +118,7 @@ export function CreateSpaceDialog({
           <div id={hintId} className="mt-1.5 flex items-center justify-between text-xs text-muted">
             <span>Between 1 and {SPACE_NAME_MAX_LENGTH} characters.</span>
             <span>
-              {name.trim().length}/{SPACE_NAME_MAX_LENGTH}
+              {Array.from(name.trim()).length}/{SPACE_NAME_MAX_LENGTH}
             </span>
           </div>
         </div>

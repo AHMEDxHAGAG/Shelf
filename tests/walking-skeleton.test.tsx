@@ -1,0 +1,151 @@
+import "./setup-jest-dom";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import App from "../src/App";
+import { clearAccessToken } from "../src/api/client";
+import type { components } from "../src/api/generated/schema";
+import { AuthProvider } from "../src/auth";
+
+type Schemas = components["schemas"];
+
+afterEach(() => {
+  cleanup();
+  clearAccessToken();
+  localStorage.clear();
+  vi.unstubAllGlobals();
+});
+
+it("creates a space and 3D book, persists a chapter check, and clears the shelf after a final 401", async () => {
+  vi.stubGlobal("CSS", { supports: () => true });
+  const profile = { id: "owner", display_name: "Ada", avatar_url: null };
+  const token = `header.${btoa(JSON.stringify({ exp: Date.now() / 1000 + 600 })).replace(/=+$/, "")}.signature`;
+  const space: Schemas["Space"] = {
+    id: "s1", name: "Reading group", revision: "1",
+    my_membership: {
+      profile, is_owner: true, version: "1", joined_at: "2026-12-01T00:00:00Z",
+      flags: {
+        can_add_books: true, can_edit_books: true, can_delete_books: true,
+        can_invite: true, can_track_progress: true,
+      },
+    },
+  };
+  const edition: Schemas["Edition"] = {
+    id: "e1", label: "Default Edition", isbn13: null, ol_edition_id: null, pages: null,
+    toc_source: "manual", version: "4", total: 1,
+    chapters: [{ id: "c1", title: "The Pond", position: 0 }],
+  };
+  let revision = 1;
+  let revoked = false;
+  let spaceExists = false;
+  let book: Schemas["Book"] | undefined;
+  let mine: Schemas["Mine"] | null = null;
+  const shelfConditions: (string | null)[] = [];
+
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    const pathname = input instanceof Request ? new URL(input.url).pathname : String(input);
+    if (pathname === "/api/auth/get-session") return Response.json({ session: {}, user: {} });
+    if (pathname === "/api/auth/token") return Response.json({ token });
+    if (!(input instanceof Request)) throw new Error(`Unexpected fetch ${pathname}`);
+    expect(input.headers.get("Authorization")).toBe(`Bearer ${token}`);
+    if (revoked) {
+      return Response.json({ error: {
+        code: "unauthenticated", message: "Sign in again", request_id: "request-1",
+      } }, { status: 401 });
+    }
+    switch (`${input.method} ${pathname}`) {
+      case "POST /api/v1/me/sync":
+        return Response.json(profile);
+      case "GET /api/v1/spaces":
+        return Response.json(spaceExists ? [space] : []);
+      case "POST /api/v1/spaces":
+        expect(await input.json()).toEqual({ name: space.name });
+        spaceExists = true;
+        return Response.json(space, { status: 201 });
+      case "GET /api/v1/spaces/s1/members":
+        return Response.json([space.my_membership]);
+      case "POST /api/v1/spaces/s1/books": {
+        const draft: Schemas["BookDraft"] = await input.json();
+        expect(draft.edition.chapters).toEqual([{ title: "The Pond" }]);
+        book = {
+          id: "b1", title: draft.title, author: draft.author, description: null,
+          ol_work_id: null, cover: null, version: "1", readers: [], editions: [edition],
+        };
+        revision += 1;
+        return Response.json(book, { status: 201 });
+      }
+      case "GET /api/v1/spaces/s1/shelf": {
+        const etag = `W/"${revision}"`;
+        const condition = input.headers.get("If-None-Match");
+        const headers = { ETag: etag };
+        shelfConditions.push(condition);
+        if (condition === etag) return new Response(null, { status: 304, headers });
+        return Response.json({ revision: String(revision), books: book ? [book] : [] }, { headers });
+      }
+      case "GET /api/v1/spaces/s1/books/b1":
+        return Response.json(book);
+      case "GET /api/v1/spaces/s1/books/b1/editions/e1":
+        return Response.json(edition);
+      case "GET /api/v1/spaces/s1/books/b1/progress":
+        return Response.json({ mine, readers: book?.readers ?? [] });
+      case "PUT /api/v1/spaces/s1/books/b1/progress/me":
+        expect(await input.json()).toEqual({ edition_id: "e1", version: "0" });
+        mine = { user_id: "owner", edition_id: "e1", done: 0, total: 1, percent: 0,
+          version: "1", checked_chapter_ids: [] };
+        if (book) book = { ...book, readers: [mine] };
+        revision += 1;
+        return Response.json(mine);
+      case "PUT /api/v1/spaces/s1/books/b1/editions/e1/chapters/c1/check":
+        expect(await input.json()).toEqual({ checked: true, version: "1", edition_version: "4" });
+        if (!mine || !book) throw new Error("Tracking should already exist");
+        mine = { ...mine, done: 1, percent: 100, version: "2", checked_chapter_ids: ["c1"] };
+        book = { ...book, readers: [mine] };
+        revision += 1;
+        return Response.json(mine);
+      default:
+        throw new Error(`Unexpected fetch ${input.method} ${pathname}`);
+    }
+  });
+
+  const mount = () => render(<AuthProvider><App /></AuthProvider>);
+  const app = mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Create Space" }));
+  const spaceDialog = screen.getByRole("dialog");
+  fireEvent.change(within(spaceDialog).getByLabelText("Space name"), { target: { value: space.name } });
+  fireEvent.click(within(spaceDialog).getByRole("button", { name: "Create space" }));
+  await screen.findByText("This shelf is empty");
+
+  fireEvent.click(screen.getByRole("button", { name: "Add Book" }));
+  const addDialog = screen.getByRole("dialog");
+  fireEvent.change(within(addDialog).getByLabelText(/title/i, { selector: 'input[required]' }),
+    { target: { value: "Walden" } });
+  fireEvent.change(within(addDialog).getByLabelText(/author/i), { target: { value: "Thoreau" } });
+  fireEvent.change(within(addDialog).getByLabelText("Chapter 1 title"), { target: { value: "The Pond" } });
+  fireEvent.click(within(addDialog).getByRole("button", { name: "Add book" }));
+
+  const bookButton = await screen.findByRole("button", { name: "Walden, Thoreau" });
+  expect(shelfConditions).toEqual([null, 'W/"1"']);
+  expect(screen.getByRole("button", { name: "3D Shelf" })).toHaveAttribute("aria-pressed", "true");
+  bookButton.focus();
+  fireEvent.click(bookButton);
+  fireEvent.click(await screen.findByRole("button", { name: "Track my progress" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: "The Pond" }));
+  await waitFor(() => expect(bookButton).toHaveAccessibleDescription("Ada: 100% read"));
+
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  expect(bookButton).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "List View" }));
+  app.unmount();
+
+  mount();
+  const listBook = await screen.findByRole("button", { name: /Walden/ });
+  expect(screen.getByRole("button", { name: "List View" })).toHaveAttribute("aria-pressed", "true");
+  expect(shelfConditions.at(-1)).toBeNull();
+  fireEvent.click(listBook);
+  expect(await screen.findByRole("checkbox", { name: "The Pond" })).toBeChecked();
+
+  revoked = true;
+  fireEvent(window, new Event("online"));
+  await screen.findByRole("button", { name: "Continue with Google" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText("Walden")).toBeNull();
+});

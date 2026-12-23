@@ -30,7 +30,7 @@ function BookCover({ book }: { book: Card }) {
 
 function ReaderBadge({ name, avatar, reader }: { name: string; avatar?: string | null; reader: Reader }) {
   const [imageFailed, setImageFailed] = useState(false);
-  const initials = name.trim().split(/s+/u).slice(0, 2).map((word) => Array.from(word)[0] ?? "").join("");
+  const initials = name.trim().split(/\s+/u).slice(0, 2).map((word) => Array.from(word)[0] ?? "").join("");
   return (
     <span
       className="shelf3d-reader"
@@ -51,7 +51,7 @@ function ReaderBadge({ name, avatar, reader }: { name: string; avatar?: string |
   );
 }
 
-function ReaderBadges({ readers, membersById }: { readers: Reader[]; membersById?: Record<string, Member> }) {
+function ReaderBadges({ readers, membersById }: { readers: Reader[]; membersById?: Shelf3DProps["membersById"] }) {
   if (readers.length === 0) return null;
   const shown = readers.length > 2 ? 1 : readers.length;
   return (
@@ -72,7 +72,7 @@ function ReaderBadges({ readers, membersById }: { readers: Reader[]; membersById
   );
 }
 
-function readerSummary(readers: Reader[], membersById?: Record<string, Member>) {
+function readerSummary(readers: Reader[], membersById?: Readonly<Record<string, Member>>) {
   const details = readers.slice(0, 3).map((reader) => {
     const name = membersById?.[reader.user_id]?.profile?.display_name ?? "Reader";
     return reader.percent === null ? `${name}: no chapters yet` : `${name}: ${reader.percent}% read`;
@@ -154,6 +154,7 @@ export function Shelf3D({ books, selectedBookId, onSelectBook, membersById }: Sh
               type="button"
               aria-label={`${book.title}, ${book.author}`}
               aria-pressed={selected}
+              aria-haspopup="dialog"
               aria-describedby={book.readers.length > 0 ? descriptionId : undefined}
               onFocus={() => setRestingBook(null)}
               onPointerEnter={(event) => {
