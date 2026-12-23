@@ -1,0 +1,96 @@
+package policy
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/AHMEDxHAGAG/Shelf/internal/db"
+	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+type Flags struct {
+	Add    bool `json:"can_add_books"`
+	Edit   bool `json:"can_edit_books"`
+	Trash  bool `json:"can_delete_books"`
+	Invite bool `json:"can_invite"`
+	Track  bool `json:"can_track_progress"`
+}
+
+type Profile struct {
+	ID          string  `json:"id"`
+	DisplayName string  `json:"display_name"`
+	AvatarURL   *string `json:"avatar_url"`
+}
+
+type Member struct {
+	Profile  Profile   `json:"profile"`
+	Owner    bool      `json:"is_owner"`
+	Flags    Flags     `json:"flags"`
+	Version  string    `json:"version"`
+	JoinedAt time.Time `json:"joined_at"`
+}
+
+const MemberColumns = `p.id, p.display_name, p.avatar_url, m.is_owner, m.can_add_books,
+	m.can_edit_books, m.can_delete_books, m.can_invite, m.can_track_progress, m.version::text, m.joined_at`
+
+func (m *Member) ScanTargets() []any {
+	return []any{&m.Profile.ID, &m.Profile.DisplayName, &m.Profile.AvatarURL, &m.Owner, &m.Flags.Add,
+		&m.Flags.Edit, &m.Flags.Trash, &m.Flags.Invite, &m.Flags.Track, &m.Version, &m.JoinedAt}
+}
+
+type Capability int
+
+const (
+	Membership Capability = iota
+	AddBooks
+	EditBooks
+	DeleteBooks
+	Invite
+	TrackProgress
+	Manage
+)
+
+func Require(ctx context.Context, q db.Queryer, spaceID uuid.UUID, sub string, capability Capability) (Member, error) {
+	if sub == "" {
+		return Member{}, httpx.Unauthenticated
+	}
+	var member Member
+	err := q.QueryRow(ctx, `SELECT `+MemberColumns+`
+		FROM shelf.members m JOIN shelf.profiles p ON p.id = m.user_id
+		WHERE m.space_id = $1 AND m.user_id = $2 AND m.left_at IS NULL`, spaceID, sub).Scan(member.ScanTargets()...)
+	if err != nil {
+		return Member{}, Missing(err)
+	}
+	allowed := false
+	switch capability {
+	case Membership:
+		allowed = true
+	case AddBooks:
+		allowed = member.Flags.Add
+	case EditBooks:
+		allowed = member.Flags.Edit
+	case DeleteBooks:
+		allowed = member.Flags.Trash
+	case Invite:
+		allowed = member.Flags.Invite
+	case TrackProgress:
+		allowed = member.Flags.Track
+	case Manage:
+		allowed = member.Owner
+	}
+	if !allowed {
+		return Member{}, httpx.Forbidden
+	}
+	member.JoinedAt = member.JoinedAt.UTC()
+	return member, nil
+}
+
+func Missing(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.Unavailable
+	}
+	return err
+}

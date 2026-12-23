@@ -1,0 +1,328 @@
+package progress
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
+	"github.com/AHMEDxHAGAG/Shelf/internal/db"
+	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
+	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+type Reader struct {
+	UserID    string    `json:"user_id"`
+	EditionID uuid.UUID `json:"edition_id"`
+	Done      int       `json:"done"`
+	Total     int       `json:"total"`
+	Percent   *int      `json:"percent"`
+}
+
+type Mine struct {
+	Reader
+	Version string      `json:"version"`
+	Checked []uuid.UUID `json:"checked_chapter_ids"`
+}
+
+type Progress struct {
+	Readers []Reader `json:"readers"`
+	Mine    *Mine    `json:"mine"`
+}
+
+func percent(done, total int) *int {
+	if total == 0 {
+		return nil
+	}
+	value := 100 * done / total
+	return &value
+}
+
+func ListReaders(ctx context.Context, q db.Queryer, spaceID uuid.UUID, bookID *uuid.UUID) (map[uuid.UUID][]Reader, error) {
+	rows, err := q.Query(ctx, `
+		WITH active_tracking AS (
+			SELECT t.space_id, t.book_id, t.user_id, t.edition_id
+			FROM shelf.tracking t
+			JOIN shelf.members m USING (space_id, user_id)
+			JOIN shelf.books b ON (b.space_id, b.id) = (t.space_id, t.book_id)
+			WHERE t.space_id = $1 AND ($2::uuid IS NULL OR t.book_id = $2)
+				AND b.active AND m.left_at IS NULL
+		), totals AS (
+			SELECT c.edition_id, count(*) AS total
+			FROM (SELECT DISTINCT edition_id FROM active_tracking) e
+			JOIN shelf.chapters c USING (edition_id)
+			WHERE c.retired_at IS NULL GROUP BY c.edition_id
+		), checked AS (
+			SELECT t.book_id, t.user_id, count(*) AS done
+			FROM active_tracking t
+			JOIN shelf.chapter_checks k USING (space_id, book_id, user_id, edition_id)
+			JOIN shelf.chapters c ON (c.edition_id, c.id) = (k.edition_id, k.chapter_id)
+			WHERE c.retired_at IS NULL GROUP BY t.book_id, t.user_id
+		)
+		SELECT t.book_id, t.user_id, t.edition_id, coalesce(k.done, 0), coalesce(c.total, 0)
+		FROM active_tracking t LEFT JOIN totals c USING (edition_id)
+		LEFT JOIN checked k USING (book_id, user_id)
+		ORDER BY t.book_id, t.user_id`, spaceID, bookID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	readers := make(map[uuid.UUID][]Reader)
+	for rows.Next() {
+		var id uuid.UUID
+		var reader Reader
+		if err := rows.Scan(&id, &reader.UserID, &reader.EditionID, &reader.Done, &reader.Total); err != nil {
+			return nil, err
+		}
+		reader.Percent = percent(reader.Done, reader.Total)
+		readers[id] = append(readers[id], reader)
+	}
+	return readers, rows.Err()
+}
+
+func getMine(ctx context.Context, q db.Queryer, spaceID, bookID uuid.UUID, sub string) (*Mine, error) {
+	mine := Mine{Reader: Reader{UserID: sub}}
+	err := q.QueryRow(ctx, `
+		SELECT t.edition_id, t.version::text,
+			(SELECT count(*) FROM shelf.chapters c WHERE c.edition_id = t.edition_id AND c.retired_at IS NULL),
+			ARRAY(
+				SELECT c.id FROM shelf.chapter_checks k
+				JOIN shelf.chapters c ON (c.edition_id, c.id) = (k.edition_id, k.chapter_id)
+				WHERE (k.space_id, k.user_id, k.book_id, k.edition_id) = (t.space_id, t.user_id, t.book_id, t.edition_id)
+					AND c.retired_at IS NULL
+				ORDER BY c.position
+			)
+		FROM shelf.tracking t WHERE t.space_id = $1 AND t.book_id = $2 AND t.user_id = $3`,
+		spaceID, bookID, sub).Scan(&mine.EditionID, &mine.Version, &mine.Total, &mine.Checked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	mine.Done = len(mine.Checked)
+	mine.Percent = percent(mine.Done, mine.Total)
+	return &mine, nil
+}
+
+type routes struct{ database *db.DB }
+
+func Register(mux *http.ServeMux, database *db.DB) {
+	r := routes{database}
+	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/books/{bookId}/progress", r.get)
+	mux.HandleFunc("PUT /api/v1/spaces/{spaceId}/books/{bookId}/progress/me", r.selectEdition)
+	mux.HandleFunc("PUT /api/v1/spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters/{chapterId}/check", r.check)
+}
+
+func BookPath(r *http.Request) (uuid.UUID, uuid.UUID, error) {
+	spaceID, err := httpx.PathUUID(r, "spaceId")
+	if err != nil {
+		return uuid.Nil, uuid.Nil, err
+	}
+	bookID, err := httpx.PathUUID(r, "bookId")
+	return spaceID, bookID, err
+}
+
+func (r routes) get(w http.ResponseWriter, req *http.Request) {
+	spaceID, bookID, err := BookPath(req)
+	if err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	var result Progress
+	sub := auth.Subject(req.Context())
+	err = r.database.Snapshot(req.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := policy.Require(ctx, tx, spaceID, sub, policy.Membership); err != nil {
+			return err
+		}
+		var exists int
+		err := tx.QueryRow(ctx, "SELECT 1 FROM shelf.books WHERE space_id = $1 AND id = $2 AND active",
+			spaceID, bookID).Scan(&exists)
+		if err != nil {
+			return err
+		}
+		readers, err := ListReaders(ctx, tx, spaceID, &bookID)
+		if err != nil {
+			return err
+		}
+		result.Readers = readers[bookID]
+		if result.Readers == nil {
+			result.Readers = []Reader{}
+		}
+		result.Mine, err = getMine(ctx, tx, spaceID, bookID, sub)
+		return err
+	})
+	if err != nil {
+		httpx.WriteError(w, req, policy.Missing(err))
+		return
+	}
+	httpx.JSON(w, http.StatusOK, result)
+}
+
+func (r routes) selectEdition(w http.ResponseWriter, req *http.Request) {
+	spaceID, bookID, err := BookPath(req)
+	if err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	var input struct {
+		Edition string `json:"edition_id"`
+		Version string `json:"version"`
+	}
+	if err := httpx.DecodeJSON(w, req, &input); err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	editionID, ok := httpx.ParseUUID(input.Edition)
+	if !ok {
+		httpx.WriteError(w, req, httpx.Invalid("edition_id"))
+		return
+	}
+	version, ok := httpx.ParseVersion(input.Version, true)
+	if !ok {
+		httpx.WriteError(w, req, httpx.Invalid("version"))
+		return
+	}
+	r.write(w, req, spaceID, bookID, func(ctx context.Context, tx pgx.Tx, sub string) (bool, error) {
+		var exists int
+		if err := tx.QueryRow(ctx, `SELECT 1 FROM shelf.editions
+			WHERE space_id = $1 AND book_id = $2 AND id = $3 AND book_active FOR UPDATE`,
+			spaceID, bookID, editionID).Scan(&exists); err != nil {
+			return false, err
+		}
+		var currentEdition uuid.UUID
+		var currentVersion int64
+		err := tx.QueryRow(ctx, `SELECT edition_id, version FROM shelf.tracking
+			WHERE space_id = $1 AND book_id = $2 AND user_id = $3 FOR UPDATE`, spaceID, bookID, sub).
+			Scan(&currentEdition, &currentVersion)
+		if errors.Is(err, pgx.ErrNoRows) && version == 0 {
+			_, err := tx.Exec(ctx, `INSERT INTO shelf.tracking (space_id, book_id, user_id, edition_id)
+				VALUES ($1, $2, $3, $4)`, spaceID, bookID, sub, editionID)
+			return true, err
+		}
+		if err != nil {
+			return false, err
+		}
+		if currentVersion != version {
+			return false, httpx.Stale(currentVersion)
+		}
+		if currentEdition == editionID {
+			return false, nil
+		}
+		_, err = tx.Exec(ctx, `UPDATE shelf.tracking SET edition_id = $4, version = version + 1, updated_at = now()
+			WHERE space_id = $1 AND book_id = $2 AND user_id = $3`, spaceID, bookID, sub, editionID)
+		return true, err
+	})
+}
+
+func (r routes) check(w http.ResponseWriter, req *http.Request) {
+	spaceID, bookID, err := BookPath(req)
+	if err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	editionID, err := httpx.PathUUID(req, "editionId")
+	if err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	chapterID, err := httpx.PathUUID(req, "chapterId")
+	if err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	var input struct {
+		Checked        *bool  `json:"checked"`
+		Version        string `json:"version"`
+		EditionVersion string `json:"edition_version"`
+	}
+	if err := httpx.DecodeJSON(w, req, &input); err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	version, validVersion := httpx.ParseVersion(input.Version, false)
+	editionVersion, validEdition := httpx.ParseVersion(input.EditionVersion, false)
+	if !validVersion || !validEdition || input.Checked == nil {
+		var fields []string
+		if !validVersion {
+			fields = append(fields, "version")
+		}
+		if !validEdition {
+			fields = append(fields, "edition_version")
+		}
+		if input.Checked == nil {
+			fields = append(fields, "checked")
+		}
+		httpx.WriteError(w, req, httpx.Invalid(fields...))
+		return
+	}
+	r.write(w, req, spaceID, bookID, func(ctx context.Context, tx pgx.Tx, sub string) (bool, error) {
+		var currentEditionVersion int64
+		err := tx.QueryRow(ctx, `SELECT e.version FROM shelf.editions e JOIN shelf.chapters c ON c.edition_id = e.id
+			WHERE e.space_id = $1 AND e.book_id = $2 AND e.id = $3 AND e.book_active
+				AND c.id = $4 AND c.retired_at IS NULL FOR UPDATE OF e, c`,
+			spaceID, bookID, editionID, chapterID).Scan(&currentEditionVersion)
+		if err != nil {
+			return false, err
+		}
+		var selected uuid.UUID
+		var currentVersion int64
+		err = tx.QueryRow(ctx, `SELECT edition_id, version FROM shelf.tracking
+			WHERE space_id = $1 AND book_id = $2 AND user_id = $3 FOR UPDATE`, spaceID, bookID, sub).
+			Scan(&selected, &currentVersion)
+		if err != nil {
+			return false, err
+		}
+		if currentVersion != version || selected != editionID {
+			return false, httpx.Stale(currentVersion)
+		}
+		if currentEditionVersion != editionVersion {
+			return false, httpx.Stale(currentEditionVersion)
+		}
+		query := `DELETE FROM shelf.chapter_checks
+			WHERE space_id = $1 AND book_id = $2 AND user_id = $3 AND edition_id = $4 AND chapter_id = $5`
+		if *input.Checked {
+			query = `INSERT INTO shelf.chapter_checks (space_id, book_id, user_id, edition_id, chapter_id)
+				VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`
+		}
+		tag, err := tx.Exec(ctx, query, spaceID, bookID, sub, editionID, chapterID)
+		if err != nil || tag.RowsAffected() == 0 {
+			return false, err
+		}
+		_, err = tx.Exec(ctx, `UPDATE shelf.tracking SET version = version + 1, updated_at = now()
+			WHERE space_id = $1 AND book_id = $2 AND user_id = $3`, spaceID, bookID, sub)
+		return true, err
+	})
+}
+
+func (r routes) write(w http.ResponseWriter, req *http.Request, spaceID, bookID uuid.UUID,
+	change func(context.Context, pgx.Tx, string) (bool, error)) {
+	sub := auth.Subject(req.Context())
+	var mine *Mine
+	err := r.database.WithSpaceLock(req.Context(), spaceID, func(ctx context.Context, tx pgx.Tx, _ int64) error {
+		if _, err := policy.Require(ctx, tx, spaceID, sub, policy.TrackProgress); err != nil {
+			return err
+		}
+		changed, err := change(ctx, tx, sub)
+		if err != nil {
+			return err
+		}
+		if changed {
+			if err := db.BumpRevision(ctx, tx, spaceID); err != nil {
+				return err
+			}
+		}
+		mine, err = getMine(ctx, tx, spaceID, bookID, sub)
+		if err == nil && mine == nil {
+			return httpx.Internal
+		}
+		return err
+	})
+	if err != nil {
+		httpx.WriteError(w, req, policy.Missing(err))
+		return
+	}
+	httpx.JSON(w, http.StatusOK, mine)
+}

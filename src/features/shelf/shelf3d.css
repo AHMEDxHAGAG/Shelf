@@ -1,0 +1,278 @@
+.shelf3d {
+  --shelf-row: 216px;
+  --shelf-plank: 18px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(49px, 1fr));
+  grid-auto-rows: var(--shelf-row);
+  align-items: end;
+  column-gap: 3px;
+  margin: 0;
+  padding: 0 clamp(14px, 3.5vw, 32px);
+  list-style: none;
+  border-radius: 6px;
+  background: linear-gradient(
+    to bottom,
+    transparent 0 calc(100% - var(--shelf-plank) - 9px),
+    #b89269 calc(100% - var(--shelf-plank) - 9px),
+    #876040 calc(100% - var(--shelf-plank) + 2px),
+    #613f2a calc(100% - var(--shelf-plank) + 3px),
+    #55352244 calc(100% - 9px),
+    transparent 100%
+  ) top left / 100% var(--shelf-row) repeat-y;
+}
+
+.shelf3d-slot {
+  --shelf-book-height: 162px;
+  --shelf-book-depth: 105px;
+  position: relative;
+  min-width: 0;
+  height: var(--shelf-book-height);
+  margin-bottom: calc(var(--shelf-plank) + 9px);
+}
+
+.shelf3d-slot:nth-child(3n + 2) {
+  --shelf-book-height: 173px;
+  --shelf-book-depth: 111px;
+}
+
+.shelf3d-slot:nth-child(5n + 3) {
+  --shelf-book-height: 152px;
+  --shelf-book-depth: 96px;
+}
+
+.shelf3d-volume {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform: perspective(720px) rotateY(0deg);
+  transform-origin: center bottom;
+  transform-style: preserve-3d;
+  transition: transform 220ms cubic-bezier(.2, .75, .2, 1);
+}
+
+.shelf3d-spine,
+.shelf3d-cover,
+.shelf3d-back,
+.shelf3d-pages {
+  position: absolute;
+  display: block;
+  backface-visibility: hidden;
+}
+
+.shelf3d-spine {
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: start;
+  gap: 6px;
+  padding: 10px 5px 25px;
+  overflow: hidden;
+  color: #fff6e4;
+  background:
+    linear-gradient(90deg, #fff3 0%, transparent 18%, transparent 73%, #0005),
+    repeating-linear-gradient(0deg, #fff1 0 1px, transparent 1px 3px),
+    var(--shelf-cloth);
+  box-shadow: inset 0 1px #fff4, inset 0 -2px #0005, 2px 1px 4px #30221944;
+  border-radius: 4px 4px 2px 2px;
+  writing-mode: vertical-rl;
+  text-align: start;
+  font: 600 14px/1.05 Georgia, serif;
+  transform: translateZ(.5px);
+}
+
+.shelf3d-spine > bdi,
+.shelf3d-spine > small {
+  display: block;
+  min-height: 0;
+  max-height: 70%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.shelf3d-spine > small {
+  color: #fff3db;
+  max-height: 35%;
+  font: 500 9px/1.1 system-ui, sans-serif;
+}
+
+.shelf3d-cover,
+.shelf3d-back {
+  inset-block: 0;
+  width: var(--shelf-book-depth);
+  border-radius: 2px 4px 4px 2px;
+  color: #fff6e4;
+  background: linear-gradient(100deg, #0005, transparent 18%, #fff1 100%), var(--shelf-cloth);
+}
+
+.shelf3d-cover {
+  left: 100%;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px #fff3, 3px 7px 12px #2d211a35;
+  transform: rotateY(90deg);
+  transform-origin: left center;
+}
+
+.shelf3d-cover-type {
+  position: absolute;
+  inset: 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  padding: 12px 7px 20px;
+  border: 1px solid #fff6;
+  font: 600 15px/1.15 Georgia, serif;
+  overflow-wrap: anywhere;
+}
+
+.shelf3d-cover-type small {
+  font: 500 10px/1.15 system-ui, sans-serif;
+}
+
+.shelf3d-cover > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.shelf3d-back {
+  right: 100%;
+  transform: rotateY(-90deg);
+  transform-origin: right center;
+}
+
+/* Paper edges and plank are inspired by Shirin Manzari's CSS bookshelf (MIT). */
+.shelf3d-pages {
+  background:
+    repeating-linear-gradient(90deg, #c5b395 0 1px, #f4e9d3 1px 3px, #e3d4b9 3px 4px);
+}
+
+.shelf3d-fore-edge {
+  inset: 3px 2px;
+  transform: translateZ(calc(-1 * var(--shelf-book-depth))) rotateY(180deg);
+}
+
+.shelf3d-head-edge {
+  top: 0;
+  left: 2px;
+  right: 2px;
+  height: var(--shelf-book-depth);
+  transform: translateZ(calc(-1 * var(--shelf-book-depth))) rotateX(90deg);
+  transform-origin: center top;
+}
+
+.shelf3d-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.shelf3d-hit:focus-visible,
+.shelf3d-slot[data-selected] .shelf3d-hit {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
+.shelf3d-slot:has(.shelf3d-hit:focus-visible),
+.shelf3d-slot[data-selected] {
+  z-index: 2;
+}
+
+.shelf3d-slot:not([data-resting]):has(.shelf3d-hit:focus-visible) .shelf3d-volume,
+.shelf3d-slot:not([data-resting])[data-selected] .shelf3d-volume {
+  transform: perspective(720px) translate3d(-14px, -12px, 29px) rotateY(-46deg) rotateX(5deg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .shelf3d-slot[data-hovered]:not([data-resting]) {
+    z-index: 3;
+  }
+
+  .shelf3d-slot[data-hovered]:not([data-resting]) .shelf3d-volume {
+    transform: perspective(720px) translate3d(-14px, -13px, 36px) rotateY(-53deg) rotateX(5deg);
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .shelf3d-slot:has(.shelf3d-hit:active) .shelf3d-volume {
+    transform: perspective(720px) translate3d(-8px, -8px, 18px) rotateY(-27deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shelf3d .shelf3d-slot .shelf3d-volume {
+    transform: none !important;
+    transition: none;
+  }
+
+  .shelf3d-cover,
+  .shelf3d-back,
+  .shelf3d-pages {
+    display: none;
+  }
+}
+
+.shelf3d-readers {
+  position: absolute;
+  right: 0;
+  bottom: 3px;
+  left: 0;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 1px;
+  pointer-events: none;
+}
+
+.shelf3d-reader,
+.shelf3d-overflow {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: #fff6e4;
+  background: #332c29;
+  font: 650 8px/1 system-ui, sans-serif;
+}
+
+.shelf3d-reader {
+  width: 18px;
+  padding: 2px;
+  background: conic-gradient(#eac786 var(--shelf-reader-progress), #332c29 0);
+}
+
+.shelf3d-reader > * {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #332c29;
+}
+
+.shelf3d-overflow {
+  padding-inline: 3px;
+  border-radius: 10px;
+}
+
+.shelf3d-reader-summary {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+}

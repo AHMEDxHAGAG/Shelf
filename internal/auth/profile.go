@@ -1,0 +1,130 @@
+package auth
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/AHMEDxHAGAG/Shelf/internal/db"
+	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
+	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
+)
+
+func RegisterProfiles(mux *http.ServeMux, database *db.DB, proxy *Proxy) {
+	mux.HandleFunc("GET /api/v1/me", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), db.Timeout)
+		defer cancel()
+		var profile policy.Profile
+		err := database.QueryRow(ctx, "SELECT id, display_name, avatar_url FROM shelf.profiles WHERE id = $1",
+			Subject(ctx)).Scan(&profile.ID, &profile.DisplayName, &profile.AvatarURL)
+		if err != nil {
+			httpx.WriteError(w, r, policy.Missing(err))
+			return
+		}
+		httpx.JSON(w, http.StatusOK, profile)
+	})
+	mux.HandleFunc("POST /api/v1/me/sync", func(w http.ResponseWriter, r *http.Request) {
+		profile, err := proxy.sessionProfile(r)
+		if err == nil {
+			ctx, cancel := context.WithTimeout(r.Context(), db.Timeout)
+			defer cancel()
+			_, err = database.Exec(ctx, `INSERT INTO shelf.profiles (id, display_name, avatar_url)
+				VALUES ($1, $2, $3) ON CONFLICT (id) DO UPDATE
+				SET display_name = EXCLUDED.display_name, avatar_url = EXCLUDED.avatar_url, synced_at = now()`,
+				profile.ID, profile.DisplayName, profile.AvatarURL)
+		}
+		if err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
+		httpx.JSON(w, http.StatusOK, profile)
+	})
+}
+
+func (p *Proxy) sessionProfile(r *http.Request) (policy.Profile, error) {
+	// Bearer authentication protects this endpoint. Validate an Origin if the
+	// caller sends one, and supply the configured app origin to Neon.
+	origin := p.origins[strings.ToLower(r.Host)]
+	if origin == "" || r.Header.Get("Origin") != "" && r.Header.Get("Origin") != origin ||
+		strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
+		return policy.Profile{}, httpx.Forbidden
+	}
+	endpoint := p.base.JoinPath("get-session")
+	endpoint.RawQuery = "disableCookieCache=true"
+	upstream, err := http.NewRequestWithContext(r.Context(), http.MethodGet, endpoint.String(), nil)
+	if err != nil {
+		return policy.Profile{}, err
+	}
+	copyCookies(upstream.Header, r)
+	if upstream.Header.Get("Cookie") == "" {
+		return policy.Profile{}, httpx.Unauthenticated
+	}
+	upstream.Header.Set("Origin", origin)
+	upstream.Header.Set(middlewareHeader, "true")
+	upstream.Header.Set("Accept", "application/json")
+	res, err := p.client.Do(upstream)
+	if err != nil {
+		return policy.Profile{}, httpx.Temporary
+	}
+	defer res.Body.Close()
+	switch res.StatusCode {
+	case http.StatusUnauthorized:
+		return policy.Profile{}, httpx.Unauthenticated
+	case http.StatusForbidden:
+		return policy.Profile{}, httpx.Forbidden
+	case http.StatusOK:
+	default:
+		return policy.Profile{}, httpx.Temporary
+	}
+	var session *struct {
+		Session *struct {
+			UserID string `json:"userId"`
+		} `json:"session"`
+		User *struct {
+			ID    string  `json:"id"`
+			Name  string  `json:"name"`
+			Image *string `json:"image"`
+		} `json:"user"`
+	}
+	decoder := json.NewDecoder(io.LimitReader(res.Body, 64<<10))
+	if decoder.Decode(&session) != nil || decoder.Decode(new(any)) != io.EOF {
+		return policy.Profile{}, httpx.Temporary
+	}
+	if session == nil || session.Session == nil || session.User == nil {
+		return policy.Profile{}, httpx.Unauthenticated
+	}
+	user := session.User
+	if user.ID != Subject(r.Context()) || session.Session.UserID != user.ID {
+		return policy.Profile{}, httpx.Forbidden
+	}
+	name := strings.TrimSpace(user.Name)
+	if !httpx.ValidText(name, 120) {
+		return policy.Profile{}, httpx.Temporary
+	}
+	return policy.Profile{ID: user.ID, DisplayName: name, AvatarURL: googleAvatar(user.Image)}, nil
+}
+
+func googleAvatar(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	u, err := url.Parse(*value)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || len(*value) > 2048 {
+		return nil
+	}
+	switch u.Host {
+	case "lh3.googleusercontent.com", "lh4.googleusercontent.com", "lh5.googleusercontent.com", "lh6.googleusercontent.com":
+		return value
+	}
+	return nil
+}
+
+// Ensure callers can distinguish a missing synchronized profile from a DB failure.
+func RequireProfile(ctx context.Context, q db.Queryer, sub string) error {
+	var exists int
+	err := q.QueryRow(ctx, "SELECT 1 FROM shelf.profiles WHERE id = $1", sub).Scan(&exists)
+	return policy.Missing(err)
+}
