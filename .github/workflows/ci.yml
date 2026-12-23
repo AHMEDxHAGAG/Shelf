@@ -1,0 +1,113 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - "phase-*"
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend (Go + Postgres 18)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_local_password
+          POSTGRES_DB: shelf
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d shelf"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache: true
+
+      - name: Vet Go packages
+        run: go vet ./...
+
+      - name: Verify migrations (up -> down -> up)
+        env:
+          DATABASE_URL_DIRECT: postgres://postgres:ci_local_password@127.0.0.1:5432/shelf?sslmode=disable
+        run: |
+          go run ./cmd/migrate -dir up
+          go run ./cmd/migrate -dir down
+          go run ./cmd/migrate -dir up
+
+      - name: Create isolated empty databases for Go integration tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGUSER: postgres
+          PGPASSWORD: ci_local_password
+        run: |
+          for db in shelf_test_app shelf_test_covers shelf_test_providers shelf_test_maintenance; do
+            createdb "$db"
+          done
+
+      - name: Run Go tests with race detector
+        env:
+          SHELF_TEST_DATABASE_URL: postgres://postgres:ci_local_password@127.0.0.1:5432/shelf_test_app?sslmode=disable
+          SHELF_TEST_COVERS_DATABASE_URL: postgres://postgres:ci_local_password@127.0.0.1:5432/shelf_test_covers?sslmode=disable
+          SHELF_TEST_PROVIDERS_DATABASE_URL: postgres://postgres:ci_local_password@127.0.0.1:5432/shelf_test_providers?sslmode=disable
+          SHELF_TEST_MAINTENANCE_DATABASE_URL: postgres://postgres:ci_local_password@127.0.0.1:5432/shelf_test_maintenance?sslmode=disable
+        run: go test -race ./...
+
+  frontend:
+    name: Frontend (Node + Vite + Vitest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check OpenAPI generated client drift
+        run: npm run check:api
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run unit and component tests
+        run: npm test
+
+      - name: Build production bundle
+        run: npm run build
+
+  contract:
+    name: OpenAPI Contract Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Lint OpenAPI specification
+        run: npx --yes @redocly/cli lint docs/openapi.yaml
