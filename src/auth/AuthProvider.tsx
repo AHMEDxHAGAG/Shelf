@@ -1,0 +1,407 @@
+import {
+  createContext,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { ApiError, api, clearAccessToken, setAccessToken } from "@/api/client";
+import type { components } from "@/api/generated/schema";
+import { Button, ErrorBanner, cx } from "@/ui";
+import { useAuth } from "./useAuth";
+
+type Profile = components["schemas"]["Profile"];
+type AuthSessionResult = components["schemas"]["AuthSessionResult"];
+type AuthToken = components["schemas"]["AuthToken"];
+type SocialSignInResult = components["schemas"]["SocialSignInResult"];
+
+export type AuthStatus = "loading" | "authenticated" | "unauthenticated";
+
+export interface AuthContextValue {
+  status: AuthStatus;
+  profile: Profile | null;
+  error: string | null;
+  isSigningIn: boolean;
+  signInWithGoogle: (callbackURL?: string) => Promise<void>;
+  signOut: () => Promise<void>;
+  retryAuth: () => Promise<void>;
+  clearError: () => void;
+}
+
+export interface AuthProviderProps {
+  children: ReactNode;
+  onSignOut?: () => void;
+  onNavigate?: (url: string) => void;
+}
+
+export const AuthContext = createContext<AuthContextValue | null>(null);
+
+const VERIFIER_PARAM = "neon_auth_session_verifier";
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof ApiError) return error.message;
+  if (error instanceof Error && error.message) return error.message;
+  return fallback;
+}
+
+function getSafeCallbackURL(callbackURL?: string): string {
+  if (callbackURL && callbackURL.startsWith("/") && !callbackURL.startsWith("//")) {
+    return callbackURL;
+  }
+  if (typeof window === "undefined") return "/";
+  const url = new URL(window.location.href);
+  url.searchParams.delete(VERIFIER_PARAM);
+  const candidate = `${url.pathname}${url.search}`;
+  return candidate.startsWith("/") && !candidate.startsWith("//") ? candidate : "/";
+}
+
+function isSafeRedirectURL(target: string): boolean {
+  if (target.startsWith("/") && !target.startsWith("//")) return true;
+  try {
+    const parsed = new URL(target);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function stripVerifierFromURL(): void {
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has(VERIFIER_PARAM)) return;
+  url.searchParams.delete(VERIFIER_PARAM);
+  const cleaned = `${url.pathname}${url.search}${url.hash}`;
+  window.history.replaceState(window.history.state, "", cleaned);
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
+}
+
+export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderProps) {
+  const [status, setStatus] = useState<AuthStatus>("loading");
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const onSignOutRef = useRef(onSignOut);
+  const onNavigateRef = useRef(onNavigate);
+
+  useEffect(() => {
+    onSignOutRef.current = onSignOut;
+  }, [onSignOut]);
+
+  useEffect(() => {
+    onNavigateRef.current = onNavigate;
+  }, [onNavigate]);
+
+  const hydrateSession = useCallback(async (signal?: AbortSignal) => {
+    const controller = new AbortController();
+    const linkedAbort = () => controller.abort(signal?.reason);
+    if (signal) {
+      if (signal.aborted) {
+        controller.abort(signal.reason);
+      } else {
+        signal.addEventListener("abort", linkedAbort, { once: true });
+      }
+    }
+
+    activeAbortRef.current?.abort();
+    activeAbortRef.current = controller;
+
+    setStatus("loading");
+    setError(null);
+
+    const currentURL = typeof window !== "undefined" ? new URL(window.location.href) : null;
+    const verifier = currentURL?.searchParams.get(VERIFIER_PARAM) ?? null;
+    const sessionEndpoint = verifier
+      ? `/api/auth/get-session?${new URLSearchParams({ [VERIFIER_PARAM]: verifier }).toString()}`
+      : "/api/auth/get-session";
+
+    try {
+      const sessionResponse = await fetch(sessionEndpoint, {
+        method: "GET",
+        credentials: "include",
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+        signal: controller.signal,
+      });
+
+      if (controller.signal.aborted) return;
+
+      // Strip the one-time OAuth verifier only after get-session has exchanged it.
+      if (verifier) {
+        stripVerifierFromURL();
+      }
+
+      if (sessionResponse.status === 401) {
+        clearAccessToken();
+        setProfile(null);
+        setStatus("unauthenticated");
+        return;
+      }
+
+      if (!sessionResponse.ok) {
+        throw await ApiError.fromResponse(sessionResponse);
+      }
+
+      const sessionData = (await sessionResponse.json()) as AuthSessionResult;
+      if (controller.signal.aborted) return;
+
+      if (!sessionData || !sessionData.session || !sessionData.user) {
+        clearAccessToken();
+        setProfile(null);
+        setStatus("unauthenticated");
+        return;
+      }
+
+      const tokenResponse = await fetch("/api/auth/token", {
+        method: "GET",
+        credentials: "include",
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+        signal: controller.signal,
+      });
+
+      if (controller.signal.aborted) return;
+
+      if (tokenResponse.status === 401) {
+        clearAccessToken();
+        setProfile(null);
+        setStatus("unauthenticated");
+        return;
+      }
+
+      if (!tokenResponse.ok) {
+        throw await ApiError.fromResponse(tokenResponse);
+      }
+
+      const tokenData = (await tokenResponse.json()) as Partial<AuthToken>;
+      if (!tokenData.token) {
+        throw new Error("Auth token response is missing a token");
+      }
+
+      setAccessToken(tokenData.token);
+
+      const { data: syncedProfile } = await api.POST("/me/sync", {
+        signal: controller.signal,
+      });
+
+      if (controller.signal.aborted) return;
+
+      if (!syncedProfile) {
+        throw new Error("Profile sync returned an empty response");
+      }
+
+      setProfile(syncedProfile);
+      setStatus("authenticated");
+    } catch (err: unknown) {
+      if (controller.signal.aborted || isAbortError(err)) return;
+      clearAccessToken();
+      setProfile(null);
+      setStatus("unauthenticated");
+      if (!(err instanceof ApiError && err.status === 401)) {
+        setError(getErrorMessage(err, "Unable to verify your sign-in session."));
+      }
+    } finally {
+      signal?.removeEventListener("abort", linkedAbort);
+      if (activeAbortRef.current === controller) {
+        activeAbortRef.current = null;
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void hydrateSession(controller.signal);
+    return () => {
+      controller.abort();
+    };
+  }, [hydrateSession]);
+
+  const signInWithGoogle = useCallback(async (callbackURL?: string) => {
+    setError(null);
+    setIsSigningIn(true);
+    try {
+      const response = await fetch("/api/auth/sign-in/social", {
+        method: "POST",
+        credentials: "include",
+        cache: "no-store",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          provider: "google",
+          callbackURL: getSafeCallbackURL(callbackURL),
+        }),
+      });
+
+      if (!response.ok) {
+        throw await ApiError.fromResponse(response);
+      }
+
+      let targetURL = response.headers.get("Location");
+      if (!targetURL) {
+        const result = (await response.json()) as Partial<SocialSignInResult>;
+        targetURL = result.url ?? null;
+      }
+
+      if (!targetURL || !isSafeRedirectURL(targetURL)) {
+        throw new Error("Sign-in response did not include a valid redirect URL.");
+      }
+
+      if (onNavigateRef.current) {
+        onNavigateRef.current(targetURL);
+      } else {
+        window.location.assign(targetURL);
+      }
+    } catch (err: unknown) {
+      setIsSigningIn(false);
+      setError(getErrorMessage(err, "Could not start Google sign-in."));
+    }
+  }, []);
+
+  const signOut = useCallback(async () => {
+    activeAbortRef.current?.abort();
+    setError(null);
+    let signOutError: string | null = null;
+    try {
+      const response = await fetch("/api/auth/sign-out", {
+        method: "POST",
+        credentials: "include",
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+      });
+      if (!response.ok && response.status !== 401) {
+        throw await ApiError.fromResponse(response);
+      }
+    } catch (err: unknown) {
+      signOutError = getErrorMessage(err, "Signed out locally, but the server request failed.");
+    } finally {
+      clearAccessToken();
+      setProfile(null);
+      setStatus("unauthenticated");
+      setIsSigningIn(false);
+      onSignOutRef.current?.();
+      if (signOutError) {
+        setError(signOutError);
+      }
+    }
+  }, []);
+
+  const retryAuth = useCallback(async () => {
+    await hydrateSession();
+  }, [hydrateSession]);
+
+  const clearError = useCallback(() => {
+    setError(null);
+  }, []);
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      status,
+      profile,
+      error,
+      isSigningIn,
+      signInWithGoogle,
+      signOut,
+      retryAuth,
+      clearError,
+    }),
+    [status, profile, error, isSigningIn, signInWithGoogle, signOut, retryAuth, clearError],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export interface SignInScreenProps {
+  callbackURL?: string;
+  className?: string;
+}
+
+function GoogleMark() {
+  return (
+    <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.53 5.53 0 0 1-2.4 3.63v3h3.88c2.27-2.09 3.54-5.17 3.54-8.87Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3c-1.07.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.09A12 12 0 0 0 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.28 14.29a7.17 7.17 0 0 1 0-4.58V6.62H1.29a12 12 0 0 0 0 10.76l3.99-3.09Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.62l3.99 3.09c.95-2.85 3.6-4.96 6.72-4.96Z"
+      />
+    </svg>
+  );
+}
+
+export function SignInScreen({ callbackURL, className }: SignInScreenProps) {
+  const { error, isSigningIn, signInWithGoogle, retryAuth, clearError } = useAuth();
+
+  return (
+    <main
+      className={cx(
+        "flex min-h-dvh flex-col items-center justify-center px-6 py-16 sm:px-10",
+        className,
+      )}
+    >
+      <div className="w-full max-w-md rounded-2xl border border-line bg-surface p-8 shadow-sm sm:p-10">
+        <div className="mb-8 border-b border-line/80 pb-6">
+          <p className="text-xs font-medium tracking-[0.2em] text-muted uppercase">
+            Shared Bookshelf
+          </p>
+          <h1 className="mt-2 font-serif text-5xl font-semibold tracking-tight text-ink sm:text-6xl">
+            Shelf
+          </h1>
+          <p className="mt-3 text-base leading-relaxed text-muted">
+            Gather books with friends, keep editions tidy, and follow each other&apos;s reading
+            chapter by chapter.
+          </p>
+        </div>
+
+        {error ? (
+          <ErrorBanner
+            message={error}
+            onRetry={() => void retryAuth()}
+            onDismiss={clearError}
+            className="mb-6"
+          />
+        ) : null}
+
+        <Button
+          variant="secondary"
+          size="lg"
+          onClick={() => void signInWithGoogle(callbackURL)}
+          disabled={isSigningIn}
+          className="w-full justify-center gap-3 border-line bg-canvas/50 hover:bg-canvas"
+        >
+          <GoogleMark />
+          <span>{isSigningIn ? "Redirecting to Google..." : "Continue with Google"}</span>
+        </Button>
+
+        <p className="mt-5 text-center text-xs leading-relaxed text-muted">
+          Sign in with your Google account. Shelf never stores passwords.
+        </p>
+
+        <div className="mt-8 flex items-end justify-center gap-1.5 opacity-65" aria-hidden="true">
+          <span className="h-8 w-2.5 rounded-t-[2px] bg-[#6f3326]" />
+          <span className="h-11 w-3 rounded-t-[2px] bg-[#2f4a3f]" />
+          <span className="h-9 w-2.5 rounded-t-[2px] bg-[#6c4f28]" />
+          <span className="h-12 w-3.5 rounded-t-[2px] bg-[#324461]" />
+          <span className="h-7 w-2.5 rounded-t-[2px] bg-[#573952]" />
+          <span className="h-10 w-3 rounded-t-[2px] bg-[#4a433d]" />
+        </div>
+      </div>
+    </main>
+  );
+}
