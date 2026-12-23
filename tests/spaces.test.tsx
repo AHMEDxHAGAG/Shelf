@@ -1,0 +1,133 @@
+import "./setup-jest-dom";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { components } from "../src/api/generated/schema";
+import { CreateSpaceDialog, SpaceSwitcher } from "../src/features/spaces";
+
+type Space = components["schemas"]["Space"];
+type Profile = components["schemas"]["Profile"];
+
+const profile: Profile = {
+  id: "user-1",
+  display_name: "Nadia Mansour",
+  avatar_url: "https://lh3.googleusercontent.com/nadia.jpg",
+};
+
+function makeSpace(id: string, name: string): Space {
+  return {
+    id,
+    name,
+    revision: "1",
+    my_membership: {
+      profile,
+      is_owner: true,
+      flags: {
+        can_add_books: true,
+        can_edit_books: true,
+        can_delete_books: true,
+        can_invite: true,
+        can_track_progress: true,
+      },
+      version: "1",
+      joined_at: "2026-12-01T00:00:00Z",
+    },
+  };
+}
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("CreateSpaceDialog", () => {
+  it("validates empty names and submits trimmed space name", async () => {
+    const onCreate = vi.fn().mockResolvedValue(makeSpace("s3", "Evening Club"));
+    const onCreated = vi.fn();
+    const onClose = vi.fn();
+
+    render(
+      <CreateSpaceDialog open onClose={onClose} onCreate={onCreate} onCreated={onCreated} />,
+    );
+
+    const input = screen.getByLabelText(/space name/i);
+    fireEvent.click(screen.getByRole("button", { name: /create space/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/please enter a space name/i);
+    expect(onCreate).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "  Evening Club  " } });
+    fireEvent.click(screen.getByRole("button", { name: /create space/i }));
+
+    await waitFor(() => {
+      expect(onCreate).toHaveBeenCalledWith("Evening Club");
+      expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ name: "Evening Club" }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("shows server error without closing the dialog", async () => {
+    const onCreate = vi.fn().mockRejectedValue(new Error("Space service unavailable"));
+    const onClose = vi.fn();
+
+    render(<CreateSpaceDialog open onClose={onClose} onCreate={onCreate} />);
+
+    fireEvent.change(screen.getByLabelText(/space name/i), {
+      target: { value: "Sci-Fi Shelf" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /create space/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Space service unavailable");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("closes on Escape", () => {
+    const onClose = vi.fn();
+    render(<CreateSpaceDialog open onClose={onClose} />);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("SpaceSwitcher", () => {
+  it("shows current space, switches spaces, falls back to initials avatar, and opens New Space dialog", async () => {
+    const spaces = [makeSpace("s1", "Home Shelf"), makeSpace("s2", "Book Club")];
+    const onSelectSpace = vi.fn();
+    const onCreateSpace = vi.fn().mockResolvedValue(makeSpace("s3", "Travel Reads"));
+    const onSpaceCreated = vi.fn();
+    const onSignOut = vi.fn();
+
+    render(
+      <SpaceSwitcher
+        spaces={spaces}
+        currentSpaceId="s1"
+        onSelectSpace={onSelectSpace}
+        onCreateSpace={onCreateSpace}
+        onSpaceCreated={onSpaceCreated}
+        profile={profile}
+        onSignOut={onSignOut}
+      />,
+    );
+
+    const avatar = screen.getByAltText("Nadia Mansour");
+    expect(avatar).toHaveAttribute("referrerpolicy", "no-referrer");
+    fireEvent.error(avatar);
+    expect(screen.getByRole("img", { name: "Nadia Mansour" })).toHaveTextContent("NM");
+
+    const activeBtn = screen.getByRole("button", { name: "Home Shelf" });
+    expect(activeBtn).toHaveAttribute("aria-current", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Book Club" }));
+    expect(onSelectSpace).toHaveBeenCalledWith("s2");
+
+    fireEvent.click(screen.getByRole("button", { name: /new space/i }));
+    const nameInput = await screen.findByLabelText(/space name/i);
+    fireEvent.change(nameInput, { target: { value: "Travel Reads" } });
+    fireEvent.click(screen.getByRole("button", { name: /create space/i }));
+
+    await waitFor(() => {
+      expect(onCreateSpace).toHaveBeenCalledWith("Travel Reads");
+      expect(onSpaceCreated).toHaveBeenCalledWith(expect.objectContaining({ id: "s3" }));
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /sign out/i }));
+    expect(onSignOut).toHaveBeenCalledTimes(1);
+  });
+});
