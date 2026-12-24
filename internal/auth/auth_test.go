@@ -253,3 +253,138 @@ func TestVerifyEdDSAJWKS(t *testing.T) {
 		})
 	}
 }
+
+func TestAppCallbackNormalizationAndValidation(t *testing.T) {
+	const origin = "https://shelf.example"
+	for _, tc := range []struct {
+		name  string
+		value string
+		want  string
+		ok    bool
+	}{
+		{"root", "/", origin + "/", true},
+		{"origin root", origin, origin + "/", true},
+		{"origin root with query", origin + "?tab=recent", origin + "/?tab=recent", true},
+		{"login", "/login", origin + "/login", true},
+		{"login trailing slash", "/login/", origin + "/login", true},
+		{"join trailing slash", "/join/", origin + "/join", true},
+		{"spaces trailing slash", "/spaces/", origin + "/spaces", true},
+		{"profile", "/profile", origin + "/profile", true},
+		{"profile trailing slash", "/profile/", origin + "/profile", true},
+		{"profile absolute", origin + "/profile/", origin + "/profile", true},
+		{"portfolio handle", "/u/ada-lovelace", origin + "/u/ada-lovelace", true},
+		{"portfolio handle normalized", "/u/Ada_Lovelace/", origin + "/u/ada_lovelace", true},
+		{"portfolio handle absolute", origin + "/u/Ada_123/?tab=notes", origin + "/u/ada_123?tab=notes", true},
+		{"space deep link preserves case and query", "/spaces/AbC_123/?book=123", origin + "/spaces/AbC_123?book=123", true},
+		{"space without trailing slash", "/spaces/abc-def?book=42", origin + "/spaces/abc-def?book=42", true},
+		{"empty", "", "", false},
+		{"cross origin", "https://another.example/profile", "", false},
+		{"wrong scheme", "http://shelf.example/profile", "", false},
+		{"explicit port mismatch", "https://shelf.example:443/profile", "", false},
+		{"scheme relative", "//another.example/profile", "", false},
+		{"scheme relative same host", "//shelf.example/profile", "", false},
+		{"absolute double slash root", origin + "//", "", false},
+		{"absolute double slash host", origin + "//another.example", "", false},
+		{"backslash", `/\another.example`, "", false},
+		{"backslash in segment", `/spaces/a\b`, "", false},
+		{"fragment", "/profile#section", "", false},
+		{"empty fragment", "/profile#", "", false},
+		{"query and fragment", "/spaces/abc?book=1#top", "", false},
+		{"userinfo", "https://user:pass@shelf.example/profile", "", false},
+		{"opaque", "javascript:alert(1)", "", false},
+		{"encoded path", "/%70rofile", "", false},
+		{"encoded slash in space id", "/spaces/a%2fb", "", false},
+		{"encoded traversal", "/spaces/%2e%2e", "", false},
+		{"dot segment traversal", "/spaces/abc/../profile", "", false},
+		{"dot segment handle", "/u/./alice", "", false},
+		{"missing handle", "/u/", "", false},
+		{"double slash handle", "/u//", "", false},
+		{"double slash space", "/spaces//", "", false},
+		{"double trailing slash space", "/spaces/abc//", "", false},
+		{"double trailing slash profile", "/profile//", "", false},
+		{"invalid handle char", "/u/alice.bob", "", false},
+		{"extra handle segment", "/u/alice/books", "", false},
+		{"invalid space char", "/spaces/abc.def", "", false},
+		{"extra profile segment", "/profile/settings", "", false},
+		{"unknown path", "/admin", "", false},
+		{"non-root relative", "profile", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := appCallback(tc.value, origin)
+			if ok != tc.ok || got != tc.want {
+				t.Fatalf("appCallback(%q) = (%q, %v), want (%q, %v)", tc.value, got, ok, tc.want, tc.ok)
+			}
+		})
+	}
+}
+
+func TestProxySignInCallbackPaths(t *testing.T) {
+	const origin = "https://shelf.example"
+	var gotCallback string
+	var calls atomic.Int32
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var payload signIn
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode payload: %v", err)
+			return
+		}
+		gotCallback = payload.CallbackURL
+		w.Header().Set("Location", "https://accounts.google.com/o/oauth2/v2/auth")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer upstream.Close()
+	base, err := BaseURL(upstream.URL + "/neondb/auth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy, err := NewProxy(base, origin, upstream.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := httpx.RequestID(proxy)
+
+	for _, tc := range []struct {
+		name     string
+		callback string
+		want     string
+		status   int
+	}{
+		{"profile", "/profile", origin + "/profile", http.StatusFound},
+		{"profile trailing slash", "/profile/", origin + "/profile", http.StatusFound},
+		{"portfolio handle", "/u/Ada_1", origin + "/u/ada_1", http.StatusFound},
+		{"portfolio handle trailing slash", "/u/Ada_1/", origin + "/u/ada_1", http.StatusFound},
+		{"space trailing slash with query", "/spaces/abc/?book=123", origin + "/spaces/abc?book=123", http.StatusFound},
+		{"unsafe double slash", "//evil.example/profile", "", http.StatusUnprocessableEntity},
+		{"unsafe dot segment", "/spaces/abc/../profile", "", http.StatusUnprocessableEntity},
+		{"unsafe handle dot", "/u/ada.lovelace", "", http.StatusUnprocessableEntity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := calls.Load()
+			gotCallback = ""
+			body, err := json.Marshal(map[string]string{
+				"provider":    "google",
+				"callbackURL": tc.callback,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := httptest.NewRequest(http.MethodPost, "/api/auth/sign-in/social", strings.NewReader(string(body)))
+			r.Host = "shelf.example"
+			r.Header.Set("Origin", origin)
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			if w.Code != tc.status {
+				t.Fatalf("status %d, want %d (body: %s)", w.Code, tc.status, w.Body)
+			}
+			if tc.status == http.StatusFound {
+				if calls.Load() != before+1 || gotCallback != tc.want {
+					t.Fatalf("forwarded callback %q (calls delta %d), want %q", gotCallback, calls.Load()-before, tc.want)
+				}
+			} else if calls.Load() != before {
+				t.Fatalf("rejected callback %q reached upstream", tc.callback)
+			}
+		})
+	}
+}

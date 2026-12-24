@@ -312,4 +312,90 @@ describe("AuthProvider and SignInScreen", () => {
     expect(onSignOut).toHaveBeenCalledTimes(1);
     expect(calls.some((url) => url.includes("/api/auth/sign-out"))).toBe(true);
   });
+
+  it.each([
+    { name: "implicit /profile", location: "/profile", callbackURL: undefined, expected: "/profile" },
+    { name: "trailing slash /profile/", location: "/profile/", callbackURL: undefined, expected: "/profile" },
+    { name: "implicit /u/{handle}", location: "/u/Ada_1", callbackURL: undefined, expected: "/u/ada_1" },
+    { name: "trailing slash /u/{handle}/", location: "/u/Ada_1/", callbackURL: undefined, expected: "/u/ada_1" },
+    {
+      name: "deep link /spaces/{id}/?book=123",
+      location: "/spaces/abc/?book=123",
+      callbackURL: undefined,
+      expected: "/spaces/abc?book=123",
+    },
+    {
+      name: "deep link strips verifier",
+      location: "/spaces/AbC/?book=123&neon_auth_session_verifier=ver_old",
+      callbackURL: undefined,
+      expected: "/spaces/AbC?book=123",
+    },
+    { name: "explicit /u/{handle}/", location: "/", callbackURL: "/u/Ada-2/", expected: "/u/ada-2" },
+    {
+      name: "explicit same-origin absolute",
+      location: "/",
+      callbackURL: `${window.location.origin}/spaces/abc/?book=123`,
+      expected: "/spaces/abc?book=123",
+    },
+    { name: "rejects cross-origin", location: "/profile", callbackURL: "https://evil.example/profile", expected: "/" },
+    { name: "rejects scheme-relative", location: "/profile", callbackURL: "//evil.example/profile", expected: "/" },
+    { name: "rejects backslash", location: "/profile", callbackURL: "/\\evil.example", expected: "/" },
+    { name: "rejects fragment", location: "/profile", callbackURL: "/profile#top", expected: "/" },
+    { name: "rejects empty fragment", location: "/profile", callbackURL: "/profile#", expected: "/" },
+    {
+      name: "rejects userinfo",
+      location: "/profile",
+      callbackURL: `${window.location.protocol}//user:pass@${window.location.host}/profile`,
+      expected: "/",
+    },
+    { name: "rejects dot-segment traversal", location: "/profile", callbackURL: "/spaces/abc/../profile", expected: "/" },
+    { name: "rejects double trailing slash", location: "/profile", callbackURL: "/spaces/abc//", expected: "/" },
+    { name: "rejects missing handle", location: "/profile", callbackURL: "/u/", expected: "/" },
+    { name: "rejects invalid handle char", location: "/profile", callbackURL: "/u/ada.lovelace", expected: "/" },
+    { name: "rejects encoded slash", location: "/profile", callbackURL: "/spaces/a%2fb", expected: "/" },
+    { name: "rejects double slash origin path", location: "/profile", callbackURL: `${window.location.origin}//`, expected: "/" },
+    { name: "rejects opaque scheme", location: "/profile", callbackURL: "javascript:alert(1)", expected: "/" },
+    { name: "rejects non-root relative", location: "/profile", callbackURL: "profile", expected: "/" },
+  ])("normalizes and validates callbackURL ($name)", async ({ location, callbackURL, expected }) => {
+    window.history.replaceState(null, "", location);
+    const navigate = vi.fn();
+    let capturedBody: unknown = null;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.includes("/api/auth/get-session")) {
+          return Response.json(null);
+        }
+        if (url.includes("/api/auth/sign-in/social")) {
+          capturedBody = JSON.parse(String(init?.body ?? "{}"));
+          return Response.json({
+            url: "https://accounts.google.com/o/oauth2/v2/auth?state=xyz",
+            redirect: true,
+          });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }),
+    );
+
+    render(
+      <AuthProvider onNavigate={navigate}>
+        <SignInScreen callbackURL={callbackURL} />
+      </AuthProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: /continue with google/i }));
+
+    await waitFor(() => {
+      expect(navigate).toHaveBeenCalledWith(
+        "https://accounts.google.com/o/oauth2/v2/auth?state=xyz",
+      );
+    });
+    expect(capturedBody).toEqual({
+      provider: "google",
+      callbackURL: expected,
+      disableRedirect: true,
+    });
+  });
 });

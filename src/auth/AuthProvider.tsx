@@ -83,18 +83,64 @@ function getErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+const ALLOWED_CALLBACK_PATHS = new Set(["/", "/login", "/join", "/spaces", "/profile"]);
+
+function normalizeCallbackPath(pathname: string): string | null {
+  if (!pathname.startsWith("/") || pathname.startsWith("//")) return null;
+  const normalized = pathname.length > 1 && pathname.endsWith("/")
+    ? pathname.slice(0, -1)
+    : pathname;
+  if (ALLOWED_CALLBACK_PATHS.has(normalized)) return normalized;
+  if (/^\/spaces\/[A-Za-z0-9_-]+$/.test(normalized)) return normalized;
+  const portfolioMatch = /^\/u\/([A-Za-z0-9_-]+)$/.exec(normalized);
+  if (portfolioMatch?.[1]) return `/u/${portfolioMatch[1].toLowerCase()}`;
+  return null;
+}
+
 function getSafeCallbackURL(callbackURL?: string): string {
   const current = new URL(window.location.href);
-  const url = callbackURL?.startsWith("/") && !callbackURL.startsWith("//") && !callbackURL.includes("\\")
-    ? new URL(callbackURL, current)
-    : current;
-  const allowedPaths = ["/", "/login", "/join", "/spaces", "/profile"];
-  if (url.origin !== current.origin ||
-    (!allowedPaths.includes(url.pathname) &&
-      !/^\/spaces\/[A-Za-z0-9_-]+$/.test(url.pathname) &&
-      !/^\/u\/[A-Za-z0-9_-]+$/.test(url.pathname))) return "/";
+  let url: URL;
+  if (callbackURL === undefined) {
+    url = new URL(current.href);
+    if (url.pathname.startsWith("//") || url.pathname.includes("\\")) return "/";
+  } else {
+    if (
+      !callbackURL ||
+      callbackURL.includes("\\") ||
+      callbackURL.includes("#") ||
+      callbackURL.startsWith("//")
+    ) {
+      return "/";
+    }
+    try {
+      url = new URL(callbackURL, current);
+    } catch {
+      return "/";
+    }
+    if (url.origin !== current.origin || url.username || url.password || url.hash) {
+      return "/";
+    }
+    let rawPath: string;
+    if (callbackURL.startsWith("/")) {
+      const queryIndex = callbackURL.indexOf("?");
+      rawPath = queryIndex === -1 ? callbackURL : callbackURL.slice(0, queryIndex);
+    } else if (
+      callbackURL === url.origin ||
+      callbackURL.startsWith(`${url.origin}/`) ||
+      callbackURL.startsWith(`${url.origin}?`)
+    ) {
+      const remainder = callbackURL.slice(url.origin.length);
+      const queryIndex = remainder.indexOf("?");
+      rawPath = (queryIndex === -1 ? remainder : remainder.slice(0, queryIndex)) || "/";
+    } else {
+      return "/";
+    }
+    if (rawPath !== url.pathname) return "/";
+  }
+  const path = normalizeCallbackPath(url.pathname);
+  if (!path) return "/";
   url.searchParams.delete(VERIFIER_PARAM);
-  return `${url.pathname}${url.search}`;
+  return `${path}${url.search}`;
 }
 
 function isSafeRedirectURL(target: string): boolean {

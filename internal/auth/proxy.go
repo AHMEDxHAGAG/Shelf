@@ -232,7 +232,8 @@ func prepareSignIn(w http.ResponseWriter, r *http.Request, origin string) error 
 
 func appCallback(value, origin string) (string, bool) {
 	u, err := url.Parse(value)
-	if err != nil || value == "" || u.User != nil || u.Opaque != "" || u.RawPath != "" || u.Fragment != "" || strings.Contains(value, "\\") {
+	if err != nil || value == "" || u.User != nil || u.Opaque != "" || u.RawPath != "" ||
+		u.Fragment != "" || strings.Contains(value, "#") || strings.Contains(value, "\\") {
 		return "", false
 	}
 	if u.IsAbs() {
@@ -242,19 +243,39 @@ func appCallback(value, origin string) (string, bool) {
 	} else if u.Host != "" || !strings.HasPrefix(value, "/") || strings.HasPrefix(value, "//") {
 		return "", false
 	}
-	switch u.Path {
-	case "", "/", "/login", "/join", "/spaces":
+	if strings.HasPrefix(u.Path, "//") {
+		return "", false
+	}
+	path := u.Path
+	if path == "" {
+		path = "/"
+	} else if len(path) > 1 {
+		path = strings.TrimSuffix(path, "/")
+	}
+	switch path {
+	case "/", "/login", "/join", "/spaces", "/profile":
 	default:
-		id := strings.TrimPrefix(u.Path, "/spaces/")
-		if id == u.Path || !spaceCallbackID(id) {
+		if id, ok := strings.CutPrefix(path, "/spaces/"); ok {
+			if !callbackSegment(id) {
+				return "", false
+			}
+		} else if handle, ok := strings.CutPrefix(path, "/u/"); ok {
+			if !callbackSegment(handle) {
+				return "", false
+			}
+			path = "/u/" + strings.ToLower(handle)
+		} else {
 			return "", false
 		}
 	}
-	return origin + u.RequestURI(), true
+	if u.RawQuery != "" {
+		return origin + path + "?" + u.RawQuery, true
+	}
+	return origin + path, true
 }
 
-func spaceCallbackID(id string) bool {
-	return id != "" && strings.IndexFunc(id, func(r rune) bool {
+func callbackSegment(value string) bool {
+	return value != "" && strings.IndexFunc(value, func(r rune) bool {
 		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-')
 	}) == -1
 }
