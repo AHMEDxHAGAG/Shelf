@@ -170,4 +170,67 @@ describe("SpaceSwitcher", () => {
       screen.getByRole("button", { name: "Reading portfolio for Nadia Mansour" }),
     ).toHaveAttribute("aria-current", "page");
   });
+
+  it("renders architectural walnut shelf preview instead of bookplate image on welcome view and resets create state", async () => {
+    const { rerender } = render(
+      <SpaceSwitcher
+        spaces={[]}
+        currentSpaceId={null}
+        onSelectSpace={vi.fn()}
+        profile={profile}
+        onSignOut={vi.fn()}
+        showWelcome
+      />,
+    );
+
+    expect(document.querySelector(".login-wall")).not.toBeNull();
+    expect(document.querySelector('img[src*="bookplate"]')).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /create space/i }));
+    expect(await screen.findByLabelText(/space name/i)).toBeInTheDocument();
+
+    rerender(
+      <SpaceSwitcher
+        spaces={[makeSpace("s1", "Home Shelf")]}
+        currentSpaceId="s1"
+        onSelectSpace={vi.fn()}
+        profile={profile}
+        onSignOut={vi.fn()}
+        showWelcome={false}
+      />,
+    );
+    expect(screen.queryByLabelText(/space name/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /new space/i }));
+    expect(await screen.findByLabelText(/space name/i)).toBeInTheDocument();
+
+    rerender(
+      <SpaceSwitcher
+        spaces={[makeSpace("s1", "Home Shelf")]}
+        currentSpaceId="s1"
+        onSelectSpace={vi.fn()}
+        profile={profile}
+        profileActive
+        onSignOut={vi.fn()}
+        showWelcome={false}
+      />,
+    );
+    expect(screen.queryByLabelText(/space name/i)).toBeNull();
+  });
+
+  it("shows signing-out state and disables sign-out button when isSigningOut is true", () => {
+    render(
+      <SpaceSwitcher
+        spaces={[makeSpace("s1", "Home Shelf")]}
+        currentSpaceId="s1"
+        onSelectSpace={vi.fn()}
+        profile={profile}
+        onSignOut={vi.fn()}
+        isSigningOut
+      />,
+    );
+
+    const signOutBtn = screen.getByRole("button", { name: /signing out/i });
+    expect(signOutBtn).toBeDisabled();
+  });
 });

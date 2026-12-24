@@ -120,6 +120,7 @@ export function JoinSpacePage({ onJoined, onCancel }: JoinSpacePageProps) {
 
   function handleCancel() {
     clearInviteToken();
+    clearError();
     setJoinedSpace(null);
     onCancel?.();
   }

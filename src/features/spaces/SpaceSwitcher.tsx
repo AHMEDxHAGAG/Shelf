@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { Check, ChevronDown, Library, LogOut, Plus } from "lucide-react";
 import type { components } from "@/api/generated/schema";
+import { LoginShelfWall } from "@/auth/LoginShelfWall";
 import { Avatar, Button, cx } from "@/ui";
 import { CreateSpaceDialog } from "./CreateSpaceDialog";
-import { ShelfBookplate, ShelfBrand } from "./ShelfBookplate";
+import { ShelfBrand } from "./ShelfBookplate";
 
 type Space = components["schemas"]["Space"];
 type Profile = components["schemas"]["Profile"];
@@ -54,6 +55,11 @@ export function SpaceSwitcher({
   const currentSpace = spaces.find((space) => space.id === currentSpaceId) ?? spaces[0] ?? null;
 
   useEffect(() => {
+    setIsCreateOpen(false);
+    setMenuOpen(false);
+  }, [showWelcome, profileActive]);
+
+  useEffect(() => {
     if (!menuOpen) return;
     function handlePointerDown(event: globalThis.MouseEvent) {
       if (!menuContainerRef.current?.contains(event.target as Node)) {
@@ -73,6 +79,11 @@ export function SpaceSwitcher({
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [menuOpen]);
+
+  useEffect(() => {
+    setIsCreateOpen(false);
+    setMenuOpen(false);
+  }, [showWelcome, profileActive]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -374,7 +385,12 @@ export function SpaceSwitcher({
                 Create space
               </Button>
             </div>
-            <ShelfBookplate className="w-full max-w-md justify-self-center md:justify-self-end" />
+            <div
+              aria-hidden="true"
+              className="w-full max-w-md justify-self-center overflow-hidden rounded-2xl border border-[#2b170e]/35 shadow-[0_24px_56px_-24px_rgba(24,14,8,0.45)] sm:h-[400px] md:justify-self-end"
+            >
+              <LoginShelfWall />
+            </div>
           </div>
         </div>
       ) : null}

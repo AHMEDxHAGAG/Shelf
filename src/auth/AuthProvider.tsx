@@ -29,6 +29,7 @@ export interface AuthContextValue {
   updateProfileIdentity?: (identity: Pick<Profile, "display_name" | "avatar_url">) => void;
   error: string | null;
   isSigningIn: boolean;
+  isSigningOut?: boolean;
   sessionGeneration: number;
   signInWithGoogle: (callbackURL?: string, signal?: AbortSignal) => Promise<boolean>;
   signOut: () => Promise<void>;
@@ -46,7 +47,16 @@ export const AuthContext = createContext<AuthContextValue | null>(null);
 
 const VERIFIER_PARAM = "neon_auth_session_verifier";
 const INVITE_SIGN_IN_ERROR = "Google sign-in did not complete. Open the original invite link to try again.";
+const SIGN_IN_ERROR = "Google sign-in did not complete. Please try again.";
 let verifierExchange: { verifier: string; response: Promise<Response> } | undefined;
+
+function isJoinPath(pathname = typeof window !== "undefined" ? window.location.pathname : "/"): boolean {
+  return /^\/join\/?$/.test(pathname);
+}
+
+function getSignInFailedMessage(pathname?: string): string {
+  return isJoinPath(pathname) ? INVITE_SIGN_IN_ERROR : SIGN_IN_ERROR;
+}
 
 function getSession(verifier: string | null, signal: AbortSignal) {
   const options: RequestInit = {
@@ -161,15 +171,22 @@ function stripVerifierFromURL(): void {
   window.history.replaceState(window.history.state, "", url);
 }
 
-function consumeInviteCallbackError(): boolean {
+function consumeOAuthCallbackError(): { error: string; isJoin: boolean } | null {
+  if (typeof window === "undefined") return null;
   const url = new URL(window.location.href);
-  if (url.pathname !== "/join" || !url.searchParams.has("error")) return false;
+  if (!url.searchParams.has("error")) return null;
+  const isJoin = isJoinPath(url.pathname);
   url.searchParams.delete("error");
   url.searchParams.delete("error_description");
   url.searchParams.delete(VERIFIER_PARAM);
   window.history.replaceState(window.history.state, "", url);
-  return true;
+  return { error: getSignInFailedMessage(url.pathname), isJoin };
 }
+
+type AuthFailure =
+  | { kind: "hydrate" }
+  | { kind: "sign_in"; callbackURL?: string }
+  | { kind: "sign_out" };
 
 export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderProps) {
   const [status, setStatus] = useState<AuthStatus>("loading");
@@ -177,8 +194,10 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
   const [profile, setProfile] = useState<Profile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
   const activeAbortRef = useRef<AbortController | null>(null);
-  const initialInviteCallbackFailed = useRef<boolean | undefined>(undefined);
+  const initialOAuthCallbackFailure = useRef<{ error: string; isJoin: boolean } | false | undefined>(undefined);
+  const lastFailureRef = useRef<AuthFailure | null>(null);
   const onSignOutRef = useRef(onSignOut);
   const onNavigateRef = useRef(onNavigate);
 
@@ -197,6 +216,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
     setProfile(null);
     setStatus("unauthenticated");
     setIsSigningIn(false);
+    setIsSigningOut(false);
     onSignOutRef.current?.();
   }, []);
 
@@ -214,6 +234,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
     activeAbortRef.current?.abort();
     activeAbortRef.current = controller;
 
+    lastFailureRef.current = null;
     setSessionGeneration(clearAccessToken());
     setProfile(null);
     setStatus("loading");
@@ -233,7 +254,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       }
 
       if (sessionResponse.status === 401) {
-        if (verifier) throw new Error(INVITE_SIGN_IN_ERROR);
+        if (verifier) throw new Error(getSignInFailedMessage(currentURL?.pathname));
         setSessionGeneration(clearAccessToken());
         setProfile(null);
         setStatus("unauthenticated");
@@ -248,7 +269,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       if (controller.signal.aborted) return;
 
       if (!sessionData || !sessionData.session || !sessionData.user) {
-        if (verifier) throw new Error(INVITE_SIGN_IN_ERROR);
+        if (verifier) throw new Error(getSignInFailedMessage(currentURL?.pathname));
         setSessionGeneration(clearAccessToken());
         setProfile(null);
         setStatus("unauthenticated");
@@ -268,8 +289,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       if (controller.signal.aborted) return;
 
       if (tokenResponse.status === 401) {
-        if (verifier) throw new Error(INVITE_SIGN_IN_ERROR);
-        clearInviteToken();
+        if (verifier) throw new Error(getSignInFailedMessage(currentURL?.pathname));
         setSessionGeneration(clearAccessToken());
         setProfile(null);
         setStatus("unauthenticated");
@@ -310,11 +330,12 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       setStatus("authenticated");
     } catch (err: unknown) {
       if (controller.signal.aborted) return;
-      clearInviteToken();
+      if (verifier) clearInviteToken();
       setSessionGeneration(clearAccessToken());
       setProfile(null);
       setStatus("unauthenticated");
       if (!(err instanceof ApiError && err.status === 401)) {
+        lastFailureRef.current = { kind: "hydrate" };
         setError(getErrorMessage(err, "Unable to verify your sign-in session."));
       }
     } finally {
@@ -337,12 +358,12 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
 
   useEffect(() => {
     // Strict Mode replays this effect after the callback parameters are gone.
-    initialInviteCallbackFailed.current ??= consumeInviteCallbackError();
-    if (initialInviteCallbackFailed.current) {
-      clearInviteToken();
+    initialOAuthCallbackFailure.current ??= consumeOAuthCallbackError() ?? false;
+    if (initialOAuthCallbackFailure.current) {
+      if (initialOAuthCallbackFailure.current.isJoin) clearInviteToken();
       setSessionGeneration(clearAccessToken());
       setStatus("unauthenticated");
-      setError(INVITE_SIGN_IN_ERROR);
+      setError(initialOAuthCallbackFailure.current.error);
       return;
     }
     const controller = new AbortController();
@@ -366,6 +387,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
   }, []);
 
   const signInWithGoogle = useCallback(async (callbackURL?: string, signal?: AbortSignal) => {
+    lastFailureRef.current = null;
     setError(null);
     setIsSigningIn(true);
     try {
@@ -407,6 +429,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       setIsSigningIn(false);
       if (!signal?.aborted) {
         if (callbackURL === "/join") clearInviteToken();
+        lastFailureRef.current = { kind: "sign_in", callbackURL };
         setError(getErrorMessage(err, "Could not start Google sign-in."));
       }
       return false;
@@ -414,8 +437,9 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
   }, []);
 
   const signOut = useCallback(async () => {
+    lastFailureRef.current = null;
     endSession();
-    setStatus("loading");
+    setIsSigningOut(true);
     setError(null);
     let signOutError: string | null = null;
     try {
@@ -432,9 +456,10 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
         throw await ApiError.fromResponse(response);
       }
     } catch (err: unknown) {
+      lastFailureRef.current = { kind: "sign_out" };
       signOutError = getErrorMessage(err, "Signed out locally, but the server request failed.");
     } finally {
-      setStatus("unauthenticated");
+      setIsSigningOut(false);
       if (signOutError) {
         setError(signOutError);
       }
@@ -442,10 +467,20 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
   }, [endSession]);
 
   const retryAuth = useCallback(async () => {
+    const failure = lastFailureRef.current;
+    if (failure?.kind === "sign_out") {
+      await signOut();
+      return;
+    }
+    if (failure?.kind === "sign_in") {
+      await signInWithGoogle(failure.callbackURL);
+      return;
+    }
     await hydrateSession();
-  }, [hydrateSession]);
+  }, [hydrateSession, signInWithGoogle, signOut]);
 
   const clearError = useCallback(() => {
+    lastFailureRef.current = null;
     setError(null);
   }, []);
 
@@ -461,12 +496,13 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       sessionGeneration,
       error,
       isSigningIn,
+      isSigningOut,
       signInWithGoogle,
       signOut,
       retryAuth,
       clearError,
     }),
-    [status, profile, updateProfileIdentity, sessionGeneration, error, isSigningIn, signInWithGoogle, signOut, retryAuth, clearError],
+    [status, profile, updateProfileIdentity, sessionGeneration, error, isSigningIn, isSigningOut, signInWithGoogle, signOut, retryAuth, clearError],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
@@ -501,7 +537,7 @@ function GoogleMark() {
 }
 
 export function SignInScreen({ callbackURL, className }: SignInScreenProps) {
-  const { error, isSigningIn, signInWithGoogle, retryAuth, clearError } = useAuth();
+  const { error, isSigningIn, isSigningOut, signInWithGoogle, retryAuth, clearError } = useAuth();
 
   return (
     <div className={cx("login-shell", className)}>
@@ -532,11 +568,11 @@ export function SignInScreen({ callbackURL, className }: SignInScreenProps) {
               variant="secondary"
               size="lg"
               onClick={() => void signInWithGoogle(callbackURL)}
-              disabled={isSigningIn}
+              disabled={isSigningIn || isSigningOut}
               className="w-full justify-center gap-3 rounded-lg border-ink/20 bg-surface px-5 text-[0.95rem] font-medium text-ink shadow-[0_1px_2px_rgba(34,37,29,0.06)] hover:border-ink/40 hover:bg-white sm:w-auto sm:min-w-[264px]"
             >
               <GoogleMark />
-              <span>{isSigningIn ? "Redirecting to Google…" : "Continue with Google"}</span>
+              <span>{isSigningIn ? "Redirecting to Google…" : isSigningOut ? "Signing out…" : "Continue with Google"}</span>
             </Button>
             <p className="text-xs text-muted/90">
               Sign in with Google. No separate password required.

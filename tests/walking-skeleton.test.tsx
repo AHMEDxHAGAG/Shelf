@@ -227,3 +227,264 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByText("Walden")).toBeNull();
 });
+
+it("refreshes invites on focus/online/visibilitychange and retries without re-polling the shelf", async () => {
+  const profile = { id: "owner", display_name: "Ada", avatar_url: null };
+  const token = `header.${btoa(JSON.stringify({ sub: profile.id, exp: Date.now() / 1000 + 600 })).replace(/=+$/, "")}.signature`;
+  const space: Schemas["Space"] = {
+    id: "s1",
+    name: "Reading group",
+    revision: "1",
+    my_membership: {
+      profile,
+      is_owner: true,
+      version: "1",
+      joined_at: "2026-12-01T00:00:00Z",
+      flags: { can_add_books: true, can_edit_books: true, can_delete_books: true, can_invite: true, can_track_progress: true },
+    },
+  };
+  let inviteFetches = 0;
+  let shelfFetches = 0;
+  let uses = 0;
+  let failNextInvite = false;
+
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    const pathname = input instanceof Request ? new URL(input.url).pathname : String(input);
+    if (pathname === "/api/auth/get-session") return Response.json({ session: { userId: profile.id }, user: profile });
+    if (pathname === "/api/auth/token") return Response.json({ token });
+    switch (`${input instanceof Request ? input.method : "GET"} ${pathname}`) {
+      case "POST /api/v1/me/sync":
+        return Response.json(profile);
+      case "GET /api/v1/spaces":
+        return Response.json([space]);
+      case "GET /api/v1/spaces/s1/members":
+        return Response.json([space.my_membership]);
+      case "GET /api/v1/spaces/s1/shelf":
+        shelfFetches += 1;
+        return Response.json({ revision: "1", books: [] }, { headers: { ETag: 'W/"1"' } });
+      case "GET /api/v1/spaces/s1/invites":
+        inviteFetches += 1;
+        if (failNextInvite) {
+          failNextInvite = false;
+          return Response.json({ error: { code: "internal_error", message: "Invite load failed", request_id: "r" } }, { status: 500 });
+        }
+        return Response.json([{
+          id: "inv1",
+          max_uses: 1,
+          uses,
+          expires_at: "2030-01-01T00:00:00Z",
+          created_at: "2026-12-01T00:00:00Z",
+          revoked_at: null,
+        }]);
+      default:
+        throw new Error(`Unexpected fetch ${pathname}`);
+    }
+  });
+
+  render(<AuthProvider><App /></AuthProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Shelf settings" }));
+  fireEvent.click(screen.getByRole("button", { name: "Invites" }));
+  await screen.findByText("Active");
+  expect(inviteFetches).toBe(1);
+  const shelfBefore = shelfFetches;
+
+  uses = 1;
+  fireEvent(window, new Event("focus"));
+  await screen.findByText("Exhausted");
+  expect(inviteFetches).toBe(2);
+
+  fireEvent(window, new Event("online"));
+  await waitFor(() => expect(inviteFetches).toBe(3));
+
+  Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+  document.dispatchEvent(new Event("visibilitychange"));
+  await waitFor(() => expect(inviteFetches).toBe(4));
+
+  failNextInvite = true;
+  fireEvent(window, new Event("focus"));
+  await screen.findByText("Invite load failed");
+  const shelfBeforeRetry = shelfFetches;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(inviteFetches).toBe(6));
+  expect(shelfFetches).toBe(shelfBeforeRetry);
+  expect(shelfBeforeRetry).toBeGreaterThanOrEqual(shelfBefore);
+});
+
+it("avoids duplicate history entries on book close, preserves active space across /profile & /u/{handle}, and validates RenameSpaceDialog", async () => {
+  const profile = { id: "owner", display_name: "Ada", avatar_url: null };
+  const token = `header.${btoa(JSON.stringify({ sub: profile.id, exp: Date.now() / 1000 + 600 })).replace(/=+$/, "")}.signature`;
+  const mkSpace = (id: string, name: string): Schemas["Space"] => ({
+    id,
+    name,
+    revision: "1",
+    my_membership: {
+      profile,
+      is_owner: true,
+      version: "1",
+      joined_at: "2026-12-01T00:00:00Z",
+      flags: { can_add_books: true, can_edit_books: true, can_delete_books: true, can_invite: true, can_track_progress: true },
+    },
+  });
+  const spaces = [mkSpace("s1", "First Space"), mkSpace("s2", "Second Space")];
+  const book = { id: "b1", title: "Dune", author: "Herbert", cover: null, version: "1", readers: [], editions: [] };
+  let patchCalls = 0;
+  const s2Etags: (string | null)[] = [];
+
+  window.history.replaceState(null, "", "/spaces/s2");
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    const pathname = input instanceof Request ? new URL(input.url).pathname : String(input);
+    if (pathname === "/api/auth/get-session") return Response.json({ session: { userId: profile.id }, user: profile });
+    if (pathname === "/api/auth/token") return Response.json({ token });
+    const method = input instanceof Request ? input.method : "GET";
+    switch (`${method} ${pathname}`) {
+      case "POST /api/v1/me/sync":
+        return Response.json(profile);
+      case "GET /api/v1/spaces":
+        return Response.json(spaces);
+      case "GET /api/v1/spaces/s2/members":
+      case "GET /api/v1/spaces/s1/members":
+        return Response.json([spaces[0]!.my_membership]);
+      case "GET /api/v1/spaces/s2/shelf":
+      case "GET /api/v1/spaces/s1/shelf":
+        if (pathname === "/api/v1/spaces/s2/shelf" && input instanceof Request) {
+          s2Etags.push(input.headers.get("If-None-Match"));
+        }
+        return Response.json({ revision: "1", books: [book] }, { headers: { ETag: 'W/"1"' } });
+      case "GET /api/v1/spaces/s2/books/b1":
+        return Response.json(book);
+      case "GET /api/v1/spaces/s2/books/b1/progress":
+        return Response.json({ mine: null, readers: [] });
+      case "PATCH /api/v1/spaces/s2":
+        patchCalls += 1;
+        return Response.json({ ...spaces[1]!, name: "Renamed", revision: "2" });
+      case "GET /api/v1/me/portfolio":
+      case "GET /api/v1/portfolios/ada":
+        return Response.json({
+          handle: "ada",
+          display_name: "Ada",
+          avatar_url: null,
+          bio: "",
+          portfolio_public: true,
+          stats: { books_finished: 0, currently_reading: 0, chapters_read: 0, pages_read: 0 },
+          currently_reading: [],
+          finished_books: [],
+        } satisfies Schemas["Portfolio"]);
+      default:
+        throw new Error(`Unexpected fetch ${method} ${pathname}`);
+    }
+  });
+
+  render(<AuthProvider><App /></AuthProvider>);
+  const bookButton = await screen.findByRole("button", { name: "Dune, Herbert" });
+  const lenBeforeOpen = window.history.length;
+  bookButton.focus();
+  fireEvent.click(bookButton);
+  await screen.findByRole("region", { name: "Dune" });
+  expect(window.location.search).toBe("?book=b1");
+  expect(window.history.length).toBe(lenBeforeOpen + 1);
+
+  fireEvent.keyDown(screen.getByRole("region", { name: "Dune" }), { key: "Escape" });
+  await waitFor(() => expect(window.location.search).toBe(""));
+  expect(window.history.length).toBe(lenBeforeOpen + 1);
+  await waitFor(() => expect(bookButton).toHaveFocus());
+
+  // Open RenameSpaceDialog and verify noValidate explicit error, dir=auto, and no-op skip
+  fireEvent.click(screen.getByRole("button", { name: "Shelf settings" }));
+  fireEvent.click(screen.getByRole("button", { name: "Rename space" }));
+  expect(await screen.findByRole("region", { name: "Rename space" })).toBeInTheDocument();
+  const renameInput = screen.getByLabelText("Space name");
+  expect(renameInput).toHaveAttribute("dir", "auto");
+  fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Rename space" })).toBeNull());
+  expect(patchCalls).toBe(0);
+
+  fireEvent.click(screen.getByRole("button", { name: "Shelf settings" }));
+  fireEvent.click(screen.getByRole("button", { name: "Rename space" }));
+  const renameInput2 = await screen.findByLabelText("Space name");
+  fireEvent.change(renameInput2, { target: { value: "   " } });
+  fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/please enter a space name/i);
+  fireEvent.keyDown(renameInput2, { key: "Escape" });
+
+  // Selecting active space closes open panel
+  fireEvent.click(screen.getByRole("button", { name: "Shelf settings" }));
+  fireEvent.click(screen.getByRole("button", { name: "Members" }));
+  expect((await screen.findAllByRole("region", { name: "Space members" })).length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole("combobox", { name: /your spaces/i }));
+  fireEvent.click(screen.getByRole("option", { name: /Second Space/ }));
+  await waitFor(() => expect(screen.queryAllByRole("region", { name: "Space members" })).toHaveLength(0));
+
+  // Preserve active space (s2) across /profile and return from /u/ada preview to /profile
+  fireEvent.click(screen.getByRole("button", { name: "Reading portfolio for Ada" }));
+  await waitFor(() => expect(window.location.pathname).toBe("/profile"));
+  expect(screen.getByRole("combobox", { name: /your spaces/i })).toHaveTextContent("Second Space");
+  const viewPublic = await screen.findByRole("button", { name: "Preview" });
+  fireEvent.click(viewPublic);
+  await waitFor(() => expect(window.location.pathname).toBe("/u/ada"));
+  fireEvent.click(await screen.findByRole("button", { name: /back to my shelf/i }));
+  await waitFor(() => expect(window.location.pathname).toBe("/profile"));
+  expect(screen.getByRole("combobox", { name: /your spaces/i })).toHaveTextContent("Second Space");
+  const [backToShelf] = await screen.findAllByRole("button", { name: /back to shelf/i });
+  fireEvent.click(backToShelf!);
+  await waitFor(() => expect(window.location.pathname).toBe("/spaces/s2"));
+  await waitFor(() => expect(s2Etags.at(-1)).toBe('W/"1"'));
+});
+
+it.each(["/settings", "/u/bad.handle", "/spaces/a/b"])("renders Not Found for unknown path %s", async (path) => {
+  window.history.replaceState(null, "", path);
+  vi.stubGlobal("fetch", async () => Response.json(null));
+
+  render(<AuthProvider><App /></AuthProvider>);
+  expect(await screen.findByRole("heading", { name: /page not found/i })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Back to Shelf" }));
+  await waitFor(() => expect(window.location.pathname).toBe("/"));
+});
+
+it("renders only one main landmark when spaces is empty and route.spaceId is set", async () => {
+  const profile = { id: "owner", display_name: "Ada", avatar_url: null };
+  const token = `header.${btoa(JSON.stringify({ sub: profile.id, exp: Date.now() / 1000 + 600 })).replace(/=+$/, "")}.signature`;
+  window.history.replaceState(null, "", "/spaces/missing");
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    const pathname = input instanceof Request ? new URL(input.url).pathname : String(input);
+    if (pathname === "/api/auth/get-session") return Response.json({ session: { userId: profile.id }, user: profile });
+    if (pathname === "/api/auth/token") return Response.json({ token });
+    if (pathname === "/api/v1/me/sync") return Response.json(profile);
+    if (pathname === "/api/v1/spaces") return Response.json([]);
+    throw new Error(`Unexpected fetch ${pathname}`);
+  });
+
+  render(<AuthProvider><App /></AuthProvider>);
+  expect(await screen.findByText("This space is unavailable.")).toBeInTheDocument();
+  expect(screen.getAllByRole("main")).toHaveLength(1);
+});
+
+it("does not flash Start your own shelf on /u/{handle} while auth status is loading", async () => {
+  window.history.replaceState(null, "", "/u/ada");
+  let resolveSession!: (res: Response) => void;
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    const pathname = input instanceof Request ? new URL(input.url).pathname : String(input);
+    if (pathname === "/api/auth/get-session") {
+      return new Promise<Response>((resolve) => { resolveSession = resolve; });
+    }
+    if (pathname === "/api/v1/portfolios/ada") {
+      return Response.json({
+        handle: "ada",
+        display_name: "Ada",
+        avatar_url: null,
+        bio: "",
+        portfolio_public: true,
+        stats: { books_finished: 0, currently_reading: 0, chapters_read: 0, pages_read: 0 },
+        currently_reading: [],
+        finished_books: [],
+      } satisfies Schemas["Portfolio"]);
+    }
+    throw new Error(`Unexpected fetch ${pathname}`);
+  });
+
+  render(<AuthProvider><App /></AuthProvider>);
+  await screen.findByText("Ada");
+  expect(screen.queryByRole("button", { name: /start your own shelf/i })).toBeNull();
+  resolveSession(Response.json(null));
+  const ctas = await screen.findAllByRole("button", { name: /start your own shelf/i });
+  expect(ctas.length).toBeGreaterThan(0);
+});

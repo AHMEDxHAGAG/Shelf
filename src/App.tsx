@@ -57,10 +57,24 @@ function writePreference(key: string, value: string) {
   }
 }
 
+function isRevisionNewer(candidate: string, baseline: string): boolean {
+  try {
+    return BigInt(candidate) > BigInt(baseline);
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
-  const { status, profile, sessionGeneration, signOut } = useAuth();
+  const { status, profile, sessionGeneration, isSigningOut = false, signOut } = useAuth();
   const { route, navigate, navigateToProfile, navigateToPortfolio } = useShelfRoute();
   const [joinedSpace, setJoinedSpace] = useState<{ space: Space; generation: number }>();
+  const [lastSpaceId, setLastSpaceId] = useState<{ generation: number; id: string }>();
+  const [portfolioFromProfile, setPortfolioFromProfile] = useState(false);
+  const cache = useMemo<ShelfCache>(() => new Map(), [sessionGeneration]);
+
+  useEffect(() => () => cache.clear(), [cache]);
+
   const joined = useCallback((space: Space) => {
     setJoinedSpace({ space, generation: sessionGeneration });
     navigate(space.id, undefined, true);
@@ -71,59 +85,146 @@ export default function App() {
   }, [route.join]);
 
   useEffect(() => {
+    if (!route.portfolioHandle) setPortfolioFromProfile(false);
+  }, [route.portfolioHandle]);
+
+  useEffect(() => {
     setJoinedSpace((current) => current?.generation === sessionGeneration ? current : undefined);
+    setLastSpaceId((current) => current?.generation === sessionGeneration ? current : undefined);
+    setPortfolioFromProfile(false);
   }, [sessionGeneration]);
 
+  useEffect(() => {
+    if (status === "authenticated" && route.spaceId) {
+      setLastSpaceId({ generation: sessionGeneration, id: route.spaceId });
+    }
+  }, [route.spaceId, sessionGeneration, status]);
+
+  const activeLastSpaceId = lastSpaceId?.generation === sessionGeneration ? lastSpaceId.id : undefined;
+
+  if (route.notFound) {
+    return (
+      <main className="flex min-h-dvh flex-col items-center justify-center bg-canvas px-6 py-16 text-center text-ink">
+        <div className="w-full max-w-md space-y-5 rounded-2xl border border-line bg-surface p-8 shadow-sm sm:p-10">
+          <p className="text-xs font-semibold tracking-[0.2em] text-muted uppercase">
+            404
+          </p>
+          <h1 className="font-serif text-3xl font-normal tracking-tight text-ink">
+            Page not found
+          </h1>
+          <p className="text-sm leading-relaxed text-muted">
+            We couldn&apos;t find the page you were looking for.
+          </p>
+          <Button variant="primary" onClick={() => navigate(undefined, undefined, true)}>
+            Back to Shelf
+          </Button>
+        </div>
+      </main>
+    );
+  }
   if (route.portfolioHandle) {
+    const authReady = status !== "loading";
     return (
       <PortfolioPage
         mode="public"
         handle={route.portfolioHandle}
         isAuthenticated={status === "authenticated" && Boolean(profile)}
-        onBack={() => navigate(undefined)}
-        onStartOwnShelf={() => navigate(undefined)}
+        onBack={authReady ? () => {
+          if (portfolioFromProfile) {
+            setPortfolioFromProfile(false);
+            navigateToProfile(true);
+          } else {
+            navigate(activeLastSpaceId);
+          }
+        } : undefined}
+        onStartOwnShelf={authReady ? () => navigate(undefined) : undefined}
       />
     );
   }
   if (route.join) return <JoinSpacePage onJoined={joined} onCancel={() => navigate(undefined, undefined, true)} />;
   if (status === "loading") return <main><LoadingState label="Checking your session..." /></main>;
   if (!profile || status !== "authenticated") return <SignInScreen />;
-  return <AuthenticatedShelf key={sessionGeneration} profile={profile} onSignOut={() => {
-    setJoinedSpace(undefined);
-    clearInviteToken();
-    return signOut();
-  }} joinedSpace={joinedSpace?.generation === sessionGeneration ? joinedSpace.space : undefined}
-  route={route} navigate={navigate} navigateToProfile={navigateToProfile} navigateToPortfolio={navigateToPortfolio} />;
+  return <AuthenticatedShelf
+    key={sessionGeneration}
+    profile={profile}
+    cache={cache}
+    isSigningOut={isSigningOut}
+    lastSpaceId={activeLastSpaceId}
+    onSpaceRemoved={(id) => setLastSpaceId((current) => current?.id === id ? undefined : current)}
+    onSignOut={() => {
+      setJoinedSpace(undefined);
+      clearInviteToken();
+      navigate(undefined, undefined, true);
+      return signOut();
+    }}
+    joinedSpace={joinedSpace?.generation === sessionGeneration ? joinedSpace.space : undefined}
+    route={route}
+    navigate={navigate}
+    navigateToProfile={navigateToProfile}
+    onOpenPublicPortfolio={(handle) => {
+      setPortfolioFromProfile(true);
+      navigateToPortfolio(handle);
+    }}
+  />;
 }
 
-function AuthenticatedShelf({ profile, onSignOut, joinedSpace, route, navigate, navigateToProfile, navigateToPortfolio }: {
+function AuthenticatedShelf({
+  profile,
+  cache,
+  isSigningOut,
+  lastSpaceId,
+  onSpaceRemoved,
+  onSignOut,
+  joinedSpace,
+  route,
+  navigate,
+  navigateToProfile,
+  onOpenPublicPortfolio,
+}: {
   profile: Profile;
+  cache: ShelfCache;
+  isSigningOut: boolean;
+  lastSpaceId?: string;
+  onSpaceRemoved: (id: string) => void;
   onSignOut: () => Promise<void>;
   joinedSpace?: Space;
   route: ReturnType<typeof useShelfRoute>["route"];
   navigate: Navigation;
   navigateToProfile: ReturnType<typeof useShelfRoute>["navigateToProfile"];
-  navigateToPortfolio: ReturnType<typeof useShelfRoute>["navigateToPortfolio"];
+  onOpenPublicPortfolio: (handle: string) => void;
 }) {
   const { updateProfileIdentity } = useAuth();
   const [spaces, setSpaces] = useState<Space[] | undefined>(() => joinedSpace ? [joinedSpace] : undefined);
   const [error, setError] = useState<string>();
-  const [attempt, setAttempt] = useState(0);
+  const [panelResetTick, setPanelResetTick] = useState(0);
   const [sound, setSound] = useState(() => readPreference("shelf.sound") === "on");
   const [reducedMotion, setReducedMotion] = useState(prefersReducedMotion);
-  const [cache] = useState<ShelfCache>(() => new Map());
   const audio = useRef<BookSounds>(null);
   const localSpaces = useRef(new Map<string, Space>(joinedSpace ? [[joinedSpace.id, joinedSpace]] : []));
   const unavailableSpaces = useRef(new Set<string>());
+  const spacesRequest = useRef<AbortController>(null);
 
   useEffect(() => {
+    if (!joinedSpace) return;
+    unavailableSpaces.current.delete(joinedSpace.id);
+    localSpaces.current.set(joinedSpace.id, joinedSpace);
+  }, [joinedSpace]);
+
+  const refreshSpaces = useCallback(() => {
+    spacesRequest.current?.abort();
     const controller = new AbortController();
+    spacesRequest.current = controller;
     void api.GET("/spaces", { signal: controller.signal }).then(({ data }) => {
       if (controller.signal.aborted) return;
       if (!data) throw new Error("Could not load your spaces.");
       const merged = new Map(data.map((space) => [space.id, space]));
-      for (const [id, space] of localSpaces.current) {
-        if (!merged.has(id)) merged.set(id, space);
+      for (const [id, local] of localSpaces.current) {
+        const remote = merged.get(id);
+        if (!remote || isRevisionNewer(local.revision, remote.revision)) {
+          merged.set(id, local);
+        } else {
+          localSpaces.current.delete(id);
+        }
       }
       for (const id of unavailableSpaces.current) merged.delete(id);
       setSpaces([...merged.values()]);
@@ -133,8 +234,18 @@ function AuthenticatedShelf({ profile, onSignOut, joinedSpace, route, navigate, 
         setError(cause instanceof ApiError ? cause.message : "Could not load your spaces.");
       }
     });
-    return () => controller.abort();
-  }, [attempt]);
+  }, []);
+
+  useEffect(() => {
+    refreshSpaces();
+    window.addEventListener("focus", refreshSpaces);
+    window.addEventListener("online", refreshSpaces);
+    return () => {
+      spacesRequest.current?.abort();
+      window.removeEventListener("focus", refreshSpaces);
+      window.removeEventListener("online", refreshSpaces);
+    };
+  }, [refreshSpaces]);
 
   useEffect(() => {
     const media = window.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -155,10 +266,21 @@ function AuthenticatedShelf({ profile, onSignOut, joinedSpace, route, navigate, 
     };
   }, [sound, reducedMotion]);
 
-  useEffect(() => () => cache.clear(), [cache]);
+  const handleBookOpenSound = useCallback(() => {
+    audio.current?.pull();
+  }, []);
+  const handleBookCloseSound = useCallback(() => {
+    audio.current?.push();
+  }, []);
 
-  const space = route.spaceId ? spaces?.find((item) => item.id === route.spaceId) : spaces?.[0];
+  const activeSpaceId = route.spaceId ?? (route.profile ? lastSpaceId : undefined);
+  const space = activeSpaceId
+    ? spaces?.find((item) => item.id === activeSpaceId) ?? (route.profile ? spaces?.[0] : undefined)
+    : spaces?.[0];
+  const showWelcome = !route.profile && spaces?.length === 0 && !error && !route.spaceId;
+
   function saveSpace(saved: Space) {
+    unavailableSpaces.current.delete(saved.id);
     localSpaces.current.set(saved.id, saved);
     setSpaces((items) => {
       if (!items?.some((item) => item.id === saved.id)) return [...(items ?? []), saved];
@@ -167,10 +289,21 @@ function AuthenticatedShelf({ profile, onSignOut, joinedSpace, route, navigate, 
     setError(undefined);
   }
 
+  const updateSpaceMembership = useCallback((spaceId: string, membership: Space["my_membership"]) => {
+    setSpaces((items) => items?.map((item) => item.id === spaceId
+      ? { ...item, my_membership: membership }
+      : item));
+    const local = localSpaces.current.get(spaceId);
+    if (local) {
+      localSpaces.current.set(spaceId, { ...local, my_membership: membership });
+    }
+  }, []);
+
   function removeSpace(id: string) {
     localSpaces.current.delete(id);
     unavailableSpaces.current.add(id);
     cache.delete(id);
+    onSpaceRemoved(id);
     setSpaces((items) => items?.filter((item) => item.id !== id));
   }
 
@@ -179,7 +312,12 @@ function AuthenticatedShelf({ profile, onSignOut, joinedSpace, route, navigate, 
       <SpaceSwitcher
         spaces={spaces ?? []}
         currentSpaceId={space?.id ?? null}
-        onSelectSpace={(id) => navigate(id)}
+        onSelectSpace={(id) => {
+          if (id === space?.id && !route.profile) {
+            setPanelResetTick((tick) => tick + 1);
+          }
+          navigate(id);
+        }}
         onSpaceCreated={(created) => {
           saveSpace(created);
           navigate(created.id);
@@ -188,7 +326,8 @@ function AuthenticatedShelf({ profile, onSignOut, joinedSpace, route, navigate, 
         onOpenProfile={() => navigateToProfile()}
         profileActive={route.profile}
         onSignOut={onSignOut}
-        showWelcome={!route.profile && spaces?.length === 0 && !error}
+        isSigningOut={isSigningOut}
+        showWelcome={showWelcome}
       />
       {route.profile ? (
         <PortfolioPage
@@ -196,7 +335,7 @@ function AuthenticatedShelf({ profile, onSignOut, joinedSpace, route, navigate, 
           onIdentitySaved={updateProfileIdentity}
           isAuthenticated
           onBack={() => navigate(space?.id)}
-          onOpenPublicPortfolio={(handle) => navigateToPortfolio(handle)}
+          onOpenPublicPortfolio={onOpenPublicPortfolio}
         />
       ) : space ? (
         <SpaceWorkspace
@@ -204,26 +343,38 @@ function AuthenticatedShelf({ profile, onSignOut, joinedSpace, route, navigate, 
           space={space}
           profile={profile}
           cache={cache}
+          panelResetTick={panelResetTick}
           selectedBookId={route.bookId}
-          onSelectBook={(id) => navigate(space.id, id ?? undefined, id === null)}
+          onSelectBook={(id, fromShelf) => {
+            if (id) {
+              navigate(space.id, id, false, fromShelf ? { shelfBookFromShelf: true } : null);
+            } else {
+              navigate(space.id, undefined, true);
+            }
+          }}
           sound={sound && !reducedMotion}
           reducedMotion={reducedMotion}
           onToggleSound={() => {
             setSound(!sound);
             writePreference("shelf.sound", sound ? "off" : "on");
           }}
-          onBookOpenSound={() => audio.current?.pull()}
-          onBookCloseSound={() => audio.current?.push()}
+          onBookOpenSound={handleBookOpenSound}
+          onBookCloseSound={handleBookCloseSound}
           onSpaceSaved={saveSpace}
+          onRefreshSpaces={refreshSpaces}
+          onMembershipChanged={updateSpaceMembership}
           onLeft={() => {
             removeSpace(space.id);
             navigate(undefined, undefined, true);
           }}
-          onUnavailable={() => removeSpace(space.id)}
+          onUnavailable={() => {
+            removeSpace(space.id);
+            navigate(undefined, undefined, true);
+          }}
         />
       ) : error ? (
         <main className={workspaceLayout}>
-          <ErrorBanner message={error} onRetry={() => setAttempt((value) => value + 1)} />
+          <ErrorBanner message={error} onRetry={refreshSpaces} />
         </main>
       ) : !spaces ? (
         <main className={workspaceLayout}><LoadingState label="Loading your spaces..." /></main>
@@ -241,28 +392,32 @@ interface SpaceWorkspaceProps {
   space: Space;
   profile: Profile;
   cache: ShelfCache;
+  panelResetTick: number;
   selectedBookId: string | null;
-  onSelectBook: (id: string | null) => void;
+  onSelectBook: (id: string | null, fromShelf?: boolean) => void;
   sound: boolean;
   reducedMotion: boolean;
   onToggleSound: () => void;
   onBookOpenSound: () => void;
   onBookCloseSound: () => void;
   onSpaceSaved: (space: Space) => void;
+  onRefreshSpaces: () => void;
+  onMembershipChanged: (spaceId: string, membership: Space["my_membership"]) => void;
   onLeft: () => void;
   onUnavailable: () => void;
 }
 
 function SpaceWorkspace({
-  space, profile, cache, selectedBookId, onSelectBook,
+  space, profile, cache, panelResetTick, selectedBookId, onSelectBook,
   sound, reducedMotion, onToggleSound, onBookOpenSound, onBookCloseSound,
-  onSpaceSaved, onLeft, onUnavailable,
+  onSpaceSaved, onRefreshSpaces, onMembershipChanged, onLeft, onUnavailable,
 }: SpaceWorkspaceProps) {
   const { snapshot, error, unavailable, invalidate } = useShelfPolling(space.id, cache);
   const directory = useSpaceMembers(space.id, space.my_membership);
   const membersById = useMemo(() => Object.fromEntries(
     directory.members.map((member) => [member.profile.id, member.profile.id === profile.id ? { ...member, profile } : member]),
   ), [directory.members, profile]);
+  const memberList = useMemo(() => Object.values(membersById), [membersById]);
   const membership = membersById[profile.id] ?? space.my_membership;
   const flags = membership.flags;
   const [query, setQuery] = useState("");
@@ -278,9 +433,25 @@ function SpaceWorkspace({
   const manageButtonRef = useRef<HTMLButtonElement>(null);
   const shelfScroll = useRef(0);
   const shelfTrigger = useRef<HTMLElement>(null);
+  const openedFromShelfRef = useRef(false);
+  const deletedBookRef = useRef(false);
+  const prevBookIdRef = useRef<string | null>(selectedBookId);
+  const closeSoundRef = useRef(onBookCloseSound);
   const lastMemberRevision = useRef<string>(null);
   const lostAccess = unavailable || directory.unavailable;
   const canSeeInvites = flags.can_invite || membership.is_owner;
+
+  useEffect(() => {
+    closeSoundRef.current = onBookCloseSound;
+  }, [onBookCloseSound]);
+
+  useEffect(() => {
+    if (panelResetTick === 0) return;
+    setAddOpen(false);
+    setPanel(undefined);
+    setRestoreCandidate(undefined);
+    setSettings(false);
+  }, [panelResetTick]);
 
   useEffect(() => {
     if (lostAccess) onUnavailable();
@@ -291,9 +462,29 @@ function SpaceWorkspace({
     if (!snapshot?.revision || lostAccess) return;
     if (lastMemberRevision.current && lastMemberRevision.current !== snapshot.revision) {
       void refreshMembers();
+      onRefreshSpaces();
     }
     lastMemberRevision.current = snapshot.revision;
-  }, [lostAccess, refreshMembers, snapshot?.revision]);
+  }, [lostAccess, onRefreshSpaces, refreshMembers, snapshot?.revision]);
+
+  useEffect(() => {
+    const current = membersById[profile.id];
+    if (!current) return;
+    const prev = space.my_membership;
+    const changed =
+      current.is_owner !== prev.is_owner ||
+      current.version !== prev.version ||
+      current.profile.display_name !== prev.profile.display_name ||
+      current.profile.avatar_url !== prev.profile.avatar_url ||
+      current.flags.can_add_books !== prev.flags.can_add_books ||
+      current.flags.can_edit_books !== prev.flags.can_edit_books ||
+      current.flags.can_delete_books !== prev.flags.can_delete_books ||
+      current.flags.can_invite !== prev.flags.can_invite ||
+      current.flags.can_track_progress !== prev.flags.can_track_progress;
+    if (changed) {
+      onMembershipChanged(space.id, current);
+    }
+  }, [membersById, onMembershipChanged, profile.id, space.id, space.my_membership]);
 
   useEffect(() => {
     if (!flags.can_add_books) setAddOpen(false);
@@ -302,7 +493,22 @@ function SpaceWorkspace({
   }, [canSeeInvites, flags.can_add_books, flags.can_delete_books, membership.is_owner, panel]);
 
   useEffect(() => {
-    if (!selectedBookId) setLaunchOrigin(null);
+    const previous = prevBookIdRef.current;
+    prevBookIdRef.current = selectedBookId;
+    if (!previous || selectedBookId) return;
+    const wasDeleted = deletedBookRef.current;
+    deletedBookRef.current = false;
+    openedFromShelfRef.current = false;
+    setLaunchOrigin(null);
+    closeSoundRef.current();
+    // Deep links and deleted books have no opener.
+    requestAnimationFrame(() => {
+      if (shelfScroll.current !== window.scrollY) window.scrollTo(0, shelfScroll.current);
+      if (document.activeElement !== document.body) return;
+      const trigger = shelfTrigger.current;
+      if (!wasDeleted && trigger?.isConnected) trigger.focus({ preventScroll: true });
+      else heading.current?.focus({ preventScroll: true });
+    });
   }, [selectedBookId]);
 
   function closePanel() {
@@ -311,24 +517,28 @@ function SpaceWorkspace({
   }
 
   function selectBook(id: string, origin?: BookLaunchOrigin) {
-    shelfScroll.current = window.scrollY;
-    shelfTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const fromShelf = !selectedBookId;
+    if (fromShelf) {
+      shelfScroll.current = window.scrollY;
+      shelfTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      openedFromShelfRef.current = true;
+    }
     setLaunchOrigin(origin ?? null);
-    onSelectBook(id);
+    onSelectBook(id, fromShelf);
   }
 
   function closeBook(deleted = false) {
     setLaunchOrigin(null);
-    onBookCloseSound();
-    onSelectBook(null);
-    // Deep links and deleted books have no opener.
-    requestAnimationFrame(() => {
-      if (shelfScroll.current !== window.scrollY) window.scrollTo(0, shelfScroll.current);
-      if (document.activeElement !== document.body) return;
-      const trigger = shelfTrigger.current;
-      if (!deleted && trigger?.isConnected) trigger.focus({ preventScroll: true });
-      else heading.current?.focus({ preventScroll: true });
-    });
+    deletedBookRef.current = deleted;
+    const fromShelf =
+      openedFromShelfRef.current ||
+      Boolean((window.history.state as { shelfBookFromShelf?: boolean } | null)?.shelfBookFromShelf);
+    openedFromShelfRef.current = false;
+    if (fromShelf) {
+      window.history.back();
+    } else {
+      onSelectBook(null);
+    }
   }
 
   function afterBookMutation(bookId?: string) {
@@ -570,7 +780,7 @@ function SpaceWorkspace({
       {!selectedBookId && panel === "members" && (
         <Dialog open onClose={closePanel} title="Space members" size="lg">
           {directory.error && <ErrorBanner message={directory.error} onRetry={() => void directory.refresh()} />}
-          <MembersPanel spaceId={space.id} members={directory.members} currentUserId={profile.id}
+          <MembersPanel spaceId={space.id} members={memberList} currentUserId={profile.id}
             canManage={membership.is_owner} onLeftSpace={onLeft} onRefresh={directory.refresh}
             onMemberUpdated={(member) => { directory.update(member); invalidate(); }}
             onMemberRemoved={(id) => { directory.remove(id); invalidate(); }} />
@@ -663,30 +873,48 @@ function SpaceInvites({ spaceId, canInvite, onChanged }: {
 }) {
   const [invites, setInvites] = useState<Invite[]>();
   const [error, setError] = useState<string>();
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
+  const current = useRef<AbortController>(null);
+
+  const refresh = useCallback(() => {
+    current.current?.abort();
     const controller = new AbortController();
+    current.current = controller;
     void api.GET("/spaces/{spaceId}/invites", {
       params: { path: { spaceId } },
       signal: controller.signal,
     }).then(({ data }) => {
-      if (!controller.signal.aborted && data) {
-        setInvites(data);
-        setError(undefined);
-      }
+      if (controller.signal.aborted || !data) return;
+      setInvites(data);
+      setError(undefined);
     }).catch((cause) => {
-      if (!controller.signal.aborted) setError(cause instanceof ApiError ? cause.message : "Could not load invites.");
+      if (controller.signal.aborted) return;
+      setError(cause instanceof ApiError ? cause.message : "Could not load invites.");
     });
-    return () => controller.abort();
-  }, [spaceId, attempt]);
+  }, [spaceId]);
+
+  useEffect(() => {
+    refresh();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener("focus", refresh);
+    window.addEventListener("online", refresh);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      current.current?.abort();
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("online", refresh);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [refresh]);
 
   function changed() {
-    setAttempt((value) => value + 1);
+    refresh();
     onChanged();
   }
   if (!invites && !error) return <LoadingState label="Loading invites..." />;
   return <>
-    {error && <ErrorBanner message={error} onRetry={changed} />}
+    {error && <ErrorBanner message={error} onRetry={refresh} />}
     {invites && <InvitesPanel spaceId={spaceId} invites={invites} canInvite={canInvite}
       onInviteCreated={changed} onInviteRevoked={changed} />}
   </>;
@@ -701,15 +929,34 @@ function RenameSpaceDialog({ space, latestRevision, onClose, onSaved }: {
   const [error, setError] = useState<string>();
   const input = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    setRevision((current) => isRevisionNewer(latestRevision, current) ? latestRevision : current);
+  }, [latestRevision]);
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || !name.trim()) return;
+    if (saving) return;
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setError("Please enter a space name.");
+      input.current?.focus();
+      return;
+    }
+    if (Array.from(trimmed).length > SPACE_NAME_MAX_LENGTH) {
+      setError(`Space name must be ${SPACE_NAME_MAX_LENGTH} characters or fewer.`);
+      input.current?.focus();
+      return;
+    }
+    if (trimmed === space.name) {
+      onClose();
+      return;
+    }
     setSaving(true);
     setError(undefined);
     try {
       const { data } = await api.PATCH("/spaces/{spaceId}", {
         params: { path: { spaceId: space.id } },
-        body: { name: name.trim(), revision },
+        body: { name: trimmed, revision },
       });
       if (!data) throw new Error("Could not rename the space.");
       onSaved(data);
@@ -734,15 +981,18 @@ function RenameSpaceDialog({ space, latestRevision, onClose, onSaved }: {
 
   return (
     <Dialog open title="Rename space" onClose={onClose} initialFocusRef={input} dismissible={!saving}>
-      <form className="space-y-4" onSubmit={(event) => void save(event)}>
+      <form className="space-y-4" noValidate onSubmit={(event) => void save(event)}>
         {error && <ErrorBanner message={error} />}
         <label className="block space-y-1.5">
           <span>Space name</span>
-          <input ref={input} value={name} required maxLength={SPACE_NAME_MAX_LENGTH} readOnly={saving}
-            onChange={(event) => setName(event.target.value)}
+          <input ref={input} value={name} required dir="auto" maxLength={SPACE_NAME_MAX_LENGTH} readOnly={saving}
+            onChange={(event) => {
+              setName(event.target.value);
+              if (error) setError(undefined);
+            }}
             className="min-h-11 w-full rounded-lg border border-line bg-canvas px-3" />
         </label>
-        <Button type="submit" variant="primary" disabled={saving || !name.trim()}>Save name</Button>
+        <Button type="submit" variant="primary" disabled={saving}>Save name</Button>
       </form>
     </Dialog>
   );
