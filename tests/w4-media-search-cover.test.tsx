@@ -144,13 +144,12 @@ describe("BookSearchPanel", () => {
 
     expect(screen.getByRole("button", { name: /enter book manually/i })).toBeInTheDocument();
 
-    // Live search: results appear from typing alone, no Search button click.
     fireEvent.change(screen.getByLabelText(/search by title, author, or isbn/i), {
       target: { value: "Dune" },
     });
 
+    fireEvent.click(screen.getByRole("button", { name: /^search$/i }));
     expect(await screen.findByText("Dune")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^search$/i })).not.toBeInTheDocument();
     expect(screen.getByText("Open Library")).toBeInTheDocument();
     expect(screen.getByText("ISBN 9780441172719")).toBeInTheDocument();
     expect(screen.getByText("658 pages")).toBeInTheDocument();
@@ -170,7 +169,7 @@ describe("BookSearchPanel", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
-  it("does not search under 4 characters and shows guidance instead of a failure", async () => {
+  it("requires a valid query and a Search button click", async () => {
     let searchCalls = 0;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const request = input instanceof Request ? input : new Request(String(input));
@@ -205,11 +204,19 @@ describe("BookSearchPanel", () => {
     expect(await screen.findByText(/keep typing — search needs at least 4 characters/i)).toBeInTheDocument();
     expect(screen.queryByText(/search failed/i)).not.toBeInTheDocument();
 
-    // Past the debounce window, still no request fired for the short query.
-    await new Promise((resolve) => setTimeout(resolve, 450));
+    const searchButton = screen.getByRole("button", { name: /^search$/i });
+    expect(searchButton).toBeDisabled();
     expect(searchCalls).toBe(0);
 
-    fireEvent.change(input, { target: { value: "Dune" } });
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(input, { target: { value: "Dune" } });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(searchCalls).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+    fireEvent.click(screen.getByRole("button", { name: /^search$/i }));
     expect(await screen.findByText("Dune")).toBeInTheDocument();
     expect(searchCalls).toBe(1);
   });
@@ -281,6 +288,7 @@ describe("BookSearchPanel", () => {
 
     const input = screen.getByLabelText(/search by title, author, or isbn/i);
     fireEvent.change(input, { target: { value: "Foundation" } });
+    fireEvent.click(screen.getByRole("button", { name: /^search$/i }));
 
     expect(await screen.findByText(/catalog timed out/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /enter book manually/i })).toBeInTheDocument();
@@ -295,6 +303,7 @@ describe("BookSearchPanel", () => {
     await waitFor(() => expect(onSelectPrefill).toHaveBeenCalledOnce());
 
     fireEvent.change(input, { target: { value: "missing-book" } });
+    fireEvent.click(screen.getByRole("button", { name: /^search$/i }));
     expect(await screen.findByText(/no books found/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /enter book manually/i })).toBeInTheDocument();
   });

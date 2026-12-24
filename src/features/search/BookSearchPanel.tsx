@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { BookOpen, ChevronRight, Loader2, PenLine, Search } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
@@ -17,8 +17,6 @@ export interface BookSearchPanelProps {
 }
 
 const MAX_QUERY_LENGTH = 200;
-/** Live search waits for this many characters: Open Library rejects shorter
- * queries with HTTP 422, which used to surface as a generic "Search failed". */
 const MIN_SEARCH_LENGTH = 4;
 
 function providerLabel(provider: Hit["provider"]): string {
@@ -75,7 +73,6 @@ export function BookSearchPanel({
 
   const searchAbortRef = useRef<AbortController | null>(null);
   const prefillAbortRef = useRef<AbortController | null>(null);
-  const lastSearchedQueryRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -112,7 +109,7 @@ export function BookSearchPanel({
         setIsLoadingMore(true);
         setLoadMoreError(null);
       } else {
-        lastSearchedQueryRef.current = q;
+        setHits([]);
         setActiveQuery(q);
         setIsSearching(true);
         setSearchError(null);
@@ -150,40 +147,6 @@ export function BookSearchPanel({
     },
     [spaceId],
   );
-
-  // Live search: debounce typing (~300ms, min 2 chars) instead of requiring
-  // the Search button/Enter. Clearing the input clears stale results quietly.
-  useEffect(() => {
-    const q = queryInput.trim();
-    if (q.length === 0) {
-      searchAbortRef.current?.abort();
-      lastSearchedQueryRef.current = null;
-      setActiveQuery(null);
-      setHits([]);
-      setNextCursor(null);
-      setSearchError(null);
-      setIsSearching(false);
-      return;
-    }
-    if (q.length < MIN_SEARCH_LENGTH || q.length > MAX_QUERY_LENGTH) {
-      // Too short to search yet: drop stale results quietly; the hint under
-      // the input explains, instead of firing a request the provider rejects.
-      setHits([]);
-      setNextCursor(null);
-      setSearchError(null);
-      return;
-    }
-    if (q === lastSearchedQueryRef.current) return;
-    const timer = window.setTimeout(() => {
-      void runSearch(q);
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [queryInput, runSearch]);
-
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    void runSearch(queryInput);
-  };
 
   const handleSelectHit = useCallback(
     async (hit: Hit) => {
@@ -238,8 +201,8 @@ export function BookSearchPanel({
 
   return (
     <section aria-label="Search for a book" className={cx("space-y-5", className)}>
-      <form onSubmit={handleSubmit}>
-        <div className="relative">
+      <div className="flex items-start gap-2">
+        <div className="relative min-w-0 flex-1">
           <label htmlFor="book-search-input" className="sr-only">
             Search by title, author, or ISBN
           </label>
@@ -259,14 +222,16 @@ export function BookSearchPanel({
             aria-describedby={showShortQueryHint ? "book-search-hint" : undefined}
             className="min-h-11 w-full rounded-lg border border-line bg-surface py-2 pr-10 pl-10 text-sm text-ink shadow-[0_1px_2px_rgba(36,40,30,0.04)] placeholder:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           />
-          {isSearching ? (
-            <Loader2
-              className="pointer-events-none absolute top-1/2 right-3.5 h-4 w-4 -translate-y-1/2 text-accent motion-safe:animate-spin"
-              aria-hidden="true"
-            />
-          ) : null}
         </div>
-      </form>
+        <Button
+          type="button"
+          className="min-h-11 shrink-0"
+          disabled={trimmedQueryLength < MIN_SEARCH_LENGTH || isSearching}
+          onClick={() => void runSearch(queryInput)}
+        >
+          Search
+        </Button>
+      </div>
 
       {showShortQueryHint ? (
         <p id="book-search-hint" className="-mt-3 text-xs text-muted">
