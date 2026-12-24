@@ -117,79 +117,157 @@ function stubResizeObserver() {
   };
 }
 
+const initialInnerHeight = window.innerHeight;
+
 afterEach(() => {
+  Object.defineProperty(window, "innerHeight", {
+    configurable: true,
+    writable: true,
+    value: initialInnerHeight,
+  });
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-describe("Shelf3D vertical scrolling and fluid layout", () => {
-  it("renders all 51 books across vertically stacked walnut rows with no pagination footer", () => {
+describe("Shelf3D viewport-fitted pagination and fluid layout", () => {
+  it("paginates 51 books into viewport-fitted walnut rows with footer index strip", () => {
     const books = makeBooks(51);
     const { container } = render(<Shelf3D books={books} onSelectBook={vi.fn()} />);
 
     const shelfEl = container.querySelector<HTMLElement>(".shelf3d")!;
     expect(shelfEl).not.toBeNull();
     expect(container.firstElementChild).toBe(shelfEl);
+    expect(shelfEl).toHaveAttribute("data-paginated", "true");
 
-    // Default layout width (720px) fits 12 books/row -> 5 rows (12, 12, 12, 12, 3)
-    expect(container.querySelectorAll(".shelf3d-bay")).toHaveLength(5);
+    // Default layout (720×768) fits 12 books/row × 2 rows/page = 24 books/page -> 3 pages
+    expect(container.querySelectorAll(".shelf3d-bay")).toHaveLength(2);
     expect(screen.getByText("Shelf 01 · 12 books")).toBeInTheDocument();
     expect(screen.getByText("Shelf 02 · 12 books")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /Book Title/ })).toHaveLength(24);
+
+    // Footer index strip shows range summary and pagination controls
+    expect(container.querySelector(".shelf3d-footer")).not.toBeNull();
+    expect(screen.getByRole("navigation", { name: "Shelf pages" })).toBeInTheDocument();
+    expect(screen.getByText("Books 1–24 of 51")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Page 1" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Page 2" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Page 3" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next page" })).toBeEnabled();
+  });
+
+  it("switches pages via Next, Prev, and direct page buttons and disables bounds", () => {
+    const books = makeBooks(137);
+    render(<Shelf3D books={books} onSelectBook={vi.fn()} />);
+
+    // 137 books at 24/page = 6 pages
+    expect(screen.getByText("Books 1–24 of 137")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(screen.getByText("Books 25–48 of 137")).toBeInTheDocument();
     expect(screen.getByText("Shelf 03 · 12 books")).toBeInTheDocument();
     expect(screen.getByText("Shelf 04 · 12 books")).toBeInTheDocument();
-    expect(screen.getByText("Shelf 05 · 3 books")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /Book Title/ })).toHaveLength(51);
+    expect(screen.getByRole("button", { name: "Page 2" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Previous page" })).toBeEnabled();
 
-    // No pagination controls or summary footer rendered
+    fireEvent.click(screen.getByRole("button", { name: "Page 6" }));
+    expect(screen.getByText("Books 121–137 of 137")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled();
+    expect(screen.getAllByRole("button", { name: /Book Title/ })).toHaveLength(17);
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
+    expect(screen.getByText("Books 97–120 of 137")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next page" })).toBeEnabled();
+  });
+
+  it("renders ellipsis cleanly when pagination exceeds 7 pages", () => {
+    const books = makeBooks(220); // 10 pages at 24/page
+    const { container } = render(<Shelf3D books={books} onSelectBook={vi.fn()} />);
+
+    expect(screen.getByText("Books 1–24 of 220")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Page 1" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Page 10" })).toBeInTheDocument();
+    expect(container.querySelectorAll(".shelf3d-page-ellipsis").length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Page 10" }));
+    expect(screen.getByText("Books 217–220 of 220")).toBeInTheDocument();
+  });
+
+  it("resets to page 1 when resetKey changes (search, sort, or filter)", () => {
+    const books = makeBooks(60);
+    const { rerender } = render(
+      <Shelf3D books={books} resetKey="all" onSelectBook={vi.fn()} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Page 3" }));
+    expect(screen.getByText("Books 49–60 of 60")).toBeInTheDocument();
+
+    // Changing sort/filter/search resets back to page 1
+    rerender(<Shelf3D books={books} resetKey="title" onSelectBook={vi.fn()} />);
+    expect(screen.getByText("Books 1–24 of 60")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Page 1" })).toHaveAttribute("aria-current", "page");
+
+    // Filtered small set renders without pagination chrome
+    rerender(<Shelf3D books={books.slice(0, 5)} resetKey="query:5" onSelectBook={vi.fn()} />);
+    expect(screen.queryByRole("navigation", { name: "Shelf pages" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /Book Title/ })).toHaveLength(5);
+  });
+
+  it("renders a single page cleanly without any pagination chrome", () => {
+    const books = makeBooks(24);
+    const { container } = render(<Shelf3D books={books} onSelectBook={vi.fn()} />);
+
+    expect(container.querySelector<HTMLElement>(".shelf3d")).not.toHaveAttribute("data-paginated");
+    expect(screen.getByText("Shelf 01 · 12 books")).toBeInTheDocument();
+    expect(screen.getByText("Shelf 02 · 12 books")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /Book Title/ })).toHaveLength(24);
     expect(container.querySelector(".shelf3d-footer")).toBeNull();
     expect(screen.queryByRole("navigation", { name: "Shelf pages" })).toBeNull();
     expect(screen.queryByText(/Books \d+–\d+ of/)).toBeNull();
-    expect(screen.queryByRole("button", { name: /Previous/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Next/i })).toBeNull();
   });
 
-  it("renders a single row cleanly without any pagination chrome", () => {
-    const books = makeBooks(10);
-    render(<Shelf3D books={books} onSelectBook={vi.fn()} />);
-
-    expect(screen.getByText("Shelf 01 · 10 books")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /Book Title/ })).toHaveLength(10);
-    expect(screen.queryByRole("navigation", { name: "Shelf pages" })).toBeNull();
-    expect(screen.queryByText(/Books \d+–\d+ of/)).toBeNull();
-  });
-
-  it("scales spine density fluidly across wide desktop and compact mobile widths via ResizeObserver", () => {
+  it("scales spine density and rowsPerPage fluidly and anchors the visible book on resize", () => {
     const resizeObserver = stubResizeObserver();
     const books = makeBooks(60);
     const { container } = render(<Shelf3D books={books} onSelectBook={vi.fn()} />);
 
     const shelfEl = container.querySelector<HTMLElement>(".shelf3d")!;
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 900 });
 
-    // Wide desktop 1440px (usable 1392px -> 24 spines/row): 60 books = 3 rows (24, 24, 12)
+    // Wide desktop 1440×900 (24 spines/row × 2 rows/page = 48 books/page)
     setShelfClientWidth(shelfEl, 1440);
     act(() => resizeObserver.trigger());
     expect(shelfEl).not.toHaveAttribute("data-compact");
-    expect(container.querySelectorAll(".shelf3d-bay")).toHaveLength(3);
+    expect(container.querySelectorAll(".shelf3d-bay")).toHaveLength(2);
+    expect(screen.getByText("Books 1–48 of 60")).toBeInTheDocument();
     expect(screen.getByText("Shelf 01 · 24 books")).toBeInTheDocument();
     expect(screen.getByText("Shelf 02 · 24 books")).toBeInTheDocument();
-    expect(screen.getByText("Shelf 03 · 12 books")).toBeInTheDocument();
 
-    // Ultrawide desktop 1920px (usable 1872px -> 33 spines/row): 60 books = 2 rows (33, 27)
-    setShelfClientWidth(shelfEl, 1920);
-    act(() => resizeObserver.trigger());
-    expect(container.querySelectorAll(".shelf3d-bay")).toHaveLength(2);
-    expect(screen.getByText("Shelf 01 · 33 books")).toBeInTheDocument();
-    expect(screen.getByText("Shelf 02 · 27 books")).toBeInTheDocument();
+    // Go to page 2 -> anchored on Book Title 49
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(screen.getByText("Books 49–60 of 60")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Book Title 49, Author 49" })).toBeInTheDocument();
 
-    // Mobile 360px (inset 14, usable 332px -> 7 spines/row): 60 books = 9 rows (8*7 + 4)
+    // Resize down to mobile 360×844 (7 spines/row × 3 rows/page = 21 books/page)
+    // Book 49 sits at row index 6 (floor(48/7) = 6) -> page 2 (0-indexed: rows 6..8 -> Books 43–60)
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 844 });
     setShelfClientWidth(shelfEl, 360);
     act(() => resizeObserver.trigger());
     expect(shelfEl).toHaveAttribute("data-compact", "true");
-    expect(container.querySelectorAll(".shelf3d-bay")).toHaveLength(9);
-    expect(screen.getByText("Shelf 01 · 7 books")).toBeInTheDocument();
-    expect(screen.getByText("Shelf 09 · 4 books")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /Book Title/ })).toHaveLength(60);
+    expect(container.querySelectorAll(".shelf3d-bay")).toHaveLength(3);
+    expect(screen.getByRole("button", { name: "Book Title 49, Author 49" })).toBeInTheDocument();
+    expect(screen.getByText("Books 43–60 of 60")).toBeInTheDocument();
+
+    // Short desktop viewport (< 760px height) renders 1 row/page and keeps Book 49 visible
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 680 });
+    setShelfClientWidth(shelfEl, 1920);
+    act(() => resizeObserver.trigger());
+    expect(shelfEl).not.toHaveAttribute("data-compact");
+    expect(container.querySelectorAll(".shelf3d-bay")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Book Title 49, Author 49" })).toBeInTheDocument();
+    expect(screen.getByText("Books 34–60 of 60")).toBeInTheDocument();
   });
 
   it("does not oscillate data-compact between 620px and 627px when compact padding shifts (#16)", () => {
@@ -256,7 +334,7 @@ describe("Shelf3D vertical scrolling and fluid layout", () => {
       expect(shelfEl).not.toHaveAttribute("data-compact");
       expect(screen.getByText("Shelf 01 · 9 books")).toBeInTheDocument();
       expect(screen.getByText("Shelf 02 · 9 books")).toBeInTheDocument();
-      expect(screen.getByText("Shelf 03 · 2 books")).toBeInTheDocument();
+      expect(screen.getByText("Books 1–18 of 20")).toBeInTheDocument();
     }
 
     // Crossing down into compact mode (599px) settles once padding drops 14px -> 10px
@@ -286,25 +364,31 @@ describe("Shelf3D vertical scrolling and fluid layout", () => {
     expect(screen.getByText("Shelf 01 · 9 books")).toBeInTheDocument();
   });
 
-  it("marks only the first shelf row (row 0) and its slots with data-first-row", () => {
+  it("marks only the first shelf row (row 0) and its slots with data-first-row on each page", () => {
     const books = makeBooks(51);
     const { container } = render(<Shelf3D books={books} onSelectBook={vi.fn()} />);
 
-    const bays = Array.from(container.querySelectorAll<HTMLElement>(".shelf3d-bay"));
-    expect(bays).toHaveLength(5);
-    expect(bays[0]).toHaveAttribute("data-first-row", "true");
+    const assertFirstRowOnly = () => {
+      const bays = Array.from(container.querySelectorAll<HTMLElement>(".shelf3d-bay"));
+      expect(bays.length).toBeGreaterThan(0);
+      expect(bays[0]).toHaveAttribute("data-first-row", "true");
 
-    const row1Slots = Array.from(bays[0]!.querySelectorAll(".shelf3d-slot"));
-    expect(row1Slots.length).toBeGreaterThan(0);
-    expect(row1Slots.every((slot) => slot.getAttribute("data-first-row") === "true")).toBe(
-      true,
-    );
+      const row1Slots = Array.from(bays[0]!.querySelectorAll(".shelf3d-slot"));
+      expect(row1Slots.length).toBeGreaterThan(0);
+      expect(row1Slots.every((slot) => slot.getAttribute("data-first-row") === "true")).toBe(
+        true,
+      );
 
-    for (const bay of bays.slice(1)) {
-      expect(bay).not.toHaveAttribute("data-first-row");
-      const slots = Array.from(bay.querySelectorAll(".shelf3d-slot"));
-      expect(slots.every((slot) => !slot.hasAttribute("data-first-row"))).toBe(true);
-    }
+      for (const bay of bays.slice(1)) {
+        expect(bay).not.toHaveAttribute("data-first-row");
+        const slots = Array.from(bay.querySelectorAll(".shelf3d-slot"));
+        expect(slots.every((slot) => !slot.hasAttribute("data-first-row"))).toBe(true);
+      }
+    };
+
+    assertFirstRowOnly();
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    assertFirstRowOnly();
   });
 
   it("virtualizes offscreen row 3D faces with IntersectionObserver rootMargin 210px 0px", () => {
@@ -313,43 +397,42 @@ describe("Shelf3D vertical scrolling and fluid layout", () => {
     const { container } = render(<Shelf3D books={books} onSelectBook={vi.fn()} />);
 
     expect(io.getOptions()).toEqual({ rootMargin: "210px 0px" });
-    expect(io.getObservedCount()).toBe(5);
+    expect(io.getObservedCount()).toBe(2);
 
     const bay0 = container.querySelector<HTMLElement>('[data-shelf-row="0"]')!;
-    const bay2 = container.querySelector<HTMLElement>('[data-shelf-row="2"]')!;
+    const bay1 = container.querySelector<HTMLElement>('[data-shelf-row="1"]')!;
 
-    // Row 0 is initially live; offscreen row 2 keeps spines & plaque without 3D cover/pages
+    // Row 0 is initially live; offscreen row 1 keeps spines & plaque without 3D cover/pages
     expect(bay0.querySelector(".shelf3d-cover")).not.toBeNull();
-    expect(bay2.querySelector(".shelf3d-spine")).not.toBeNull();
-    expect(bay2.querySelector(".shelf3d-cover")).toBeNull();
-    expect(bay2.querySelector(".shelf3d-pages")).toBeNull();
+    expect(bay1.querySelector(".shelf3d-spine")).not.toBeNull();
+    expect(bay1.querySelector(".shelf3d-cover")).toBeNull();
+    expect(bay1.querySelector(".shelf3d-pages")).toBeNull();
 
-    // Scrolling row 2 near viewport mounts its 3D faces
-    act(() => io.trigger([{ target: bay2, isIntersecting: true }]));
-    expect(bay2.querySelector(".shelf3d-cover")).not.toBeNull();
-    expect(bay2.querySelector(".shelf3d-pages")).not.toBeNull();
+    // Scrolling row 1 near viewport mounts its 3D faces
+    act(() => io.trigger([{ target: bay1, isIntersecting: true }]));
+    expect(bay1.querySelector(".shelf3d-cover")).not.toBeNull();
+    expect(bay1.querySelector(".shelf3d-pages")).not.toBeNull();
 
-    // Scrolling row 2 away unmounts its 3D faces again
-    act(() => io.trigger([{ target: bay2, isIntersecting: false }]));
-    expect(bay2.querySelector(".shelf3d-cover")).toBeNull();
+    // Scrolling row 1 away unmounts its 3D faces again
+    act(() => io.trigger([{ target: bay1, isIntersecting: false }]));
+    expect(bay1.querySelector(".shelf3d-cover")).toBeNull();
 
-    // Focusing a book on row 2 keeps that row live even when outside the observer margin
-    const book25 = screen.getByRole("button", { name: "Book Title 25, Author 25" });
-    fireEvent.focus(book25);
-    expect(bay2.querySelector(".shelf3d-cover")).not.toBeNull();
+    // Focusing a book on row 1 keeps that row live even when outside the observer margin
+    const book13 = screen.getByRole("button", { name: "Book Title 13, Author 13" });
+    fireEvent.focus(book13);
+    expect(bay1.querySelector(".shelf3d-cover")).not.toBeNull();
   });
 });
 
 describe("Shelf3D keyboard navigation", () => {
-  it("supports arrow, Home, End, and Escape navigation across all rows without hijacking PageDown/PageUp", () => {
+  it("supports arrow, Home, End, and Escape navigation within the visible page without hijacking PageDown/PageUp", () => {
     const books = makeBooks(51);
     const { container } = render(<Shelf3D books={books} onSelectBook={vi.fn()} />);
 
     const book1 = screen.getByRole("button", { name: "Book Title 1, Author 1" });
     const book2 = screen.getByRole("button", { name: "Book Title 2, Author 2" });
     const book13 = screen.getByRole("button", { name: "Book Title 13, Author 13" });
-    const book25 = screen.getByRole("button", { name: "Book Title 25, Author 25" });
-    const book51 = screen.getByRole("button", { name: "Book Title 51, Author 51" });
+    const book24 = screen.getByRole("button", { name: "Book Title 24, Author 24" });
 
     expect(book1).toHaveAttribute("tabindex", "0");
     expect(book2).toHaveAttribute("tabindex", "-1");
@@ -361,22 +444,19 @@ describe("Shelf3D keyboard navigation", () => {
     fireEvent.keyDown(book2, { key: "ArrowLeft" });
     expect(book1).toHaveFocus();
 
-    // ArrowDown steps cleanly across multiple vertically stacked rows
+    // ArrowDown steps to row 2
     fireEvent.keyDown(book1, { key: "ArrowDown" });
     expect(book13).toHaveFocus();
 
-    fireEvent.keyDown(book13, { key: "ArrowDown" });
-    expect(book25).toHaveFocus();
+    fireEvent.keyDown(book13, { key: "ArrowUp" });
+    expect(book1).toHaveFocus();
 
-    fireEvent.keyDown(book25, { key: "ArrowUp" });
-    expect(book13).toHaveFocus();
-
-    // End jumps across all rows to the very last book (Book 51)
+    // End jumps to the last book on the visible page (Book 24)
     fireEvent.keyDown(book13, { key: "End" });
-    expect(book51).toHaveFocus();
+    expect(book24).toHaveFocus();
 
-    // Home jumps back to the first book (Book 1)
-    fireEvent.keyDown(book51, { key: "Home" });
+    // Home jumps back to the first book on the visible page (Book 1)
+    fireEvent.keyDown(book24, { key: "Home" });
     expect(book1).toHaveFocus();
 
     // Escape sets data-resting on the focused slot

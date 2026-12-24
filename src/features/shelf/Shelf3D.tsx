@@ -182,6 +182,48 @@ const compactSpineWidth = 44;
 const uniformBookScale = 0.96;
 const defaultCoverRatio = 0.71;
 const defaultDesktopWidth = 720;
+const defaultViewportHeight = 768;
+const desktopRowHeight = 248;
+const compactRowHeight = 204;
+const footerReserveHeight = 64;
+const crownHeight = 14;
+
+function computeRowsPerPage(
+  viewportHeight: number,
+  isCompact: boolean,
+  topOffset = 0,
+): number {
+  const rowHeight = isCompact ? compactRowHeight : desktopRowHeight;
+  const effectiveTop = topOffset > 0 ? topOffset : isCompact ? 132 : 148;
+  const available = viewportHeight - effectiveTop - footerReserveHeight - crownHeight;
+  if (isCompact) {
+    return Math.max(1, Math.min(3, Math.floor(available / rowHeight)));
+  }
+  if (viewportHeight < 760) return 1;
+  const maxRows = viewportHeight >= 1200 ? 3 : 2;
+  return Math.max(1, Math.min(maxRows, Math.floor(available / rowHeight)));
+}
+
+function buildPageItems(currentPage: number, pageCount: number): Array<number | "ellipsis"> {
+  if (pageCount <= 7) {
+    return Array.from({ length: pageCount }, (_, index) => index);
+  }
+  const visible = new Set<number>([0, pageCount - 1]);
+  for (let p = currentPage - 1; p <= currentPage + 1; p += 1) {
+    if (p >= 0 && p < pageCount) visible.add(p);
+  }
+  const sorted = [...visible].sort((a, b) => a - b);
+  const items: Array<number | "ellipsis"> = [];
+  for (let i = 0; i < sorted.length; i += 1) {
+    const page = sorted[i]!;
+    const prev = sorted[i - 1];
+    if (prev !== undefined && page - prev > 1) {
+      items.push("ellipsis");
+    }
+    items.push(page);
+  }
+  return items;
+}
 
 interface ShelfSlot {
   book: Card;
@@ -276,13 +318,22 @@ export function Shelf3D({
   onSelectBook,
   membersById,
   onBookSound,
+  resetKey,
 }: Shelf3DProps) {
   const shelfId = useId();
   const shelf = useRef<HTMLElement>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const restoreFocus = useRef<string | null>(null);
+  const anchorBookIdRef = useRef<string | null>(null);
+  const prevResetKeyRef = useRef(resetKey);
   const touch = useRef<{ x: number; y: number; moved: boolean }>(null);
-  const [size, setSize] = useState({ outerWidth: 0, innerWidth: 0 });
+  const [size, setSize] = useState({
+    outerWidth: 0,
+    innerWidth: 0,
+    viewportHeight: defaultViewportHeight,
+    topOffset: 0,
+  });
+  const [page, setPage] = useState(0);
   const [coverRatios, setCoverRatios] = useState<Record<string, number>>({});
   const [palettesByUrl, setPalettesByUrl] = useState<Record<string, SpinePalette>>({});
   const [loadedCovers, setLoadedCovers] = useState<Record<string, CoverCorsMode>>({});
@@ -336,47 +387,129 @@ export function Shelf3D({
 
   const isCompact = size.outerWidth > 0 && size.outerWidth < compactWidth;
   const effectiveWidth = size.innerWidth || defaultDesktopWidth;
-  const rows = useMemo(
+  const allRows = useMemo(
     () => arrangeBooks(books, effectiveWidth, isCompact, coverRatios, palettes),
     [books, effectiveWidth, isCompact, coverRatios, palettes],
   );
-  const hasBooks = rows.length > 0;
-  const tabBook = books.find((book) => book.id === activeBook)?.id ?? books[0]?.id;
+  const rowsPerPage = computeRowsPerPage(size.viewportHeight, isCompact, size.topOffset);
+  const pageCount = Math.max(1, Math.ceil(allRows.length / rowsPerPage));
+  const clampedPage = Math.max(0, Math.min(page, pageCount - 1));
+  const startRow = clampedPage * rowsPerPage;
+  const rows = useMemo(
+    () => allRows.slice(startRow, startRow + rowsPerPage),
+    [allRows, startRow, rowsPerPage],
+  );
+  const paginated = pageCount > 1;
+  const startBookIndex = rows[0]?.[0]?.index ?? 0;
+  const lastRow = rows.at(-1);
+  const endBookIndex = (lastRow?.at(-1)?.index ?? -1) + 1;
+  const visibleBooks = useMemo(
+    () => rows.flatMap((slots) => slots.map((slot) => slot.book)),
+    [rows],
+  );
+  const pageItems = useMemo(
+    () => (paginated ? buildPageItems(clampedPage, pageCount) : []),
+    [paginated, clampedPage, pageCount],
+  );
+  const hasBooks = allRows.length > 0;
+  const tabBook = visibleBooks.find((book) => book.id === activeBook)?.id ?? visibleBooks[0]?.id;
+
+  const goToPage = useCallback(
+    (nextPage: number) => {
+      const target = Math.max(0, Math.min(nextPage, pageCount - 1));
+      anchorBookIdRef.current = allRows[target * rowsPerPage]?.[0]?.book.id ?? null;
+      setPage(target);
+      setHoveredBook(null);
+      setRestingBook(null);
+    },
+    [allRows, pageCount, rowsPerPage],
+  );
+
+  useLayoutEffect(() => {
+    if (prevResetKeyRef.current !== resetKey) {
+      prevResetKeyRef.current = resetKey;
+      anchorBookIdRef.current = books[0]?.id ?? null;
+      setPage(0);
+      return;
+    }
+    if (books.length === 0) {
+      anchorBookIdRef.current = null;
+      if (page !== 0) setPage(0);
+      return;
+    }
+    const anchor = anchorBookIdRef.current;
+    if (anchor) {
+      const anchorRowIndex = allRows.findIndex((row) =>
+        row.some((slot) => slot.book.id === anchor),
+      );
+      if (anchorRowIndex >= 0) {
+        const targetPage = Math.floor(anchorRowIndex / rowsPerPage);
+        if (targetPage !== page) setPage(targetPage);
+        return;
+      }
+    }
+    const nextClamped = Math.max(0, Math.min(page, pageCount - 1));
+    anchorBookIdRef.current =
+      allRows[nextClamped * rowsPerPage]?.[0]?.book.id ?? books[0]?.id ?? null;
+    if (nextClamped !== page) setPage(nextClamped);
+  }, [allRows, books, page, pageCount, resetKey, rowsPerPage]);
 
   useLayoutEffect(() => {
     const element = shelf.current;
     let lastOuterWidth = 0;
     let lastInnerWidth = 0;
+    let lastViewportHeight = 0;
 
-    const measureWidth = () => {
-      if (!element) return;
+    const measureLayout = () => {
+      const viewportHeight = window.innerHeight || defaultViewportHeight;
+      if (!element) {
+        if (viewportHeight !== lastViewportHeight) {
+          lastViewportHeight = viewportHeight;
+          setSize((current) => ({ ...current, viewportHeight }));
+        }
+        return;
+      }
       const outerWidth = Math.floor(element.clientWidth);
       const { paddingLeft, paddingRight } = getComputedStyle(element);
       const padding = (parseFloat(paddingLeft) || 0) + (parseFloat(paddingRight) || 0);
       const innerWidth = Math.floor(element.clientWidth - padding);
-      if (outerWidth <= 0 || innerWidth <= 0) return;
-      if (outerWidth === lastOuterWidth && innerWidth === lastInnerWidth) return;
+      if (outerWidth <= 0 || innerWidth <= 0) {
+        if (viewportHeight !== lastViewportHeight) {
+          lastViewportHeight = viewportHeight;
+          setSize((current) => ({ ...current, viewportHeight }));
+        }
+        return;
+      }
+      if (
+        outerWidth === lastOuterWidth &&
+        innerWidth === lastInnerWidth &&
+        viewportHeight === lastViewportHeight
+      ) {
+        return;
+      }
       lastOuterWidth = outerWidth;
       lastInnerWidth = innerWidth;
+      lastViewportHeight = viewportHeight;
+      const topOffset = Math.max(0, Math.round(element.getBoundingClientRect().top));
       if (element.contains(document.activeElement)) {
         restoreFocus.current =
           (document.activeElement as HTMLElement).dataset.bookTrigger ?? null;
       }
-      setSize({ outerWidth, innerWidth });
+      setSize({ outerWidth, innerWidth, viewportHeight, topOffset });
     };
 
-    measureWidth();
-    window.addEventListener("resize", measureWidth);
+    measureLayout();
+    window.addEventListener("resize", measureLayout);
 
     if (!element || typeof ResizeObserver === "undefined") {
-      return () => window.removeEventListener("resize", measureWidth);
+      return () => window.removeEventListener("resize", measureLayout);
     }
 
-    const observer = new ResizeObserver(measureWidth);
+    const observer = new ResizeObserver(measureLayout);
     observer.observe(element);
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", measureWidth);
+      window.removeEventListener("resize", measureLayout);
     };
   }, [hasBooks]);
 
@@ -417,7 +550,7 @@ export function Shelf3D({
     );
     shelf.current.querySelectorAll("[data-shelf-row]").forEach((row) => observer.observe(row));
     return () => observer.disconnect();
-  }, [rows.length]);
+  }, [rows.length, clampedPage]);
 
   function handleKeyDown(
     event: KeyboardEvent<HTMLButtonElement>,
@@ -433,13 +566,14 @@ export function Shelf3D({
       return;
     }
 
+    const localIndex = slot.index - startBookIndex;
     let nextBook: Card | undefined;
     switch (event.key) {
       case "ArrowRight":
-        nextBook = books[slot.index + 1];
+        nextBook = visibleBooks[localIndex + 1];
         break;
       case "ArrowLeft":
-        nextBook = books[slot.index - 1];
+        nextBook = visibleBooks[localIndex - 1];
         break;
       case "ArrowDown":
       case "ArrowUp": {
@@ -453,10 +587,10 @@ export function Shelf3D({
         break;
       }
       case "Home":
-        nextBook = books[0];
+        nextBook = visibleBooks[0];
         break;
       case "End":
-        nextBook = books.at(-1);
+        nextBook = visibleBooks.at(-1);
         break;
       default:
         return;
@@ -474,6 +608,7 @@ export function Shelf3D({
       aria-label="Bookshelf"
       dir="ltr"
       data-compact={isCompact ? true : undefined}
+      data-paginated={paginated ? true : undefined}
       style={{ "--shelf-gap": `${bookGap}px` } as CSSProperties}
     >
       {rows.map((slots, row) => {
@@ -487,13 +622,13 @@ export function Shelf3D({
               book.id === hoveredBook ||
               book.id === selectedBookId,
           );
-        const shelfNumber = String(row + 1).padStart(2, "0");
+        const shelfNumber = String(startRow + row + 1).padStart(2, "0");
         const countLabel = slots.length === 1 ? "1 book" : `${slots.length} books`;
 
         return (
           <div
             className="shelf3d-bay"
-            key={row}
+            key={startRow + row}
             data-shelf-row={row}
             data-first-row={isFirstRow || undefined}
           >
@@ -658,6 +793,62 @@ export function Shelf3D({
           </div>
         );
       })}
+      {paginated && (
+        <div className="shelf3d-footer">
+          <p
+            className="shelf3d-footer-summary"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            Books {startBookIndex + 1}–{endBookIndex} of {books.length}
+          </p>
+          <nav className="shelf3d-pager" aria-label="Shelf pages">
+            <button
+              type="button"
+              className="shelf3d-page-btn"
+              aria-label="Previous page"
+              disabled={clampedPage === 0}
+              onClick={() => goToPage(clampedPage - 1)}
+            >
+              ← Prev
+            </button>
+            <span className="shelf3d-pager-sep" aria-hidden="true">
+              |
+            </span>
+            {pageItems.map((item, idx) =>
+              item === "ellipsis" ? (
+                <span key={`e-${idx}`} className="shelf3d-page-ellipsis" aria-hidden="true">
+                  …
+                </span>
+              ) : (
+                <button
+                  key={item}
+                  type="button"
+                  className="shelf3d-page-btn"
+                  aria-label={`Page ${item + 1}`}
+                  aria-current={item === clampedPage ? "page" : undefined}
+                  onClick={() => goToPage(item)}
+                >
+                  {item + 1}
+                </button>
+              ),
+            )}
+            <span className="shelf3d-pager-sep" aria-hidden="true">
+              |
+            </span>
+            <button
+              type="button"
+              className="shelf3d-page-btn"
+              aria-label="Next page"
+              disabled={clampedPage >= pageCount - 1}
+              onClick={() => goToPage(clampedPage + 1)}
+            >
+              Next →
+            </button>
+          </nav>
+        </div>
+      )}
     </section>
   );
 }

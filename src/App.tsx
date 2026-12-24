@@ -1560,6 +1560,7 @@ function SpaceWorkspace({
               onBookSound={onBookOpenSound}
             />
           ) : <Shelf3D books={books} membersById={membersById} selectedBookId={selectedBookId}
+            resetKey={`${query}|${statusFilter}|${readerFilter}|${noChaptersOnly}|${sort}`}
             onSelectBook={selectBook} onBookSound={onBookOpenSound} />
         ) : (
           <div className="shelf3d" role="status">
