@@ -281,6 +281,275 @@ describe("InvitesPanel", () => {
       expect(onInviteRevoked).toHaveBeenCalledWith("inv-1");
     });
   });
+
+  it("clears the newly created invite card and copy action when that same invite is revoked", async () => {
+    const newInvite: Invite = {
+      id: "inv-new",
+      creator: "u-owner",
+      created_at: "2026-12-20T00:00:00Z",
+      expires_at: "2027-01-20T00:00:00Z",
+      revoked_at: null,
+      max_uses: 1,
+      uses: 0,
+    };
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const req = input as Request;
+      const path = new URL(req.url).pathname;
+      if (req.method === "POST" && path === "/api/v1/spaces/s1/invites") {
+        return Response.json(
+          {
+            invite: newInvite,
+            join_url: "/join#token=secret-new-123",
+          },
+          { status: 201 },
+        );
+      }
+      if (req.method === "DELETE" && path === "/api/v1/spaces/s1/invites/inv-new") {
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected ${req.method} ${path}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onInviteRevoked = vi.fn();
+    const { rerender } = render(
+      <InvitesPanel spaceId="s1" invites={[]} onInviteRevoked={onInviteRevoked} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /create invite link/i }));
+    expect(await screen.findByRole("region", { name: "New invite link" })).toBeInTheDocument();
+
+    rerender(
+      <InvitesPanel spaceId="s1" invites={[newInvite]} onInviteRevoked={onInviteRevoked} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /copy link/i }));
+    expect(await screen.findByRole("button", { name: /copied/i })).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/join#token=secret-new-123`);
+
+    fireEvent.click(screen.getByRole("button", { name: "Revoke invite (0/1 uses)" }));
+    await waitFor(() => {
+      expect(onInviteRevoked).toHaveBeenCalledWith("inv-new");
+    });
+
+    expect(screen.queryByRole("region", { name: "New invite link" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Invite join URL")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /copy link|copied/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /create invite link/i }));
+    expect(await screen.findByRole("region", { name: "New invite link" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /copy link/i })).toBeInTheDocument();
+  });
+
+  it.each([
+    {
+      label: "revoked",
+      patch: { revoked_at: "2026-12-22T00:00:00Z" },
+    },
+    {
+      label: "exhausted",
+      patch: { uses: 1, max_uses: 1 },
+    },
+    {
+      label: "expired",
+      patch: { expires_at: "2020-01-01T00:00:00Z" },
+    },
+  ])("clears the newly created invite card when refreshed invites mark it $label", async ({ patch }) => {
+    const newInvite: Invite = {
+      id: "inv-new",
+      creator: "u-owner",
+      created_at: "2026-12-20T00:00:00Z",
+      expires_at: "2027-01-20T00:00:00Z",
+      revoked_at: null,
+      max_uses: 1,
+      uses: 0,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const req = input as Request;
+        const path = new URL(req.url).pathname;
+        if (req.method === "POST" && path === "/api/v1/spaces/s1/invites") {
+          return Response.json(
+            {
+              invite: newInvite,
+              join_url: "/join#token=secret-refresh-123",
+            },
+            { status: 201 },
+          );
+        }
+        throw new Error(`Unexpected ${req.method} ${path}`);
+      }),
+    );
+
+    const { rerender } = render(<InvitesPanel spaceId="s1" invites={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: /create invite link/i }));
+    expect(await screen.findByRole("region", { name: "New invite link" })).toBeInTheDocument();
+
+    rerender(<InvitesPanel spaceId="s1" invites={[{ ...newInvite, ...patch }]} />);
+    expect(screen.queryByRole("region", { name: "New invite link" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Invite join URL")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /copy link/i })).not.toBeInTheDocument();
+
+    // Ensure state was actually cleared (not just hidden) even if the row disappears later.
+    rerender(<InvitesPanel spaceId="s1" invites={[]} />);
+    expect(screen.queryByRole("region", { name: "New invite link" })).not.toBeInTheDocument();
+  });
+
+  it("preserves the newly created invite link card when revoking a different invite", async () => {
+    const otherInvite: Invite = {
+      id: "inv-other",
+      creator: "u-owner",
+      created_at: "2026-12-20T00:00:00Z",
+      expires_at: "2027-01-20T00:00:00Z",
+      revoked_at: null,
+      max_uses: 5,
+      uses: 1,
+    };
+    const newInvite: Invite = {
+      ...otherInvite,
+      id: "inv-new",
+      max_uses: 1,
+      uses: 0,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const req = input as Request;
+        const path = new URL(req.url).pathname;
+        if (req.method === "POST" && path === "/api/v1/spaces/s1/invites") {
+          return Response.json(
+            {
+              invite: newInvite,
+              join_url: "/join#token=keep-this-link",
+            },
+            { status: 201 },
+          );
+        }
+        if (req.method === "DELETE" && path === "/api/v1/spaces/s1/invites/inv-other") {
+          return new Response(null, { status: 204 });
+        }
+        throw new Error(`Unexpected ${req.method} ${path}`);
+      }),
+    );
+
+    const onInviteRevoked = vi.fn();
+    const { rerender } = render(
+      <InvitesPanel spaceId="s1" invites={[otherInvite]} onInviteRevoked={onInviteRevoked} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /create invite link/i }));
+    expect(await screen.findByLabelText("Invite join URL")).toHaveValue(
+      `${window.location.origin}/join#token=keep-this-link`,
+    );
+
+    rerender(
+      <InvitesPanel
+        spaceId="s1"
+        invites={[otherInvite, newInvite]}
+        onInviteRevoked={onInviteRevoked}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Revoke invite (1/5 uses)" }));
+    await waitFor(() => {
+      expect(onInviteRevoked).toHaveBeenCalledWith("inv-other");
+    });
+
+    expect(screen.getByRole("region", { name: "New invite link" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Invite join URL")).toHaveValue(
+      `${window.location.origin}/join#token=keep-this-link`,
+    );
+    expect(screen.getByRole("button", { name: /copy link/i })).toBeInTheDocument();
+
+    rerender(
+      <InvitesPanel
+        spaceId="s1"
+        invites={[
+          { ...otherInvite, revoked_at: "2026-12-22T00:00:00Z" },
+          newInvite,
+        ]}
+        onInviteRevoked={onInviteRevoked}
+      />,
+    );
+
+    expect(screen.getByRole("region", { name: "New invite link" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Invite join URL")).toHaveValue(
+      `${window.location.origin}/join#token=keep-this-link`,
+    );
+  });
+
+  it("shows the error banner and preserves the newly created invite link card when revoke fails", async () => {
+    const newInvite: Invite = {
+      id: "inv-new",
+      creator: "u-owner",
+      created_at: "2026-12-20T00:00:00Z",
+      expires_at: "2027-01-20T00:00:00Z",
+      revoked_at: null,
+      max_uses: 1,
+      uses: 0,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const req = input as Request;
+        const path = new URL(req.url).pathname;
+        if (req.method === "POST" && path === "/api/v1/spaces/s1/invites") {
+          return Response.json(
+            {
+              invite: newInvite,
+              join_url: "/join#token=stay-visible-on-error",
+            },
+            { status: 201 },
+          );
+        }
+        if (req.method === "DELETE" && path === "/api/v1/spaces/s1/invites/inv-new") {
+          return Response.json(
+            {
+              error: {
+                code: "internal_error",
+                message: "Could not revoke invite right now.",
+                request_id: "req-err",
+              },
+            },
+            { status: 500 },
+          );
+        }
+        throw new Error(`Unexpected ${req.method} ${path}`);
+      }),
+    );
+
+    const onInviteRevoked = vi.fn();
+    const { rerender } = render(
+      <InvitesPanel spaceId="s1" invites={[]} onInviteRevoked={onInviteRevoked} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /create invite link/i }));
+    expect(await screen.findByLabelText("Invite join URL")).toHaveValue(
+      `${window.location.origin}/join#token=stay-visible-on-error`,
+    );
+
+    rerender(
+      <InvitesPanel spaceId="s1" invites={[newInvite]} onInviteRevoked={onInviteRevoked} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Revoke invite (0/1 uses)" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not revoke invite right now.",
+    );
+    expect(onInviteRevoked).not.toHaveBeenCalled();
+
+    expect(screen.getByRole("region", { name: "New invite link" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Invite join URL")).toHaveValue(
+      `${window.location.origin}/join#token=stay-visible-on-error`,
+    );
+    expect(screen.getByRole("button", { name: /copy link/i })).toBeInTheDocument();
+  });
 });
 
 describe("JoinSpacePage", () => {
