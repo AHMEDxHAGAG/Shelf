@@ -1075,9 +1075,20 @@ export interface components {
             /** @description Whether the member's reading portfolio is publicly accessible. */
             portfolio_public?: boolean;
         };
+        PortfolioSpace: {
+            /** Format: uuid */
+            space_id: string;
+            name: string;
+            hidden: boolean;
+        };
         PortfolioBook: {
             /** Format: uuid */
             book_id: string;
+            /**
+             * Format: uuid
+             * @description Space containing this book. Only returned on GET/PATCH /me/portfolio for the owner.
+             */
+            space_id?: string;
             title: string;
             author: string;
             /** Format: uri */
@@ -1091,6 +1102,10 @@ export interface components {
             finished_at?: string;
             /** Format: date-time */
             last_read_at?: string;
+            /** @description Whether this book is pinned/featured on the portfolio showcase. */
+            pinned?: boolean;
+            /** @description Whether this book is hidden from the public portfolio. Owner view only. */
+            hidden?: boolean;
         };
         PortfolioStats: {
             books_finished: number;
@@ -1105,22 +1120,52 @@ export interface components {
             handle: string | null;
             bio: string | null;
             portfolio_public: boolean;
+            /** @description Whether currently reading books are shown publicly. */
+            show_currently_reading?: boolean;
+            /** @description Whether reading statistics are shown publicly. */
+            show_stats?: boolean;
+            /** @description Whether completion and reading dates are shown publicly. */
+            show_dates?: boolean;
+            /** @description Whether the owner has overridden their Google display name. Owner view only. */
+            custom_display_name?: boolean;
+            version?: components["schemas"]["Version"];
+            /** @description Active spaces belonging to the owner with visibility flags. Owner view only. */
+            spaces?: components["schemas"]["PortfolioSpace"][];
+            /** @description Space IDs excluded from the public portfolio. Owner view only. */
+            hidden_space_ids?: string[];
+            /** @description Book IDs excluded from the public portfolio. Owner view only. */
+            hidden_book_ids?: string[];
+            /** @description Ordered book IDs pinned/featured on the portfolio. Owner view only. */
+            pinned_book_ids?: string[];
             stats: components["schemas"]["PortfolioStats"];
             finished_books: components["schemas"]["PortfolioBook"][];
             currently_reading: components["schemas"]["PortfolioBook"][];
         };
         /** @description Partial update for personal reading portfolio settings. */
         UpdatePortfolio: {
-            /** @description Display name to use in Shelf. */
-            display_name?: string;
-            /** @description Base64-encoded JPEG at most 384 pixels per side and 96 KB before encoding. */
-            avatar_jpeg?: string;
+            version?: components["schemas"]["Version"];
+            /** @description Display name to use in Shelf, or null to reset to the Google profile name on next sync. */
+            display_name?: string | null;
+            /** @description Base64-encoded JPEG at most 384 pixels per side and 96 KB before encoding, or null to remove the custom photo. */
+            avatar_jpeg?: string | null;
             /** @description Custom public handle slug, or empty/null to clear when private or auto-generate when public. */
             handle?: string | null;
             /** @description Short reader bio up to 280 characters. Empty or null clears the bio. */
             bio?: string | null;
             /** @description Whether the reading portfolio is publicly accessible at /portfolios/{handle}. */
             portfolio_public?: boolean;
+            /** @description Whether currently reading books are exposed on the public portfolio. */
+            show_currently_reading?: boolean;
+            /** @description Whether reading totals are exposed on the public portfolio. */
+            show_stats?: boolean;
+            /** @description Whether completion and last-read dates are exposed on the public portfolio. */
+            show_dates?: boolean;
+            /** @description Replaces the list of spaces hidden from the public portfolio. */
+            hidden_space_ids?: string[];
+            /** @description Replaces the list of books hidden from the public portfolio. */
+            hidden_book_ids?: string[];
+            /** @description Replaces the ordered list of pinned/featured books on the portfolio. */
+            pinned_book_ids?: string[];
         };
         Space: {
             /** Format: uuid */
@@ -2432,7 +2477,15 @@ export interface operations {
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["Unavailable"];
-            409: components["responses"]["HandleTaken"];
+            /** @description Portfolio handle is already taken, or the portfolio version is stale. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandleTakenError"] | components["schemas"]["StaleVersionError"];
+                };
+            };
             413: components["responses"]["TooLarge"];
             415: components["responses"]["UnsupportedMedia"];
             422: components["responses"]["InvalidInput"];
@@ -2485,7 +2538,7 @@ export interface operations {
             200: {
                 headers: {
                     /** @description Public cache lifetime for immutable avatar IDs. */
-                    "Cache-Control"?: "public, max-age=3600";
+                    "Cache-Control"?: "public, max-age=31536000, immutable";
                     [name: string]: unknown;
                 };
                 content: {

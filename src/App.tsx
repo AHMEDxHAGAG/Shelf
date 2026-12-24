@@ -513,6 +513,7 @@ function AuthenticatedShelf({
           onSignOut={onSignOut}
           onAccountDeleted={onAccountDeleted}
           onOpenSpace={(id) => navigate(id)}
+          onOpenBook={(spaceId, bookId) => navigate(spaceId, bookId)}
           isAuthenticated
           onBack={() => navigate(space?.id)}
           onOpenPublicPortfolio={onOpenPublicPortfolio}
