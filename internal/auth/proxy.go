@@ -51,16 +51,24 @@ func NewProxy(base *url.URL, allowedOrigins string, client *http.Client) (*Proxy
 	proxy := &Proxy{base: base, client: client, origins: make(map[string]string)}
 	for _, entry := range strings.Split(allowedOrigins, ",") {
 		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
 		u, err := url.Parse(entry)
-		if err != nil || u.Hostname() == "" || strings.Contains(u.Host, "*") || entry != u.Scheme+"://"+u.Host ||
-			(u.Scheme != "https" && (u.Scheme != "http" || !loopbackHost(u.Hostname()))) {
+		if err != nil || u.Hostname() == "" || strings.Contains(u.Host, "*") ||
+			!strings.EqualFold(entry, u.Scheme+"://"+u.Host) ||
+			(u.Scheme != "https" && (u.Scheme != "http" || !loopbackHost(strings.ToLower(u.Hostname())))) {
 			return nil, errors.New("ALLOWED_ORIGINS must contain exact HTTPS origins or HTTP loopback origins")
 		}
 		host := strings.ToLower(u.Host)
-		if prior := proxy.origins[host]; prior != "" && prior != entry {
+		canonical := u.Scheme + "://" + host
+		if prior := proxy.origins[host]; prior != "" && prior != canonical {
 			return nil, errors.New("ALLOWED_ORIGINS contains conflicting schemes for a host")
 		}
-		proxy.origins[host] = entry
+		proxy.origins[host] = canonical
+	}
+	if len(proxy.origins) == 0 {
+		return nil, errors.New("ALLOWED_ORIGINS must contain at least one origin")
 	}
 	proxy.handler = &httputil.ReverseProxy{
 		Transport: client.Transport,
@@ -153,9 +161,14 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, r, err)
 			return
 		}
+	case "/api/auth/sign-out":
+		if err := prepareEmptyAuthBody(w, r, true); err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
 	default:
-		if r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
-			httpx.WriteError(w, r, httpx.Malformed)
+		if err := prepareEmptyAuthBody(w, r, false); err != nil {
+			httpx.WriteError(w, r, err)
 			return
 		}
 	}
@@ -175,6 +188,45 @@ func (w proxyWriter) WriteHeader(status int) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.ResponseWriter.WriteHeader(status)
+}
+
+func prepareEmptyAuthBody(w http.ResponseWriter, r *http.Request, allowEmptyJSON bool) error {
+	if r.Body == nil || r.Body == http.NoBody {
+		r.ContentLength = 0
+		r.TransferEncoding = nil
+		return nil
+	}
+	const maxEmptyAuthBody = 1024
+	if r.ContentLength > maxEmptyAuthBody {
+		return httpx.Malformed
+	}
+	origBody := r.Body
+	data, err := io.ReadAll(http.MaxBytesReader(w, origBody, maxEmptyAuthBody))
+	_ = origBody.Close()
+	if err != nil {
+		return httpx.Malformed
+	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		r.Body = http.NoBody
+		r.ContentLength = 0
+		r.TransferEncoding = nil
+		r.Header.Del("Content-Type")
+		return nil
+	}
+	if allowEmptyJSON && isEmptyJSONObject(trimmed) {
+		r.Body = io.NopCloser(bytes.NewReader(trimmed))
+		r.ContentLength = int64(len(trimmed))
+		r.TransferEncoding = nil
+		r.Header.Set("Content-Type", "application/json")
+		return nil
+	}
+	return httpx.Malformed
+}
+
+func isEmptyJSONObject(data []byte) bool {
+	return len(data) >= 2 && data[0] == '{' && data[len(data)-1] == '}' &&
+		len(bytes.TrimSpace(data[1:len(data)-1])) == 0
 }
 
 func hasSessionToken(r *http.Request) bool {

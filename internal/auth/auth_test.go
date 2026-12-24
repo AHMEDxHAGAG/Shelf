@@ -1,11 +1,14 @@
 package auth
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -13,6 +16,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/golang-jwt/jwt/v5"
@@ -384,6 +388,389 @@ func TestProxySignInCallbackPaths(t *testing.T) {
 				}
 			} else if calls.Load() != before {
 				t.Fatalf("rejected callback %q reached upstream", tc.callback)
+			}
+		})
+	}
+}
+
+func testJWKJSON(kid string, pub ed25519.PublicKey) string {
+	return fmt.Sprintf(`{"keys":[{"kid":%q,"kty":"OKP","crv":"Ed25519","alg":"EdDSA","x":%q}]}`,
+		kid, base64.RawURLEncoding.EncodeToString(pub))
+}
+
+func signTestJWT(t *testing.T, iss, kid string, priv ed25519.PrivateKey) string {
+	t.Helper()
+	now := time.Now()
+	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
+		"iss": iss,
+		"aud": iss,
+		"sub": "reader",
+		"exp": now.Add(15 * time.Minute).Unix(),
+		"iat": now.Unix(),
+	})
+	token.Header["kid"] = kid
+	signed, err := token.SignedString(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signed
+}
+
+func TestVerifyUnknownKIDRefreshExceeds25ms(t *testing.T) {
+	pub1, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub2, priv2, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rotated atomic.Bool
+	var hits atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if rotated.Load() {
+			time.Sleep(80 * time.Millisecond)
+			fmt.Fprint(w, testJWKJSON("key-2", pub2))
+			return
+		}
+		fmt.Fprint(w, testJWKJSON("key-1", pub1))
+	}))
+	defer server.Close()
+	base, err := BaseURL(server.URL + "/neondb/auth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := NewVerifier(t.Context(), base, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotated.Store(true)
+	sub, err := verifier.Verify(t.Context(), signTestJWT(t, server.URL, "key-2", priv2))
+	if err != nil || sub != "reader" || hits.Load() < 2 {
+		t.Fatalf("got sub=%q err=%v hits=%d", sub, err, hits.Load())
+	}
+}
+
+func TestVerifierColdStartFailureRecovers(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, testJWKJSON("key-1", pub))
+	}))
+	defer server.Close()
+	base, err := BaseURL(server.URL + "/neondb/auth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewVerifier(t.Context(), base, server.Client()); err == nil {
+		t.Fatal("expected cold-start JWKS failure to return error")
+	}
+	verifier, err := NewVerifier(t.Context(), base, server.Client())
+	if err != nil {
+		t.Fatalf("expected recovery on retry, got %v", err)
+	}
+	sub, err := verifier.Verify(t.Context(), signTestJWT(t, server.URL, "key-1", priv))
+	if err != nil || sub != "reader" {
+		t.Fatalf("got sub=%q err=%v", sub, err)
+	}
+}
+
+func TestVerifyDistinguishesTransportErrorFromInvalidJWT(t *testing.T) {
+	pub1, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, wrongPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failJWKS atomic.Bool
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if failJWKS.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, testJWKJSON("key-1", pub1))
+	}))
+	defer server.Close()
+	base, err := BaseURL(server.URL + "/neondb/auth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := NewVerifier(t.Context(), base, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := httpx.RequestID(Authenticate(verifier, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})))
+
+	// Invalid signature on known kid -> 401 Unauthenticated.
+	badSig := signTestJWT(t, server.URL, "key-1", wrongPriv)
+	if _, err := verifier.Verify(t.Context(), badSig); !errors.Is(err, httpx.Unauthenticated) {
+		t.Fatalf("bad signature err = %v, want Unauthenticated", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
+	req.Header.Set("Authorization", "Bearer "+badSig)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("bad signature HTTP status = %d, want 401", rec.Code)
+	}
+
+	// JWKS unavailable during unknown-kid refresh -> 503 Temporary.
+	failJWKS.Store(true)
+	unknownKID := signTestJWT(t, server.URL, "key-2", wrongPriv)
+	if _, err := verifier.Verify(t.Context(), unknownKID); !errors.Is(err, httpx.Temporary) {
+		t.Fatalf("JWKS outage err = %v, want Temporary", err)
+	}
+	req2 := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
+	req2.Header.Set("Authorization", "Bearer "+unknownKID)
+	rec2 := httptest.NewRecorder()
+	handler.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusServiceUnavailable {
+		t.Fatalf("JWKS outage HTTP status = %d, want 503", rec2.Code)
+	}
+
+	// Separate verifier where JWKS responds 200 OK without the unknown kid -> 401 Unauthenticated.
+	failJWKS.Store(false)
+	healthyVerifier, err := NewVerifier(t.Context(), base, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := healthyVerifier.Verify(t.Context(), unknownKID); !errors.Is(err, httpx.Unauthenticated) {
+		t.Fatalf("missing kid on healthy JWKS err = %v, want Unauthenticated", err)
+	}
+}
+
+func TestSessionProfileNameNormalization(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		userName  string
+		userEmail string
+		want      string
+	}{
+		{"normal trimmed", "  Ada Lovelace  ", "ada@example.com", "Ada Lovelace"},
+		{"blank falls back to email local", "", "ada@example.com", "ada"},
+		{"whitespace falls back to email local", "   \t\n ", "grace@example.com", "grace"},
+		{"nul stripped from name", "Ada\x00Lovelace", "ada@example.com", "AdaLovelace"},
+		{"nul-only name falls back to cleaned email local", "\x00  \x00", "a\x00da@example.com", "ada"},
+		{"blank name and email falls back to default", "", "", "Shelf reader"},
+		{"blank name and email without at falls back to default", "   ", "not-an-email", "Shelf reader"},
+		{"blank name and empty local part falls back to default", "", " @example.com", "Shelf reader"},
+		{"over 120 multibyte runes truncated", strings.Repeat("é", 150), "ada@example.com", strings.Repeat("é", 120)},
+		{"truncation trims trailing space", strings.Repeat("a", 119) + "   tail", "ada@example.com", strings.Repeat("a", 119)},
+		{"over 120 rune email local truncated", "", strings.Repeat("é", 140) + "@example.com", strings.Repeat("é", 120)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"session": map[string]any{"userId": "user-1"},
+					"user": map[string]any{
+						"id":    "user-1",
+						"name":  tc.userName,
+						"email": tc.userEmail,
+					},
+				})
+			}))
+			defer upstream.Close()
+			base, err := BaseURL(upstream.URL + "/neondb/auth")
+			if err != nil {
+				t.Fatal(err)
+			}
+			proxy, err := NewProxy(base, "https://shelf.example", upstream.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/me/sync", nil)
+			req.Host = "shelf.example"
+			req.Header.Set("Origin", "https://shelf.example")
+			req.Header.Set("Cookie", "__Secure-neon-auth.session_token=fixture")
+			req = req.WithContext(context.WithValue(req.Context(), subjectKey{}, "user-1"))
+
+			profile, err := proxy.sessionProfile(req)
+			if err != nil {
+				t.Fatalf("sessionProfile returned unexpected error: %v", err)
+			}
+			if profile.DisplayName != tc.want {
+				t.Fatalf("DisplayName = %q (runes=%d), want %q (runes=%d)",
+					profile.DisplayName, utf8.RuneCountInString(profile.DisplayName),
+					tc.want, utf8.RuneCountInString(tc.want))
+			}
+			if !httpx.ValidText(profile.DisplayName, maxDisplayNameRunes) {
+				t.Fatalf("DisplayName %q failed ValidText", profile.DisplayName)
+			}
+		})
+	}
+}
+
+func TestSessionProfilePropagates429(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		retryAfter string
+	}{
+		{"with retry-after", "17"},
+		{"without retry-after", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.retryAfter != "" {
+					w.Header().Set("Retry-After", tc.retryAfter)
+				}
+				w.WriteHeader(http.StatusTooManyRequests)
+			}))
+			defer upstream.Close()
+			base, err := BaseURL(upstream.URL + "/neondb/auth")
+			if err != nil {
+				t.Fatal(err)
+			}
+			proxy, err := NewProxy(base, "https://shelf.example", upstream.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			mux := http.NewServeMux()
+			RegisterProfiles(mux, nil, proxy)
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/me/sync", nil)
+			req.Host = "shelf.example"
+			req.Header.Set("Origin", "https://shelf.example")
+			req.Header.Set("Cookie", "__Secure-neon-auth.session_token=fixture")
+			req = req.WithContext(context.WithValue(req.Context(), subjectKey{}, "user-1"))
+			rec := httptest.NewRecorder()
+			httpx.RequestID(mux).ServeHTTP(rec, req)
+			if rec.Code != http.StatusTooManyRequests {
+				t.Fatalf("status = %d, want 429 (body: %s)", rec.Code, rec.Body)
+			}
+			if got := rec.Header().Get("Retry-After"); got != tc.retryAfter {
+				t.Fatalf("Retry-After = %q, want %q", got, tc.retryAfter)
+			}
+			if !strings.Contains(rec.Body.String(), `"code":"rate_limited"`) {
+				t.Fatalf("body = %s, want code rate_limited", rec.Body)
+			}
+		})
+	}
+}
+
+func TestProxyAllowedOriginsCanonicalAndEmptySegments(t *testing.T) {
+	base, err := BaseURL("https://auth.example/neondb/auth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := UpstreamClient()
+
+	for _, raw := range []string{"", "   ", ",", ", , "} {
+		if _, err := NewProxy(base, raw, client); err == nil {
+			t.Errorf("NewProxy(%q) succeeded, want error", raw)
+		}
+	}
+	if _, err := NewProxy(base, "https://Localhost:3000, http://localhost:3000", client); err == nil {
+		t.Error("expected conflicting schemes error for mixed-case host")
+	}
+
+	proxy, err := NewProxy(base, " HTTPS://Shelf.Example , , https://shelf.example , https://Other.Example:8443 , http://LOCALHOST:3000 ,", client)
+	if err != nil {
+		t.Fatalf("NewProxy failed: %v", err)
+	}
+	for _, tc := range []struct {
+		host string
+		want string
+	}{
+		{"shelf.example", "https://shelf.example"},
+		{"SHELF.EXAMPLE", "https://shelf.example"},
+		{"other.example:8443", "https://other.example:8443"},
+		{"localhost:3000", "http://localhost:3000"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/auth/get-session", nil)
+		req.Host = tc.host
+		if got := proxy.Origin(req); got != tc.want {
+			t.Errorf("Origin(host=%q) = %q, want %q", tc.host, got, tc.want)
+		}
+	}
+}
+
+func TestProxyBodylessAuthRoutes(t *testing.T) {
+	var lastBody string
+	var lastContentType string
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read upstream body: %v", err)
+		}
+		lastBody = string(data)
+		lastContentType = r.Header.Get("Content-Type")
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"ok":true}`)
+	}))
+	defer upstream.Close()
+	base, err := BaseURL(upstream.URL + "/neondb/auth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy, err := NewProxy(base, "https://shelf.example", upstream.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := httpx.RequestID(proxy)
+
+	for _, tc := range []struct {
+		name            string
+		method          string
+		path            string
+		body            string
+		contentLength   int64
+		chunked         bool
+		contentType     string
+		wantStatus      int
+		wantBody        string
+		wantContentType string
+	}{
+		{"sign-out http2 unknown length empty", http.MethodPost, "/api/auth/sign-out", "", -1, false, "", http.StatusOK, "", ""},
+		{"sign-out chunked empty", http.MethodPost, "/api/auth/sign-out", "", -1, true, "application/json", http.StatusOK, "", ""},
+		{"sign-out empty json", http.MethodPost, "/api/auth/sign-out", "{}", 2, false, "application/json", http.StatusOK, "{}", "application/json"},
+		{"sign-out spaced empty json", http.MethodPost, "/api/auth/sign-out", " { \n } ", -1, false, "", http.StatusOK, "{ \n }", "application/json"},
+		{"sign-out non-empty json rejected", http.MethodPost, "/api/auth/sign-out", `{"all":true}`, 12, false, "application/json", http.StatusBadRequest, "", ""},
+		{"sign-out null rejected", http.MethodPost, "/api/auth/sign-out", "null", 4, false, "application/json", http.StatusBadRequest, "", ""},
+		{"sign-out oversized whitespace rejected", http.MethodPost, "/api/auth/sign-out", strings.Repeat(" ", 1025), -1, false, "", http.StatusBadRequest, "", ""},
+		{"get-session unknown length empty", http.MethodGet, "/api/auth/get-session", "", -1, false, "", http.StatusOK, "", ""},
+		{"token unknown length empty", http.MethodGet, "/api/auth/token", "", -1, false, "", http.StatusOK, "", ""},
+		{"token empty json rejected", http.MethodGet, "/api/auth/token", "{}", 2, false, "application/json", http.StatusBadRequest, "", ""},
+		{"get-session body rejected", http.MethodGet, "/api/auth/get-session", "x", -1, true, "", http.StatusBadRequest, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lastBody = "sentinel"
+			lastContentType = "sentinel"
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+			req.Host = "shelf.example"
+			req.ContentLength = tc.contentLength
+			if tc.chunked {
+				req.TransferEncoding = []string{"chunked"}
+			}
+			if tc.contentType != "" {
+				req.Header.Set("Content-Type", tc.contentType)
+			}
+			req.Header.Set("Origin", "https://shelf.example")
+			req.Header.Set("Cookie", "__Secure-neon-auth.session_token=fixture")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body: %s)", rec.Code, tc.wantStatus, rec.Body)
+			}
+			if tc.wantStatus == http.StatusOK {
+				if lastBody != tc.wantBody || lastContentType != tc.wantContentType {
+					t.Fatalf("upstream got body=%q content-type=%q, want body=%q content-type=%q",
+						lastBody, lastContentType, tc.wantBody, tc.wantContentType)
+				}
 			}
 		})
 	}

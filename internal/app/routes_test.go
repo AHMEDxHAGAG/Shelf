@@ -3,11 +3,14 @@ package app
 import (
 	"bufio"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	migrations "github.com/AHMEDxHAGAG/Shelf/db"
@@ -140,5 +143,39 @@ func TestDefaultMediaHandlersEnforceWireContract(t *testing.T) {
 			failure(t, p.expect(route.method, path+route.suffix, "reader", 403, route.payload), "forbidden")
 			failure(t, p.expect(route.method, path+route.suffix, "outsider", 404, route.payload), "unavailable")
 		})
+	}
+}
+
+func TestVerifierLoaderRetriesAfterFailure(t *testing.T) {
+	var attempts atomic.Int32
+	stub := verifyFunc(func(context.Context, string) (string, error) { return "reader", nil })
+	loader := &verifierLoader{
+		init: func() (auth.TokenVerifier, error) {
+			if attempts.Add(1) == 1 {
+				return nil, errors.New("transient cold-start failure")
+			}
+			return stub, nil
+		},
+	}
+
+	if v, err := loader.get(); err == nil || v != nil {
+		t.Fatalf("first get() = (%v, %v), want error", v, err)
+	}
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			v, err := loader.get()
+			if err != nil || v == nil {
+				t.Errorf("retry get() = (%v, %v), want success", v, err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	if got := attempts.Load(); got != 2 {
+		t.Fatalf("init attempts = %d, want 2 (1 failure + 1 cached success)", got)
 	}
 }

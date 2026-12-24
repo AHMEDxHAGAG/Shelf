@@ -30,6 +30,26 @@ type Handlers struct {
 	CoversHandler    http.Handler
 }
 
+type verifierLoader struct {
+	mu       sync.Mutex
+	verifier auth.TokenVerifier
+	init     func() (auth.TokenVerifier, error)
+}
+
+func (l *verifierLoader) get() (auth.TokenVerifier, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.verifier != nil {
+		return l.verifier, nil
+	}
+	v, err := l.init()
+	if err != nil || v == nil {
+		return nil, err
+	}
+	l.verifier = v
+	return v, nil
+}
+
 func NewHandler() http.Handler {
 	return NewHandlerWith(Handlers{})
 }
@@ -46,14 +66,16 @@ func NewHandlerWith(handlers Handlers) http.Handler {
 			log.Print(err)
 		}
 	}
-	getVerifier := sync.OnceValues(func() (*auth.Verifier, error) {
-		if baseErr != nil {
-			return nil, baseErr
-		}
-		return auth.NewVerifier(ctx, base, client)
-	})
+	loader := &verifierLoader{
+		init: func() (auth.TokenVerifier, error) {
+			if baseErr != nil {
+				return nil, baseErr
+			}
+			return auth.NewVerifier(ctx, base, client)
+		},
+	}
 	verifier := verifyFunc(func(reqCtx context.Context, raw string) (string, error) {
-		v, err := getVerifier()
+		v, err := loader.get()
 		if err != nil {
 			return "", httpx.Temporary
 		}
