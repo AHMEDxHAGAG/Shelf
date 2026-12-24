@@ -202,7 +202,7 @@ describe("BookSearchPanel", () => {
 
     const input = screen.getByLabelText(/search by title, author, or isbn/i);
     fireEvent.change(input, { target: { value: "Du" } });
-    expect(await screen.findByText(/keep typing — search needs at least 4 characters/i)).toBeInTheDocument();
+    expect(await screen.findByText(/keep typing — search needs at least 3 characters/i)).toBeInTheDocument();
     expect(screen.queryByText(/search failed/i)).not.toBeInTheDocument();
 
     const searchButton = screen.getByRole("button", { name: /^search$/i });
@@ -380,6 +380,75 @@ describe("BookSearchPanel", () => {
         }),
       ),
     );
+  });
+
+  it("submits search on Enter, allows 3-character titles, counts code points, and clears searchError on edit", async () => {
+    const queries: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const request = input instanceof Request ? input : new Request(String(input));
+      const url = new URL(request.url);
+      if (url.pathname === `/api/v1/spaces/${spaceId}/search`) {
+        const q = url.searchParams.get("q") ?? "";
+        queries.push(q);
+        if (q === "Vox") {
+          return errorResponse("provider_failure", "Upstream error.", 502);
+        }
+        return jsonResponse({
+          items: [
+            {
+              provider: "ol",
+              provider_id: "OL2W",
+              title: q,
+              author: "Rudyard Kipling",
+              ol_work_id: "OL2W",
+              isbn13: null,
+              cover_ref: null,
+              pages: 240,
+            },
+          ],
+          next_cursor: null,
+        });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    render(
+      <BookSearchPanel spaceId={spaceId} onSelectPrefill={() => {}} onManualEntry={() => {}} />,
+    );
+
+    const input = screen.getByLabelText(/search by title, author, or isbn/i);
+    const searchButton = screen.getByRole("button", { name: /^search$/i });
+
+    // Surrogate-pair emoji + ASCII letter = 3 UTF-16 code units but only 2 Unicode code points.
+    fireEvent.change(input, { target: { value: "📚a" } });
+    expect(searchButton).toBeDisabled();
+    expect(screen.getByText(/keep typing — search needs at least 3 characters/i)).toBeInTheDocument();
+
+    // Submitting a short query via form/Enter shows an error without calling the API.
+    const form = input.closest("form");
+    expect(form).not.toBeNull();
+    fireEvent.submit(form!);
+    expect(await screen.findByText(/type at least 3 characters to search/i)).toBeInTheDocument();
+    expect(queries).toHaveLength(0);
+
+    // Editing the query clears the searchError immediately.
+    fireEvent.change(input, { target: { value: "Kim" } });
+    expect(screen.queryByText(/type at least 3 characters to search/i)).not.toBeInTheDocument();
+    expect(searchButton).toBeEnabled();
+
+    // Form submit (Enter) searches the 3-character title "Kim".
+    fireEvent.submit(form!);
+    expect(await screen.findByText("Kim")).toBeInTheDocument();
+    expect(queries).toEqual(["Kim"]);
+
+    // After a failed search, editing clears the error without flashing "No books found".
+    fireEvent.change(input, { target: { value: "Vox" } });
+    fireEvent.submit(form!);
+    expect(await screen.findByText(/upstream error/i)).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "Out" } });
+    expect(screen.queryByText(/upstream error/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/no books found/i)).not.toBeInTheDocument();
   });
 });
 

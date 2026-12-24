@@ -141,4 +141,29 @@ describe("Shelf API client", () => {
     await expect(request).rejects.toMatchObject({ status: 502, code: "unexpected_response" });
     expect(transport).toHaveBeenCalledTimes(1);
   });
+
+  it("preserves query_too_short code and server message on 400 search errors", async () => {
+    confirmSession("reader", setAccessToken(token("reader", 600), "reader"));
+    const message = "Search queries need at least 3 characters. Try a longer title, author, or ISBN.";
+    const transport = vi.fn(async (request: Request) => {
+      expect(request.url).toMatch(/\/api\/v1\/spaces\/space-1\/search\?q=ab$/);
+      return Response.json(
+        { error: { code: "query_too_short", message, request_id: "req-short" } },
+        { status: 400 },
+      );
+    });
+    vi.stubGlobal("fetch", transport);
+
+    const request = api.GET("/spaces/{spaceId}/search", {
+      params: { path: { spaceId: "space-1" }, query: { q: "ab" } },
+    });
+    await expect(request).rejects.toBeInstanceOf(ApiError);
+    await expect(request).rejects.toMatchObject({
+      status: 400,
+      code: "query_too_short",
+      message,
+      requestId: "req-short",
+    });
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
 });

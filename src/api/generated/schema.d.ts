@@ -1195,6 +1195,13 @@ export interface components {
             message: string;
             request_id: string;
         };
+        /** @description The search query is shorter than 3 characters and is not an ISBN. */
+        QueryTooShortError: {
+            /** @constant */
+            code: "query_too_short";
+            message: string;
+            request_id: string;
+        };
         /** @description Authentication is missing or invalid. */
         UnauthenticatedError: {
             /** @constant */
@@ -1387,7 +1394,7 @@ export interface components {
             request_id: string;
         };
         ErrorResponse: {
-            error: components["schemas"]["MalformedError"] | components["schemas"]["UnauthenticatedError"] | components["schemas"]["ForbiddenError"] | components["schemas"]["UnavailableError"] | components["schemas"]["NotFoundError"] | components["schemas"]["HandleTakenError"] | components["schemas"]["InviteUnavailableError"] | components["schemas"]["DuplicateBookError"] | components["schemas"]["PossibleDuplicateError"] | components["schemas"]["IdentityConflictError"] | components["schemas"]["DeletedMatchError"] | components["schemas"]["RestoreConflictError"] | components["schemas"]["ConfirmationRequiredError"] | components["schemas"]["LastOwnerError"] | components["schemas"]["StaleVersionError"] | components["schemas"]["TooLargeError"] | components["schemas"]["UnsupportedMediaError"] | components["schemas"]["InvalidInputError"] | components["schemas"]["RateLimitedError"] | components["schemas"]["ProviderFailureError"] | components["schemas"]["TemporarilyUnavailableError"] | components["schemas"]["InternalErrorError"];
+            error: components["schemas"]["MalformedError"] | components["schemas"]["QueryTooShortError"] | components["schemas"]["UnauthenticatedError"] | components["schemas"]["ForbiddenError"] | components["schemas"]["UnavailableError"] | components["schemas"]["NotFoundError"] | components["schemas"]["HandleTakenError"] | components["schemas"]["InviteUnavailableError"] | components["schemas"]["DuplicateBookError"] | components["schemas"]["PossibleDuplicateError"] | components["schemas"]["IdentityConflictError"] | components["schemas"]["DeletedMatchError"] | components["schemas"]["RestoreConflictError"] | components["schemas"]["ConfirmationRequiredError"] | components["schemas"]["LastOwnerError"] | components["schemas"]["StaleVersionError"] | components["schemas"]["TooLargeError"] | components["schemas"]["UnsupportedMediaError"] | components["schemas"]["InvalidInputError"] | components["schemas"]["RateLimitedError"] | components["schemas"]["ProviderFailureError"] | components["schemas"]["TemporarilyUnavailableError"] | components["schemas"]["InternalErrorError"];
         };
         SocialSignIn: {
             /** @constant */
@@ -1462,6 +1469,17 @@ export interface components {
             content: {
                 "application/json": {
                     error: components["schemas"]["MalformedError"];
+                };
+            };
+        };
+        /** @description The request could not be parsed or the search query is too short. */
+        SearchBadRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    error: components["schemas"]["MalformedError"] | components["schemas"]["QueryTooShortError"];
                 };
             };
         };
@@ -2405,7 +2423,7 @@ export interface operations {
                     "application/json": components["schemas"]["PageHit"];
                 };
             };
-            400: components["responses"]["Malformed"];
+            400: components["responses"]["SearchBadRequest"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["Unavailable"];

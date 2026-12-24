@@ -653,7 +653,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PageHit'
         '400':
-          $ref: '#/components/responses/Malformed'
+          $ref: '#/components/responses/SearchBadRequest'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -1956,6 +1956,19 @@ components:
             properties:
               error:
                 $ref: '#/components/schemas/MalformedError'
+    SearchBadRequest:
+      description: The request could not be parsed or the search query is too short.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                oneOf:
+                  - $ref: '#/components/schemas/MalformedError'
+                  - $ref: '#/components/schemas/QueryTooShortError'
     Unauthenticated:
       description: Authentication is missing or invalid.
       content:
@@ -3411,6 +3424,21 @@ components:
         request_id:
           type: string
           minLength: 1
+    QueryTooShortError:
+      type: object
+      description: The search query is shorter than 3 characters and is not an ISBN.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: query_too_short
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
     UnauthenticatedError:
       type: object
       description: Authentication is missing or invalid.
@@ -3862,6 +3890,7 @@ components:
         error:
           oneOf:
             - $ref: '#/components/schemas/MalformedError'
+            - $ref: '#/components/schemas/QueryTooShortError'
             - $ref: '#/components/schemas/UnauthenticatedError'
             - $ref: '#/components/schemas/ForbiddenError'
             - $ref: '#/components/schemas/UnavailableError'
