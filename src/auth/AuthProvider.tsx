@@ -24,9 +24,17 @@ type SocialSignInResult = components["schemas"]["SocialSignInResult"];
 
 export type AuthStatus = "loading" | "authenticated" | "unauthenticated";
 
+export interface AccountInfo {
+  email?: string;
+  emailVerified?: boolean;
+  sessionExpiresAt?: string;
+  sessionCreatedAt?: string;
+}
+
 export interface AuthContextValue {
   status: AuthStatus;
   profile: Profile | null;
+  accountInfo?: AccountInfo | null;
   updateProfileIdentity?: (identity: Pick<Profile, "display_name" | "avatar_url">) => void;
   error: string | null;
   isSigningIn: boolean;
@@ -34,6 +42,7 @@ export interface AuthContextValue {
   sessionGeneration: number;
   signInWithGoogle: (callbackURL?: string, signal?: AbortSignal) => Promise<boolean>;
   signOut: () => Promise<void>;
+  completeAccountDeletion?: () => void;
   retryAuth: () => Promise<void>;
   clearError: () => void;
 }
@@ -193,6 +202,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [sessionGeneration, setSessionGeneration] = useState(0);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [accountInfo, setAccountInfo] = useState<AccountInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
@@ -215,6 +225,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
     setSessionGeneration(clearAccessToken());
     clearInviteToken();
     setProfile(null);
+    setAccountInfo(null);
     setStatus("unauthenticated");
     setIsSigningIn(false);
     setIsSigningOut(false);
@@ -238,6 +249,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
     lastFailureRef.current = null;
     setSessionGeneration(clearAccessToken());
     setProfile(null);
+    setAccountInfo(null);
     setStatus("loading");
     setError(null);
 
@@ -328,12 +340,19 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       }
       setSessionGeneration(generation);
       setProfile(syncedProfile);
+      setAccountInfo({
+        email: sessionData.user.email,
+        emailVerified: sessionData.user.emailVerified,
+        sessionExpiresAt: sessionData.session.expiresAt,
+        sessionCreatedAt: sessionData.session.createdAt,
+      });
       setStatus("authenticated");
     } catch (err: unknown) {
       if (controller.signal.aborted) return;
       if (verifier) clearInviteToken();
       setSessionGeneration(clearAccessToken());
       setProfile(null);
+      setAccountInfo(null);
       setStatus("unauthenticated");
       if (!(err instanceof ApiError && err.status === 401)) {
         lastFailureRef.current = { kind: "hydrate" };
@@ -489,10 +508,17 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
     setProfile((current) => current ? { ...current, display_name, avatar_url } : current);
   }, []);
 
+  const completeAccountDeletion = useCallback(() => {
+    lastFailureRef.current = null;
+    setError(null);
+    endSession();
+  }, [endSession]);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       status,
       profile,
+      accountInfo,
       updateProfileIdentity,
       sessionGeneration,
       error,
@@ -500,10 +526,11 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       isSigningOut,
       signInWithGoogle,
       signOut,
+      completeAccountDeletion,
       retryAuth,
       clearError,
     }),
-    [status, profile, updateProfileIdentity, sessionGeneration, error, isSigningIn, isSigningOut, signInWithGoogle, signOut, retryAuth, clearError],
+    [status, profile, accountInfo, updateProfileIdentity, sessionGeneration, error, isSigningIn, isSigningOut, signInWithGoogle, signOut, completeAccountDeletion, retryAuth, clearError],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

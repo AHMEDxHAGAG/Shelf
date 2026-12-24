@@ -20,15 +20,18 @@ import {
   Link2,
   Lock,
   Pencil,
+  Settings,
   X,
 } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
+import type { AccountInfo } from "@/auth/AuthProvider";
 import { Shelf3D } from "@/features/shelf/Shelf3D";
 import type { Card } from "@/features/shelf/types";
 import { ShelfBrand } from "@/features/spaces/ShelfBookplate";
 import { resizeCover } from "@/lib/images";
 import { Avatar, BookCover, Button, ErrorBanner, LoadingState, cx } from "@/ui";
+import { AccountSettingsDialog } from "./AccountSettingsDialog";
 
 type Cover = components["schemas"]["Cover"];
 type Portfolio = components["schemas"]["Portfolio"];
@@ -49,6 +52,10 @@ export interface PortfolioPageProps {
   /** Called when signed-out visitor clicks "Start your own shelf" */
   onStartOwnShelf?: () => void;
   onIdentitySaved?: (identity: Pick<Portfolio, "display_name" | "avatar_url">) => void;
+  accountInfo?: AccountInfo | null;
+  onSignOut?: () => void | Promise<void>;
+  onAccountDeleted?: () => void;
+  onOpenSpace?: (spaceId: string) => void;
 }
 
 type LibraryView = "covers" | "shelf";
@@ -718,6 +725,10 @@ export function PortfolioPage({
   onOpenPublicPortfolio,
   onStartOwnShelf,
   onIdentitySaved,
+  accountInfo,
+  onSignOut,
+  onAccountDeleted,
+  onOpenSpace,
 }: PortfolioPageProps) {
   const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
   const [loading, setLoading] = useState(true);
@@ -733,9 +744,11 @@ export function PortfolioPage({
   const [copied, setCopied] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [editFocusField, setEditFocusField] = useState<"handle" | "bio">("handle");
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const editTriggerRef = useRef<HTMLElement | null>(null);
+  const settingsTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const trimmedPublicHandle = handle?.trim().toLowerCase() ?? "";
 
@@ -1073,6 +1086,17 @@ export function PortfolioPage({
                 >
                   <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Edit profile</span>
+                </Button>
+
+                <Button
+                  ref={settingsTriggerRef}
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSettingsOpen(true)}
+                  className="min-h-9 shrink-0 px-2.5 text-xs text-muted hover:text-ink"
+                >
+                  <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Account settings</span>
                 </Button>
               </div>
             ) : null}
@@ -1479,17 +1503,29 @@ export function PortfolioPage({
             ) : null}
 
             {mode === "self" ? (
-              <EditProfileDialog
-                open={editOpen}
-                portfolio={portfolio}
-                initialFocusField={editFocusField}
-                onClose={closeEditDialog}
-                onSaved={(updated) => {
-                  setPortfolio(updated);
-                  onIdentitySaved?.(updated);
-                  setActionError(null);
-                }}
-              />
+              <>
+                <EditProfileDialog
+                  open={editOpen}
+                  portfolio={portfolio}
+                  initialFocusField={editFocusField}
+                  onClose={closeEditDialog}
+                  onSaved={(updated) => {
+                    setPortfolio(updated);
+                    onIdentitySaved?.(updated);
+                    setActionError(null);
+                  }}
+                />
+                <AccountSettingsDialog
+                  open={settingsOpen}
+                  portfolio={portfolio}
+                  accountInfo={accountInfo}
+                  returnFocusRef={settingsTriggerRef}
+                  onClose={() => setSettingsOpen(false)}
+                  onSignOut={onSignOut}
+                  onAccountDeleted={onAccountDeleted}
+                  onOpenSpace={onOpenSpace}
+                />
+              </>
             ) : null}
           </>
         ) : null}

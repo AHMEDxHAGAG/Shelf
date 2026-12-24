@@ -26,6 +26,7 @@ type routeRule struct {
 var routeRules = map[string]routeRule{
 	"GET /api/v1/health":                                  {"public", NoMembership},
 	"GET /api/v1/me":                                      {"U", NoMembership},
+	"DELETE /api/v1/me":                                   {"U", NoMembership},
 	"POST /api/v1/me/sync":                                {"U + matching session", NoMembership},
 	"GET /api/v1/me/portfolio":                            {"U", NoMembership},
 	"PATCH /api/v1/me/portfolio":                          {"U", NoMembership},

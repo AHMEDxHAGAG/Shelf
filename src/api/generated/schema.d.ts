@@ -15,7 +15,11 @@ export interface paths {
         get: operations["getProfile"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete my account
+         * @description Permanently deletes the authenticated user's profile, custom avatar, reading progress, and memberships. Rejects with 409 last_owner while the user solely owns one or more spaces. When a session cookie is sent, validates that it matches the bearer subject, revokes active upstream sessions, and clears auth session cookies on 204. Shared-space records created by the deleted user are retained with anonymized attribution.
+         */
+        delete: operations["deleteAccount"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1586,6 +1590,14 @@ export interface components {
             code: "last_owner";
             message: string;
             request_id: string;
+            details?: {
+                /** @description Spaces solely owned by the user that block account deletion. */
+                spaces?: {
+                    /** Format: uuid */
+                    id: string;
+                    name: string;
+                }[];
+            };
         };
         /** @description A book must retain at least one edition. */
         LastEditionError: {
@@ -2147,6 +2159,42 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Account deleted and auth session cookies cleared. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            /** @description The user solely owns one or more spaces that must be transferred or deleted first. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: components["schemas"]["LastOwnerError"];
+                    };
+                };
+            };
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
