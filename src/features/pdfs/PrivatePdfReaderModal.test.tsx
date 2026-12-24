@@ -182,7 +182,7 @@ vi.mock("pdfjs-dist", () => {
   };
 });
 
-import PrivatePdfReaderModal from "./PrivatePdfReaderModal";
+import PrivatePdfReaderModal, { computeCappedScale } from "./PrivatePdfReaderModal";
 
 const samplePdf: EditionPDF = {
   id: "11111111-1111-1111-1111-111111111111",
@@ -290,6 +290,22 @@ describe("PrivatePdfReaderModal", () => {
     expect(pdfMock.lastViewportWidth).toBeLessThanOrEqual(2048);
     expect(pdfMock.lastViewportHeight).toBeLessThanOrEqual(2048);
     expect(pdfMock.lastViewportWidth * pdfMock.lastViewportHeight).toBeLessThanOrEqual(4_000_000);
+
+    // Extreme 100000x100000 page must NOT be floored at 0.1 (which would allocate 100M pixels).
+    const extremeScale = computeCappedScale(100_000, 100_000, 1.5);
+    expect(extremeScale).not.toBeNull();
+    expect(extremeScale!).toBeLessThan(0.1);
+    const extremeW = Math.floor(100_000 * extremeScale!);
+    const extremeH = Math.floor(100_000 * extremeScale!);
+    expect(extremeW).toBeLessThanOrEqual(2048);
+    expect(extremeH).toBeLessThanOrEqual(2048);
+    expect(extremeW * extremeH).toBeLessThanOrEqual(4_000_000);
+
+    // Non-positive and non-finite page dimensions must be rejected cleanly.
+    expect(computeCappedScale(0, 800, 1.5)).toBeNull();
+    expect(computeCappedScale(600, -10, 1.5)).toBeNull();
+    expect(computeCappedScale(Number.NaN, 800, 1.5)).toBeNull();
+    expect(computeCappedScale(Number.POSITIVE_INFINITY, 800, 1.5)).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /next/i }));
     fireEvent.click(screen.getByRole("button", { name: /next/i }));

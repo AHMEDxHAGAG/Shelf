@@ -15,6 +15,20 @@ export interface BoundedRangeScheduler {
   abort: () => void;
 }
 
+interface AggregateRequest {
+  originalBegin: number;
+  buffer: Uint8Array;
+  receivedBytes: number;
+  pendingSubranges: number;
+  done: boolean;
+}
+
+interface SubrangeJob {
+  req: AggregateRequest;
+  start: number;
+  end: number;
+}
+
 const DEFAULT_CHUNK_CAP = 512 * 1024;
 const DEFAULT_MAX_CONCURRENCY = 2;
 
@@ -37,10 +51,11 @@ export function createBoundedRangeScheduler(options: {
     maxConcurrency = DEFAULT_MAX_CONCURRENCY,
   } = options;
 
-  const chunkLimit = Math.max(1, Math.min(DEFAULT_CHUNK_CAP, maxChunkBytes));
+  const safeByteSize = Number.isFinite(byteSize) && byteSize > 0 ? Math.floor(byteSize) : 0;
+  const chunkLimit = Math.max(1, Math.min(DEFAULT_CHUNK_CAP, Math.floor(maxChunkBytes)));
   const internalController = new AbortController();
   const combinedSignal = AbortSignal.any([signal, internalController.signal]);
-  const queue: Array<{ start: number; end: number }> = [];
+  const queue: SubrangeJob[] = [];
   let inFlight = 0;
   let failed = false;
 
@@ -58,26 +73,49 @@ export function createBoundedRangeScheduler(options: {
 
   const pump = () => {
     while (!failed && !combinedSignal.aborted && inFlight < maxConcurrency && queue.length > 0) {
-      const next = queue.shift()!;
+      const job = queue.shift()!;
       inFlight += 1;
-      void fetchChunk({ start: next.start, end: next.end, signal: combinedSignal })
+      void fetchChunk({ start: job.start, end: job.end, signal: combinedSignal })
         .then((chunk) => {
           inFlight -= 1;
-          if (failed || combinedSignal.aborted) return;
+          if (failed || combinedSignal.aborted || job.req.done) return;
           if (
-            chunk.start !== next.start ||
+            chunk.start !== job.start ||
             chunk.end < chunk.start ||
-            chunk.end > next.end ||
+            chunk.end > job.end ||
             chunk.data.byteLength !== chunk.end - chunk.start + 1
           ) {
             fail(new Error("Truncated or invalid byte range returned for private PDF."));
             return;
           }
-          target.onDataRange(chunk.start, chunk.data);
-          // If the server clamped the chunk smaller than requested, enqueue the remaining tail.
-          if (chunk.end < next.end) {
-            queue.unshift({ start: chunk.end + 1, end: next.end });
+
+          const offset = chunk.start - job.req.originalBegin;
+          if (offset < 0 || offset + chunk.data.byteLength > job.req.buffer.byteLength) {
+            fail(new Error("Byte range exceeded requested PDF interval."));
+            return;
           }
+
+          job.req.buffer.set(chunk.data, offset);
+          job.req.receivedBytes += chunk.data.byteLength;
+          job.req.pendingSubranges -= 1;
+
+          // If the server clamped the response smaller than requested, enqueue the remaining tail.
+          if (chunk.end < job.end) {
+            job.req.pendingSubranges += 1;
+            queue.unshift({ req: job.req, start: chunk.end + 1, end: job.end });
+          }
+
+          // PDF.js v6 PDFDataTransportStream expects exactly ONE onDataRange(originalBegin, bytes)
+          // per original requestDataRange(begin, end) call.
+          if (job.req.pendingSubranges === 0) {
+            if (job.req.receivedBytes !== job.req.buffer.byteLength) {
+              fail(new Error("Incomplete private PDF byte range assembled."));
+              return;
+            }
+            job.req.done = true;
+            target.onDataRange(job.req.originalBegin, job.req.buffer);
+          }
+
           pump();
         })
         .catch((cause: unknown) => {
@@ -89,14 +127,25 @@ export function createBoundedRangeScheduler(options: {
 
   return {
     requestDataRange(begin: number, end: number) {
-      if (failed || combinedSignal.aborted) return;
+      if (failed || combinedSignal.aborted || safeByteSize <= 0) return;
+      if (!Number.isFinite(begin) || !Number.isFinite(end)) return;
       const clampedStart = Math.max(0, Math.floor(begin));
-      const clampedEndExclusive = Math.min(byteSize, Math.floor(end));
-      if (clampedStart >= clampedEndExclusive) return;
+      const clampedEndExclusive = Math.min(safeByteSize, Math.floor(end));
+      const totalLen = clampedEndExclusive - clampedStart;
+      if (totalLen <= 0 || totalLen > safeByteSize) return;
+
+      const req: AggregateRequest = {
+        originalBegin: clampedStart,
+        buffer: new Uint8Array(totalLen),
+        receivedBytes: 0,
+        pendingSubranges: 0,
+        done: false,
+      };
 
       for (let cursor = clampedStart; cursor < clampedEndExclusive; cursor += chunkLimit) {
         const subEnd = Math.min(clampedEndExclusive - 1, cursor + chunkLimit - 1);
-        queue.push({ start: cursor, end: subEnd });
+        req.pendingSubranges += 1;
+        queue.push({ req, start: cursor, end: subEnd });
       }
       pump();
     },

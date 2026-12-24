@@ -51,6 +51,8 @@ jobs:
           go run ./cmd/migrate -dir up
           go run ./cmd/migrate -dir down -version 0002_cover_attempts
           go run ./cmd/migrate -dir up -version 0002_cover_attempts
+          go run ./cmd/migrate -dir down -version 0006_edition_pdfs
+          go run ./cmd/migrate -dir up -version 0006_edition_pdfs
 
       - name: Create isolated empty databases for Go integration tests
         env:
@@ -59,7 +61,7 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: ci_local_password
         run: |
-          for db in shelf_test_app shelf_test_covers shelf_test_providers shelf_test_maintenance; do
+          for db in shelf_test_app shelf_test_covers shelf_test_providers shelf_test_maintenance shelf_test_pdfs; do
             createdb "$db"
           done
 
@@ -69,6 +71,7 @@ jobs:
           SHELF_TEST_COVERS_DATABASE_URL: postgres://postgres:ci_local_password@127.0.0.1:5432/shelf_test_covers?sslmode=disable
           SHELF_TEST_PROVIDERS_DATABASE_URL: postgres://postgres:ci_local_password@127.0.0.1:5432/shelf_test_providers?sslmode=disable
           SHELF_TEST_MAINTENANCE_DATABASE_URL: postgres://postgres:ci_local_password@127.0.0.1:5432/shelf_test_maintenance?sslmode=disable
+          SHELF_TEST_PDFS_DATABASE_URL: postgres://postgres:ci_local_password@127.0.0.1:5432/shelf_test_pdfs?sslmode=disable
         run: go test -race ./...
 
   frontend:

@@ -75,12 +75,28 @@ function createCurvedPageGeometry(side: "left" | "right", width: number, height:
   return geom;
 }
 
-function computeCappedScale(baseWidth: number, baseHeight: number, desiredScale: number): number {
-  const safeW = Math.max(1, baseWidth);
-  const safeH = Math.max(1, baseHeight);
-  const maxDimScale = Math.min(MAX_CANVAS_DIM / safeW, MAX_CANVAS_DIM / safeH);
-  const maxAreaScale = Math.sqrt(MAX_CANVAS_PIXELS / (safeW * safeH));
-  return Math.max(0.1, Math.min(desiredScale, maxDimScale, maxAreaScale));
+export function computeCappedScale(
+  baseWidth: number,
+  baseHeight: number,
+  desiredScale: number,
+): number | null {
+  if (
+    !Number.isFinite(baseWidth) ||
+    !Number.isFinite(baseHeight) ||
+    !Number.isFinite(desiredScale) ||
+    baseWidth <= 0 ||
+    baseHeight <= 0 ||
+    desiredScale <= 0
+  ) {
+    return null;
+  }
+  const maxDimScale = Math.min(MAX_CANVAS_DIM / baseWidth, MAX_CANVAS_DIM / baseHeight);
+  const maxAreaScale = Math.sqrt(MAX_CANVAS_PIXELS / (baseWidth * baseHeight));
+  const scale = Math.min(desiredScale, maxDimScale, maxAreaScale);
+  if (!Number.isFinite(scale) || scale <= 0) {
+    return null;
+  }
+  return scale;
 }
 
 function clearCanvas(canvas: HTMLCanvasElement | null, fillStyle = "#1b1916") {
@@ -528,10 +544,15 @@ export default function PrivatePdfReaderModal({
         if (runId !== renderSerialRef.current) return;
         const baseViewport = pdfPage.getViewport({ scale: 1 });
         const cappedScale = computeCappedScale(baseViewport.width, baseViewport.height, desiredScale);
+        if (cappedScale === null) {
+          throw new Error("This PDF page has invalid dimensions and cannot be rendered.");
+        }
         const viewport = pdfPage.getViewport({ scale: cappedScale });
 
-        targetCanvas.width = Math.max(1, Math.floor(viewport.width));
-        targetCanvas.height = Math.max(1, Math.floor(viewport.height));
+        const canvasW = Math.min(MAX_CANVAS_DIM, Math.max(1, Math.floor(viewport.width)));
+        const canvasH = Math.min(MAX_CANVAS_DIM, Math.max(1, Math.floor(viewport.height)));
+        targetCanvas.width = canvasW;
+        targetCanvas.height = canvasH;
         ctx.save();
         ctx.fillStyle = "#faf6ee";
         ctx.fillRect(0, 0, targetCanvas.width, targetCanvas.height);

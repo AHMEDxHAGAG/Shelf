@@ -94,6 +94,7 @@ Four Go integration test suites run when given their own **empty local PostgreSQ
 - `SHELF_TEST_COVERS_DATABASE_URL` (`internal/covers`)
 - `SHELF_TEST_PROVIDERS_DATABASE_URL` (`internal/providers`)
 - `SHELF_TEST_MAINTENANCE_DATABASE_URL` (`cmd/maintenance`)
+- `SHELF_TEST_PDFS_DATABASE_URL` (`internal/pdfs`)
 
 ### 6. Orphan Cover Cleanup
 
