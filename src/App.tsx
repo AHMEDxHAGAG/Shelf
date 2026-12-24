@@ -24,7 +24,7 @@ import { BookIndex } from "@/features/shelf/BookIndex";
 import { Shelf3D } from "@/features/shelf/Shelf3D";
 import type { BookLaunchOrigin } from "@/features/shelf/types";
 import { SPACE_NAME_MAX_LENGTH, SpaceSwitcher } from "@/features/spaces";
-import { TrashPanel } from "@/features/trash";
+import { TrashPanel, useTrashCount } from "@/features/trash";
 import { createBookSounds, prefersReducedMotion, type BookSounds } from "@/lib/audio";
 import { useShelfPolling, type ShelfCache } from "@/queries/useShelfPolling";
 import { useSpaceMembers } from "@/queries/useSpaceMembers";
@@ -420,6 +420,7 @@ function SpaceWorkspace({
   const memberList = useMemo(() => Object.values(membersById), [membersById]);
   const membership = membersById[profile.id] ?? space.my_membership;
   const flags = membership.flags;
+  const trashCount = useTrashCount(space.id, flags.can_delete_books);
   const [query, setQuery] = useState("");
   const [indexView, setIndexView] = useState(false);
   const [settings, setSettings] = useState(false);
@@ -459,14 +460,16 @@ function SpaceWorkspace({
   }, [lostAccess, onUnavailable]);
 
   const refreshMembers = directory.refresh;
+  const refreshTrashCount = trashCount.refresh;
   useEffect(() => {
     if (!snapshot?.revision || lostAccess) return;
     if (lastMemberRevision.current && lastMemberRevision.current !== snapshot.revision) {
       void refreshMembers();
+      void refreshTrashCount();
       onRefreshSpaces();
     }
     lastMemberRevision.current = snapshot.revision;
-  }, [lostAccess, onRefreshSpaces, refreshMembers, snapshot?.revision]);
+  }, [lostAccess, onRefreshSpaces, refreshMembers, refreshTrashCount, snapshot?.revision]);
 
   useEffect(() => {
     const current = membersById[profile.id];
@@ -547,6 +550,7 @@ function SpaceWorkspace({
     setQuery("");
     closePanel();
     invalidate();
+    void trashCount.refresh();
     if (bookId) selectBook(bookId);
   }
 
@@ -745,6 +749,11 @@ function SpaceWorkspace({
                     role="menuitem"
                     size="sm"
                     variant="ghost"
+                    aria-label={
+                      trashCount.count
+                        ? `Trash, ${trashCount.count} ${trashCount.count === 1 ? "deleted book" : "deleted books"}`
+                        : undefined
+                    }
                     onClick={() => {
                       setSettings(false);
                       setPanel("trash");
@@ -752,6 +761,14 @@ function SpaceWorkspace({
                     className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
                   >
                     <Trash2 size={14} className="text-muted" aria-hidden="true" /> Trash
+                    {trashCount.count ? (
+                      <span
+                        aria-hidden="true"
+                        className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-accent px-1.5 py-0.5 text-[11px] font-semibold text-surface tabular-nums"
+                      >
+                        {trashCount.count}
+                      </span>
+                    ) : null}
                   </Button>
                 )}
               </div>
@@ -841,6 +858,8 @@ function SpaceWorkspace({
       {!selectedBookId && panel === "trash" && flags.can_delete_books && (
         <Dialog open onClose={closePanel} returnFocusRef={manageButtonRef} title="Deleted books" size="lg">
           <TrashPanel spaceId={space.id} canDeleteBooks hideHeading candidate={restoreCandidate}
+            membersById={membersById}
+            onTrashCountChange={trashCount.setCount}
             onRestored={(book) => afterBookMutation(book.id)} onSelectExisting={afterBookMutation} />
         </Dialog>
       )}
