@@ -1,5 +1,6 @@
 import { ArrowUpRight } from "lucide-react";
-import { BookCover } from "@/ui";
+import { BookCover, cx } from "@/ui";
+import { READING_STATUS_META } from "./readingStatus";
 import type { Card } from "./types";
 
 interface BookIndexProps {
@@ -14,6 +15,7 @@ export function BookIndex({ books, userId, onSelect }: BookIndexProps) {
       {books.map((book, index) => {
         const mine = book.readers.find((reader) => reader.user_id === userId);
         const percent = mine?.percent;
+        const statusMeta = mine?.status ? READING_STATUS_META[mine.status] : null;
         return (
           <li key={book.id} className="index-entry" style={{ animationDelay: `${Math.min(index, 10) * 25}ms` }}>
             <button
@@ -25,6 +27,16 @@ export function BookIndex({ books, userId, onSelect }: BookIndexProps) {
                 <span className="block font-serif text-xl leading-tight text-accent sm:text-2xl">{book.title}</span>
                 <span className="text-xs text-muted sm:text-sm">{book.author}</span>
               </span>
+              {statusMeta && (
+                <span
+                  className={cx(
+                    "shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap",
+                    statusMeta.badgeClass,
+                  )}
+                >
+                  {statusMeta.shortLabel}
+                </span>
+              )}
               {percent != null && (
                 <span className="w-16 text-right text-xs font-medium text-accent tabular-nums sm:w-32">
                   <span className="sr-only">Your progress </span>{percent}%

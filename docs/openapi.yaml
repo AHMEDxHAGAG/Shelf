@@ -1640,6 +1640,31 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+    delete:
+      tags: [progress]
+      summary: Stop tracking a book
+      operationId: stopTrackingBook
+      x-shelf-permission: T
+      description: Deletes the actor's tracking row, chapter checks, and page bookmark for the book and removes them from its Reading Circle. Idempotent when the actor is not currently tracking the book.
+      responses:
+        '204':
+          description: Stopped tracking the book.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters/{chapterId}/check:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
@@ -3410,6 +3435,10 @@ components:
           type: integer
           minimum: -1000
           maximum: 10000
+    ReadingStatus:
+      type: string
+      enum: [want_to_read, reading, paused, finished, dnf]
+      description: Per-reader explicit reading status for a tracked book.
     Reader:
       type: object
       additionalProperties: false
@@ -3421,6 +3450,8 @@ components:
         edition_id:
           type: string
           format: uuid
+        status:
+          $ref: '#/components/schemas/ReadingStatus'
         done:
           type: integer
           minimum: 0
@@ -3465,6 +3496,8 @@ components:
         edition_id:
           type: string
           format: uuid
+        status:
+          $ref: '#/components/schemas/ReadingStatus'
         done:
           type: integer
           minimum: 0
@@ -3976,6 +4009,8 @@ components:
           type: string
           pattern: ^(0|[1-9][0-9]{0,18})$
           description: Decimal bigint string. Use "0" to start tracking when no personal tracking row exists.
+        status:
+          $ref: '#/components/schemas/ReadingStatus'
     SetChapterCheck:
       type: object
       additionalProperties: false

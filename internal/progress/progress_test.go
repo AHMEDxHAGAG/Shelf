@@ -541,22 +541,24 @@ func TestListReadersForBooksScansCurrentChapter(t *testing.T) {
 					*(dest[0].(*uuid.UUID)) = bookID
 					*(dest[1].(*string)) = "alice"
 					*(dest[2].(*uuid.UUID)) = edID
-					*(dest[3].(*int)) = 1
-					*(dest[4].(*int)) = 3
-					*(dest[5].(**uuid.UUID)) = &chID
-					*(dest[6].(**string)) = strPtr("Chapter 2")
-					*(dest[7].(**int)) = intPtr(1)
+					*(dest[3].(*ReadingStatus)) = StatusReading
+					*(dest[4].(*int)) = 1
+					*(dest[5].(*int)) = 3
+					*(dest[6].(**uuid.UUID)) = &chID
+					*(dest[7].(**string)) = strPtr("Chapter 2")
+					*(dest[8].(**int)) = intPtr(1)
 					return nil
 				},
 				func(dest ...any) error {
 					*(dest[0].(*uuid.UUID)) = bookID
 					*(dest[1].(*string)) = "bob"
 					*(dest[2].(*uuid.UUID)) = edID
-					*(dest[3].(*int)) = 3
+					*(dest[3].(*ReadingStatus)) = StatusFinished
 					*(dest[4].(*int)) = 3
-					*(dest[5].(**uuid.UUID)) = nil
-					*(dest[6].(**string)) = nil
-					*(dest[7].(**int)) = nil
+					*(dest[5].(*int)) = 3
+					*(dest[6].(**uuid.UUID)) = nil
+					*(dest[7].(**string)) = nil
+					*(dest[8].(**int)) = nil
 					return nil
 				},
 			},
@@ -611,12 +613,13 @@ func TestGetMineScansCurrentChapter(t *testing.T) {
 			row: fakeRow{
 				scan: func(dest ...any) error {
 					*(dest[0].(*uuid.UUID)) = edID
-					*(dest[1].(*string)) = "4"
-					*(dest[2].(*int)) = 3
-					*(dest[3].(*[]uuid.UUID)) = []uuid.UUID{ch1}
-					*(dest[4].(**uuid.UUID)) = &ch2
-					*(dest[5].(**string)) = strPtr("Second Chapter")
-					*(dest[6].(**int)) = intPtr(1)
+					*(dest[1].(*ReadingStatus)) = StatusReading
+					*(dest[2].(*string)) = "4"
+					*(dest[3].(*int)) = 3
+					*(dest[4].(*[]uuid.UUID)) = []uuid.UUID{ch1}
+					*(dest[5].(**uuid.UUID)) = &ch2
+					*(dest[6].(**string)) = strPtr("Second Chapter")
+					*(dest[7].(**int)) = intPtr(1)
 					return nil
 				},
 			},
@@ -690,6 +693,13 @@ func testIntegrationDB(t *testing.T) *db.DB {
 		t.Fatal(err)
 	}
 	if _, err := database.Exec(t.Context(), string(pageMigration)); err != nil {
+		t.Fatal(err)
+	}
+	statusMigration, err := migrations.Migrations.ReadFile("migrations/0008_reading_status.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(statusMigration)); err != nil {
 		t.Fatal(err)
 	}
 	return database
@@ -989,6 +999,103 @@ func TestSetPositionAndCurrentChapterIntegration(t *testing.T) {
 		t.Fatalf("re-checking ch1 resurrected stale page on ch2: %+v", mine)
 	}
 
+	// Explicit reading status updates preserve chapter checks and page bookmark.
+	meURL := fmt.Sprintf("/api/v1/spaces/%s/books/%s/progress/me", spaceID, bookID)
+	call("PUT", meURL, "alice", fmt.Sprintf(`{"edition_id":%q,"version":"12","status":"invalid_status"}`, edID), 422)
+	setPage(ch2, "77", "12", 200)
+	w = call("PUT", meURL, "alice", fmt.Sprintf(`{"edition_id":%q,"version":"13","status":"paused"}`, edID), 200)
+	mine = decodeMine(w)
+	if mine.Version != "14" || mine.Status != StatusPaused || mine.Done != 2 || mine.CurrentPage == nil || *mine.CurrentPage != 77 {
+		t.Fatalf("setting status=paused lost progress: %+v", mine)
+	}
+	// Setting the same status on the same edition is an idempotent no-op.
+	revBefore = spaceRev()
+	w = call("PUT", meURL, "alice", fmt.Sprintf(`{"edition_id":%q,"version":"14","status":"paused"}`, edID), 200)
+	mine = decodeMine(w)
+	if mine.Version != "14" || mine.Status != StatusPaused || spaceRev() != revBefore {
+		t.Fatalf("setting unchanged status bumped version/revision: %+v", mine)
+	}
+	w = call("PUT", meURL, "alice", fmt.Sprintf(`{"edition_id":%q,"version":"14","status":"dnf"}`, edID), 200)
+	mine = decodeMine(w)
+	if mine.Version != "15" || mine.Status != StatusDNF || mine.Done != 2 {
+		t.Fatalf("setting status=dnf failed: %+v", mine)
+	}
+	// Reset progress keeps tracking row and resets status to want_to_read.
+	w = call("PUT", posURL, "alice", `{"mode":"reset","version":"15","edition_version":"1"}`, 200)
+	mine = decodeMine(w)
+	if mine.Status != StatusWantToRead || mine.Done != 0 || mine.CurrentPage != nil {
+		t.Fatalf("reset progress did not reset status to want_to_read: %+v", mine)
+	}
+	// Re-check a chapter -> reading; mark finished -> finished.
+	w = call("PUT", ch1CheckURL, "alice", fmt.Sprintf(`{"checked":true,"version":%q,"edition_version":"1"}`, mine.Version), 200)
+	mine = decodeMine(w)
+	if mine.Status != StatusReading || mine.Done != 1 {
+		t.Fatalf("checking first chapter did not set status=reading: %+v", mine)
+	}
+	w = call("PUT", posURL, "alice", fmt.Sprintf(`{"mode":"finished","version":%q,"edition_version":"1"}`, mine.Version), 200)
+	mine = decodeMine(w)
+	if mine.Status != StatusFinished || mine.Done != 3 {
+		t.Fatalf("mode=finished did not set status=finished: %+v", mine)
+	}
+	// Unchecking one chapter from finished moves status back to reading.
+	w = call("PUT", ch1CheckURL, "alice", fmt.Sprintf(`{"checked":false,"version":%q,"edition_version":"1"}`, mine.Version), 200)
+	mine = decodeMine(w)
+	if mine.Status != StatusReading || mine.Done != 2 {
+		t.Fatalf("unchecking chapter from finished did not set status=reading: %+v", mine)
+	}
+
+	// DELETE /progress/me removes tracking + chapter checks and removes reader from Reading Circle.
+	call("DELETE", fmt.Sprintf("/api/v1/spaces/%s/books/%s/progress/me", spaceID, uuid.New()), "alice", "", 404)
+	call("DELETE", meURL, "outsider", "", 404)
+	revBefore = spaceRev()
+	call("DELETE", meURL, "alice", "", 204)
+	if spaceRev() != revBefore+1 {
+		t.Fatalf("DELETE /progress/me did not bump space revision: got %d want %d", spaceRev(), revBefore+1)
+	}
+	var remainingTracking, remainingChecks int
+	if err := database.QueryRow(ctx, `SELECT count(*) FROM shelf.tracking WHERE space_id = $1 AND book_id = $2 AND user_id = 'alice'`, spaceID, bookID).Scan(&remainingTracking); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.QueryRow(ctx, `SELECT count(*) FROM shelf.chapter_checks WHERE space_id = $1 AND book_id = $2 AND user_id = 'alice'`, spaceID, bookID).Scan(&remainingChecks); err != nil {
+		t.Fatal(err)
+	}
+	if remainingTracking != 0 || remainingChecks != 0 {
+		t.Fatalf("DELETE /progress/me left rows behind: tracking=%d checks=%d", remainingTracking, remainingChecks)
+	}
+	w = call("GET", progressURL, "alice", "", 200)
+	var afterDelete Progress
+	if err := json.Unmarshal(w.Body.Bytes(), &afterDelete); err != nil {
+		t.Fatal(err)
+	}
+	if afterDelete.Mine != nil || len(afterDelete.Readers) != 1 || afterDelete.Readers[0].UserID != "bob" || afterDelete.Readers[0].CurrentChapterID != nil {
+		t.Fatalf("expected alice removed from Reading Circle leaving only bob, got %+v", afterDelete)
+	}
+	// Repeating DELETE /progress/me is idempotent 204 without bumping revision.
+	revBefore = spaceRev()
+	call("DELETE", meURL, "alice", "", 204)
+	if spaceRev() != revBefore {
+		t.Fatalf("idempotent DELETE /progress/me bumped revision: got %d want %d", spaceRev(), revBefore)
+	}
+	// After stopping tracking, alice can start tracking again with version "0".
+	w = call("PUT", meURL, "alice", fmt.Sprintf(`{"edition_id":%q,"version":"0","status":"want_to_read"}`, edID), 200)
+	mine = decodeMine(w)
+	if mine.Version != "1" || mine.Status != StatusWantToRead || mine.Done != 0 {
+		t.Fatalf("expected fresh tracking row after DELETE, got %+v", mine)
+	}
+
+}
+
+func TestValidStatus(t *testing.T) {
+	for _, s := range []ReadingStatus{StatusWantToRead, StatusReading, StatusPaused, StatusFinished, StatusDNF} {
+		if !ValidStatus(s) {
+			t.Fatalf("ValidStatus(%q) = false, want true", s)
+		}
+	}
+	for _, s := range []ReadingStatus{"", "completed", "READING", "dropped"} {
+		if ValidStatus(s) {
+			t.Fatalf("ValidStatus(%q) = true, want false", s)
+		}
+	}
 }
 
 func TestStaleVersionDiscriminator(t *testing.T) {

@@ -180,6 +180,13 @@ func TestGoogleProfileSyncAfterIdentityMigration(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("repeated sign-in created %d profiles, want 1", count)
 	}
+	statusScript, err := migrations.Migrations.ReadFile("migrations/0008_reading_status.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(statusScript)); err != nil {
+		t.Fatal(err)
+	}
 	var photo bytes.Buffer
 	if err := jpeg.Encode(&photo, image.NewRGBA(image.Rect(0, 0, 4, 4)), nil); err != nil {
 		t.Fatal(err)

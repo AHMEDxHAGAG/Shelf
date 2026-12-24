@@ -21,6 +21,11 @@ import { PortfolioPage } from "@/features/portfolio";
 import { BookSearchPanel, CoverPicker } from "@/features/search";
 import { BookLaunchOverlay } from "@/features/shelf/BookLaunchOverlay";
 import { BookIndex } from "@/features/shelf/BookIndex";
+import {
+  READING_STATUS_FILTER_OPTIONS,
+  resolveReadingStatus,
+  type ReadingStatusFilter,
+} from "@/features/shelf/readingStatus";
 import { Shelf3D } from "@/features/shelf/Shelf3D";
 import type { BookLaunchOrigin } from "@/features/shelf/types";
 import { DeleteSpaceDialog, SPACE_NAME_MAX_LENGTH, SpaceSwitcher } from "@/features/spaces";
@@ -432,6 +437,7 @@ function SpaceWorkspace({
   const flags = membership.flags;
   const trashCount = useTrashCount(space.id, flags.can_delete_books);
   const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<ReadingStatusFilter>("all");
   const [indexView, setIndexView] = useState(false);
   const [settings, setSettings] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
@@ -565,8 +571,16 @@ function SpaceWorkspace({
   }
 
   const term = query.trim().toLocaleLowerCase();
-  const books = snapshot?.books.filter(book =>
-    !term || (book.title + " " + book.author).toLocaleLowerCase().includes(term));
+  const hasFilters = Boolean(term) || statusFilter !== "all";
+  const books = snapshot?.books.filter((book) => {
+    if (term && !(book.title + " " + book.author).toLocaleLowerCase().includes(term)) {
+      return false;
+    }
+    if (statusFilter === "all") return true;
+    const mine = book.readers.find((reader) => reader.user_id === profile.id);
+    if (statusFilter === "untracked") return !mine;
+    return mine ? resolveReadingStatus(mine) === statusFilter : false;
+  });
   const browsing = !addOpen && !selectedBookId && !panel;
 
   useEffect(() => {
@@ -651,7 +665,7 @@ function SpaceWorkspace({
         </div>
 
         <div className="mb-5 flex flex-wrap items-center gap-2">
-          <label className="shelf-search flex h-10 w-full items-center gap-2 text-muted sm:mr-auto sm:w-64 lg:w-80">
+          <label className="shelf-search flex h-10 w-full items-center gap-2 text-muted sm:w-64 lg:w-80">
             <Search size={15} className="shrink-0" aria-hidden="true" />
             <input
               type="search"
@@ -662,6 +676,18 @@ function SpaceWorkspace({
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
+          <select
+            aria-label="Filter by reading status"
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(event.target.value as ReadingStatusFilter)}
+            className="h-10 rounded-lg border border-line bg-surface/90 px-2.5 text-xs font-medium text-ink focus:border-accent focus:outline-none sm:mr-auto"
+          >
+            {READING_STATUS_FILTER_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
 
           {!reducedMotion && (
             <Button
@@ -911,11 +937,17 @@ function SpaceWorkspace({
             <div className="shelf3d-bay">
               <div className="shelf3d-row">
                 <div className="m-auto text-center font-serif text-xl text-[#f5e7cb] italic">
-                  {term ? (
+                  {hasFilters ? (
                     <>
                       No matching books{" "}
-                      <button className="underline underline-offset-4 hover:text-white" onClick={() => setQuery("")}>
-                        Clear search
+                      <button
+                        className="underline underline-offset-4 hover:text-white"
+                        onClick={() => {
+                          setQuery("");
+                          setStatusFilter("all");
+                        }}
+                      >
+                        {statusFilter === "all" ? "Clear search" : "Clear filters"}
                       </button>
                     </>
                   ) : (

@@ -557,6 +557,7 @@ func TestLoadTrackedBooksQuery(t *testing.T) {
 					*(dest[9].(*int)) = 10
 					*(dest[10].(**time.Time)) = &now
 					*(dest[11].(**int)) = intPtr(12)
+					*(dest[12].(*string)) = "finished"
 					return nil
 				},
 			},
@@ -567,13 +568,35 @@ func TestLoadTrackedBooksQuery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadTrackedBooks error: %v", err)
 	}
-	for _, snippet := range []string{"m.left_at IS NULL", "b.active", "c.retired_at IS NULL", "shelf.covers", "max(ck.checked_at)", "current_page"} {
+	for _, snippet := range []string{"m.left_at IS NULL", "b.active", "c.retired_at IS NULL", "shelf.covers", "max(ck.checked_at)", "current_page", "t.status"} {
 		if !strings.Contains(q.sql, snippet) {
 			t.Fatalf("expected SQL to contain %q, got:\n%s", snippet, q.sql)
 		}
 	}
-	if len(got) != 1 || got[0].BookID != bookID || got[0].Pages == nil || *got[0].Pages != 688 {
+	if len(got) != 1 || got[0].BookID != bookID || got[0].Pages == nil || *got[0].Pages != 688 || got[0].Status != "finished" {
 		t.Fatalf("unexpected rows: %+v", got)
+	}
+}
+
+func TestBuildPortfolioFiltersByReadingStatus(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	profile := profileRow{DisplayName: "Ada"}
+	rows := []trackedBookRow{
+		{BookID: uuid.New(), Title: "Want", Author: "A", NormTitle: "want", NormAuthor: "a", EditionLabel: "Ed", TotalChapters: 10, CompletedChapters: 0, Status: "want_to_read"},
+		{BookID: uuid.New(), Title: "Reading", Author: "B", NormTitle: "reading", NormAuthor: "b", EditionLabel: "Ed", TotalChapters: 10, CompletedChapters: 4, LastReadAt: &now, Status: "reading"},
+		{BookID: uuid.New(), Title: "Paused", Author: "C", NormTitle: "paused", NormAuthor: "c", EditionLabel: "Ed", TotalChapters: 10, CompletedChapters: 5, LastReadAt: &now, Status: "paused"},
+		{BookID: uuid.New(), Title: "Dropped", Author: "D", NormTitle: "dropped", NormAuthor: "d", EditionLabel: "Ed", TotalChapters: 10, CompletedChapters: 2, LastReadAt: &now, Status: "dnf"},
+		{BookID: uuid.New(), Title: "Done Zero", Author: "E", NormTitle: "done zero", NormAuthor: "e", EditionLabel: "Ed", Pages: intPtr(200), TotalChapters: 0, CompletedChapters: 0, LastReadAt: &now, Status: "finished"},
+	}
+	p := buildPortfolio(profile, rows)
+	if len(p.FinishedBooks) != 1 || p.FinishedBooks[0].Title != "Done Zero" || p.FinishedBooks[0].Percent != 100 {
+		t.Fatalf("unexpected finished books: %+v", p.FinishedBooks)
+	}
+	if len(p.CurrentlyReading) != 1 || p.CurrentlyReading[0].Title != "Reading" || p.CurrentlyReading[0].Percent != 40 {
+		t.Fatalf("unexpected currently reading: %+v", p.CurrentlyReading)
+	}
+	if p.Stats.BooksFinished != 1 || p.Stats.CurrentlyReading != 1 || p.Stats.PagesRead != 200 || p.Stats.ChaptersRead != 11 {
+		t.Fatalf("unexpected stats: %+v", p.Stats)
 	}
 }
 
@@ -618,6 +641,7 @@ func testIntegrationDB(t *testing.T) *db.DB {
 		"migrations/0003_reader_portfolio.up.sql",
 		"migrations/0004_reading_page.up.sql",
 		"migrations/0005_profile_identity.up.sql",
+		"migrations/0008_reading_status.up.sql",
 	}
 	for _, file := range migrationFiles {
 		script, err := migrations.Migrations.ReadFile(file)
@@ -632,6 +656,7 @@ func testIntegrationDB(t *testing.T) *db.DB {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		for _, file := range []string{
+			"migrations/0008_reading_status.down.sql",
 			"migrations/0005_profile_identity.down.sql",
 			"migrations/0004_reading_page.down.sql",
 			"migrations/0003_reader_portfolio.down.sql",
@@ -772,12 +797,12 @@ func TestPortfolioIntegration(t *testing.T) {
 			       ($9, $14, 'Ch 1', 0, NULL),
 			       ($10, $15, 'Ch 1', 0, NULL)`,
 			[]any{ch1a, ch1b, ch1Retired, ch1DupA, ch1DupB, ch2a, ch2b, ch2c, trashedCh, leftCh, ed1, ed1Dup, ed2, trashedEd, leftEd}},
-		{`INSERT INTO shelf.tracking (space_id, user_id, book_id, edition_id)
-			VALUES ($1, 'ada1', $4, $9),
-			       ($2, 'ada1', $5, $10),
-			       ($1, 'ada1', $6, $11),
-			       ($1, 'ada1', $7, $12),
-			       ($3, 'ada1', $8, $13)`,
+		{`INSERT INTO shelf.tracking (space_id, user_id, book_id, edition_id, status)
+			VALUES ($1, 'ada1', $4, $9, 'finished'),
+			       ($2, 'ada1', $5, $10, 'finished'),
+			       ($1, 'ada1', $6, $11, 'reading'),
+			       ($1, 'ada1', $7, $12, 'reading'),
+			       ($3, 'ada1', $8, $13, 'finished')`,
 			[]any{space1, space2, leftSpace, book1, book1Dup, book2, trashedBook, leftBook, ed1, ed1Dup, ed2, trashedEd, leftEd}},
 		{`INSERT INTO shelf.chapter_checks (space_id, user_id, book_id, edition_id, chapter_id, checked_at)
 			VALUES ($1, 'ada1', $4, $9, $14, $21),
