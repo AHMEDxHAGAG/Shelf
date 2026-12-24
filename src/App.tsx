@@ -431,6 +431,7 @@ function SpaceWorkspace({
   const heading = useRef<HTMLHeadingElement>(null);
   const manageRef = useRef<HTMLDivElement>(null);
   const manageButtonRef = useRef<HTMLButtonElement>(null);
+  const manageMenuRef = useRef<HTMLDivElement>(null);
   const shelfScroll = useRef(0);
   const shelfTrigger = useRef<HTMLElement>(null);
   const openedFromShelfRef = useRef(false);
@@ -560,6 +561,10 @@ function SpaceWorkspace({
 
   useEffect(() => {
     if (!settings) return;
+    const frame = requestAnimationFrame(() => {
+      const first = manageMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]');
+      first?.focus();
+    });
     function onMouseDown(event: MouseEvent) {
       if (manageRef.current && !manageRef.current.contains(event.target as Node)) {
         setSettings(false);
@@ -569,11 +574,36 @@ function SpaceWorkspace({
       if (event.key === "Escape") {
         setSettings(false);
         manageButtonRef.current?.focus();
+        return;
+      }
+      if (!manageMenuRef.current?.contains(event.target as Node)) return;
+      const items = Array.from(
+        manageMenuRef.current.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+      );
+      if (items.length === 0) return;
+      const activeIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        items[(activeIdx + 1) % items.length]?.focus();
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        items[(activeIdx - 1 + items.length) % items.length]?.focus();
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        items[0]?.focus();
+      } else if (event.key === "End") {
+        event.preventDefault();
+        items[items.length - 1]?.focus();
+      } else if (event.key === "Tab") {
+        event.preventDefault();
+        setSettings(false);
+        manageButtonRef.current?.focus();
       }
     }
     document.addEventListener("mousedown", onMouseDown);
     document.addEventListener("keydown", onKeyDown);
     return () => {
+      cancelAnimationFrame(frame);
       document.removeEventListener("mousedown", onMouseDown);
       document.removeEventListener("keydown", onKeyDown);
     };
@@ -613,7 +643,7 @@ function SpaceWorkspace({
               type="search"
               aria-label="Search shelf"
               placeholder="Search title or author..."
-              className="h-full min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-muted/80 focus:outline-none"
+              className="h-full min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-muted/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-transparent forced-colors:focus-visible:outline-[Highlight]"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -639,8 +669,15 @@ function SpaceWorkspace({
               size="sm"
               variant="secondary"
               aria-label="Shelf settings"
+              aria-haspopup="menu"
               aria-expanded={settings}
               onClick={() => setSettings((open) => !open)}
+              onKeyDown={(event) => {
+                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                  event.preventDefault();
+                  setSettings(true);
+                }
+              }}
               className={
                 settings
                   ? "gap-1.5 border-ink/25 bg-surface px-2.5 text-xs font-medium text-ink shadow-none"
@@ -657,9 +694,15 @@ function SpaceWorkspace({
             </Button>
 
             {settings && (
-              <div className="shelf-menu absolute left-0 top-full z-30 mt-1.5 w-48 rounded-xl border border-line bg-surface p-1.5 shadow-[0_14px_32px_-12px_rgba(24,20,14,0.22)] sm:left-auto sm:right-0">
+              <div
+                ref={manageMenuRef}
+                role="menu"
+                aria-label="Shelf settings"
+                className="shelf-menu absolute left-0 top-full z-30 mt-1.5 w-48 rounded-xl border border-line bg-surface p-1.5 shadow-[0_14px_32px_-12px_rgba(24,20,14,0.22)] sm:left-auto sm:right-0"
+              >
                 {membership.is_owner && (
                   <Button
+                    role="menuitem"
                     size="sm"
                     variant="ghost"
                     onClick={() => {
@@ -672,6 +715,7 @@ function SpaceWorkspace({
                   </Button>
                 )}
                 <Button
+                  role="menuitem"
                   size="sm"
                   variant="ghost"
                   onClick={() => {
@@ -684,6 +728,7 @@ function SpaceWorkspace({
                 </Button>
                 {canSeeInvites && (
                   <Button
+                    role="menuitem"
                     size="sm"
                     variant="ghost"
                     onClick={() => {
@@ -697,6 +742,7 @@ function SpaceWorkspace({
                 )}
                 {flags.can_delete_books && (
                   <Button
+                    role="menuitem"
                     size="sm"
                     variant="ghost"
                     onClick={() => {
@@ -772,28 +818,29 @@ function SpaceWorkspace({
         onDone={clearLaunchOrigin}
       />
       {!selectedBookId && panel === "rename" && membership.is_owner && (
-        <RenameSpaceDialog space={space} latestRevision={snapshot?.revision ?? space.revision} onClose={closePanel} onSaved={(saved) => {
+        <RenameSpaceDialog space={space} latestRevision={snapshot?.revision ?? space.revision}
+          returnFocusRef={manageButtonRef} onClose={closePanel} onSaved={(saved) => {
           onSpaceSaved(saved);
           invalidate();
         }} />
       )}
       {!selectedBookId && panel === "members" && (
-        <Dialog open onClose={closePanel} title="Space members" size="lg">
+        <Dialog open onClose={closePanel} returnFocusRef={manageButtonRef} title="Space members" size="lg">
           {directory.error && <ErrorBanner message={directory.error} onRetry={() => void directory.refresh()} />}
           <MembersPanel spaceId={space.id} members={memberList} currentUserId={profile.id}
-            canManage={membership.is_owner} onLeftSpace={onLeft} onRefresh={directory.refresh}
+            canManage={membership.is_owner} hideHeading onLeftSpace={onLeft} onRefresh={directory.refresh}
             onMemberUpdated={(member) => { directory.update(member); invalidate(); }}
             onMemberRemoved={(id) => { directory.remove(id); invalidate(); }} />
         </Dialog>
       )}
       {!selectedBookId && panel === "invites" && canSeeInvites && (
-        <Dialog open onClose={closePanel} title="Space invites" size="lg">
+        <Dialog open onClose={closePanel} returnFocusRef={manageButtonRef} title="Space invites" size="lg">
           <SpaceInvites spaceId={space.id} canInvite={flags.can_invite} onChanged={invalidate} />
         </Dialog>
       )}
       {!selectedBookId && panel === "trash" && flags.can_delete_books && (
-        <Dialog open onClose={closePanel} title="Deleted books" size="lg">
-          <TrashPanel spaceId={space.id} canDeleteBooks candidate={restoreCandidate}
+        <Dialog open onClose={closePanel} returnFocusRef={manageButtonRef} title="Deleted books" size="lg">
+          <TrashPanel spaceId={space.id} canDeleteBooks hideHeading candidate={restoreCandidate}
             onRestored={(book) => afterBookMutation(book.id)} onSelectExisting={afterBookMutation} />
         </Dialog>
       )}
@@ -915,13 +962,17 @@ function SpaceInvites({ spaceId, canInvite, onChanged }: {
   if (!invites && !error) return <LoadingState label="Loading invites..." />;
   return <>
     {error && <ErrorBanner message={error} onRetry={refresh} />}
-    {invites && <InvitesPanel spaceId={spaceId} invites={invites} canInvite={canInvite}
+    {invites && <InvitesPanel spaceId={spaceId} invites={invites} canInvite={canInvite} hideHeading
       onInviteCreated={changed} onInviteRevoked={changed} />}
   </>;
 }
 
-function RenameSpaceDialog({ space, latestRevision, onClose, onSaved }: {
-  space: Space; latestRevision: string; onClose: () => void; onSaved: (space: Space) => void;
+function RenameSpaceDialog({ space, latestRevision, returnFocusRef, onClose, onSaved }: {
+  space: Space;
+  latestRevision: string;
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
+  onClose: () => void;
+  onSaved: (space: Space) => void;
 }) {
   const [name, setName] = useState(space.name);
   const [revision, setRevision] = useState(latestRevision);
@@ -980,7 +1031,7 @@ function RenameSpaceDialog({ space, latestRevision, onClose, onSaved }: {
   }
 
   return (
-    <Dialog open title="Rename space" onClose={onClose} initialFocusRef={input} dismissible={!saving}>
+    <Dialog open title="Rename space" onClose={onClose} initialFocusRef={input} returnFocusRef={returnFocusRef} dismissible={!saving}>
       <form className="space-y-4" noValidate onSubmit={(event) => void save(event)}>
         {error && <ErrorBanner message={error} />}
         <label className="block space-y-1.5">

@@ -581,7 +581,8 @@ button:not(:disabled) {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  height: 38px;
+  min-height: 44px;
+  height: 44px;
   width: 90px;
   color: var(--shelf-muted);
   font-size: .8rem;
@@ -589,7 +590,10 @@ button:not(:disabled) {
 }
 
 @media (max-width: 639px) {
-  .view-switch button { width: 42px; }
+  .view-switch button {
+    min-width: 44px;
+    width: 44px;
+  }
 }
 
 .view-switch button[aria-pressed="true"] { color: var(--shelf-accent); }

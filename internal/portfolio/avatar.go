@@ -31,11 +31,16 @@ func normalizeAvatar(encoded string) ([]byte, bool) {
 	if err != nil {
 		return nil, false
 	}
-	var clean bytes.Buffer
-	if err := jpeg.Encode(&clean, image, &jpeg.Options{Quality: 80}); err != nil || clean.Len() > maxAvatarBytes {
-		return nil, false
+	for _, quality := range []int{80, 70, 60, 50} {
+		var clean bytes.Buffer
+		if err := jpeg.Encode(&clean, image, &jpeg.Options{Quality: quality}); err != nil {
+			return nil, false
+		}
+		if clean.Len() <= maxAvatarBytes {
+			return clean.Bytes(), true
+		}
 	}
-	return clean.Bytes(), true
+	return nil, false
 }
 
 func (r routes) getAvatar(w http.ResponseWriter, req *http.Request) {

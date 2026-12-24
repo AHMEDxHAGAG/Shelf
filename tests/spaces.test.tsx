@@ -84,6 +84,26 @@ describe("CreateSpaceDialog", () => {
     fireEvent.keyDown(screen.getByLabelText("Space name"), { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("locks body scroll, traps Tab, and handles Escape on document in modal variant", () => {
+    const onClose = vi.fn();
+    const { unmount } = render(<CreateSpaceDialog open variant="modal" onClose={onClose} />);
+    expect(document.body.style.overflow).toBe("hidden");
+
+    const closeBtn = screen.getByRole("button", { name: "Close" });
+    const submitBtn = screen.getByRole("button", { name: /create space/i });
+    submitBtn.focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(closeBtn).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(submitBtn).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(document.body.style.overflow).toBe("");
+  });
 });
 
 describe("SpaceSwitcher", () => {
@@ -232,5 +252,33 @@ describe("SpaceSwitcher", () => {
 
     const signOutBtn = screen.getByRole("button", { name: /signing out/i });
     expect(signOutBtn).toBeDisabled();
+  });
+
+  it("navigates to Create new space with ArrowDown and closes on Tab restoring trigger focus", () => {
+    const spaces = [makeSpace("s1", "Home Shelf"), makeSpace("s2", "Book Club")];
+    render(
+      <SpaceSwitcher
+        spaces={spaces}
+        currentSpaceId="s1"
+        onSelectSpace={vi.fn()}
+        profile={profile}
+        onSignOut={vi.fn()}
+      />,
+    );
+
+    const switcher = screen.getByRole("combobox", { name: /your spaces/i });
+    fireEvent.click(switcher);
+
+    const first = screen.getByRole("option", { name: /home shelf/i });
+    const second = screen.getByRole("option", { name: /book club/i });
+    const createBtn = screen.getByRole("button", { name: /create new space/i });
+
+    fireEvent.keyDown(first, { key: "ArrowDown" });
+    expect(second).toHaveFocus();
+    fireEvent.keyDown(second, { key: "ArrowDown" });
+    expect(createBtn).toHaveFocus();
+    fireEvent.keyDown(createBtn, { key: "Tab" });
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(switcher).toHaveFocus();
   });
 });

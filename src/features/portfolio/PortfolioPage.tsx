@@ -78,10 +78,35 @@ const RESERVED_HANDLES = new Set([
   "health",
 ]);
 
+const REQUEST_TIMEOUT_MS = 12_000;
+
+function withRequestTimeout(outer?: AbortSignal): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException("Request timed out.", "TimeoutError"));
+  }, REQUEST_TIMEOUT_MS);
+
+  const onOuterAbort = () => controller.abort(outer?.reason);
+  if (outer) {
+    if (outer.aborted) {
+      controller.abort(outer.reason);
+    } else {
+      outer.addEventListener("abort", onOuterAbort, { once: true });
+    }
+  }
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      outer?.removeEventListener("abort", onOuterAbort);
+    },
+  };
+}
+
 const monthYearFormatter = new Intl.DateTimeFormat("en-US", {
   month: "short",
   year: "numeric",
-  timeZone: "UTC",
 });
 
 function toCover(book: PortfolioBook): Cover | null {
@@ -123,7 +148,7 @@ function groupFinishedByYear(books: readonly PortfolioBook[]): FinishedYearGroup
       undated.push(book);
       continue;
     }
-    const year = date.getUTCFullYear();
+    const year = date.getFullYear();
     const list = byYear.get(year);
     if (list) list.push(book);
     else byYear.set(year, [book]);
@@ -267,6 +292,9 @@ function EditProfileDialog({
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const formRef = useRef<HTMLFormElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const wasOpenRef = useRef(false);
   const nameInputId = useId();
   const photoInputRef = useRef<HTMLInputElement>(null);
   const photoRequest = useRef(0);
@@ -281,7 +309,13 @@ function EditProfileDialog({
   const bioInputId = useId();
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      photoRequest.current += 1;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     setDraftName(portfolio.display_name);
     setDraftPhoto(null);
     setPreparingPhoto(false);
@@ -294,13 +328,59 @@ function EditProfileDialog({
     savingRef.current = false;
     const frame = requestAnimationFrame(() => {
       if (initialFocusField === "bio") bioInputRef.current?.focus();
-      else handleInputRef.current?.focus();
+      else nameInputRef.current?.focus();
     });
     return () => {
-      photoRequest.current += 1;
       cancelAnimationFrame(frame);
     };
-  }, [open, initialFocusField, portfolio.display_name, portfolio.avatar_url, portfolio.handle, portfolio.bio, portfolio.portfolio_public]);
+  }, [open, initialFocusField, portfolio]);
+
+  useEffect(() => {
+    if (!open) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    function handleKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape" && !savingRef.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+        return;
+      }
+      if (event.key === "Tab" && formRef.current) {
+        const focusable = Array.from(
+          formRef.current.querySelectorAll<HTMLElement>(
+            'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter(
+          (el) =>
+            !el.classList.contains("hidden") &&
+            getComputedStyle(el).display !== "none" &&
+            !el.hidden,
+        );
+        if (focusable.length === 0) return;
+        const first = focusable[0]!;
+        const last = focusable[focusable.length - 1]!;
+        const active = document.activeElement;
+        if (!formRef.current.contains(active)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        } else if (event.shiftKey && active === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && active === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    }
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -382,8 +462,9 @@ function EditProfileDialog({
 
     savingRef.current = true;
     setSaving(true);
+    const req = withRequestTimeout();
     try {
-      const { data } = await api.PATCH("/me/portfolio", { body });
+      const { data } = await api.PATCH("/me/portfolio", { body, signal: req.signal });
       if (!data) {
         throw new Error("Could not save your reading profile.");
       }
@@ -393,6 +474,8 @@ function EditProfileDialog({
       if (isHandleTakenError(cause)) {
         setHandleError("That portfolio handle is already taken.");
         handleInputRef.current?.focus();
+      } else if (cause instanceof DOMException && cause.name === "TimeoutError") {
+        setFormError("Saving timed out. Please try again.");
       } else if (cause instanceof ApiError) {
         setFormError(cause.message);
       } else if (cause instanceof Error && cause.message) {
@@ -401,6 +484,7 @@ function EditProfileDialog({
         setFormError("Could not save your reading profile. Please try again.");
       }
     } finally {
+      req.cleanup();
       savingRef.current = false;
       setSaving(false);
     }
@@ -418,14 +502,9 @@ function EditProfileDialog({
           onClose();
         }
       }}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && !savingRef.current) {
-          event.preventDefault();
-          onClose();
-        }
-      }}
     >
       <form
+        ref={formRef}
         noValidate
         onSubmit={(event) => void handleSubmit(event)}
         className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-line bg-surface text-ink shadow-[0_24px_64px_-16px_rgba(24,20,14,0.38)] ring-1 ring-ink/5"
@@ -450,7 +529,7 @@ function EditProfileDialog({
             onClick={onClose}
             disabled={saving}
             aria-label="Close"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-ink/8 hover:text-ink disabled:opacity-50"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-ink/8 hover:text-ink disabled:opacity-50 sm:h-9 sm:w-9"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -486,10 +565,12 @@ function EditProfileDialog({
             <div>
               <label htmlFor={nameInputId} className="block text-sm font-medium text-ink">Display name</label>
               <input
+                ref={nameInputRef}
                 id={nameInputId}
                 value={draftName}
                 onChange={(event) => { setDraftName(event.target.value); setFormError(null); }}
                 readOnly={saving}
+                maxLength={120}
                 autoComplete="name"
                 dir="auto"
                 className="mt-1 min-h-11 w-full rounded-lg border border-line bg-canvas/55 px-3 text-base text-ink"
@@ -656,7 +737,7 @@ export function PortfolioPage({
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const editTriggerRef = useRef<HTMLElement | null>(null);
 
-  const trimmedPublicHandle = handle?.trim() ?? "";
+  const trimmedPublicHandle = handle?.trim().toLowerCase() ?? "";
 
   useEffect(() => {
     return () => {
@@ -681,9 +762,10 @@ export function PortfolioPage({
     setLoading(true);
 
     async function load() {
+      const req = withRequestTimeout(controller.signal);
       try {
         if (mode === "self") {
-          const { data } = await api.GET("/me/portfolio", { signal: controller.signal });
+          const { data } = await api.GET("/me/portfolio", { signal: req.signal });
           if (controller.signal.aborted) return;
           if (!data) {
             throw new Error("Could not load your reading portfolio.");
@@ -694,7 +776,7 @@ export function PortfolioPage({
             `/api/v1/portfolios/${encodeURIComponent(trimmedPublicHandle)}`,
             {
               headers: { Accept: "application/json" },
-              signal: controller.signal,
+              signal: req.signal,
             },
           );
           if (controller.signal.aborted) return;
@@ -729,7 +811,9 @@ export function PortfolioPage({
       } catch (cause: unknown) {
         if (controller.signal.aborted) return;
         if (cause instanceof DOMException && cause.name === "AbortError") return;
-        if (cause instanceof ApiError) {
+        if (cause instanceof DOMException && cause.name === "TimeoutError") {
+          setError("Loading this reading portfolio timed out. Please try again.");
+        } else if (cause instanceof ApiError) {
           setError(cause.message);
         } else if (cause instanceof Error && cause.message) {
           setError(cause.message);
@@ -741,6 +825,7 @@ export function PortfolioPage({
           );
         }
       } finally {
+        req.cleanup();
         if (!controller.signal.aborted) {
           setLoading(false);
         }
@@ -760,16 +845,20 @@ export function PortfolioPage({
       if (mode !== "self" || isTogglingPublic) return;
       setIsTogglingPublic(true);
       setActionError(null);
+      const req = withRequestTimeout();
       try {
         const { data } = await api.PATCH("/me/portfolio", {
           body: { portfolio_public: nextPublic },
+          signal: req.signal,
         });
         if (!data) {
           throw new Error("Could not update portfolio visibility.");
         }
         setPortfolio(data);
       } catch (cause: unknown) {
-        if (cause instanceof ApiError) {
+        if (cause instanceof DOMException && cause.name === "TimeoutError") {
+          setActionError("Updating visibility timed out. Please try again.");
+        } else if (cause instanceof ApiError) {
           setActionError(cause.message);
         } else if (cause instanceof Error && cause.message) {
           setActionError(cause.message);
@@ -777,6 +866,7 @@ export function PortfolioPage({
           setActionError("Could not update portfolio visibility. Please try again.");
         }
       } finally {
+        req.cleanup();
         setIsTogglingPublic(false);
       }
     },
@@ -788,7 +878,7 @@ export function PortfolioPage({
     const url = buildShareUrl(portfolio.handle);
     const ok = await copyTextToClipboard(url);
     if (!ok) {
-      setActionError("Could not copy the link automatically. You can copy it from the address bar.");
+      setActionError(`Could not copy the link automatically. Copy it here: ${url}`);
       return;
     }
     setActionError(null);
@@ -1051,7 +1141,7 @@ export function PortfolioPage({
                   name={portfolio.display_name}
                   avatarUrl={portfolio.avatar_url}
                   size="lg"
-                  className="mt-1 h-16 w-16 bg-[#e7e9dd] text-lg text-[#23382c] ring-1 ring-[#9a7234]/35 ring-offset-2 ring-offset-canvas sm:h-20 sm:w-20 sm:text-xl dark:bg-[#e7e9dd] dark:text-[#23382c]"
+                  className="mt-1 h-16 w-16 bg-[#e7e9dd] text-lg text-[#23382c] ring-1 ring-[#9a7234]/35 ring-offset-2 ring-offset-canvas sm:h-20 sm:w-20 sm:text-xl"
                 />
                 <div className="min-w-0 flex-1">
                   <p className="text-[11px] font-semibold tracking-[0.18em] text-[#7c5922] uppercase">
@@ -1284,17 +1374,16 @@ export function PortfolioPage({
                   ))}
                 </div>
               ) : (
-                <div className="space-y-5">
+                <div className="space-y-8">
                   {/* Cap small trophy shelves so a handful of finished books
-                      sits in a centered cabinet instead of a full-width plank.
-                      Formula: spine 52px + 4px gap per book, plus ~240px for
-                      frame/insets and room for a pulled-out cover. */}
+                      sits in a centered cabinet without dropping below desktop
+                      compact-mode threshold (600px) or clipping Row 1 tooltip. */}
                   <div
                     data-testid="trophy-shelf-wrap"
-                    className="mx-auto w-full"
+                    className="mx-auto w-full pb-8"
                     style={
                       trophyCards.length > 0 && trophyCards.length <= 8
-                        ? { maxWidth: trophyCards.length * 56 + 240 }
+                        ? { maxWidth: Math.max(600, trophyCards.length * 56 + 240) }
                         : undefined
                     }
                   >

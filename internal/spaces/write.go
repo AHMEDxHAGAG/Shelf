@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
@@ -38,7 +39,16 @@ func (r routes) rename(w http.ResponseWriter, req *http.Request) {
 		if current != revision {
 			return httpx.Stale(current)
 		}
-		space = Space{ID: id, Name: strings.TrimSpace(input.Name), Membership: member}
+		var currentName string
+		if err := tx.QueryRow(ctx, "SELECT name FROM shelf.spaces WHERE id=$1", id).Scan(&currentName); err != nil {
+			return err
+		}
+		nextName := strings.TrimSpace(input.Name)
+		if nextName == currentName {
+			space = Space{ID: id, Name: currentName, Revision: httpx.Version(current), Membership: member}
+			return nil
+		}
+		space = Space{ID: id, Name: nextName, Membership: member}
 		return tx.QueryRow(ctx, `UPDATE shelf.spaces SET name=$2, revision=revision+1
 			WHERE id=$1 RETURNING revision::text`, id, space.Name).Scan(&space.Revision)
 	})
@@ -83,25 +93,29 @@ func (r routes) updateMember(w http.ResponseWriter, req *http.Request) {
 	id, _ := httpx.PathUUID(req, "spaceId")
 	target := req.PathValue("userId")
 	var updated policy.Member
-	err := r.memberWrite(req, id, target, &version, func(ctx context.Context, tx pgx.Tx, wasOwner bool) error {
-		if wasOwner && !*input.Owner {
+	err := r.memberWrite(req, id, target, &version, func(ctx context.Context, tx pgx.Tx, current policy.Member) (bool, error) {
+		if current.Owner == *input.Owner && current.Flags == flags {
+			updated = current
+			return false, nil
+		}
+		if current.Owner && !*input.Owner {
 			if err := replaceWitness(ctx, tx, id, target); err != nil {
-				return err
+				return false, err
 			}
 		}
 		_, err := tx.Exec(ctx, `UPDATE shelf.members SET is_owner=$3, can_add_books=$4, can_edit_books=$5,
 			can_delete_books=$6, can_invite=$7, can_track_progress=$8, version=version+1
 			WHERE space_id=$1 AND user_id=$2`, id, target, *input.Owner, flags.Add, flags.Edit, flags.Trash, flags.Invite, flags.Track)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if !flags.Invite {
 			if err := revokeOutstanding(ctx, tx, id, target); err != nil {
-				return err
+				return false, err
 			}
 		}
 		updated, err = policy.Require(ctx, tx, id, target, policy.Membership)
-		return err
+		return true, err
 	})
 	if err != nil {
 		httpx.WriteError(w, req, policy.Missing(err))
@@ -111,7 +125,12 @@ func (r routes) updateMember(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r routes) removeMember(w http.ResponseWriter, req *http.Request) {
-	values := req.URL.Query()["version"]
+	query, err := url.ParseQuery(req.URL.RawQuery)
+	if err != nil {
+		httpx.WriteError(w, req, httpx.Malformed)
+		return
+	}
+	values := query["version"]
 	if len(values) != 1 {
 		httpx.WriteError(w, req, httpx.Invalid("version"))
 		return
@@ -130,18 +149,20 @@ func (r routes) leave(w http.ResponseWriter, req *http.Request) {
 
 func (r routes) depart(w http.ResponseWriter, req *http.Request, target string, version *int64) {
 	id, _ := httpx.PathUUID(req, "spaceId")
-	err := r.memberWrite(req, id, target, version, func(ctx context.Context, tx pgx.Tx, owner bool) error {
-		if owner {
+	err := r.memberWrite(req, id, target, version, func(ctx context.Context, tx pgx.Tx, current policy.Member) (bool, error) {
+		if current.Owner {
 			if err := replaceWitness(ctx, tx, id, target); err != nil {
-				return err
+				return false, err
 			}
 		}
-		_, err := tx.Exec(ctx, `UPDATE shelf.members SET left_at=now(), is_owner=false, version=version+1
+		_, err := tx.Exec(ctx, `UPDATE shelf.members SET left_at=now(), is_owner=false,
+			can_add_books=false, can_edit_books=false, can_delete_books=false,
+			can_invite=false, can_track_progress=false, version=version+1
 			WHERE space_id=$1 AND user_id=$2`, id, target)
 		if err != nil {
-			return err
+			return false, err
 		}
-		return revokeOutstanding(ctx, tx, id, target)
+		return true, revokeOutstanding(ctx, tx, id, target)
 	})
 	if err != nil {
 		httpx.WriteError(w, req, policy.Missing(err))
@@ -151,7 +172,7 @@ func (r routes) depart(w http.ResponseWriter, req *http.Request, target string, 
 }
 
 func (r routes) memberWrite(req *http.Request, spaceID uuid.UUID, target string, version *int64,
-	write func(context.Context, pgx.Tx, bool) error) error {
+	write func(context.Context, pgx.Tx, policy.Member) (bool, error)) error {
 	return r.database.WithSpaceLock(req.Context(), spaceID, func(ctx context.Context, tx pgx.Tx, _ int64) error {
 		if _, err := policy.RequireRoute(ctx, tx, spaceID, auth.Subject(ctx), req); err != nil {
 			return err
@@ -165,8 +186,17 @@ func (r routes) memberWrite(req *http.Request, spaceID uuid.UUID, target string,
 		if version != nil && *version != current {
 			return httpx.Stale(current)
 		}
-		if err := write(ctx, tx, owner); err != nil {
+		member, err := policy.Require(ctx, tx, spaceID, target, policy.Membership)
+		if err != nil {
 			return err
+		}
+		member.Owner = owner
+		changed, err := write(ctx, tx, member)
+		if err != nil {
+			return err
+		}
+		if !changed {
+			return nil
 		}
 		return db.BumpRevision(ctx, tx, spaceID)
 	})

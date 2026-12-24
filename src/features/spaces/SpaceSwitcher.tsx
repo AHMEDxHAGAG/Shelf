@@ -48,6 +48,7 @@ export function SpaceSwitcher({
   const menuContainerRef = useRef<HTMLDivElement>(null);
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
   const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const createOptionRef = useRef<HTMLButtonElement | null>(null);
 
   const formId = useId();
   const listboxId = useId();
@@ -107,25 +108,36 @@ export function SpaceSwitcher({
   }
 
   function handleOptionKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-    if (spaces.length === 0) return;
-    let next: number | null = null;
-    if (event.key === "ArrowDown") next = (index + 1) % spaces.length;
-    else if (event.key === "ArrowUp") next = (index - 1 + spaces.length) % spaces.length;
-    else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = spaces.length - 1;
-    else if (event.key === "Escape") {
+    const canCreate = !showWelcome;
+    const total = spaces.length + (canCreate ? 1 : 0);
+    if (total === 0) return;
+
+    const focusAt = (target: number) => {
+      event.preventDefault();
+      setActiveIndex(target);
+      if (target < spaces.length) {
+        optionRefs.current[target]?.focus();
+      } else {
+        createOptionRef.current?.focus();
+      }
+    };
+
+    if (event.key === "ArrowDown") {
+      focusAt((index + 1) % total);
+    } else if (event.key === "ArrowUp") {
+      focusAt((index - 1 + total) % total);
+    } else if (event.key === "Home") {
+      focusAt(0);
+    } else if (event.key === "End") {
+      focusAt(total - 1);
+    } else if (event.key === "Escape") {
       event.preventDefault();
       setMenuOpen(false);
       menuTriggerRef.current?.focus();
-      return;
     } else if (event.key === "Tab") {
-      setMenuOpen(false);
-      return;
-    }
-    if (next !== null) {
       event.preventDefault();
-      setActiveIndex(next);
-      optionRefs.current[next]?.focus();
+      setMenuOpen(false);
+      menuTriggerRef.current?.focus();
     }
   }
 
@@ -174,7 +186,7 @@ export function SpaceSwitcher({
                     }
                   }}
                   className={cx(
-                    "group inline-flex min-h-9 min-w-0 max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 text-sm font-medium text-ink transition-colors reduce-motion sm:max-w-64 sm:gap-2 sm:px-2.5",
+                    "group inline-flex min-h-11 min-w-0 max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 text-sm font-medium text-ink transition-colors reduce-motion sm:min-h-9 sm:max-w-64 sm:gap-2 sm:px-2.5",
                     menuOpen
                       ? "border-line bg-surface"
                       : "border-transparent bg-transparent hover:border-line/70 hover:bg-surface/70",
@@ -256,9 +268,11 @@ export function SpaceSwitcher({
                     {!showWelcome ? (
                       <div className="border-t border-line/70 bg-canvas/50 p-1.5">
                         <button
+                          ref={createOptionRef}
                           type="button"
                           onClick={() => openCreation()}
-                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-accent transition-colors hover:bg-accent/10"
+                          onKeyDown={(event) => handleOptionKeyDown(event, spaces.length)}
+                          className="flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-accent transition-colors hover:bg-accent/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
                         >
                           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>Create new space</span>
@@ -279,7 +293,7 @@ export function SpaceSwitcher({
                 onClick={openCreation}
                 aria-expanded={isCreateOpen}
                 aria-controls={isCreateOpen ? formId : undefined}
-                className={cx(quietButton, "min-h-9 min-w-9 text-xs font-medium text-ink/80 hover:text-accent sm:px-2.5")}
+                className={cx(quietButton, "min-h-11 min-w-11 text-xs font-medium text-ink/80 hover:text-accent sm:min-h-9 sm:min-w-9 sm:px-2.5")}
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span className="sr-only sm:not-sr-only">New space</span>
@@ -293,7 +307,7 @@ export function SpaceSwitcher({
                   aria-current={profileActive ? "page" : undefined}
                   aria-label={`Reading portfolio for ${profile.display_name}`}
                   className={cx(
-                    "flex min-h-9 items-center gap-2 rounded-lg px-2 py-1 transition-colors reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                    "flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-2 py-1 transition-colors reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:min-h-9 sm:min-w-0",
                     profileActive
                       ? "bg-accent/10 text-accent"
                       : "text-ink/80 hover:bg-ink/6 hover:text-ink",
@@ -303,7 +317,7 @@ export function SpaceSwitcher({
                     name={profile.display_name}
                     avatarUrl={profile.avatar_url}
                     size="sm"
-                    className="bg-[#e7e9dd] text-[#23382c] dark:bg-[#e7e9dd] dark:text-[#23382c]"
+                    className="bg-[#e7e9dd] text-[#23382c]"
                   />
                   <span aria-hidden="true" className="hidden max-w-28 truncate text-xs font-medium md:inline" dir="auto">
                     {profile.display_name}
@@ -315,7 +329,7 @@ export function SpaceSwitcher({
                     name={profile.display_name}
                     avatarUrl={profile.avatar_url}
                     size="sm"
-                    className="bg-[#e7e9dd] text-[#23382c] dark:bg-[#e7e9dd] dark:text-[#23382c]"
+                    className="bg-[#e7e9dd] text-[#23382c]"
                   />
                   <span aria-hidden="true" className="hidden max-w-28 truncate text-xs font-medium text-ink/80 md:inline" dir="auto">
                     {profile.display_name}
@@ -328,7 +342,7 @@ export function SpaceSwitcher({
               size="sm"
               onClick={() => void onSignOut()}
               disabled={isSigningOut}
-              className={cx(quietButton, "min-h-9 min-w-9 text-xs")}
+              className={cx(quietButton, "min-h-11 min-w-11 text-xs sm:min-h-9 sm:min-w-9")}
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="sr-only sm:not-sr-only">{isSigningOut ? "Signing out…" : "Sign out"}</span>

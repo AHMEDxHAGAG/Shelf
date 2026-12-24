@@ -214,6 +214,49 @@ describe("MembersPanel", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/changed elsewhere/i);
     expect(onRefresh).toHaveBeenCalledTimes(1);
   });
+
+  it("skips no-op preset clicks, disables all actions while busy, and confirms owner demotion", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const req = input as Request;
+      const body = await req.json();
+      return Response.json({
+        ...ownerMember,
+        is_owner: body.is_owner,
+        flags: body.flags,
+        version: "2",
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <MembersPanel
+        spaceId="s1"
+        members={[ownerMember, readerMember]}
+        currentUserId="u-owner"
+        canManage
+        hideHeading
+      />,
+    );
+
+    expect(screen.queryByRole("heading", { level: 2, name: "Members" })).not.toBeInTheDocument();
+
+    // Clicking active preset does not send a PATCH.
+    const readerGroup = screen.getByRole("group", { name: "Role presets for Omar Farouk" });
+    fireEvent.click(readerGroup.querySelectorAll("button")[2]!); // Reader preset
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Demoting an owner via switch asks for confirmation first.
+    fireEvent.click(screen.getByRole("switch", { name: "Invite members for Maya Lin" }));
+    expect(screen.getByRole("region", { name: "Confirm owner demotion" })).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("region", { name: "Confirm owner demotion" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("switch", { name: "Invite members for Maya Lin" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm demote" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  });
 });
 
 describe("InvitesPanel", () => {
@@ -549,6 +592,62 @@ describe("InvitesPanel", () => {
       `${window.location.origin}/join#token=stay-visible-on-error`,
     );
     expect(screen.getByRole("button", { name: /copy link/i })).toBeInTheDocument();
+  });
+
+  it("uses past-tense labels for revoked/expired invites and disables all Revoke buttons while revoking", async () => {
+    const activeA: Invite = {
+      id: "inv-a",
+      creator: "u-owner",
+      created_at: "2026-12-20T00:00:00Z",
+      expires_at: "2027-01-20T00:00:00Z",
+      revoked_at: null,
+      max_uses: 2,
+      uses: 0,
+    };
+    const activeB: Invite = { ...activeA, id: "inv-b", max_uses: 3 };
+    const expiredInvite: Invite = {
+      ...activeA,
+      id: "inv-exp",
+      expires_at: "2020-01-01T12:00:00Z",
+    };
+    const revokedInvite: Invite = {
+      ...activeA,
+      id: "inv-rev",
+      revoked_at: "2026-12-21T12:00:00Z",
+    };
+
+    let resolveRevoke!: () => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveRevoke = () => resolve(new Response(null, { status: 204 }));
+          }),
+      ),
+    );
+
+    render(
+      <InvitesPanel
+        spaceId="s1"
+        invites={[activeA, activeB, expiredInvite, revokedInvite]}
+        hideHeading
+      />,
+    );
+
+    expect(screen.queryByRole("heading", { level: 2, name: "Invites" })).not.toBeInTheDocument();
+    expect(screen.getByText(/^Expired /)).toBeInTheDocument();
+    expect(screen.getByText(/^Revoked /)).toBeInTheDocument();
+
+    const revokeA = screen.getByRole("button", { name: "Revoke invite (0/2 uses)" });
+    const revokeB = screen.getByRole("button", { name: "Revoke invite (0/3 uses)" });
+    fireEvent.click(revokeA);
+
+    expect(revokeA).toBeDisabled();
+    expect(revokeB).toBeDisabled();
+
+    resolveRevoke();
+    await waitFor(() => expect(revokeB).toBeEnabled());
   });
 });
 

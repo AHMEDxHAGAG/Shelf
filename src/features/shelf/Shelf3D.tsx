@@ -429,6 +429,10 @@ export function Shelf3D({
     row: number,
     slot: ShelfSlot,
   ) {
+    if (event.altKey || event.ctrlKey || event.metaKey) {
+      return;
+    }
+
     if (event.key === "Escape") {
       setRestingBook(slot.book.id);
       return;
