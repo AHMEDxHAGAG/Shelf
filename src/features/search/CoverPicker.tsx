@@ -267,7 +267,7 @@ export function CoverPicker({
   return (
     <div
       className={cx(
-        "rounded-xl border border-line bg-surface p-4 shadow-[0_1px_3px_rgba(36,40,30,0.04)]",
+        "rounded-xl border border-line bg-surface p-4 shadow-[var(--shelf-shadow-sm)]",
         className,
       )}
     >
@@ -278,7 +278,7 @@ export function CoverPicker({
             title={displayTitle}
             cover={previewCover}
             size="md"
-            className="h-32 w-[5.5rem] rounded-[4px] shadow-[2px_6px_14px_-4px_rgba(24,20,14,0.3)]"
+            className="h-32 w-[5.5rem] rounded-[4px] shadow-[var(--shelf-shadow-popover)]"
           />
           {isUploading || isCopying ? (
             <div

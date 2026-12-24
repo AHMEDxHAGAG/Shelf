@@ -761,7 +761,7 @@ function SpaceWorkspace({
                 ref={manageMenuRef}
                 role="menu"
                 aria-label="Shelf settings"
-                className="shelf-menu absolute left-0 top-full z-30 mt-1.5 w-48 rounded-xl border border-line bg-surface p-1.5 shadow-[0_14px_32px_-12px_rgba(24,20,14,0.22)] sm:left-auto sm:right-0"
+                className="shelf-menu absolute left-0 top-full z-30 mt-1.5 w-48 rounded-xl border border-line bg-surface p-1.5 shadow-[var(--shelf-shadow-menu)] sm:left-auto sm:right-0"
               >
                 {membership.is_owner && (
                   <Button
@@ -839,7 +839,7 @@ function SpaceWorkspace({
                       setSettings(false);
                       setPanel("delete-space");
                     }}
-                    className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-[#a23225] hover:bg-[#a23225]/8 hover:text-[#8d2a1f]"
+                    className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-danger-text hover:bg-danger-soft hover:text-danger-text"
                   >
                     <Trash2 size={14} aria-hidden="true" /> Delete space
                   </Button>

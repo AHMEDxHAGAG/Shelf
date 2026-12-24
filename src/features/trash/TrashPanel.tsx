@@ -520,7 +520,7 @@ export function TrashPanel({
       ) : null}
 
       {staleNotice ? (
-        <div role="alert" className="space-y-2 rounded-xl border border-[#7c5c2f]/40 bg-[#7c5c2f]/10 p-4">
+        <div role="alert" className="space-y-2 rounded-xl border border-warning-border bg-warning-soft p-4">
           <p className="text-sm font-semibold text-ink">Trash changed — review needed</p>
           <p className="text-sm text-ink/90">{staleNotice}</p>
           <Button size="sm" variant="ghost" onClick={() => setStaleNotice(null)}>
@@ -615,7 +615,7 @@ export function TrashPanel({
             <Button
               variant="ghost"
               disabled={busy}
-              className="text-[#a23225] hover:bg-[#a23225]/10"
+              className="text-danger-text hover:bg-danger-soft"
               aria-label={`Delete ${featured.title} permanently`}
               onClick={(event) => {
                 confirmTriggerRef.current = event.currentTarget;
@@ -674,7 +674,7 @@ export function TrashPanel({
         <div
           role="region"
           aria-label="Confirm restore as distinct book"
-          className="space-y-3 rounded-xl border border-[#7c5c2f]/40 bg-[#7c5c2f]/10 p-4"
+          className="space-y-3 rounded-xl border border-warning-border bg-warning-soft p-4"
         >
           <p className="text-sm font-semibold text-ink">
             Possible duplicate on the shelf
@@ -795,7 +795,7 @@ export function TrashPanel({
                       variant="ghost"
                       size="sm"
                       disabled={busy}
-                      className="text-[#a23225] hover:bg-[#a23225]/10"
+                      className="text-danger-text hover:bg-danger-soft"
                       aria-label={`Delete ${book.title} permanently`}
                       onClick={(event) => {
                         confirmTriggerRef.current = event.currentTarget;

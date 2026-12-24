@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { useAuth } from "@/auth";
-import { Button, ErrorBanner, LoadingState } from "@/ui";
+import { Button, ErrorBanner, LoadingState, ThemeSwitcher } from "@/ui";
 import { captureInviteTokenFromUrl, clearInviteToken, saveInviteToken, subscribeInviteTokenCleared } from "./inviteStorage";
 
 type Space = components["schemas"]["Space"];
@@ -128,8 +128,11 @@ export function JoinSpacePage({ onJoined, onCancel }: JoinSpacePageProps) {
   const displayError = (status === "unauthenticated" ? authError : null) ?? error;
 
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center px-6 py-16 sm:px-10">
-      <div className="w-full max-w-md space-y-6 rounded-2xl border border-line bg-surface p-8 shadow-sm sm:p-10">
+    <main className="relative flex min-h-dvh flex-col items-center justify-center bg-canvas px-6 py-16 text-ink sm:px-10">
+      <div className="fixed top-4 right-5 sm:right-8">
+        <ThemeSwitcher />
+      </div>
+      <div className="w-full max-w-md space-y-6 rounded-2xl border border-line bg-surface p-8 shadow-[var(--shelf-shadow-sm)] sm:p-10">
         <div>
           <p className="text-xs font-medium tracking-[0.2em] text-muted uppercase">
             Space Invite
