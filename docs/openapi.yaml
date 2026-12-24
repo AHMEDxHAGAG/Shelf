@@ -37,7 +37,7 @@ tags:
   - name: pdfs
     description: Manage private user-uploaded PDFs attached to an edition for active space members.
   - name: trash
-    description: Soft-delete and restore books.
+    description: Soft-delete, restore, search, and permanently delete books.
 x-shelf-permissions:
   public: Anonymous access is permitted.
   U: Authenticated bearer subject.
@@ -1224,11 +1224,12 @@ paths:
       operationId: listTrash
       x-shelf-permission: D
       parameters:
+        - $ref: '#/components/parameters/BookQuery'
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/Limit'
       responses:
         '200':
-          description: A page of deleted books.
+          description: A page of deleted books with unfiltered total count and snapshot revision.
           content:
             application/json:
               schema:
@@ -1241,6 +1242,72 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [trash]
+      summary: Empty trash
+      operationId: emptyTrash
+      x-shelf-permission: D
+      description: Permanently deletes all trashed books in the space regardless of any search filter, guarded by the reviewed space revision.
+      parameters:
+        - $ref: '#/components/parameters/SpaceRevision'
+      responses:
+        '204':
+          description: Trash was emptied (or was already empty at the reviewed revision).
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/trash/{bookId}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+    delete:
+      tags: [trash]
+      summary: Permanently delete a trashed book
+      operationId: permanentlyDeleteBook
+      x-shelf-permission: D
+      description: Permanently deletes a single soft-deleted book, its editions, chapters, progress, and queued PDF attachments, and marks newly unreferenced covers for cleanup.
+      parameters:
+        - $ref: '#/components/parameters/BookVersion'
+      responses:
+        '204':
+          description: The trashed book was permanently deleted.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
         '422':
           $ref: '#/components/responses/InvalidInput'
         '429':
@@ -2159,6 +2226,20 @@ components:
       in: query
       required: true
       description: Current membership version.
+      schema:
+        $ref: '#/components/schemas/Version'
+    BookVersion:
+      name: version
+      in: query
+      required: true
+      description: Current version of the deleted book.
+      schema:
+        $ref: '#/components/schemas/Version'
+    SpaceRevision:
+      name: revision
+      in: query
+      required: true
+      description: Reviewed space revision returned by the trash snapshot.
       schema:
         $ref: '#/components/schemas/Version'
     Cursor:
@@ -3618,7 +3699,7 @@ components:
     PageDeletedCard:
       type: object
       additionalProperties: false
-      required: [items, next_cursor]
+      required: [items, next_cursor, total_count, revision]
       properties:
         items:
           type: array
@@ -3628,6 +3709,12 @@ components:
           type: [string, 'null']
           minLength: 1
           description: Opaque cursor bound to the space and query.
+        total_count:
+          type: integer
+          minimum: 0
+          description: Total number of deleted books in the space regardless of search query.
+        revision:
+          $ref: '#/components/schemas/Version'
     PageHit:
       type: object
       additionalProperties: false
