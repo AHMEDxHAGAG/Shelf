@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	migrations "github.com/AHMEDxHAGAG/Shelf/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
@@ -111,18 +110,6 @@ func TestDefaultMediaHandlersEnforceWireContract(t *testing.T) {
 	t.Setenv("BLOB_READ_WRITE_TOKEN", "test-token")
 	t.Setenv("BLOB_PUBLIC_HOST", "")
 	p := setupPhase4(t)
-	up, err := migrations.Migrations.ReadFile("migrations/0002_cover_attempts.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := p.database.Exec(t.Context(), string(up)); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := p.database.Exec(context.Background(), "DROP TABLE shelf.cover_attempts"); err != nil {
-			t.Error(err)
-		}
-	})
 	p.profiles("owner", "editor", "adder", "reader", "outsider")
 	_, path := p.createSpace("owner")
 	for _, user := range []string{"editor", "adder", "reader"} {
