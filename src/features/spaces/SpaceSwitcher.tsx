@@ -55,10 +55,15 @@ export function SpaceSwitcher({
 
   const currentSpace = spaces.find((space) => space.id === currentSpaceId) ?? spaces[0] ?? null;
 
-  useEffect(() => {
+  const [prevResetState, setPrevResetState] = useState({ showWelcome, profileActive });
+  if (
+    prevResetState.showWelcome !== showWelcome ||
+    prevResetState.profileActive !== profileActive
+  ) {
+    setPrevResetState({ showWelcome, profileActive });
     setIsCreateOpen(false);
     setMenuOpen(false);
-  }, [showWelcome, profileActive]);
+  }
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -80,11 +85,6 @@ export function SpaceSwitcher({
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [menuOpen]);
-
-  useEffect(() => {
-    setIsCreateOpen(false);
-    setMenuOpen(false);
-  }, [showWelcome, profileActive]);
 
   useEffect(() => {
     if (!menuOpen) return;
