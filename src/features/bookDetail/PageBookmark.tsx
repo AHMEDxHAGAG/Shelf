@@ -151,7 +151,7 @@ export function PageBookmark({
             </Button>
             <Button size="sm" variant="ghost" disabled={saving} onClick={closeEditor}>Cancel</Button>
           </div>
-          {error && <p id={`${inputId}-error`} role="alert" className="mt-1 text-xs text-[#8c3c29]">{error}</p>}
+          {error && <p id={`${inputId}-error`} role="alert" className="mt-1 text-xs text-danger-text">{error}</p>}
           {suggestedChapter && validDraftPage !== null && (
             <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-accent/25 bg-accent/[0.06] px-2.5 py-1.5 text-xs text-ink">
               <span className="min-w-0">

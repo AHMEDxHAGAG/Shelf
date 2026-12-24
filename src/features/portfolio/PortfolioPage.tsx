@@ -30,7 +30,7 @@ import { Shelf3D } from "@/features/shelf/Shelf3D";
 import type { Card } from "@/features/shelf/types";
 import { ShelfBrand } from "@/features/spaces/ShelfBookplate";
 import { resizeCover } from "@/lib/images";
-import { Avatar, BookCover, Button, ErrorBanner, LoadingState, cx } from "@/ui";
+import { Avatar, BookCover, Button, ErrorBanner, LoadingState, ThemeSwitcher, cx } from "@/ui";
 import { AccountSettingsDialog } from "./AccountSettingsDialog";
 
 type Cover = components["schemas"]["Cover"];
@@ -266,7 +266,7 @@ function PortfolioSwitch({
       <span
         aria-hidden="true"
         className={cx(
-          "block h-3.5 w-3.5 rounded-full bg-surface shadow-[0_1px_2px_rgba(24,20,14,0.28)] transition-transform duration-150 reduce-motion",
+          "block h-3.5 w-3.5 rounded-full bg-surface shadow-[var(--shelf-shadow-sm)] transition-transform duration-150 reduce-motion",
           checked ? "translate-x-[17px]" : "translate-x-[2px]",
         )}
       />
@@ -503,7 +503,7 @@ function EditProfileDialog({
       aria-modal="true"
       aria-labelledby={titleId}
       aria-describedby={descId}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1e1a15]/40 p-4 backdrop-blur-[3px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--shelf-overlay-scrim)] p-4 backdrop-blur-[3px]"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !savingRef.current) {
           onClose();
@@ -514,11 +514,11 @@ function EditProfileDialog({
         ref={formRef}
         noValidate
         onSubmit={(event) => void handleSubmit(event)}
-        className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-line bg-surface text-ink shadow-[0_24px_64px_-16px_rgba(24,20,14,0.38)] ring-1 ring-ink/5"
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-line bg-surface text-ink shadow-[var(--shelf-shadow-dialog)] ring-1 ring-ink/5"
       >
         <div className="flex items-start justify-between gap-4 border-b border-line/80 bg-canvas/70 px-6 py-5">
           <div className="min-w-0">
-            <p className="text-[10px] font-semibold tracking-[0.16em] text-[#7c5922] uppercase">
+            <p className="text-[10px] font-semibold tracking-[0.16em] text-gold-text uppercase">
               Ex Libris Settings
             </p>
             <h2
@@ -593,7 +593,7 @@ function EditProfileDialog({
               className={cx(
                 "flex min-h-11 items-center overflow-hidden rounded-lg border bg-canvas/55 transition-colors focus-within:bg-surface focus-within:ring-2",
                 handleError
-                  ? "border-[#a23225] focus-within:border-[#a23225] focus-within:ring-[#a23225]/20"
+                  ? "border-danger focus-within:border-danger focus-within:ring-danger/20"
                   : "border-line focus-within:border-accent focus-within:ring-accent/20",
               )}
             >
@@ -632,7 +632,7 @@ function EditProfileDialog({
             ) : null}
 
             {handleError ? (
-              <p id={handleErrorId} role="alert" className="text-xs font-medium text-[#a23225]">
+              <p id={handleErrorId} role="alert" className="text-xs font-medium text-danger-text">
                 {handleError}
               </p>
             ) : null}
@@ -653,7 +653,7 @@ function EditProfileDialog({
               <span
                 className={cx(
                   "text-xs font-medium tabular-nums",
-                  bioTooLong ? "text-[#a23225]" : "text-muted",
+                  bioTooLong ? "text-danger-text" : "text-muted",
                 )}
               >
                 {bioCount} / {MAX_BIO_LENGTH}
@@ -966,26 +966,29 @@ export function PortfolioPage({
               <span className="truncate text-sm font-medium text-muted">Reading Portfolio</span>
             </div>
 
-            {publicCta ? (
-              <Button
-                variant={isAuthenticated ? "secondary" : "primary"}
-                size="sm"
-                onClick={publicCta}
-                className="min-h-9 shrink-0 whitespace-nowrap px-3 text-xs sm:px-3.5"
-              >
-                {isAuthenticated ? (
-                  <>
-                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Back to my shelf</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Start your own shelf</span>
-                    <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                  </>
-                )}
-              </Button>
-            ) : null}
+            <div className="flex shrink-0 items-center gap-2">
+              <ThemeSwitcher />
+              {publicCta ? (
+                <Button
+                  variant={isAuthenticated ? "secondary" : "primary"}
+                  size="sm"
+                  onClick={publicCta}
+                  className="min-h-9 shrink-0 whitespace-nowrap px-3 text-xs sm:px-3.5"
+                >
+                  {isAuthenticated ? (
+                    <>
+                      <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Back to my shelf</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Start your own shelf</span>
+                      <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </>
+                  )}
+                </Button>
+              ) : null}
+            </div>
           </div>
         </header>
       ) : null}
@@ -1130,11 +1133,11 @@ export function PortfolioPage({
           >
             <div
               aria-hidden="true"
-              className="mb-5 flex h-12 w-12 items-center justify-center rounded-lg border border-[#9a7234]/35 bg-[#efeae0]/60 text-[#9a7234]"
+              className="mb-5 flex h-12 w-12 items-center justify-center rounded-lg border border-[var(--shelf-gold-border)] bg-[var(--shelf-plinth)] text-gold"
             >
               <BookOpen className="h-5 w-5" strokeWidth={1.6} />
             </div>
-            <p className="text-[11px] font-semibold tracking-[0.18em] text-[#7c5922] uppercase">
+            <p className="text-[11px] font-semibold tracking-[0.18em] text-gold-text uppercase">
               Ex Libris
             </p>
             <h1 className="mt-2 font-serif text-3xl leading-tight tracking-[-0.03em] text-ink sm:text-4xl">
@@ -1165,10 +1168,10 @@ export function PortfolioPage({
                   name={portfolio.display_name}
                   avatarUrl={portfolio.avatar_url}
                   size="lg"
-                  className="mt-1 h-16 w-16 bg-[#e7e9dd] text-lg text-[#23382c] ring-1 ring-[#9a7234]/35 ring-offset-2 ring-offset-canvas sm:h-20 sm:w-20 sm:text-xl"
+                  className="mt-1 h-16 w-16 bg-[var(--shelf-avatar-self-bg)] text-lg text-[var(--shelf-avatar-self-text)] ring-1 ring-[var(--shelf-gold-border)] ring-offset-2 ring-offset-canvas sm:h-20 sm:w-20 sm:text-xl"
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="text-[11px] font-semibold tracking-[0.18em] text-[#7c5922] uppercase">
+                  <p className="text-[11px] font-semibold tracking-[0.18em] text-gold-text uppercase">
                     Ex Libris · Reading Portfolio
                   </p>
                   <h1
@@ -1188,9 +1191,9 @@ export function PortfolioPage({
                       {milestone ? (
                         <span
                           aria-label={`Reader milestone: ${milestone}`}
-                          className="inline-flex items-center gap-1.5 border border-[#9a7234]/45 bg-[#9a7234]/[0.06] px-2.5 py-0.5 text-[11px] font-medium tracking-[0.06em] text-[#7c5922] uppercase"
+                          className="inline-flex items-center gap-1.5 border border-[var(--shelf-gold-border)] bg-[var(--shelf-gold-soft)] px-2.5 py-0.5 text-[11px] font-medium tracking-[0.06em] text-gold-text uppercase"
                         >
-                          <span aria-hidden="true" className="text-[9px] text-[#9a7234]">
+                          <span aria-hidden="true" className="text-[9px] text-gold">
                             ◆
                           </span>
                           {milestone}
@@ -1281,7 +1284,7 @@ export function PortfolioPage({
                       className={cx(
                         "inline-flex min-h-8 items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors reduce-motion",
                         view === "covers"
-                          ? "bg-accent text-surface shadow-[0_1px_2px_rgba(24,42,32,0.16)]"
+                          ? "bg-accent text-surface shadow-[var(--shelf-shadow-sm)]"
                           : "text-muted hover:text-ink",
                       )}
                     >
@@ -1295,7 +1298,7 @@ export function PortfolioPage({
                       className={cx(
                         "inline-flex min-h-8 items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors reduce-motion",
                         view === "shelf"
-                          ? "bg-accent text-surface shadow-[0_1px_2px_rgba(24,42,32,0.16)]"
+                          ? "bg-accent text-surface shadow-[var(--shelf-shadow-sm)]"
                           : "text-muted hover:text-ink",
                       )}
                     >
@@ -1310,7 +1313,7 @@ export function PortfolioPage({
                 <div className="mx-auto flex max-w-lg flex-col items-center py-12 text-center sm:py-16">
                   <div
                     aria-hidden="true"
-                    className="mb-5 flex h-12 w-12 items-center justify-center rounded-lg border border-[#9a7234]/35 bg-[#efeae0]/55 text-[#9a7234]"
+                    className="mb-5 flex h-12 w-12 items-center justify-center rounded-lg border border-[var(--shelf-gold-border)] bg-[var(--shelf-plinth)] text-gold"
                   >
                     <BookMarked className="h-5 w-5" strokeWidth={1.6} />
                   </div>
@@ -1353,10 +1356,10 @@ export function PortfolioPage({
                             key={book.book_id}
                             className="group flex min-w-0 flex-col"
                           >
-                            <div className="relative flex items-center justify-center rounded-lg bg-[#efeae0]/55 px-3 py-5 pr-5 transition-colors duration-200 reduce-motion group-hover:bg-[#efeae0]/85 sm:px-4 sm:pr-6">
+                            <div className="relative flex items-center justify-center rounded-lg bg-[var(--shelf-plinth)] px-3 py-5 pr-5 transition-colors duration-200 reduce-motion group-hover:bg-[var(--shelf-plinth-hover)] sm:px-4 sm:pr-6">
                               <div
                                 aria-hidden="true"
-                                className="pointer-events-none absolute bottom-3 h-3 w-20 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(34,25,14,0.18)_0%,transparent_72%)] sm:w-24"
+                                className="pointer-events-none absolute bottom-3 h-3 w-20 rounded-full bg-[radial-gradient(ellipse_at_center,var(--shelf-plinth-shadow)_0%,transparent_72%)] sm:w-24"
                               />
                               <div className="book-stage-volume">
                                 <span className="book-stage-face">
@@ -1434,7 +1437,7 @@ export function PortfolioPage({
                           className="h-16 w-11 shrink-0"
                         />
                         <div className="min-w-0 flex-1">
-                          <p className="text-[10px] font-semibold tracking-[0.16em] text-[#7c5922] uppercase">
+                          <p className="text-[10px] font-semibold tracking-[0.16em] text-gold-text uppercase">
                             Ex Libris · Finished Volume
                           </p>
                           <h3

@@ -147,17 +147,17 @@ function handleMenuKeyDown(
 const mobileTabByBookId = new Map<string, "circle" | "chapters">();
 
 const selfTone: ReaderTone = {
-  ring: "#1f4734",
-  soft: "rgba(31, 71, 52, 0.14)",
-  text: "#1f4734",
+  ring: "var(--shelf-reader-self-ring)",
+  soft: "var(--shelf-reader-self-soft)",
+  text: "var(--shelf-reader-self-text)",
 };
 
 const friendTones: readonly ReaderTone[] = [
-  { ring: "#8c3c29", soft: "rgba(140, 60, 41, 0.14)", text: "#6b2b1c" },
-  { ring: "#3b5678", soft: "rgba(59, 86, 120, 0.14)", text: "#2a3e59" },
-  { ring: "#8a6328", soft: "rgba(138, 99, 40, 0.15)", text: "#634519" },
-  { ring: "#6d4567", soft: "rgba(109, 69, 103, 0.14)", text: "#4f2e4b" },
-  { ring: "#2f6b64", soft: "rgba(47, 107, 100, 0.14)", text: "#1f4d48" },
+  { ring: "var(--shelf-reader-0-ring)", soft: "var(--shelf-reader-0-soft)", text: "var(--shelf-reader-0-text)" },
+  { ring: "var(--shelf-reader-1-ring)", soft: "var(--shelf-reader-1-soft)", text: "var(--shelf-reader-1-text)" },
+  { ring: "var(--shelf-reader-2-ring)", soft: "var(--shelf-reader-2-soft)", text: "var(--shelf-reader-2-text)" },
+  { ring: "var(--shelf-reader-3-ring)", soft: "var(--shelf-reader-3-soft)", text: "var(--shelf-reader-3-text)" },
+  { ring: "var(--shelf-reader-4-ring)", soft: "var(--shelf-reader-4-soft)", text: "var(--shelf-reader-4-text)" },
 ];
 
 type ResolvedChapterStatus =
@@ -434,7 +434,7 @@ function MiniReaderDot({
   const dim = size === "xs" ? "h-4.5 w-4.5 text-[9px]" : "h-5.5 w-5.5 text-[9px]";
   const ringShadow = active
     ? `0 0 0 2px var(--shelf-surface), 0 0 0 4px ${tone.ring}`
-    : `0 0 0 1.5px ${tone.ring}, 0 1px 2px rgba(28, 22, 14, 0.16)`;
+    : `0 0 0 1.5px ${tone.ring}, var(--shelf-shadow-sm)`;
 
   if (showImage && avatarUrl) {
     return (
@@ -1785,14 +1785,14 @@ export function BookDetailDialog({
                 {/* Borderless Tonal Plinth + 3D Hardcover Showcase */}
                 <div
                   className={cx(
-                    "relative flex shrink-0 items-center justify-center rounded-xl bg-[#efeae0]/70 px-3.5 py-3 pr-5",
+                    "relative flex shrink-0 items-center justify-center rounded-xl bg-[var(--shelf-plinth)] px-3.5 py-3 pr-5",
                     "xl:w-full xl:px-5 xl:py-6",
                   )}
                 >
                   <div
                     aria-hidden="true"
                     className={cx(
-                      "pointer-events-none absolute bottom-2.5 h-3.5 w-20 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(34,25,14,0.18)_0%,transparent_72%)]",
+                      "pointer-events-none absolute bottom-2.5 h-3.5 w-20 rounded-full bg-[radial-gradient(ellipse_at_center,var(--shelf-plinth-shadow)_0%,transparent_72%)]",
                       "xl:bottom-3.5 xl:h-4 xl:w-36",
                     )}
                   />
@@ -1974,7 +1974,7 @@ export function BookDetailDialog({
                         )
                       }
                       className={cx(
-                        "absolute left-0 top-full z-30 mt-1.5 w-48 rounded-xl border border-line bg-surface p-1.5 shadow-[0_14px_32px_-12px_rgba(24,20,14,0.22)]",
+                        "absolute left-0 top-full z-30 mt-1.5 w-48 rounded-xl border border-line bg-surface p-1.5 shadow-[var(--shelf-shadow-menu)]",
                         "lg:top-auto lg:bottom-full lg:mt-0 lg:mb-1.5",
                       )}
                     >
@@ -2048,7 +2048,7 @@ export function BookDetailDialog({
                             setManageMenuOpen(false);
                             setDeleteEditionOpen(true);
                           }}
-                          className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-muted hover:bg-[#a23225]/8 hover:text-[#8d2a1f] disabled:hover:bg-transparent disabled:hover:text-muted"
+                          className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-muted hover:bg-danger-soft hover:text-danger-text disabled:hover:bg-transparent disabled:hover:text-muted"
                         >
                           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>Delete Edition</span>
@@ -2074,7 +2074,7 @@ export function BookDetailDialog({
                               setDeleteError(null);
                               setDeleteOpen(true);
                             }}
-                            className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-muted hover:bg-[#a23225]/8 hover:text-[#8d2a1f]"
+                            className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-muted hover:bg-danger-soft hover:text-danger-text"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>{deleting ? "Deleting..." : "Delete Book"}</span>
@@ -2285,7 +2285,7 @@ export function BookDetailDialog({
                                 .join(", ")}
                               aria-label={`${overflow} more ${overflow === 1 ? "reader" : "readers"} at ${Math.round(cluster.pct)}%`}
                               onClick={() => setShowAllReaders(true)}
-                              className="relative z-10 inline-flex h-5.5 min-w-5.5 items-center justify-center rounded-full bg-surface px-1 text-[9px] font-semibold text-ink shadow-[0_0_0_1.5px_var(--shelf-line),0_1px_2px_rgba(28,22,14,0.16)] transition-transform duration-200 hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent reduce-motion"
+                              className="relative z-10 inline-flex h-5.5 min-w-5.5 items-center justify-center rounded-full bg-surface px-1 text-[9px] font-semibold text-ink shadow-[0_0_0_1.5px_var(--shelf-line),var(--shelf-shadow-sm)] transition-transform duration-200 hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent reduce-motion"
                             >
                               +{overflow}
                             </button>
@@ -2472,7 +2472,7 @@ export function BookDetailDialog({
                               <span
                                 className={cx(
                                   "block text-xs whitespace-nowrap",
-                                  delta.tone === "ahead" && "font-semibold text-[#8c3c29]",
+                                  delta.tone === "ahead" && "font-semibold text-[var(--shelf-reader-0-text)]",
                                   delta.tone === "same" && "font-semibold text-accent",
                                   delta.tone === "finished" && "font-semibold text-accent",
                                   delta.tone === "self" && "font-semibold text-ink",
@@ -2690,7 +2690,7 @@ export function BookDetailDialog({
                                 () => setBookmarkMenuOpen(false),
                               )
                             }
-                            className="absolute right-0 top-full z-30 mt-1 w-44 rounded-xl border border-line bg-surface p-1.5 shadow-[0_14px_32px_-12px_rgba(24,20,14,0.22)]"
+                            className="absolute right-0 top-full z-30 mt-1 w-44 rounded-xl border border-line bg-surface p-1.5 shadow-[var(--shelf-shadow-menu)]"
                           >
                             {edition && (sortedChapters.length > 0 || (edition.pages ?? 0) > 0) && onSetPosition ? (
                               <>
@@ -2729,7 +2729,7 @@ export function BookDetailDialog({
                                     setBookmarkMenuOpen(false);
                                     setStopTrackingOpen(true);
                                   }}
-                                  className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-medium text-muted transition-colors hover:bg-[#a23225]/8 hover:text-[#8d2a1f] disabled:cursor-not-allowed disabled:opacity-50"
+                                  className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-medium text-muted transition-colors hover:bg-danger-soft hover:text-danger-text disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                                   <span>Stop tracking</span>
@@ -3001,7 +3001,7 @@ export function BookDetailDialog({
               {pendingBackwardJump ? (
                 <div
                   role="alert"
-                  className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[#8c3c29]/30 bg-[#8c3c29]/[0.06] px-3 py-2.5 text-xs text-ink"
+                  className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[var(--shelf-reader-0-ring)]/30 bg-[var(--shelf-reader-0-soft)] px-3 py-2.5 text-xs text-ink"
                 >
                   <p className="min-w-0 flex-1 leading-snug">
                     Move bookmark back to Ch. {pendingBackwardJump.chapterNumber}? This will

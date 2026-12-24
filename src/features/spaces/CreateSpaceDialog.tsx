@@ -156,8 +156,8 @@ export function CreateSpaceDialog({
       className={cx(
         "overflow-hidden rounded-2xl border border-line bg-surface text-ink",
         variant === "modal"
-          ? "w-full max-w-md shadow-[0_24px_64px_-16px_rgba(24,20,14,0.38)] ring-1 ring-ink/5"
-          : "max-w-lg shadow-[0_4px_20px_-8px_rgba(36,40,30,0.12)]",
+          ? "w-full max-w-md shadow-[var(--shelf-shadow-dialog)] ring-1 ring-ink/5"
+          : "max-w-lg shadow-[var(--shelf-shadow-md)]",
       )}
     >
       <div className="flex items-start justify-between gap-4 border-b border-line/80 bg-canvas/70 px-6 py-5">
@@ -211,7 +211,7 @@ export function CreateSpaceDialog({
             dir="auto"
             maxLength={SPACE_NAME_MAX_LENGTH}
             placeholder="e.g. Weekend Book Club"
-            className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2.5 text-sm text-ink shadow-[inset_0_1px_2px_rgba(36,40,30,0.03)] transition-colors placeholder:text-muted/70 focus:border-accent focus:bg-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/25"
+            className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2.5 text-sm text-ink shadow-[var(--shelf-shadow-sm)] transition-colors placeholder:text-muted/70 focus:border-accent focus:bg-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/25"
           />
 
           <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Name ideas">
@@ -258,7 +258,7 @@ export function CreateSpaceDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="fixed inset-0 z-50 flex items-center justify-center bg-[#1e1a15]/40 p-4 backdrop-blur-[3px]"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--shelf-overlay-scrim)] p-4 backdrop-blur-[3px]"
         onMouseDown={(event) => {
           if (event.target === event.currentTarget && !submitting.current) {
             onClose();

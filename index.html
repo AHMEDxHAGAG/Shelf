@@ -5,6 +5,21 @@
     <meta name="referrer" content="no-referrer" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Shelf</title>
+    <script>
+      (() => {
+        try {
+          const pref = localStorage.getItem("shelf.theme");
+          const dark =
+            pref === "dark" ||
+            (pref !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+          const root = document.documentElement;
+          const theme = dark ? "dark" : "light";
+          root.dataset.theme = theme;
+          root.classList.toggle("dark", dark);
+          root.style.colorScheme = theme;
+        } catch {}
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

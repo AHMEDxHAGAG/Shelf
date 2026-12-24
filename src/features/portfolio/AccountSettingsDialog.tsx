@@ -231,11 +231,11 @@ export function AccountSettingsDialog({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={descId}
-        className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-line bg-surface text-ink shadow-[0_24px_64px_-16px_rgba(24,20,14,0.38)] ring-1 ring-ink/5"
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-line bg-surface text-ink shadow-[var(--shelf-shadow-dialog)] ring-1 ring-ink/5"
       >
         <div className="flex items-start justify-between gap-4 border-b border-line/80 bg-canvas/70 px-6 py-5">
           <div className="min-w-0">
-            <p className="text-[10px] font-semibold tracking-[0.16em] text-[#7c5922] uppercase">
+            <p className="text-[10px] font-semibold tracking-[0.16em] text-gold-text uppercase">
               Ex Libris Settings
             </p>
             <h2
