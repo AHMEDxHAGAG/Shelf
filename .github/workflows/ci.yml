@@ -49,8 +49,8 @@ jobs:
           go run ./cmd/migrate -dir up
           go run ./cmd/migrate -dir down
           go run ./cmd/migrate -dir up
-          go run ./cmd/migrate -dir down -version 0002_cover_attempts
-          go run ./cmd/migrate -dir up -version 0002_cover_attempts
+          go run ./cmd/migrate -dir down -version 0006_indexes_and_handle_fix
+          go run ./cmd/migrate -dir up -version 0006_indexes_and_handle_fix
 
       - name: Create isolated empty databases for Go integration tests
         env:
@@ -69,7 +69,7 @@ jobs:
           SHELF_TEST_COVERS_DATABASE_URL: postgres://postgres:ci_local_password@127.0.0.1:5432/shelf_test_covers?sslmode=disable
           SHELF_TEST_PROVIDERS_DATABASE_URL: postgres://postgres:ci_local_password@127.0.0.1:5432/shelf_test_providers?sslmode=disable
           SHELF_TEST_MAINTENANCE_DATABASE_URL: postgres://postgres:ci_local_password@127.0.0.1:5432/shelf_test_maintenance?sslmode=disable
-        run: go test -race ./...
+        run: go test -race -p 1 ./...
 
   frontend:
     name: Frontend (Node + Vite + Vitest)
@@ -112,4 +112,4 @@ jobs:
           node-version: "22"
 
       - name: Lint OpenAPI specification
-        run: npx --yes @redocly/cli lint docs/openapi.yaml
+        run: npx --yes @redocly/cli@1.34.5 lint docs/openapi.yaml

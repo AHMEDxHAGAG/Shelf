@@ -182,12 +182,15 @@ func markRetiring(ctx context.Context, database *db.DB, cover orphanCover) (bool
 	return marked, err
 }
 
+const retireClaimLease = 30 * time.Second
+
 func removeRetiring(ctx context.Context, database *db.DB, blob blobDeleter, cover orphanCover) (bool, error) {
-	removed := false
+	var publicURL string
+	var claimed bool
 	err := database.Transaction(ctx, pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
-		var publicURL string
 		err := tx.QueryRow(ctx, `SELECT public_url FROM shelf.covers WHERE space_id=$1 AND id=$2
-			AND retiring_at IS NOT NULL FOR UPDATE SKIP LOCKED`, cover.spaceID, cover.id).Scan(&publicURL)
+			AND retiring_at IS NOT NULL AND retiring_at<=clock_timestamp()
+			FOR UPDATE SKIP LOCKED`, cover.spaceID, cover.id).Scan(&publicURL)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -203,10 +206,44 @@ func removeRetiring(ctx context.Context, database *db.DB, blob blobDeleter, cove
 			_, err := tx.Exec(ctx, "UPDATE shelf.covers SET retiring_at=NULL WHERE space_id=$1 AND id=$2", cover.spaceID, cover.id)
 			return err
 		}
+		_, err = tx.Exec(ctx, `UPDATE shelf.covers SET retiring_at=clock_timestamp()+make_interval(secs=>$3)
+			WHERE space_id=$1 AND id=$2`, cover.spaceID, cover.id, retireClaimLease.Seconds())
+		claimed = err == nil
+		return err
+	})
+	if err != nil || !claimed {
+		return false, err
+	}
 
-		deleteCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
-		defer cancel()
-		if err := blob.Delete(deleteCtx, publicURL); err != nil {
+	deleteCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	if err := blob.Delete(deleteCtx, publicURL); err != nil {
+		// Release the claim lease so the next sweep can retry immediately.
+		resetCtx, resetCancel := context.WithTimeout(context.WithoutCancel(ctx), db.Timeout)
+		defer resetCancel()
+		_, _ = database.Exec(resetCtx, `UPDATE shelf.covers SET retiring_at=least(retiring_at,clock_timestamp())
+			WHERE space_id=$1 AND id=$2 AND retiring_at IS NOT NULL`, cover.spaceID, cover.id)
+		return false, err
+	}
+
+	removed := false
+	err = database.Transaction(ctx, pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
+		var locked uuid.UUID
+		err := tx.QueryRow(ctx, `SELECT id FROM shelf.covers WHERE space_id=$1 AND id=$2
+			AND retiring_at IS NOT NULL FOR UPDATE`, cover.spaceID, cover.id).Scan(&locked)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var referenced bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM shelf.books WHERE space_id=$1 AND cover_id=$2)`, cover.spaceID, cover.id).Scan(&referenced); err != nil {
+			return err
+		}
+		if referenced {
+			_, err := tx.Exec(ctx, "UPDATE shelf.covers SET retiring_at=NULL WHERE space_id=$1 AND id=$2", cover.spaceID, cover.id)
 			return err
 		}
 		_, err = tx.Exec(ctx, "DELETE FROM shelf.covers WHERE space_id=$1 AND id=$2", cover.spaceID, cover.id)

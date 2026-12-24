@@ -92,6 +92,27 @@ type Router struct {
 	Subject func(context.Context) string
 }
 
+type memberContextKey struct{}
+
+type scopedMember struct {
+	spaceID uuid.UUID
+	member  Member
+}
+
+// WithMember stores an already verified active member for spaceID in ctx.
+func WithMember(ctx context.Context, spaceID uuid.UUID, member Member) context.Context {
+	return context.WithValue(ctx, memberContextKey{}, scopedMember{spaceID: spaceID, member: member})
+}
+
+// MemberFromContext returns the verified active member stored by Router for spaceID.
+func MemberFromContext(ctx context.Context, spaceID uuid.UUID) (Member, bool) {
+	entry, ok := ctx.Value(memberContextKey{}).(scopedMember)
+	if !ok || entry.spaceID != spaceID {
+		return Member{}, false
+	}
+	return entry.member, true
+}
+
 func (r Router) HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request)) {
 	rule, ok := routeRules[pattern]
 	if !ok {
@@ -102,16 +123,17 @@ func (r Router) HandleFunc(pattern string, handler func(http.ResponseWriter, *ht
 		return
 	}
 	r.Mux.HandleFunc(pattern, func(w http.ResponseWriter, req *http.Request) {
+		var member Member
 		id, err := httpx.PathUUID(req, "spaceId")
 		if err == nil {
 			ctx, cancel := context.WithTimeout(req.Context(), db.Timeout)
-			_, err = Require(ctx, r.DB, id, r.Subject(ctx), rule.gate)
+			member, err = Require(ctx, r.DB, id, r.Subject(ctx), rule.gate)
 			cancel()
 		}
 		if err != nil {
 			httpx.WriteError(w, req, err)
 			return
 		}
-		handler(w, req)
+		handler(w, req.WithContext(WithMember(req.Context(), id, member)))
 	})
 }

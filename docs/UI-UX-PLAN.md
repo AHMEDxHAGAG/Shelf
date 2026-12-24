@@ -1,6 +1,6 @@
 # Shelf — UI/UX Redesign Plan (Anti-Slop Overhaul)
 
-> **Status: Proposal only — unassigned.** No application code has been modified or deployed.
+> **Status: Implemented.** Historical design audit preserved below alongside the implemented reader portfolio, custom 96 KB DB-stored avatars (`0005_profile_identity`), and chapter page-bookmarking (`0004_reading_page`) features.
 > All measurements and defects below are audited directly against fresh Chromium captures of the live production build (`index-BFf8CJTQ.js` / `index-C_e0qVLB.css`, deployed at `https://shelf-blush-tau.vercel.app`) across `1920×1080`, `1440×900`, and `390×844`.
 
 ---

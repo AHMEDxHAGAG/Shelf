@@ -1,5 +1,5 @@
 CREATE SCHEMA shelf;
-SET search_path = shelf, pg_catalog;
+SET LOCAL search_path = shelf, pg_catalog;
 
 CREATE TABLE profiles (
   id text PRIMARY KEY,

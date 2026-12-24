@@ -47,12 +47,12 @@ Populate `.env.local` with your branch credentials and settings (see the [Enviro
 # Apply pending migrations
 go run ./cmd/migrate -dir up
 
-# Rehearse only the latest cover migration on an isolated preview database
-go run ./cmd/migrate -dir down -version 0002_cover_attempts
-go run ./cmd/migrate -dir up -version 0002_cover_attempts
+# Rehearse only the latest migration on an isolated preview database
+go run ./cmd/migrate -dir down -version 0006_indexes_and_handle_fix
+go run ./cmd/migrate -dir up -version 0006_indexes_and_handle_fix
 ```
 
-`0001_shelf` creates the core schema. `0002_cover_attempts` adds the shared admission and cleanup ledger for both cover endpoints. Apply it before starting a new deployment. Omitting `-version` from a down migration rolls back every applied version.
+`0001_shelf` creates the core schema. `0002_cover_attempts` adds the shared admission and cleanup ledger for both cover endpoints. `0003_reader_portfolio` adds reader portfolio columns and public handle lookup. `0004_reading_page` adds current chapter page bookmarking. `0005_profile_identity` adds custom display names and 96 KB DB-stored profile avatars served via `/api/v1/avatars/{avatarId}`. `0006_indexes_and_handle_fix` adds missing foreign-key/maintenance indexes, updates `trash_order` with `id DESC`, and tightens the handle `CHECK` constraint to 3–40 characters. Omitting `-version` from a down migration rolls back every applied version.
 
 ### 3. Start Local Dev Servers
 
@@ -81,16 +81,16 @@ Treat `src/api/generated/` as read-only in feature work.
 
 ```sh
 go vet ./...
-go test -race ./...
+go test -race -p 1 ./...
 npm run check:api
 npm run typecheck
 npm test
 npm run build
 ```
 
-Four Go integration test suites run when given their own **empty local PostgreSQL database** (each skips if unset):
+Four Go integration test suites run when given their own **empty local PostgreSQL database** (each skips if unset); `-p 1` avoids collisions because `internal/app`, `internal/progress`, and `internal/portfolio` share `SHELF_TEST_DATABASE_URL`:
 
-- `SHELF_TEST_DATABASE_URL` (`internal/app`)
+- `SHELF_TEST_DATABASE_URL` (`internal/app`, `internal/progress`, `internal/portfolio`)
 - `SHELF_TEST_COVERS_DATABASE_URL` (`internal/covers`)
 - `SHELF_TEST_PROVIDERS_DATABASE_URL` (`internal/providers`)
 - `SHELF_TEST_MAINTENANCE_DATABASE_URL` (`cmd/maintenance`)
@@ -119,7 +119,7 @@ Configure these in **Vercel Project Settings** (scoped separately for Preview vs
 | `BLOB_PUBLIC_HOST` | Optional | Recommended | Recommended | Optional | Expected `*.public.blob.vercel-storage.com` hostname used to validate Blob responses in `internal/covers`. |
 | `OPENLIBRARY_CONTACT_EMAIL` | Recommended | Recommended | Recommended | Recommended | Contact email or URL sent in the Open Library `User-Agent` header. |
 | `GOOGLE_BOOKS_API_KEY` | Optional | Optional | Optional | Optional | Enables Google Books fallback lookups when Open Library lacks metadata or covers. Leave empty to disable Google Books entirely. |
-| `PORT` | Not read | Managed by Vercel | Managed by Vercel | Optional / N/A | `cmd/dev/main.go` currently binds directly to `:8080` and does not read `PORT`. |
+| `PORT` | Optional | Managed by Vercel | Managed by Vercel | Optional | Port or `:port` read by `cmd/dev/main.go` (defaults to `:8080`). |
 
 ## Deployment Guide
 

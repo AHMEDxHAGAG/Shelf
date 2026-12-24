@@ -170,6 +170,12 @@ func (h *Handler) actor(r *http.Request) (uuid.UUID, string, error) {
 		return uuid.Nil, "", err
 	}
 	sub := auth.Subject(r.Context())
+	if member, ok := policy.MemberFromContext(r.Context(), spaceID); ok && member.Profile.ID == sub {
+		if !member.Flags.Add && !member.Flags.Edit {
+			return uuid.Nil, "", httpx.Forbidden
+		}
+		return spaceID, sub, nil
+	}
 	return spaceID, sub, requireCoverAccess(r.Context(), h.database, spaceID, sub)
 }
 

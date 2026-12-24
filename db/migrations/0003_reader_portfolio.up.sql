@@ -1,4 +1,4 @@
-SET search_path = shelf, pg_catalog;
+SET LOCAL search_path = shelf, pg_catalog;
 
 ALTER TABLE profiles
   ADD COLUMN handle text UNIQUE CHECK (handle ~ '^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])?$'),

@@ -180,11 +180,10 @@ func CleanupAttempt(ctx context.Context, database *db.DB, deletePath func(contex
 }
 
 func cleanupAttempt(ctx context.Context, database *db.DB, deletePath func(context.Context, string) error, id uuid.UUID, allowUnexpired bool, grace time.Duration) (bool, error) {
-	var cleaned bool
-	var deleteErr error
+	var key string
+	var pastGrace, claimed bool
 	err := database.Transaction(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(ctx context.Context, tx pgx.Tx) error {
-		var key, state string
-		var pastGrace bool
+		var state string
 		// The DELETE must start after the horizon to settle the intent. A DELETE
 		// started early may miss a PUT that completes while the response is in flight.
 		err := tx.QueryRow(ctx, `SELECT coalesce(blob_path,''),state,
@@ -221,20 +220,52 @@ func cleanupAttempt(ctx context.Context, database *db.DB, deletePath func(contex
 				return err
 			}
 		}
-		if key != "" {
-			deleteCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			defer cancel()
-			if err := deletePath(deleteCtx, key); err != nil {
-				deleteErr = fmt.Errorf("delete cover object: %w", err)
-				return nil
-			}
+		claimed = true
+		return nil
+	})
+	if err != nil || !claimed {
+		return false, err
+	}
+
+	if key != "" {
+		deleteCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		if err := deletePath(deleteCtx, key); err != nil {
+			return false, fmt.Errorf("delete cover object: %w", err)
 		}
-		if !pastGrace {
+	}
+	if !pastGrace {
+		return false, nil
+	}
+
+	var cleaned bool
+	err = database.Transaction(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(ctx context.Context, tx pgx.Tx) error {
+		var locked string
+		err := tx.QueryRow(ctx, `SELECT coalesce(blob_path,'') FROM shelf.cover_attempts
+			WHERE id=$1 AND state='cleanup_needed' FOR UPDATE`, id).Scan(&locked)
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var committed *uuid.UUID
+		err = tx.QueryRow(ctx, `SELECT coalesce(
+			(SELECT c.id FROM shelf.covers c WHERE c.blob_path=$2),
+			(SELECT b.cover_id FROM shelf.books b JOIN shelf.cover_attempts a
+			 ON a.cover_id=b.cover_id AND a.space_id=b.space_id WHERE a.id=$1 LIMIT 1)
+		)`, id, locked).Scan(&committed)
+		if err != nil {
+			return err
+		}
+		if committed != nil {
+			_, err = tx.Exec(ctx, `UPDATE shelf.cover_attempts SET state='committed',cover_id=$2,
+				finished_at=clock_timestamp() WHERE id=$1`, id, *committed)
+			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE shelf.cover_attempts SET state='cleaned',finished_at=clock_timestamp() WHERE id=$1`, id)
 		cleaned = err == nil
 		return err
 	})
-	return cleaned && err == nil, errors.Join(err, deleteErr)
+	return cleaned && err == nil, err
 }

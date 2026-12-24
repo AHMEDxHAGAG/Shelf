@@ -363,7 +363,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Copy a provider cover */
+        /**
+         * Copy a provider cover
+         * @description JSON request body is limited to 4 KiB.
+         */
         post: operations["copyProviderCover"];
         delete?: never;
         options?: never;
@@ -1756,6 +1759,18 @@ export interface components {
                 "application/json": components["schemas"]["AuthErrorResponse"];
             };
         };
+        /** @description The request method is not allowed for this auth proxy endpoint. */
+        AuthMethodNotAllowed: {
+            headers: {
+                /** @description The allowed HTTP method for this route. */
+                Allow?: string;
+                "Cache-Control": components["headers"]["AuthCacheControl"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["AuthErrorResponse"];
+            };
+        };
         /** @description The proxy or upstream rate limited the request. */
         AuthRateLimited: {
             headers: {
@@ -1985,6 +2000,8 @@ export interface operations {
             /** @description Profile photo. */
             200: {
                 headers: {
+                    /** @description Public cache lifetime for immutable avatar IDs. */
+                    "Cache-Control"?: "public, max-age=3600";
                     [name: string]: unknown;
                 };
                 content: {
@@ -1992,6 +2009,8 @@ export interface operations {
                 };
             };
             404: components["responses"]["Unavailable"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
             default: components["responses"]["Error"];
         };
     };
@@ -2049,6 +2068,7 @@ export interface operations {
             };
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
             413: components["responses"]["TooLarge"];
             415: components["responses"]["UnsupportedMedia"];
             422: components["responses"]["InvalidInput"];
@@ -3289,8 +3309,6 @@ export interface operations {
                 headers: {
                     "Cache-Control": components["headers"]["AuthCacheControl"];
                     "Set-Cookie": components["headers"]["AuthSetCookie"];
-                    /** @description Validated authorization URL. */
-                    Location?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -3310,6 +3328,7 @@ export interface operations {
             };
             400: components["responses"]["AuthError"];
             403: components["responses"]["AuthError"];
+            405: components["responses"]["AuthMethodNotAllowed"];
             413: components["responses"]["AuthError"];
             415: components["responses"]["AuthError"];
             422: components["responses"]["AuthError"];
@@ -3344,6 +3363,7 @@ export interface operations {
             };
             400: components["responses"]["AuthError"];
             403: components["responses"]["AuthError"];
+            405: components["responses"]["AuthMethodNotAllowed"];
             429: components["responses"]["AuthRateLimited"];
             500: components["responses"]["AuthError"];
             502: components["responses"]["AuthError"];
@@ -3373,6 +3393,7 @@ export interface operations {
             400: components["responses"]["AuthError"];
             401: components["responses"]["AuthError"];
             403: components["responses"]["AuthError"];
+            405: components["responses"]["AuthMethodNotAllowed"];
             429: components["responses"]["AuthRateLimited"];
             500: components["responses"]["AuthError"];
             502: components["responses"]["AuthError"];
@@ -3405,6 +3426,7 @@ export interface operations {
             400: components["responses"]["AuthError"];
             401: components["responses"]["AuthError"];
             403: components["responses"]["AuthError"];
+            405: components["responses"]["AuthMethodNotAllowed"];
             429: components["responses"]["AuthRateLimited"];
             500: components["responses"]["AuthError"];
             502: components["responses"]["AuthError"];

@@ -184,7 +184,14 @@ func (c *Client) requireAccess(ctx context.Context, r *http.Request) (uuid.UUID,
 	if err != nil {
 		return uuid.Nil, err
 	}
-	member, err := policy.Require(ctx, c.database, spaceID, auth.Subject(ctx), policy.Membership)
+	sub := auth.Subject(ctx)
+	if member, ok := policy.MemberFromContext(ctx, spaceID); ok && member.Profile.ID == sub {
+		if !member.Flags.Add && !member.Flags.Edit {
+			return uuid.Nil, httpx.Forbidden
+		}
+		return spaceID, nil
+	}
+	member, err := policy.Require(ctx, c.database, spaceID, sub, policy.Membership)
 	if err != nil {
 		return uuid.Nil, err
 	}
