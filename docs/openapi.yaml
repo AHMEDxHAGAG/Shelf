@@ -198,7 +198,13 @@ paths:
         '404':
           $ref: '#/components/responses/Unavailable'
         '409':
-          $ref: '#/components/responses/HandleTaken'
+          description: Portfolio handle is already taken, or the portfolio version is stale.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/HandleTakenError'
+                  - $ref: '#/components/schemas/StaleVersionError'
         '413':
           $ref: '#/components/responses/TooLarge'
         '415':
@@ -261,7 +267,7 @@ paths:
               description: Public cache lifetime for immutable avatar IDs.
               schema:
                 type: string
-                const: public, max-age=3600
+                const: public, max-age=31536000, immutable
           content:
             image/jpeg:
               schema:
@@ -3186,6 +3192,20 @@ components:
         portfolio_public:
           type: boolean
           description: Whether the member's reading portfolio is publicly accessible.
+    PortfolioSpace:
+      type: object
+      additionalProperties: false
+      required: [space_id, name, hidden]
+      properties:
+        space_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        hidden:
+          type: boolean
     PortfolioBook:
       type: object
       additionalProperties: false
@@ -3203,6 +3223,10 @@ components:
         book_id:
           type: string
           format: uuid
+        space_id:
+          type: string
+          format: uuid
+          description: Space containing this book. Only returned on GET/PATCH /me/portfolio for the owner.
         title:
           type: string
           minLength: 1
@@ -3246,6 +3270,12 @@ components:
           type: string
           format: date-time
           pattern: Z$
+        pinned:
+          type: boolean
+          description: Whether this book is pinned/featured on the portfolio showcase.
+        hidden:
+          type: boolean
+          description: Whether this book is hidden from the public portfolio. Owner view only.
     PortfolioStats:
       type: object
       additionalProperties: false
@@ -3295,6 +3325,43 @@ components:
           maxLength: 280
         portfolio_public:
           type: boolean
+        show_currently_reading:
+          type: boolean
+          description: Whether currently reading books are shown publicly.
+        show_stats:
+          type: boolean
+          description: Whether reading statistics are shown publicly.
+        show_dates:
+          type: boolean
+          description: Whether completion and reading dates are shown publicly.
+        custom_display_name:
+          type: boolean
+          description: Whether the owner has overridden their Google display name. Owner view only.
+        version:
+          $ref: '#/components/schemas/Version'
+        spaces:
+          type: array
+          description: Active spaces belonging to the owner with visibility flags. Owner view only.
+          items:
+            $ref: '#/components/schemas/PortfolioSpace'
+        hidden_space_ids:
+          type: array
+          description: Space IDs excluded from the public portfolio. Owner view only.
+          items:
+            type: string
+            format: uuid
+        hidden_book_ids:
+          type: array
+          description: Book IDs excluded from the public portfolio. Owner view only.
+          items:
+            type: string
+            format: uuid
+        pinned_book_ids:
+          type: array
+          description: Ordered book IDs pinned/featured on the portfolio. Owner view only.
+          items:
+            type: string
+            format: uuid
         stats:
           $ref: '#/components/schemas/PortfolioStats'
         finished_books:
@@ -3310,15 +3377,17 @@ components:
       description: Partial update for personal reading portfolio settings.
       additionalProperties: false
       properties:
+        version:
+          $ref: '#/components/schemas/Version'
         display_name:
-          type: string
+          type: [string, 'null']
           minLength: 1
           maxLength: 120
-          description: Display name to use in Shelf.
+          description: Display name to use in Shelf, or null to reset to the Google profile name on next sync.
         avatar_jpeg:
-          type: string
+          type: [string, 'null']
           maxLength: 128000
-          description: Base64-encoded JPEG at most 384 pixels per side and 96 KB before encoding.
+          description: Base64-encoded JPEG at most 384 pixels per side and 96 KB before encoding, or null to remove the custom photo.
         handle:
           type: [string, 'null']
           maxLength: 40
@@ -3330,6 +3399,36 @@ components:
         portfolio_public:
           type: boolean
           description: Whether the reading portfolio is publicly accessible at /portfolios/{handle}.
+        show_currently_reading:
+          type: boolean
+          description: Whether currently reading books are exposed on the public portfolio.
+        show_stats:
+          type: boolean
+          description: Whether reading totals are exposed on the public portfolio.
+        show_dates:
+          type: boolean
+          description: Whether completion and last-read dates are exposed on the public portfolio.
+        hidden_space_ids:
+          type: array
+          maxItems: 500
+          description: Replaces the list of spaces hidden from the public portfolio.
+          items:
+            type: string
+            format: uuid
+        hidden_book_ids:
+          type: array
+          maxItems: 500
+          description: Replaces the list of books hidden from the public portfolio.
+          items:
+            type: string
+            format: uuid
+        pinned_book_ids:
+          type: array
+          maxItems: 24
+          description: Replaces the ordered list of pinned/featured books on the portfolio.
+          items:
+            type: string
+            format: uuid
     Space:
       type: object
       additionalProperties: false

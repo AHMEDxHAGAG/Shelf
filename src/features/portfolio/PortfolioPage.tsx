@@ -15,12 +15,19 @@ import {
   Check,
   CheckCircle2,
   ExternalLink,
+  Eye,
+  EyeOff,
   LayoutGrid,
   Library,
   Link2,
   Lock,
   Pencil,
+  Pin,
+  PinOff,
+  RotateCcw,
   Settings,
+  SlidersHorizontal,
+  Trash2,
   X,
 } from "lucide-react";
 import { ApiError, api } from "@/api/client";
@@ -36,6 +43,7 @@ import { AccountSettingsDialog } from "./AccountSettingsDialog";
 type Cover = components["schemas"]["Cover"];
 type Portfolio = components["schemas"]["Portfolio"];
 type PortfolioBook = components["schemas"]["PortfolioBook"];
+type PortfolioSpace = components["schemas"]["PortfolioSpace"];
 type UpdatePortfolio = components["schemas"]["UpdatePortfolio"];
 
 export interface PortfolioPageProps {
@@ -56,20 +64,24 @@ export interface PortfolioPageProps {
   onSignOut?: () => void | Promise<void>;
   onAccountDeleted?: () => void;
   onOpenSpace?: (spaceId: string) => void;
+  onOpenBook?: (spaceId: string, bookId: string) => void;
 }
 
 type LibraryView = "covers" | "shelf";
 
-interface FinishedYearGroup {
+interface FinishedBookGroup {
   key: string;
   label: string;
+  isPinnedGroup?: boolean;
   books: PortfolioBook[];
 }
 
 const MAX_BIO_LENGTH = 280;
 const MAX_HANDLE_LENGTH = 40;
+const MAX_PINNED_BOOKS = 24;
 const HANDLE_PATTERN = /^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/;
 const COPY_RESET_MS = 2500;
+const CUSTOM_AVATAR_PREFIX = "/api/v1/avatars/";
 
 const RESERVED_HANDLES = new Set([
   "api",
@@ -120,6 +132,10 @@ function toCover(book: PortfolioBook): Cover | null {
   return book.cover_url ? { id: book.book_id, public_url: book.cover_url } : null;
 }
 
+function isCustomAvatarUrl(url?: string | null): boolean {
+  return Boolean(url && url.startsWith(CUSTOM_AVATAR_PREFIX));
+}
+
 function parseIsoDate(value?: string): Date | null {
   if (!value) return null;
   const parsed = new Date(value);
@@ -145,11 +161,23 @@ function formatCompletionLine(book: PortfolioBook): string {
   return "Finished";
 }
 
-function groupFinishedByYear(books: readonly PortfolioBook[]): FinishedYearGroup[] {
+function formatReadingProgressLine(book: PortfolioBook): string {
+  if (book.total_chapters > 0) {
+    return `${book.completed_chapters}/${book.total_chapters} ch · ${book.percent}%`;
+  }
+  return `${book.percent}%`;
+}
+
+function groupFinishedBooks(books: readonly PortfolioBook[]): FinishedBookGroup[] {
+  const pinned: PortfolioBook[] = [];
   const byYear = new Map<number, PortfolioBook[]>();
   const undated: PortfolioBook[] = [];
 
   for (const book of books) {
+    if (book.pinned) {
+      pinned.push(book);
+      continue;
+    }
     const date = parseIsoDate(book.finished_at);
     if (!date) {
       undated.push(book);
@@ -161,13 +189,24 @@ function groupFinishedByYear(books: readonly PortfolioBook[]): FinishedYearGroup
     else byYear.set(year, [book]);
   }
 
-  const groups: FinishedYearGroup[] = [...byYear.entries()]
+  const groups: FinishedBookGroup[] = [];
+  if (pinned.length > 0) {
+    groups.push({
+      key: "pinned",
+      label: "Pinned",
+      isPinnedGroup: true,
+      books: pinned,
+    });
+  }
+
+  const yearGroups = [...byYear.entries()]
     .sort(([yearA], [yearB]) => yearB - yearA)
     .map(([year, items]) => ({
       key: String(year),
       label: String(year),
       books: items,
     }));
+  groups.push(...yearGroups);
 
   if (undated.length > 0) {
     groups.push({
@@ -190,7 +229,14 @@ function getReaderMilestone(booksFinished: number): string | null {
 
 function isHandleTakenError(cause: unknown): boolean {
   if (cause instanceof ApiError) {
-    return cause.status === 409 || cause.code === "handle_taken";
+    return cause.code === "handle_taken";
+  }
+  return false;
+}
+
+function isStaleVersionError(cause: unknown): boolean {
+  if (cause instanceof ApiError) {
+    return cause.code === "stale_version";
   }
   return false;
 }
@@ -280,6 +326,7 @@ interface EditProfileDialogProps {
   initialFocusField?: "handle" | "bio";
   onClose: () => void;
   onSaved: (updated: Portfolio) => void;
+  onStale?: () => void;
 }
 
 function EditProfileDialog({
@@ -288,16 +335,25 @@ function EditProfileDialog({
   initialFocusField = "handle",
   onClose,
   onSaved,
+  onStale,
 }: EditProfileDialogProps) {
   const [draftName, setDraftName] = useState(portfolio.display_name);
   const [draftPhoto, setDraftPhoto] = useState<string | null>(null);
+  const [removePhoto, setRemovePhoto] = useState(false);
   const [preparingPhoto, setPreparingPhoto] = useState(false);
   const [draftHandle, setDraftHandle] = useState(portfolio.handle ?? "");
   const [draftBio, setDraftBio] = useState(portfolio.bio ?? "");
   const [draftPublic, setDraftPublic] = useState(portfolio.portfolio_public);
+  const [draftShowReading, setDraftShowReading] = useState(
+    portfolio.show_currently_reading ?? false,
+  );
+  const [draftShowStats, setDraftShowStats] = useState(portfolio.show_stats ?? true);
+  const [draftShowDates, setDraftShowDates] = useState(portfolio.show_dates ?? true);
   const [handleError, setHandleError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetNotice, setResetNotice] = useState<string | null>(null);
 
   const formRef = useRef<HTMLFormElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -325,13 +381,19 @@ function EditProfileDialog({
     wasOpenRef.current = true;
     setDraftName(portfolio.display_name);
     setDraftPhoto(null);
+    setRemovePhoto(false);
     setPreparingPhoto(false);
     setDraftHandle(portfolio.handle ?? "");
     setDraftBio(portfolio.bio ?? "");
     setDraftPublic(portfolio.portfolio_public);
+    setDraftShowReading(portfolio.show_currently_reading ?? false);
+    setDraftShowStats(portfolio.show_stats ?? true);
+    setDraftShowDates(portfolio.show_dates ?? true);
     setHandleError(null);
     setFormError(null);
+    setResetNotice(null);
     setSaving(false);
+    setResetting(false);
     savingRef.current = false;
     const frame = requestAnimationFrame(() => {
       if (initialFocusField === "bio") bioInputRef.current?.focus();
@@ -391,6 +453,10 @@ function EditProfileDialog({
 
   if (!open) return null;
 
+  const hasCustomPhoto = isCustomAvatarUrl(portfolio.avatar_url);
+  const canResetToGoogle = Boolean(portfolio.custom_display_name || hasCustomPhoto);
+  const previewAvatarUrl = draftPhoto ?? (removePhoto ? null : portfolio.avatar_url);
+
   const normalizedHandle = draftHandle.trim().toLowerCase();
   const bioCount = Array.from(draftBio).length;
   const bioTooLong = bioCount > MAX_BIO_LENGTH;
@@ -401,6 +467,7 @@ function EditProfileDialog({
     const request = ++photoRequest.current;
     setPreparingPhoto(true);
     setFormError(null);
+    setResetNotice(null);
     try {
       const { blob } = await resizeCover(file, {
         preferredMime: "image/jpeg",
@@ -413,7 +480,10 @@ function EditProfileDialog({
         reader.onerror = () => reject(new Error("Could not read the selected photo."));
         reader.readAsDataURL(blob);
       });
-      if (request === photoRequest.current) setDraftPhoto(preview);
+      if (request === photoRequest.current) {
+        setDraftPhoto(preview);
+        setRemovePhoto(false);
+      }
     } catch (cause) {
       if (request === photoRequest.current) {
         setFormError(cause instanceof Error ? cause.message : "Could not prepare the photo.");
@@ -423,12 +493,80 @@ function EditProfileDialog({
     }
   }
 
+  async function handleResetToGoogle() {
+    if (savingRef.current || preparingPhoto) return;
+    setFormError(null);
+    setHandleError(null);
+    setResetNotice(null);
+
+    const body: UpdatePortfolio = {
+      ...(portfolio.version ? { version: portfolio.version } : {}),
+      display_name: null,
+      ...(hasCustomPhoto ? { avatar_jpeg: null } : {}),
+    };
+
+    savingRef.current = true;
+    setResetting(true);
+    const req = withRequestTimeout();
+    try {
+      const { data } = await api.PATCH("/me/portfolio", { body, signal: req.signal });
+      if (!data) {
+        throw new Error("Could not reset your profile.");
+      }
+      let nextPortfolio = data;
+      let syncedFromGoogle = false;
+      try {
+        const syncResult = await api.POST("/me/sync", { signal: req.signal });
+        if (syncResult.data) {
+          syncedFromGoogle = true;
+          const refreshed = await api.GET("/me/portfolio", { signal: req.signal });
+          if (refreshed.data) {
+            nextPortfolio = refreshed.data;
+          } else {
+            nextPortfolio = {
+              ...data,
+              display_name: syncResult.data.display_name,
+              avatar_url: syncResult.data.avatar_url,
+            };
+          }
+        }
+      } catch {
+        // Best-effort sync; Google details will refresh on next sign-in.
+      }
+      setDraftName(nextPortfolio.display_name);
+      setDraftPhoto(null);
+      setRemovePhoto(false);
+      onSaved(nextPortfolio);
+      setResetNotice(
+        syncedFromGoogle
+          ? "Profile reset to your Google account."
+          : "Custom profile cleared. Your Google name and photo will restore on next sign-in.",
+      );
+    } catch (cause: unknown) {
+      if (isStaleVersionError(cause)) {
+        setFormError("Your profile changed in another tab. Refreshing latest data…");
+        onStale?.();
+      } else if (cause instanceof ApiError) {
+        setFormError(cause.message);
+      } else if (cause instanceof Error && cause.message) {
+        setFormError(cause.message);
+      } else {
+        setFormError("Could not reset your profile. Please try again.");
+      }
+    } finally {
+      req.cleanup();
+      savingRef.current = false;
+      setResetting(false);
+    }
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (savingRef.current || preparingPhoto) return;
 
     setHandleError(null);
     setFormError(null);
+    setResetNotice(null);
 
     const existingHandle = portfolio.handle ?? "";
     if (normalizedHandle.length > 0 && normalizedHandle !== existingHandle) {
@@ -459,12 +597,30 @@ function EditProfileDialog({
       return;
     }
 
+    const privacyChanged =
+      (portfolio.show_currently_reading !== undefined &&
+        draftShowReading !== portfolio.show_currently_reading) ||
+      (portfolio.show_stats !== undefined && draftShowStats !== portfolio.show_stats) ||
+      (portfolio.show_dates !== undefined && draftShowDates !== portfolio.show_dates);
+
     const body: UpdatePortfolio = {
+      ...(portfolio.version ? { version: portfolio.version } : {}),
       ...(name !== portfolio.display_name ? { display_name: name } : {}),
-      ...(draftPhoto ? { avatar_jpeg: draftPhoto.slice(draftPhoto.indexOf(",") + 1) } : {}),
+      ...(draftPhoto
+        ? { avatar_jpeg: draftPhoto.slice(draftPhoto.indexOf(",") + 1) }
+        : removePhoto
+          ? { avatar_jpeg: null }
+          : {}),
       handle: normalizedHandle.length > 0 ? normalizedHandle : null,
       bio: trimmedBio.length > 0 ? trimmedBio : null,
       portfolio_public: draftPublic,
+      ...(privacyChanged
+        ? {
+            show_currently_reading: draftShowReading,
+            show_stats: draftShowStats,
+            show_dates: draftShowDates,
+          }
+        : {}),
     };
 
     savingRef.current = true;
@@ -481,6 +637,9 @@ function EditProfileDialog({
       if (isHandleTakenError(cause)) {
         setHandleError("That portfolio handle is already taken.");
         handleInputRef.current?.focus();
+      } else if (isStaleVersionError(cause)) {
+        setFormError("Your profile changed in another tab. Refreshing latest data…");
+        onStale?.();
       } else if (cause instanceof DOMException && cause.name === "TimeoutError") {
         setFormError("Saving timed out. Please try again.");
       } else if (cause instanceof ApiError) {
@@ -496,6 +655,8 @@ function EditProfileDialog({
       setSaving(false);
     }
   }
+
+  const busy = saving || resetting;
 
   return (
     <div
@@ -534,7 +695,7 @@ function EditProfileDialog({
           <button
             type="button"
             onClick={onClose}
-            disabled={saving}
+            disabled={busy}
             aria-label="Close"
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-ink/8 hover:text-ink disabled:opacity-50 sm:h-9 sm:w-9"
           >
@@ -544,10 +705,18 @@ function EditProfileDialog({
 
         <div className="space-y-5 px-6 py-5">
           {formError ? <ErrorBanner message={formError} /> : null}
+          {resetNotice ? (
+            <p
+              role="status"
+              className="rounded-lg border border-accent/25 bg-accent/10 px-3 py-2 text-xs font-medium text-accent"
+            >
+              {resetNotice}
+            </p>
+          ) : null}
 
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <Avatar name={draftName || portfolio.display_name} avatarUrl={draftPhoto ?? portfolio.avatar_url} size="lg" />
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Avatar name={draftName || portfolio.display_name} avatarUrl={previewAvatarUrl} size="lg" />
               <input
                 ref={photoInputRef}
                 type="file"
@@ -560,14 +729,29 @@ function EditProfileDialog({
                   if (file) void preparePhoto(file);
                 }}
               />
-              <Button size="sm" disabled={saving || preparingPhoto} onClick={() => photoInputRef.current?.click()}>
+              <Button size="sm" disabled={busy || preparingPhoto} onClick={() => photoInputRef.current?.click()}>
                 {preparingPhoto ? "Preparing photo…" : "Change photo"}
               </Button>
-              {draftPhoto && (
-                <Button size="sm" variant="ghost" disabled={saving || preparingPhoto} onClick={() => setDraftPhoto(null)}>
+              {draftPhoto ? (
+                <Button size="sm" variant="ghost" disabled={busy || preparingPhoto} onClick={() => setDraftPhoto(null)}>
                   Undo photo change
                 </Button>
-              )}
+              ) : removePhoto ? (
+                <Button size="sm" variant="ghost" disabled={busy || preparingPhoto} onClick={() => setRemovePhoto(false)}>
+                  Undo photo removal
+                </Button>
+              ) : hasCustomPhoto ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy || preparingPhoto}
+                  onClick={() => setRemovePhoto(true)}
+                  className="text-danger-text hover:text-danger"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Remove custom photo</span>
+                </Button>
+              ) : null}
             </div>
             <div>
               <label htmlFor={nameInputId} className="block text-sm font-medium text-ink">Display name</label>
@@ -576,13 +760,30 @@ function EditProfileDialog({
                 id={nameInputId}
                 value={draftName}
                 onChange={(event) => { setDraftName(event.target.value); setFormError(null); }}
-                readOnly={saving}
+                readOnly={busy}
                 maxLength={120}
                 autoComplete="name"
                 dir="auto"
                 className="mt-1 min-h-11 w-full rounded-lg border border-line bg-canvas/55 px-3 text-base text-ink"
               />
             </div>
+            {canResetToGoogle ? (
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <p className="text-xs text-muted">
+                  Using custom profile details instead of your Google account.
+                </p>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy || preparingPhoto}
+                  onClick={() => void handleResetToGoogle()}
+                  className="shrink-0 text-xs text-muted hover:text-ink"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{resetting ? "Resetting…" : "Reset to Google profile"}</span>
+                </Button>
+              </div>
+            ) : null}
           </div>
 
           <div className="space-y-1.5">
@@ -613,7 +814,7 @@ function EditProfileDialog({
                   if (handleError) setHandleError(null);
                   if (formError) setFormError(null);
                 }}
-                readOnly={saving}
+                readOnly={busy}
                 maxLength={MAX_HANDLE_LENGTH}
                 autoCapitalize="none"
                 autoCorrect="off"
@@ -668,7 +869,7 @@ function EditProfileDialog({
                 setDraftBio(event.target.value);
                 if (formError) setFormError(null);
               }}
-              readOnly={saving}
+              readOnly={busy}
               maxLength={MAX_BIO_LENGTH}
               dir="auto"
               placeholder="History, literary fiction, and late-night sci-fi..."
@@ -676,19 +877,66 @@ function EditProfileDialog({
             />
           </div>
 
-          <div className="flex items-center justify-between gap-4 border-t border-line/80 pt-4">
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-ink">Public portfolio</p>
-              <p className="mt-0.5 text-xs leading-relaxed text-muted">
-                Anyone with your link can view your finished library and reading totals.
-              </p>
+          <div className="space-y-3 border-t border-line/80 pt-4">
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-ink">Public portfolio</p>
+                <p className="mt-0.5 text-xs leading-relaxed text-muted">
+                  Anyone with your link can view your finished library.
+                </p>
+              </div>
+              <PortfolioSwitch
+                checked={draftPublic}
+                disabled={busy}
+                ariaLabel="Public portfolio"
+                onToggle={() => setDraftPublic((current) => !current)}
+              />
             </div>
-            <PortfolioSwitch
-              checked={draftPublic}
-              disabled={saving}
-              ariaLabel="Public portfolio"
-              onToggle={() => setDraftPublic((current) => !current)}
-            />
+
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-ink">Show currently reading publicly</p>
+                <p className="mt-0.5 text-xs leading-relaxed text-muted">
+                  Display books you are actively reading on your public page.
+                </p>
+              </div>
+              <PortfolioSwitch
+                checked={draftShowReading}
+                disabled={busy}
+                ariaLabel="Show currently reading publicly"
+                onToggle={() => setDraftShowReading((current) => !current)}
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-ink">Show reading stats publicly</p>
+                <p className="mt-0.5 text-xs leading-relaxed text-muted">
+                  Share totals for finished books, pages, and chapters.
+                </p>
+              </div>
+              <PortfolioSwitch
+                checked={draftShowStats}
+                disabled={busy}
+                ariaLabel="Show reading stats publicly"
+                onToggle={() => setDraftShowStats((current) => !current)}
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-ink">Show completion dates publicly</p>
+                <p className="mt-0.5 text-xs leading-relaxed text-muted">
+                  Display months, years, and recent reading timestamps.
+                </p>
+              </div>
+              <PortfolioSwitch
+                checked={draftShowDates}
+                disabled={busy}
+                ariaLabel="Show completion dates publicly"
+                onToggle={() => setDraftShowDates((current) => !current)}
+              />
+            </div>
           </div>
         </div>
 
@@ -697,7 +945,7 @@ function EditProfileDialog({
             variant="ghost"
             size="sm"
             onClick={onClose}
-            disabled={saving}
+            disabled={busy}
             className="text-muted hover:text-ink"
           >
             Cancel
@@ -706,7 +954,7 @@ function EditProfileDialog({
             type="submit"
             variant="primary"
             size="sm"
-            disabled={saving || bioTooLong || preparingPhoto}
+            disabled={busy || bioTooLong || preparingPhoto}
             className="px-4"
           >
             {saving ? "Saving…" : "Save changes"}
@@ -714,6 +962,172 @@ function EditProfileDialog({
         </div>
       </form>
     </div>
+  );
+}
+
+interface BookDetailPanelProps {
+  book: PortfolioBook;
+  mode: "self" | "public";
+  spaceName?: string | null;
+  spaceHidden?: boolean;
+  mutating?: boolean;
+  canPinMore?: boolean;
+  onOpenBook?: (spaceId: string, bookId: string) => void;
+  onOpenSpace?: (spaceId: string) => void;
+  onTogglePin?: (bookId: string, nextPinned: boolean) => void;
+  onToggleHideBook?: (bookId: string, nextHidden: boolean) => void;
+  onClose: () => void;
+}
+
+function SelectedBookPanel({
+  book,
+  mode,
+  spaceName,
+  spaceHidden = false,
+  mutating = false,
+  canPinMore = true,
+  onOpenBook,
+  onOpenSpace,
+  onTogglePin,
+  onToggleHideBook,
+  onClose,
+}: BookDetailPanelProps) {
+  const canJumpToSpace =
+    mode === "self" && Boolean(book.space_id && (onOpenBook || onOpenSpace));
+  const finishedMonthYear = formatMonthYear(book.finished_at);
+
+  return (
+    <aside
+      aria-label={`Selected finished volume: ${book.title}`}
+      className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-line bg-surface px-5 py-4 shadow-[var(--shelf-shadow-sm)]"
+    >
+      <div className="flex min-w-0 flex-1 items-start gap-4">
+        <BookCover
+          id={book.book_id}
+          title={book.title}
+          cover={toCover(book)}
+          size="sm"
+          className="h-16 w-11 shrink-0"
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-[10px] font-semibold tracking-[0.16em] text-gold-text uppercase">
+              Ex Libris · Finished Volume
+            </p>
+            {book.pinned ? (
+              <span className="inline-flex items-center gap-1 rounded border border-[var(--shelf-gold-border)] bg-[var(--shelf-gold-soft)] px-1.5 py-0.5 text-[10px] font-medium text-gold-text">
+                <Pin className="h-2.5 w-2.5" aria-hidden="true" />
+                Pinned
+              </span>
+            ) : null}
+            {mode === "self" && (book.hidden || spaceHidden) ? (
+              <span className="inline-flex items-center gap-1 rounded border border-line bg-canvas px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                <EyeOff className="h-2.5 w-2.5" aria-hidden="true" />
+                {spaceHidden ? "Space hidden" : "Hidden publicly"}
+              </span>
+            ) : null}
+          </div>
+          <h3
+            dir="auto"
+            className="mt-0.5 font-serif text-xl leading-snug tracking-[-0.02em] text-ink wrap-anywhere"
+          >
+            {book.title}
+          </h3>
+          <p dir="auto" className="text-xs text-muted wrap-anywhere">
+            {book.author}
+          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted tabular-nums">
+            {book.edition_label ? <span>{book.edition_label}</span> : null}
+            {typeof book.pages === "number" && book.pages > 0 ? (
+              <span>{book.pages.toLocaleString()} pages</span>
+            ) : null}
+            {book.total_chapters > 0 ? (
+              <span>
+                {book.completed_chapters}/{book.total_chapters} chapters
+              </span>
+            ) : null}
+            {finishedMonthYear ? (
+              <span className="inline-flex items-center gap-1 font-medium text-accent">
+                <Check className="h-3 w-3" aria-hidden="true" />
+                Finished {finishedMonthYear}
+              </span>
+            ) : null}
+            {mode === "self" && spaceName ? (
+              <span className="text-muted/80">Space: {spaceName}</span>
+            ) : null}
+          </div>
+
+          {mode === "self" ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {canJumpToSpace && book.space_id ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    if (onOpenBook) onOpenBook(book.space_id!, book.book_id);
+                    else if (onOpenSpace) onOpenSpace(book.space_id!);
+                  }}
+                  className="min-h-8 px-2.5 text-xs"
+                >
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  <span>Open in space</span>
+                </Button>
+              ) : null}
+              {onTogglePin ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={mutating || (!book.pinned && !canPinMore)}
+                  onClick={() => onTogglePin(book.book_id, !book.pinned)}
+                  className="min-h-8 px-2.5 text-xs text-muted hover:text-ink"
+                >
+                  {book.pinned ? (
+                    <>
+                      <PinOff className="h-3 w-3" aria-hidden="true" />
+                      <span>Unpin</span>
+                    </>
+                  ) : (
+                    <>
+                      <Pin className="h-3 w-3" aria-hidden="true" />
+                      <span>Pin to top</span>
+                    </>
+                  )}
+                </Button>
+              ) : null}
+              {onToggleHideBook ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={mutating}
+                  onClick={() => onToggleHideBook(book.book_id, !book.hidden)}
+                  className="min-h-8 px-2.5 text-xs text-muted hover:text-ink"
+                >
+                  {book.hidden ? (
+                    <>
+                      <Eye className="h-3 w-3" aria-hidden="true" />
+                      <span>Show publicly</span>
+                    </>
+                  ) : (
+                    <>
+                      <EyeOff className="h-3 w-3" aria-hidden="true" />
+                      <span>Hide publicly</span>
+                    </>
+                  )}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </div>
+      <button
+        type="button"
+        aria-label="Close volume details"
+        onClick={onClose}
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-ink/6 hover:text-ink"
+      >
+        <X className="h-4 w-4" aria-hidden="true" />
+      </button>
+    </aside>
   );
 }
 
@@ -729,6 +1143,7 @@ export function PortfolioPage({
   onSignOut,
   onAccountDeleted,
   onOpenSpace,
+  onOpenBook,
 }: PortfolioPageProps) {
   const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
   const [loading, setLoading] = useState(true);
@@ -737,13 +1152,14 @@ export function PortfolioPage({
   const [attempt, setAttempt] = useState(0);
 
   const [view, setView] = useState<LibraryView>("shelf");
-  const [selectedTrophyId, setSelectedTrophyId] = useState<string | null>(null);
+  const [selectedBookId, setSelectedBookId] = useState<string | null>(null);
 
-  const [isTogglingPublic, setIsTogglingPublic] = useState(false);
+  const [isMutating, setIsMutating] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [editFocusField, setEditFocusField] = useState<"handle" | "bio">("handle");
+  const [privacyOpen, setPrivacyOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -763,7 +1179,7 @@ export function PortfolioPage({
     setError(null);
     setNotFound(false);
     setActionError(null);
-    setSelectedTrophyId(null);
+    setSelectedBookId(null);
 
     if (mode === "public" && !trimmedPublicHandle) {
       setLoading(false);
@@ -853,37 +1269,122 @@ export function PortfolioPage({
     setAttempt((current) => current + 1);
   }, []);
 
-  const handleTogglePublic = useCallback(
-    async (nextPublic: boolean) => {
-      if (mode !== "self" || isTogglingPublic) return;
-      setIsTogglingPublic(true);
+  const patchPortfolio = useCallback(
+    async (patch: UpdatePortfolio, errorFallback: string) => {
+      if (mode !== "self" || isMutating) return;
+      setIsMutating(true);
       setActionError(null);
       const req = withRequestTimeout();
       try {
+        const body: UpdatePortfolio = {
+          ...(portfolio?.version ? { version: portfolio.version } : {}),
+          ...patch,
+        };
         const { data } = await api.PATCH("/me/portfolio", {
-          body: { portfolio_public: nextPublic },
+          body,
           signal: req.signal,
         });
         if (!data) {
-          throw new Error("Could not update portfolio visibility.");
+          throw new Error(errorFallback);
         }
         setPortfolio(data);
       } catch (cause: unknown) {
-        if (cause instanceof DOMException && cause.name === "TimeoutError") {
-          setActionError("Updating visibility timed out. Please try again.");
+        if (isStaleVersionError(cause)) {
+          setActionError("Your portfolio changed in another tab. Refreshing latest data…");
+          setAttempt((current) => current + 1);
+        } else if (cause instanceof DOMException && cause.name === "TimeoutError") {
+          setActionError("Saving timed out. Please try again.");
         } else if (cause instanceof ApiError) {
           setActionError(cause.message);
         } else if (cause instanceof Error && cause.message) {
           setActionError(cause.message);
         } else {
-          setActionError("Could not update portfolio visibility. Please try again.");
+          setActionError(errorFallback);
         }
       } finally {
         req.cleanup();
-        setIsTogglingPublic(false);
+        setIsMutating(false);
       }
     },
-    [mode, isTogglingPublic],
+    [mode, isMutating, portfolio?.version],
+  );
+
+  const handleTogglePublic = useCallback(
+    (nextPublic: boolean) => {
+      void patchPortfolio(
+        { portfolio_public: nextPublic },
+        "Could not update portfolio visibility. Please try again.",
+      );
+    },
+    [patchPortfolio],
+  );
+
+  const handleToggleShowCurrentlyReading = useCallback(
+    (nextValue: boolean) => {
+      void patchPortfolio(
+        { show_currently_reading: nextValue },
+        "Could not update currently reading visibility. Please try again.",
+      );
+    },
+    [patchPortfolio],
+  );
+
+  const handleToggleShowStats = useCallback(
+    (nextValue: boolean) => {
+      void patchPortfolio(
+        { show_stats: nextValue },
+        "Could not update reading stats visibility. Please try again.",
+      );
+    },
+    [patchPortfolio],
+  );
+
+  const handleToggleShowDates = useCallback(
+    (nextValue: boolean) => {
+      void patchPortfolio(
+        { show_dates: nextValue },
+        "Could not update completion date visibility. Please try again.",
+      );
+    },
+    [patchPortfolio],
+  );
+
+  const handleToggleHideSpace = useCallback(
+    (spaceId: string, nextHidden: boolean) => {
+      const current = new Set(portfolio?.hidden_space_ids ?? []);
+      if (nextHidden) current.add(spaceId);
+      else current.delete(spaceId);
+      void patchPortfolio(
+        { hidden_space_ids: [...current] },
+        "Could not update space visibility. Please try again.",
+      );
+    },
+    [patchPortfolio, portfolio?.hidden_space_ids],
+  );
+
+  const handleToggleHideBook = useCallback(
+    (bookId: string, nextHidden: boolean) => {
+      const current = new Set(portfolio?.hidden_book_ids ?? []);
+      if (nextHidden) current.add(bookId);
+      else current.delete(bookId);
+      void patchPortfolio(
+        { hidden_book_ids: [...current] },
+        "Could not update book visibility. Please try again.",
+      );
+    },
+    [patchPortfolio, portfolio?.hidden_book_ids],
+  );
+
+  const handleTogglePinBook = useCallback(
+    (bookId: string, nextPinned: boolean) => {
+      const current = (portfolio?.pinned_book_ids ?? []).filter((id) => id !== bookId);
+      const next = nextPinned ? [bookId, ...current].slice(0, MAX_PINNED_BOOKS) : current;
+      void patchPortfolio(
+        { pinned_book_ids: next },
+        "Could not update pinned books. Please try again.",
+      );
+    },
+    [patchPortfolio, portfolio?.pinned_book_ids],
   );
 
   const handleCopyLink = useCallback(async () => {
@@ -922,8 +1423,18 @@ export function PortfolioPage({
   }, []);
 
   const finishedBooks = portfolio?.finished_books ?? [];
+  const currentlyReading = portfolio?.currently_reading ?? [];
+  const spaces: PortfolioSpace[] = portfolio?.spaces ?? [];
+  const hiddenSpaceIdSet = useMemo(
+    () => new Set(portfolio?.hidden_space_ids ?? []),
+    [portfolio?.hidden_space_ids],
+  );
+  const spaceById = useMemo(
+    () => new Map(spaces.map((item) => [item.space_id, item])),
+    [spaces],
+  );
 
-  const yearGroups = useMemo(() => groupFinishedByYear(finishedBooks), [finishedBooks]);
+  const bookGroups = useMemo(() => groupFinishedBooks(finishedBooks), [finishedBooks]);
 
   const trophyCards = useMemo<Card[]>(
     () =>
@@ -938,13 +1449,22 @@ export function PortfolioPage({
     [finishedBooks],
   );
 
-  const selectedTrophyBook = useMemo(
+  const selectedBook = useMemo(
     () =>
-      selectedTrophyId
-        ? finishedBooks.find((book) => book.book_id === selectedTrophyId) ?? null
+      selectedBookId
+        ? finishedBooks.find((book) => book.book_id === selectedBookId) ?? null
         : null,
-    [finishedBooks, selectedTrophyId],
+    [finishedBooks, selectedBookId],
   );
+
+  const showStatsLedger = mode === "self" || portfolio?.show_stats !== false;
+  const showCurrentlyReadingSection =
+    currentlyReading.length > 0 &&
+    (mode === "self" || portfolio?.show_currently_reading !== false);
+  const pinnedCount = portfolio?.pinned_book_ids?.length ?? 0;
+  const hiddenBookCount = portfolio?.hidden_book_ids?.length ?? 0;
+  const hiddenSpaceCount = portfolio?.hidden_space_ids?.length ?? 0;
+  const privacyBadgeCount = hiddenBookCount + hiddenSpaceCount;
 
   const milestone = portfolio ? getReaderMilestone(portfolio.stats.books_finished) : null;
   const shareUrl = portfolio?.handle ? buildShareUrl(portfolio.handle) : null;
@@ -995,113 +1515,234 @@ export function PortfolioPage({
 
       <main className="mx-auto w-full max-w-[1760px] px-5 pt-5 pb-16 sm:px-8 sm:pt-7 xl:px-12">
         {mode === "self" ? (
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-line/70 pb-4 sm:mb-8 sm:pb-5">
-            {onBack ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={onBack}
-                className="-ml-2.5 min-h-9 shrink-0 px-2.5 text-xs font-medium text-muted hover:text-ink"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Back to shelf</span>
-              </Button>
-            ) : (
-              <span />
-            )}
-
-            {portfolio ? (
-              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:gap-2.5">
-                <div className="inline-flex min-h-9 items-center gap-2.5 rounded-lg border border-line/85 bg-surface/75 px-3 py-1">
-                  <span className="text-xs font-medium text-ink">Public link</span>
-                  <PortfolioSwitch
-                    checked={portfolio.portfolio_public}
-                    disabled={isTogglingPublic}
-                    ariaLabel="Public link"
-                    onToggle={() => void handleTogglePublic(!portfolio.portfolio_public)}
-                  />
-                </div>
-
-                {portfolio.portfolio_public && portfolio.handle ? (
-                  <>
-                    <span
-                      title={shareUrl ?? `/u/${portfolio.handle}`}
-                      className="inline-flex min-h-9 max-w-[180px] min-w-0 items-center truncate rounded-lg border border-line/85 bg-surface/85 px-2.5 font-mono text-xs text-muted sm:max-w-[240px]"
-                    >
-                      /u/{portfolio.handle}
-                    </span>
-
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={() => void handleCopyLink()}
-                      className="min-h-9 shrink-0 px-3 text-xs"
-                    >
-                      {copied ? (
-                        <>
-                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Copied!</span>
-                        </>
-                      ) : (
-                        <>
-                          <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Copy link</span>
-                        </>
-                      )}
-                    </Button>
-
-                    {onOpenPublicPortfolio ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        title="View public page"
-                        onClick={() => onOpenPublicPortfolio(portfolio.handle!)}
-                        className="min-h-9 shrink-0 px-2.5 text-xs text-muted hover:text-ink"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Preview</span>
-                      </Button>
-                    ) : null}
-                  </>
-                ) : (
-                  <>
-                    <span className="inline-flex items-center gap-1.5 px-1 text-xs font-medium text-muted">
-                      <Lock className="h-3 w-3" aria-hidden="true" />
-                      <span>Private</span>
-                    </span>
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      disabled={isTogglingPublic}
-                      onClick={() => void handleTogglePublic(true)}
-                      className="min-h-9 shrink-0 px-3 text-xs"
-                    >
-                      {isTogglingPublic ? "Publishing…" : "Publish & share"}
-                    </Button>
-                  </>
-                )}
-
+          <div className="mb-6 space-y-4 border-b border-line/70 pb-4 sm:mb-8 sm:pb-5">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+              {onBack ? (
                 <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={(event) => openEditDialog(event.currentTarget)}
-                  className="min-h-9 shrink-0 px-3 text-xs"
-                >
-                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Edit profile</span>
-                </Button>
-
-                <Button
-                  ref={settingsTriggerRef}
                   variant="ghost"
                   size="sm"
-                  onClick={() => setSettingsOpen(true)}
-                  className="min-h-9 shrink-0 px-2.5 text-xs text-muted hover:text-ink"
+                  onClick={onBack}
+                  className="-ml-2.5 min-h-9 shrink-0 px-2.5 text-xs font-medium text-muted hover:text-ink"
                 >
-                  <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Account settings</span>
+                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Back to shelf</span>
                 </Button>
-              </div>
+              ) : (
+                <span />
+              )}
+
+              {portfolio ? (
+                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:gap-2.5">
+                  <div className="inline-flex min-h-9 items-center gap-2.5 rounded-lg border border-line/85 bg-surface/75 px-3 py-1">
+                    <span className="text-xs font-medium text-ink">Public link</span>
+                    <PortfolioSwitch
+                      checked={portfolio.portfolio_public}
+                      disabled={isMutating}
+                      ariaLabel="Public link"
+                      onToggle={() => handleTogglePublic(!portfolio.portfolio_public)}
+                    />
+                  </div>
+
+                  {portfolio.portfolio_public && portfolio.handle ? (
+                    <>
+                      <span
+                        title={shareUrl ?? `/u/${portfolio.handle}`}
+                        className="inline-flex min-h-9 max-w-[180px] min-w-0 items-center truncate rounded-lg border border-line/85 bg-surface/85 px-2.5 font-mono text-xs text-muted sm:max-w-[240px]"
+                      >
+                        /u/{portfolio.handle}
+                      </span>
+
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => void handleCopyLink()}
+                        className="min-h-9 shrink-0 px-3 text-xs"
+                      >
+                        {copied ? (
+                          <>
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Copied!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Copy link</span>
+                          </>
+                        )}
+                      </Button>
+
+                      {onOpenPublicPortfolio ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          title="View public page"
+                          onClick={() => onOpenPublicPortfolio(portfolio.handle!)}
+                          className="min-h-9 shrink-0 px-2.5 text-xs text-muted hover:text-ink"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Preview</span>
+                        </Button>
+                      ) : null}
+                    </>
+                  ) : (
+                    <>
+                      <span className="inline-flex items-center gap-1.5 px-1 text-xs font-medium text-muted">
+                        <Lock className="h-3 w-3" aria-hidden="true" />
+                        <span>Private</span>
+                      </span>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={isMutating}
+                        onClick={() => handleTogglePublic(true)}
+                        className="min-h-9 shrink-0 px-3 text-xs"
+                      >
+                        {isMutating ? "Publishing…" : "Publish & share"}
+                      </Button>
+                    </>
+                  )}
+
+                  <Button
+                    variant={privacyOpen ? "primary" : "secondary"}
+                    size="sm"
+                    aria-expanded={privacyOpen}
+                    onClick={() => setPrivacyOpen((open) => !open)}
+                    className="min-h-9 shrink-0 px-3 text-xs"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Privacy</span>
+                    {privacyBadgeCount > 0 ? (
+                      <span className="ml-0.5 rounded-full bg-ink/10 px-1.5 text-[10px] tabular-nums">
+                        {privacyBadgeCount}
+                      </span>
+                    ) : null}
+                  </Button>
+
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={(event) => openEditDialog(event.currentTarget)}
+                    className="min-h-9 shrink-0 px-3 text-xs"
+                  >
+                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Edit profile</span>
+                  </Button>
+
+                  <Button
+                    ref={settingsTriggerRef}
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setSettingsOpen(true)}
+                    className="min-h-9 shrink-0 px-2.5 text-xs text-muted hover:text-ink"
+                  >
+                    <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Account settings</span>
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+
+            {privacyOpen && portfolio ? (
+              <section
+                aria-label="Portfolio privacy and curation controls"
+                className="grid gap-5 rounded-xl border border-line bg-surface/85 p-4 sm:p-5 lg:grid-cols-2"
+              >
+                <div className="space-y-3">
+                  <p className="text-[11px] font-semibold tracking-[0.14em] text-gold-text uppercase">
+                    Public Sections
+                  </p>
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-ink">Currently reading</p>
+                        <p className="text-xs text-muted">
+                          Show active books on your public portfolio.
+                        </p>
+                      </div>
+                      <PortfolioSwitch
+                        checked={portfolio.show_currently_reading ?? false}
+                        disabled={isMutating}
+                        ariaLabel="Show currently reading publicly"
+                        onToggle={() =>
+                          handleToggleShowCurrentlyReading(!(portfolio.show_currently_reading ?? false))
+                        }
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-ink">Reading stats</p>
+                        <p className="text-xs text-muted">
+                          Show books finished, pages, and chapters read.
+                        </p>
+                      </div>
+                      <PortfolioSwitch
+                        checked={portfolio.show_stats ?? true}
+                        disabled={isMutating}
+                        ariaLabel="Show reading stats publicly"
+                        onToggle={() =>
+                          handleToggleShowStats(!(portfolio.show_stats ?? true))
+                        }
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-ink">Completion dates</p>
+                        <p className="text-xs text-muted">
+                          Show finished months, years, and last-read dates.
+                        </p>
+                      </div>
+                      <PortfolioSwitch
+                        checked={portfolio.show_dates ?? true}
+                        disabled={isMutating}
+                        ariaLabel="Show completion dates publicly"
+                        onToggle={() =>
+                          handleToggleShowDates(!(portfolio.show_dates ?? true))
+                        }
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-3 border-t border-line/75 pt-4 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-semibold tracking-[0.14em] text-gold-text uppercase">
+                      Spaces on Public Portfolio
+                    </p>
+                    {hiddenBookCount > 0 ? (
+                      <span className="text-xs text-muted tabular-nums">
+                        {hiddenBookCount} {hiddenBookCount === 1 ? "book" : "books"} hidden
+                      </span>
+                    ) : null}
+                  </div>
+                  {spaces.length === 0 ? (
+                    <p className="text-xs text-muted">
+                      Join or create a space to manage per-space portfolio visibility.
+                    </p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {spaces.map((space) => {
+                        const isVisible = !hiddenSpaceIdSet.has(space.space_id);
+                        return (
+                          <li
+                            key={space.space_id}
+                            className="flex items-center justify-between gap-3 rounded-lg border border-line/70 bg-canvas/55 px-3 py-2"
+                          >
+                            <span dir="auto" className="min-w-0 truncate text-sm font-medium text-ink">
+                              {space.name}
+                            </span>
+                            <PortfolioSwitch
+                              checked={isVisible}
+                              disabled={isMutating}
+                              ariaLabel={`Include ${space.name} on public portfolio`}
+                              onToggle={() => handleToggleHideSpace(space.space_id, isVisible)}
+                            />
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              </section>
             ) : null}
           </div>
         ) : null}
@@ -1224,36 +1865,166 @@ export function PortfolioPage({
               </div>
 
               {/* Borderless Editorial Typographic Ledger */}
-              <div className="min-w-0 lg:text-right">
-                <dl className="grid grid-cols-3 divide-x divide-line/90 border-t border-line/70 pt-5 lg:flex lg:items-end lg:border-t-0 lg:pt-0">
-                  <div className="min-w-0 pr-3 sm:pr-6 lg:px-7 lg:first:pl-0">
-                    <dd className="font-serif text-[clamp(1.75rem,3vw,2.75rem)] leading-none tracking-[-0.03em] text-ink tabular-nums">
-                      {portfolio.stats.books_finished.toLocaleString()}
-                    </dd>
-                    <dt className="mt-2 text-[11px] font-medium tracking-[0.08em] text-muted uppercase">
-                      Books finished
-                    </dt>
-                  </div>
-                  <div className="min-w-0 px-3 sm:px-6 lg:px-7">
-                    <dd className="font-serif text-[clamp(1.75rem,3vw,2.75rem)] leading-none tracking-[-0.03em] text-ink tabular-nums">
-                      {portfolio.stats.pages_read.toLocaleString()}
-                    </dd>
-                    <dt className="mt-2 text-[11px] font-medium tracking-[0.08em] text-muted uppercase">
-                      Pages read
-                    </dt>
-                  </div>
-                  <div className="min-w-0 pl-3 sm:pl-6 lg:px-7 lg:last:pr-0">
-                    <dd className="font-serif text-[clamp(1.75rem,3vw,2.75rem)] leading-none tracking-[-0.03em] text-ink tabular-nums">
-                      {portfolio.stats.chapters_read.toLocaleString()}
-                    </dd>
-                    <dt className="mt-2 text-[11px] font-medium tracking-[0.08em] text-muted uppercase">
-                      Chapters completed
-                    </dt>
-                  </div>
-                </dl>
-
-              </div>
+              {showStatsLedger ? (
+                <div className="min-w-0 lg:text-right">
+                  <dl className="grid grid-cols-3 divide-x divide-line/90 border-t border-line/70 pt-5 lg:flex lg:items-end lg:border-t-0 lg:pt-0">
+                    <div className="min-w-0 pr-3 sm:pr-6 lg:px-7 lg:first:pl-0">
+                      <dd className="font-serif text-[clamp(1.75rem,3vw,2.75rem)] leading-none tracking-[-0.03em] text-ink tabular-nums">
+                        {portfolio.stats.books_finished.toLocaleString()}
+                      </dd>
+                      <dt className="mt-2 text-[11px] font-medium tracking-[0.08em] text-muted uppercase">
+                        Books finished
+                      </dt>
+                    </div>
+                    <div className="min-w-0 px-3 sm:px-6 lg:px-7">
+                      <dd className="font-serif text-[clamp(1.75rem,3vw,2.75rem)] leading-none tracking-[-0.03em] text-ink tabular-nums">
+                        {portfolio.stats.pages_read.toLocaleString()}
+                      </dd>
+                      <dt className="mt-2 text-[11px] font-medium tracking-[0.08em] text-muted uppercase">
+                        Pages read
+                      </dt>
+                    </div>
+                    <div className="min-w-0 pl-3 sm:pl-6 lg:px-7 lg:last:pr-0">
+                      <dd className="font-serif text-[clamp(1.75rem,3vw,2.75rem)] leading-none tracking-[-0.03em] text-ink tabular-nums">
+                        {portfolio.stats.chapters_read.toLocaleString()}
+                      </dd>
+                      <dt className="mt-2 text-[11px] font-medium tracking-[0.08em] text-muted uppercase">
+                        Chapters completed
+                      </dt>
+                    </div>
+                  </dl>
+                </div>
+              ) : null}
             </section>
+
+            {/* Currently Reading Shelf */}
+            {showCurrentlyReadingSection ? (
+              <section
+                aria-labelledby="currently-reading-heading"
+                className="border-b border-line/75 py-8 sm:py-10"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-4 pb-5 sm:pb-6">
+                  <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+                    <h2
+                      id="currently-reading-heading"
+                      className="font-serif text-[clamp(1.35rem,2.1vw,1.85rem)] leading-tight tracking-[-0.025em] text-ink"
+                    >
+                      Currently Reading
+                    </h2>
+                    <span className="text-xs font-medium tracking-[0.08em] text-muted uppercase tabular-nums">
+                      {portfolio.stats.currently_reading > currentlyReading.length
+                        ? `${currentlyReading.length} of ${portfolio.stats.currently_reading}`
+                        : `${portfolio.stats.currently_reading || currentlyReading.length} ${
+                            (portfolio.stats.currently_reading || currentlyReading.length) === 1
+                              ? "volume"
+                              : "volumes"
+                          }`}
+                    </span>
+                    {mode === "self" && portfolio.show_currently_reading === false ? (
+                      <span className="inline-flex items-center gap-1 rounded border border-line bg-surface px-2 py-0.5 text-[11px] font-medium text-muted">
+                        <Lock className="h-3 w-3" aria-hidden="true" />
+                        Private
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {mode === "self" ? (
+                    <div className="inline-flex items-center gap-2.5 rounded-lg border border-line/85 bg-surface/75 px-3 py-1.5">
+                      <span className="text-xs font-medium text-ink">Public</span>
+                      <PortfolioSwitch
+                        checked={portfolio.show_currently_reading ?? false}
+                        disabled={isMutating}
+                        ariaLabel="Show currently reading shelf publicly"
+                        onToggle={() =>
+                          handleToggleShowCurrentlyReading(!(portfolio.show_currently_reading ?? false))
+                        }
+                      />
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                  {currentlyReading.map((book) => {
+                    const spaceHidden = book.space_id ? hiddenSpaceIdSet.has(book.space_id) : false;
+                    const canJump =
+                      mode === "self" && Boolean(book.space_id && (onOpenBook || onOpenSpace));
+                    const lastRead = formatMonthYear(book.last_read_at);
+
+                    return (
+                      <article
+                        key={book.book_id}
+                        className="flex min-w-0 gap-3.5 rounded-xl border border-line/80 bg-surface/80 p-3.5"
+                      >
+                        <BookCover
+                          id={book.book_id}
+                          title={book.title}
+                          cover={toCover(book)}
+                          size="sm"
+                          className="h-20 w-14 shrink-0"
+                        />
+                        <div className="flex min-w-0 flex-1 flex-col justify-between gap-2">
+                          <div className="min-w-0">
+                            <h3
+                              dir="auto"
+                              className="line-clamp-1 font-serif text-[1rem] leading-snug tracking-[-0.015em] text-ink wrap-anywhere"
+                            >
+                              {book.title}
+                            </h3>
+                            <p dir="auto" className="truncate text-xs text-muted">
+                              {book.author}
+                            </p>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <div
+                              role="progressbar"
+                              aria-label={`Reading progress for ${book.title}`}
+                              aria-valuenow={book.percent}
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              className="h-1.5 w-full overflow-hidden rounded-full bg-line/80"
+                            >
+                              <div
+                                className="h-full rounded-full bg-accent transition-[width] duration-200 reduce-motion"
+                                style={{ width: `${Math.max(0, Math.min(100, book.percent))}%` }}
+                              />
+                            </div>
+                            <div className="flex items-center justify-between gap-2 text-[11px] text-muted tabular-nums">
+                              <span className="truncate">{formatReadingProgressLine(book)}</span>
+                              {lastRead ? <span className="shrink-0">{lastRead}</span> : null}
+                            </div>
+                          </div>
+
+                          {mode === "self" && (canJump || book.hidden || spaceHidden) ? (
+                            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                              {canJump && book.space_id ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (onOpenBook) onOpenBook(book.space_id!, book.book_id);
+                                    else if (onOpenSpace) onOpenSpace(book.space_id!);
+                                  }}
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-accent underline decoration-accent/40 underline-offset-4 hover:decoration-accent"
+                                >
+                                  <span>Open in space</span>
+                                  <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
+                                </button>
+                              ) : null}
+                              {book.hidden || spaceHidden ? (
+                                <span className="inline-flex items-center gap-1 text-[11px] text-muted">
+                                  <EyeOff className="h-2.5 w-2.5" aria-hidden="true" />
+                                  {spaceHidden ? "Space hidden" : "Hidden"}
+                                </span>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            ) : null}
 
             {/* Hero Section — Finished Library */}
             <section aria-labelledby="finished-library-heading" className="pt-8 sm:pt-10">
@@ -1334,12 +2105,15 @@ export function PortfolioPage({
                   ) : null}
                 </div>
               ) : view === "covers" ? (
-                <div className="space-y-11 sm:space-y-12">
-                  {yearGroups.map((group) => (
+                <div className="space-y-10 sm:space-y-12">
+                  {bookGroups.map((group) => (
                     <div key={group.key}>
                       <div className="mb-6 flex items-center gap-3.5">
                         <h3 className="flex shrink-0 items-baseline gap-2">
-                          <span className="font-serif text-xl tracking-[-0.02em] text-ink tabular-nums">
+                          <span className="inline-flex items-center gap-1.5 font-serif text-xl tracking-[-0.02em] text-ink tabular-nums">
+                            {group.isPinnedGroup ? (
+                              <Pin className="h-4 w-4 text-gold" aria-hidden="true" />
+                            ) : null}
                             {group.label}
                           </span>{" "}
                           <span className="text-xs font-medium text-muted tabular-nums">
@@ -1351,54 +2125,111 @@ export function PortfolioPage({
                       </div>
 
                       <div className="grid grid-cols-2 gap-x-5 gap-y-8 sm:grid-cols-3 sm:gap-x-7 sm:gap-y-9 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-                        {group.books.map((book) => (
-                          <article
-                            key={book.book_id}
-                            className="group flex min-w-0 flex-col"
-                          >
-                            <div className="relative flex items-center justify-center rounded-lg bg-[var(--shelf-plinth)] px-3 py-5 pr-5 transition-colors duration-200 reduce-motion group-hover:bg-[var(--shelf-plinth-hover)] sm:px-4 sm:pr-6">
-                              <div
-                                aria-hidden="true"
-                                className="pointer-events-none absolute bottom-3 h-3 w-20 rounded-full bg-[radial-gradient(ellipse_at_center,var(--shelf-plinth-shadow)_0%,transparent_72%)] sm:w-24"
-                              />
-                              <div className="book-stage-volume">
-                                <span className="book-stage-face">
-                                  <BookCover
-                                    id={book.book_id}
-                                    title={book.title}
-                                    cover={toCover(book)}
-                                    size="lg"
-                                    className="h-32 w-[5.75rem] rounded-none shadow-none ring-0 sm:h-40 sm:w-[7rem]"
-                                  />
-                                </span>
-                                <span className="book-stage-pages" aria-hidden="true" />
-                              </div>
-                            </div>
-
-                            <div className="mt-3 min-w-0 space-y-1">
-                              <h4
-                                dir="auto"
-                                className="line-clamp-2 font-serif text-[1.02rem] leading-[1.22] tracking-[-0.015em] text-ink wrap-anywhere"
+                        {group.books.map((book) => {
+                          const selected = selectedBookId === book.book_id;
+                          const spaceHidden = book.space_id ? hiddenSpaceIdSet.has(book.space_id) : false;
+                          return (
+                            <article
+                              key={book.book_id}
+                              className="group flex min-w-0 flex-col"
+                            >
+                              <button
+                                type="button"
+                                aria-pressed={selected}
+                                aria-label={`Inspect ${book.title} by ${book.author}`}
+                                onClick={() =>
+                                  setSelectedBookId((current) =>
+                                    current === book.book_id ? null : book.book_id,
+                                  )
+                                }
+                                className="flex w-full min-w-0 flex-col rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
                               >
-                                {book.title}
-                              </h4>
-                              <p dir="auto" className="truncate text-xs text-muted">
-                                {book.author}
-                              </p>
-                              <p className="flex items-center gap-1.5 pt-0.5 text-[11px] font-medium text-muted tabular-nums">
-                                <CheckCircle2
-                                  className="h-3 w-3 shrink-0 text-accent"
-                                  strokeWidth={2}
-                                  aria-hidden="true"
-                                />
-                                <span className="truncate">{formatCompletionLine(book)}</span>
-                              </p>
-                            </div>
-                          </article>
-                        ))}
+                                <div
+                                  className={cx(
+                                    "relative flex w-full items-center justify-center rounded-lg bg-[var(--shelf-plinth)] px-3 py-5 pr-5 transition-colors duration-200 reduce-motion group-hover:bg-[var(--shelf-plinth-hover)] sm:px-4 sm:pr-6",
+                                    selected ? "ring-2 ring-accent ring-offset-2 ring-offset-canvas" : "",
+                                  )}
+                                >
+                                  {book.pinned ? (
+                                    <span
+                                      aria-label="Pinned"
+                                      className="absolute top-2 left-2 inline-flex h-6 w-6 items-center justify-center rounded-full border border-[var(--shelf-gold-border)] bg-surface/90 text-gold-text shadow-[var(--shelf-shadow-sm)]"
+                                    >
+                                      <Pin className="h-3 w-3" aria-hidden="true" />
+                                    </span>
+                                  ) : null}
+                                  {mode === "self" && (book.hidden || spaceHidden) ? (
+                                    <span
+                                      aria-label="Hidden publicly"
+                                      className="absolute top-2 right-2 inline-flex h-6 w-6 items-center justify-center rounded-full border border-line bg-surface/90 text-muted shadow-[var(--shelf-shadow-sm)]"
+                                    >
+                                      <EyeOff className="h-3 w-3" aria-hidden="true" />
+                                    </span>
+                                  ) : null}
+                                  <div
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute bottom-3 h-3 w-20 rounded-full bg-[radial-gradient(ellipse_at_center,var(--shelf-plinth-shadow)_0%,transparent_72%)] sm:w-24"
+                                  />
+                                  <div className="book-stage-volume">
+                                    <span className="book-stage-face">
+                                      <BookCover
+                                        id={book.book_id}
+                                        title={book.title}
+                                        cover={toCover(book)}
+                                        size="lg"
+                                        className="h-32 w-[5.75rem] rounded-none shadow-none ring-0 sm:h-40 sm:w-[7rem]"
+                                      />
+                                    </span>
+                                    <span className="book-stage-pages" aria-hidden="true" />
+                                  </div>
+                                </div>
+
+                                <div className="mt-3 min-w-0 space-y-1">
+                                  <h4
+                                    dir="auto"
+                                    className="line-clamp-2 font-serif text-[1.02rem] leading-[1.22] tracking-[-0.015em] text-ink wrap-anywhere"
+                                  >
+                                    {book.title}
+                                  </h4>
+                                  <p dir="auto" className="truncate text-xs text-muted">
+                                    {book.author}
+                                  </p>
+                                  <p className="flex items-center gap-1.5 pt-0.5 text-[11px] font-medium text-muted tabular-nums">
+                                    <CheckCircle2
+                                      className="h-3 w-3 shrink-0 text-accent"
+                                      strokeWidth={2}
+                                      aria-hidden="true"
+                                    />
+                                    <span className="truncate">{formatCompletionLine(book)}</span>
+                                  </p>
+                                </div>
+                              </button>
+                            </article>
+                          );
+                        })}
                       </div>
                     </div>
                   ))}
+
+                  {selectedBook ? (
+                    <SelectedBookPanel
+                      book={selectedBook}
+                      mode={mode}
+                      spaceName={selectedBook.space_id ? spaceById.get(selectedBook.space_id)?.name : null}
+                      spaceHidden={selectedBook.space_id ? hiddenSpaceIdSet.has(selectedBook.space_id) : false}
+                      mutating={isMutating}
+                      canPinMore={pinnedCount < MAX_PINNED_BOOKS}
+                      onOpenBook={onOpenBook}
+                      onOpenSpace={onOpenSpace}
+                      onTogglePin={handleTogglePinBook}
+                      onToggleHideBook={handleToggleHideBook}
+                      onClose={() => setSelectedBookId(null)}
+                    />
+                  ) : (
+                    <p className="text-xs text-muted">
+                      Select any cover to inspect its edition{mode === "self" ? ", curate visibility, or open it in its space." : " and completion date."}
+                    </p>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-8">
@@ -1416,74 +2247,30 @@ export function PortfolioPage({
                   >
                     <Shelf3D
                       books={trophyCards}
-                      selectedBookId={selectedTrophyId}
+                      selectedBookId={selectedBookId}
                       onSelectBook={(id) =>
-                        setSelectedTrophyId((current) => (current === id ? null : id))
+                        setSelectedBookId((current) => (current === id ? null : id))
                       }
                     />
                   </div>
 
-                  {selectedTrophyBook ? (
-                    <aside
-                      aria-label={`Selected finished volume: ${selectedTrophyBook.title}`}
-                      className="flex flex-wrap items-start justify-between gap-4 border border-line bg-surface px-5 py-4"
-                    >
-                      <div className="flex min-w-0 flex-1 items-start gap-4">
-                        <BookCover
-                          id={selectedTrophyBook.book_id}
-                          title={selectedTrophyBook.title}
-                          cover={toCover(selectedTrophyBook)}
-                          size="sm"
-                          className="h-16 w-11 shrink-0"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="text-[10px] font-semibold tracking-[0.16em] text-gold-text uppercase">
-                            Ex Libris · Finished Volume
-                          </p>
-                          <h3
-                            dir="auto"
-                            className="mt-0.5 font-serif text-xl leading-snug tracking-[-0.02em] text-ink wrap-anywhere"
-                          >
-                            {selectedTrophyBook.title}
-                          </h3>
-                          <p dir="auto" className="text-xs text-muted wrap-anywhere">
-                            {selectedTrophyBook.author}
-                          </p>
-                          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted tabular-nums">
-                            {selectedTrophyBook.edition_label ? (
-                              <span>{selectedTrophyBook.edition_label}</span>
-                            ) : null}
-                            {typeof selectedTrophyBook.pages === "number" &&
-                            selectedTrophyBook.pages > 0 ? (
-                              <span>{selectedTrophyBook.pages.toLocaleString()} pages</span>
-                            ) : null}
-                            {selectedTrophyBook.total_chapters > 0 ? (
-                              <span>
-                                {selectedTrophyBook.completed_chapters}/
-                                {selectedTrophyBook.total_chapters} chapters
-                              </span>
-                            ) : null}
-                            {formatMonthYear(selectedTrophyBook.finished_at) ? (
-                              <span className="inline-flex items-center gap-1 font-medium text-accent">
-                                <Check className="h-3 w-3" aria-hidden="true" />
-                                Finished {formatMonthYear(selectedTrophyBook.finished_at)}
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        aria-label="Close volume details"
-                        onClick={() => setSelectedTrophyId(null)}
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-ink/6 hover:text-ink"
-                      >
-                        <X className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                    </aside>
+                  {selectedBook ? (
+                    <SelectedBookPanel
+                      book={selectedBook}
+                      mode={mode}
+                      spaceName={selectedBook.space_id ? spaceById.get(selectedBook.space_id)?.name : null}
+                      spaceHidden={selectedBook.space_id ? hiddenSpaceIdSet.has(selectedBook.space_id) : false}
+                      mutating={isMutating}
+                      canPinMore={pinnedCount < MAX_PINNED_BOOKS}
+                      onOpenBook={onOpenBook}
+                      onOpenSpace={onOpenSpace}
+                      onTogglePin={handleTogglePinBook}
+                      onToggleHideBook={handleToggleHideBook}
+                      onClose={() => setSelectedBookId(null)}
+                    />
                   ) : (
                     <p className="text-xs text-muted">
-                      Select any spine to inspect its edition and completion date.
+                      Select any spine to inspect its edition{mode === "self" ? ", curate visibility, or open it in its space." : " and completion date."}
                     </p>
                   )}
                 </div>
@@ -1516,6 +2303,10 @@ export function PortfolioPage({
                     setPortfolio(updated);
                     onIdentitySaved?.(updated);
                     setActionError(null);
+                  }}
+                  onStale={() => {
+                    setEditOpen(false);
+                    setAttempt((current) => current + 1);
                   }}
                 />
                 <AccountSettingsDialog

@@ -538,6 +538,7 @@ func (q *fakeQueryer) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, 
 func (q *fakeQueryer) QueryRow(context.Context, string, ...any) pgx.Row { return nil }
 
 func TestLoadTrackedBooksQuery(t *testing.T) {
+	spaceID := uuid.New()
 	bookID := uuid.New()
 	now := time.Now().UTC().Truncate(time.Second)
 
@@ -545,19 +546,20 @@ func TestLoadTrackedBooksQuery(t *testing.T) {
 		rows: &fakeRows{
 			items: []func(dest ...any) error{
 				func(dest ...any) error {
-					*(dest[0].(*uuid.UUID)) = bookID
-					*(dest[1].(*string)) = "Dune"
-					*(dest[2].(*string)) = "Frank Herbert"
-					*(dest[3].(*string)) = "dune"
-					*(dest[4].(*string)) = "frank herbert"
-					*(dest[5].(**string)) = strPtr("https://blob.example/dune.webp")
-					*(dest[6].(*string)) = "Hardcover"
-					*(dest[7].(**int)) = intPtr(688)
-					*(dest[8].(*int)) = 10
+					*(dest[0].(*uuid.UUID)) = spaceID
+					*(dest[1].(*uuid.UUID)) = bookID
+					*(dest[2].(*string)) = "Dune"
+					*(dest[3].(*string)) = "Frank Herbert"
+					*(dest[4].(*string)) = "dune"
+					*(dest[5].(*string)) = "frank herbert"
+					*(dest[6].(**string)) = strPtr("https://blob.example/dune.webp")
+					*(dest[7].(*string)) = "Hardcover"
+					*(dest[8].(**int)) = intPtr(688)
 					*(dest[9].(*int)) = 10
-					*(dest[10].(**time.Time)) = &now
-					*(dest[11].(**int)) = intPtr(12)
-					*(dest[12].(*string)) = "finished"
+					*(dest[10].(*int)) = 10
+					*(dest[11].(**time.Time)) = &now
+					*(dest[12].(**int)) = intPtr(12)
+					*(dest[13].(*string)) = "finished"
 					return nil
 				},
 			},
@@ -568,12 +570,12 @@ func TestLoadTrackedBooksQuery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadTrackedBooks error: %v", err)
 	}
-	for _, snippet := range []string{"m.left_at IS NULL", "b.active", "c.retired_at IS NULL", "shelf.covers", "max(ck.checked_at)", "current_page", "t.status"} {
+	for _, snippet := range []string{"t.space_id", "m.left_at IS NULL", "b.active", "c.retired_at IS NULL", "shelf.covers", "max(ck.checked_at)", "current_page", "t.status"} {
 		if !strings.Contains(q.sql, snippet) {
 			t.Fatalf("expected SQL to contain %q, got:\n%s", snippet, q.sql)
 		}
 	}
-	if len(got) != 1 || got[0].BookID != bookID || got[0].Pages == nil || *got[0].Pages != 688 || got[0].Status != "finished" {
+	if len(got) != 1 || got[0].SpaceID != spaceID || got[0].BookID != bookID || got[0].Pages == nil || *got[0].Pages != 688 || got[0].Status != "finished" {
 		t.Fatalf("unexpected rows: %+v", got)
 	}
 }
@@ -651,6 +653,7 @@ func testIntegrationDB(t *testing.T) *db.DB {
 		"migrations/0005_profile_identity.up.sql",
 		"migrations/0008_reading_status.up.sql",
 		"migrations/0009_page_tracking.up.sql",
+		"migrations/0011_portfolio_controls.up.sql",
 	}
 	for _, file := range migrationFiles {
 		script, err := migrations.Migrations.ReadFile(file)
@@ -665,6 +668,7 @@ func testIntegrationDB(t *testing.T) *db.DB {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		for _, file := range []string{
+			"migrations/0011_portfolio_controls.down.sql",
 			"migrations/0009_page_tracking.down.sql",
 			"migrations/0008_reading_status.down.sql",
 			"migrations/0005_profile_identity.down.sql",
@@ -906,9 +910,15 @@ func TestPortfolioIntegration(t *testing.T) {
 		t.Fatalf("unexpected published ada1 portfolio: %+v", p)
 	}
 
-	// 4. Unauthenticated public fetch returns portfolio cleanly.
+	// 4. Unauthenticated public fetch returns portfolio cleanly (currently_reading defaults private).
 	pub := decodePortfolio(callPublic("ada-reader", 200))
-	if pub.DisplayName != "Ada Reader" || pub.Stats != p.Stats || len(pub.FinishedBooks) != 1 {
+	if pub.DisplayName != "Ada Reader" ||
+		pub.Stats.BooksFinished != p.Stats.BooksFinished ||
+		pub.Stats.PagesRead != p.Stats.PagesRead ||
+		pub.Stats.ChaptersRead != p.Stats.ChaptersRead ||
+		pub.Stats.CurrentlyReading != 0 ||
+		len(pub.CurrentlyReading) != 0 ||
+		len(pub.FinishedBooks) != 1 {
 		t.Fatalf("public portfolio mismatch: %+v", pub)
 	}
 
@@ -960,4 +970,310 @@ func TestPortfolioIntegration(t *testing.T) {
 	if pub.Handle == nil || *pub.Handle != "ada-reader" {
 		t.Fatalf("expected public lookup for regenerated ada-reader, got %+v", pub)
 	}
+}
+
+func TestPortfolioControlsParsingAndPrivacy(t *testing.T) {
+	t.Run("explicit null clears allowed for display_name and avatar_jpeg", func(t *testing.T) {
+		var input patchInput
+		if err := json.Unmarshal([]byte(`{"display_name":null,"avatar_jpeg":null}`), &input); err != nil {
+			t.Fatal(err)
+		}
+		parsed, invalid, hasAny := parsePatchInput(input)
+		if len(invalid) != 0 || !hasAny || !parsed.displayNameCleared || !parsed.avatarCleared {
+			t.Fatalf("unexpected parse result: parsed=%+v invalid=%v hasAny=%v", parsed, invalid, hasAny)
+		}
+	})
+
+	t.Run("empty string still rejected for avatar_jpeg and display_name", func(t *testing.T) {
+		var input patchInput
+		if err := json.Unmarshal([]byte(`{"display_name":"  ","avatar_jpeg":""}`), &input); err != nil {
+			t.Fatal(err)
+		}
+		_, invalid, _ := parsePatchInput(input)
+		if !reflect.DeepEqual(invalid, []string{"display_name", "avatar_jpeg"}) {
+			t.Fatalf("invalid = %v, want [display_name avatar_jpeg]", invalid)
+		}
+	})
+
+	t.Run("version alone has no mutation fields", func(t *testing.T) {
+		var input patchInput
+		if err := json.Unmarshal([]byte(`{"version":"2"}`), &input); err != nil {
+			t.Fatal(err)
+		}
+		parsed, invalid, hasAny := parsePatchInput(input)
+		if len(invalid) != 0 || hasAny || !parsed.versionPresent || parsed.version != 2 {
+			t.Fatalf("unexpected parse result: parsed=%+v invalid=%v hasAny=%v", parsed, invalid, hasAny)
+		}
+	})
+
+	t.Run("invalid version and privacy fields rejected", func(t *testing.T) {
+		var input patchInput
+		if err := json.Unmarshal([]byte(`{"version":"0","show_currently_reading":null,"show_stats":null,"show_dates":null,"hidden_space_ids":["bad"],"hidden_book_ids":null,"pinned_book_ids":["bad"]}`), &input); err != nil {
+			t.Fatal(err)
+		}
+		_, invalid, _ := parsePatchInput(input)
+		want := []string{"version", "show_currently_reading", "show_stats", "show_dates", "hidden_space_ids", "hidden_book_ids", "pinned_book_ids"}
+		if !reflect.DeepEqual(invalid, want) {
+			t.Fatalf("invalid = %v, want %v", invalid, want)
+		}
+	})
+
+	t.Run("public portfolio hides excluded spaces/books before dedup and respects privacy flags", func(t *testing.T) {
+		hiddenSpace := uuid.New()
+		publicSpace := uuid.New()
+		duneHidden := uuid.New()
+		dunePublic := uuid.New()
+		secretBook := uuid.New()
+		pinnedBook := uuid.New()
+		readingBook := uuid.New()
+		t1 := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+		t2 := time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)
+
+		rows := []trackedBookRow{
+			{
+				SpaceID: hiddenSpace, BookID: duneHidden, Title: "Dune", Author: "Frank Herbert",
+				NormTitle: "dune", NormAuthor: "frank herbert", EditionLabel: "Hidden Hardcover",
+				Pages: intPtr(688), TotalChapters: 12, CompletedChapters: 12, LastReadAt: &t2, Status: "finished",
+			},
+			{
+				SpaceID: publicSpace, BookID: dunePublic, Title: "Dune", Author: "Frank Herbert",
+				NormTitle: "dune", NormAuthor: "frank herbert", EditionLabel: "Public Paperback",
+				Pages: intPtr(500), TotalChapters: 10, CompletedChapters: 10, LastReadAt: &t1, Status: "finished",
+			},
+			{
+				SpaceID: publicSpace, BookID: secretBook, Title: "Guilty Pleasure", Author: "Anon",
+				NormTitle: "guilty pleasure", NormAuthor: "anon", EditionLabel: "Ebook",
+				Pages: intPtr(200), TotalChapters: 5, CompletedChapters: 5, LastReadAt: &t2, Status: "finished",
+			},
+			{
+				SpaceID: publicSpace, BookID: pinnedBook, Title: "Beloved Classic", Author: "Author",
+				NormTitle: "beloved classic", NormAuthor: "author", EditionLabel: "Deluxe",
+				Pages: intPtr(300), TotalChapters: 8, CompletedChapters: 8, LastReadAt: &t1, Status: "finished",
+			},
+			{
+				SpaceID: publicSpace, BookID: readingBook, Title: "Currently Reading Book", Author: "Writer",
+				NormTitle: "currently reading book", NormAuthor: "writer", EditionLabel: "Paperback",
+				Pages: intPtr(400), TotalChapters: 10, CompletedChapters: 3, LastReadAt: &t2, Status: "reading",
+			},
+		}
+
+		prefs := portfolioPrefs{
+			spaces: []PortfolioSpace{
+				{SpaceID: hiddenSpace, Name: "Private Club", Hidden: true},
+				{SpaceID: publicSpace, Name: "Public Club", Hidden: false},
+			},
+			hiddenSpaceIDs: []uuid.UUID{hiddenSpace},
+			hiddenBookIDs:  []uuid.UUID{secretBook},
+			pinnedBookIDs:  []uuid.UUID{pinnedBook},
+			hiddenSpaces:   map[uuid.UUID]bool{hiddenSpace: true},
+			hiddenBooks:    map[uuid.UUID]bool{secretBook: true},
+			pinnedOrder:    map[uuid.UUID]int{pinnedBook: 0},
+		}
+
+		profile := profileRow{
+			DisplayName:          "Ada",
+			PortfolioPublic:      true,
+			PortfolioVersion:     3,
+			CustomDisplayName:    true,
+			ShowCurrentlyReading: false,
+			ShowStats:            true,
+			ShowDates:            false,
+		}
+
+		owner := buildPortfolioWithPrefs(profile, rows, prefs, true)
+		if owner.Version != "3" || len(owner.Spaces) != 2 || len(owner.CurrentlyReading) != 1 {
+			t.Fatalf("unexpected owner portfolio: %+v", owner)
+		}
+		if owner.FinishedBooks[0].BookID != pinnedBook || !owner.FinishedBooks[0].Pinned || owner.FinishedBooks[0].SpaceID == nil || *owner.FinishedBooks[0].SpaceID != publicSpace {
+			t.Fatalf("expected pinned book first with space_id on owner view: %+v", owner.FinishedBooks)
+		}
+
+		pub := buildPortfolioWithPrefs(profile, rows, prefs, false)
+		rawPub, err := json.Marshal(pub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, forbidden := range []string{`"space_id"`, `"spaces"`, `"hidden_space_ids"`, `"hidden_book_ids"`, `"pinned_book_ids"`, `"custom_display_name"`, `"version"`, `"finished_at"`, `"last_read_at"`, "Guilty Pleasure", "Hidden Hardcover"} {
+			if strings.Contains(string(rawPub), forbidden) {
+				t.Fatalf("public portfolio leaked %s: %s", forbidden, rawPub)
+			}
+		}
+		if len(pub.FinishedBooks) != 2 || pub.FinishedBooks[0].BookID != pinnedBook || pub.FinishedBooks[1].BookID != dunePublic {
+			t.Fatalf("unexpected public finished books: %+v", pub.FinishedBooks)
+		}
+		if len(pub.CurrentlyReading) != 0 || pub.Stats.CurrentlyReading != 0 {
+			t.Fatalf("expected currently reading suppressed publicly: %+v", pub)
+		}
+		if pub.Stats.BooksFinished != 2 || pub.Stats.PagesRead != 800 || pub.Stats.ChaptersRead != 21 {
+			t.Fatalf("expected public stats to exclude hidden space/book (500+300=800, 10+8+3=21): %+v", pub.Stats)
+		}
+
+		// With show_stats = false, stats are zeroed publicly.
+		profile.ShowStats = false
+		profile.ShowCurrentlyReading = true
+		profile.ShowDates = true
+		pubNoStats := buildPortfolioWithPrefs(profile, rows, prefs, false)
+		if pubNoStats.Stats != (PortfolioStats{}) {
+			t.Fatalf("expected zeroed stats when show_stats=false, got %+v", pubNoStats.Stats)
+		}
+		if len(pubNoStats.CurrentlyReading) != 1 || pubNoStats.FinishedBooks[0].FinishedAt == nil {
+			t.Fatalf("expected reading list and dates when enabled: %+v", pubNoStats)
+		}
+	})
+}
+
+func TestPortfolioControlsIntegration(t *testing.T) {
+	database := testIntegrationDB(t)
+	ctx := t.Context()
+
+	pubSpace, privSpace := uuid.New(), uuid.New()
+	bookPub, bookPriv, bookPin, bookReading := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	edPub, edPriv, edPin, edReading := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	chPub, chPriv, chPin, chReading := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	t1 := time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
+	t2 := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+
+	tx, err := database.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO shelf.profiles (id, display_name, avatar_url) VALUES ('ada', 'Ada Reader', 'https://lh3.googleusercontent.com/ada')`, nil},
+		{`INSERT INTO shelf.spaces (id, name, owner_witness) VALUES ($1, 'Public Club', 'ada'), ($2, 'Secret Club', 'ada')`, []any{pubSpace, privSpace}},
+		{`INSERT INTO shelf.members (space_id, user_id, is_owner, can_add_books, can_edit_books, can_delete_books, can_invite, can_track_progress)
+			VALUES ($1, 'ada', true, true, true, true, true, true), ($2, 'ada', true, true, true, true, true, true)`, []any{pubSpace, privSpace}},
+		{`INSERT INTO shelf.books (id, space_id, title, author, norm_title, norm_author, created_by)
+			VALUES ($1, $5, 'Public Book', 'A', 'public book', 'a', 'ada'),
+			       ($2, $6, 'Private Space Book', 'B', 'private space book', 'b', 'ada'),
+			       ($3, $5, 'Pinned Favorite', 'C', 'pinned favorite', 'c', 'ada'),
+			       ($4, $5, 'Active Book', 'D', 'active book', 'd', 'ada')`,
+			[]any{bookPub, bookPriv, bookPin, bookReading, pubSpace, privSpace}},
+		{`INSERT INTO shelf.editions (id, space_id, book_id, label, pages, toc_source)
+			VALUES ($1, $5, $7, 'Ed1', 200, 'manual'),
+			       ($2, $6, $8, 'Ed2', 300, 'manual'),
+			       ($3, $5, $9, 'Ed3', 400, 'manual'),
+			       ($4, $5, $10, 'Ed4', 250, 'manual')`,
+			[]any{edPub, edPriv, edPin, edReading, pubSpace, privSpace, bookPub, bookPriv, bookPin, bookReading}},
+		{`INSERT INTO shelf.chapters (id, edition_id, title, position)
+			VALUES ($1, $5, 'Ch 1', 0), ($2, $6, 'Ch 1', 0), ($3, $7, 'Ch 1', 0), ($4, $8, 'Ch 1', 0)`,
+			[]any{chPub, chPriv, chPin, chReading, edPub, edPriv, edPin, edReading}},
+		{`INSERT INTO shelf.tracking (space_id, user_id, book_id, edition_id, status, updated_at)
+			VALUES ($1, 'ada', $3, $7, 'finished', $11),
+			       ($2, 'ada', $4, $8, 'finished', $12),
+			       ($1, 'ada', $5, $9, 'finished', $11),
+			       ($1, 'ada', $6, $10, 'reading', $12)`,
+			[]any{pubSpace, privSpace, bookPub, bookPriv, bookPin, bookReading, edPub, edPriv, edPin, edReading, t1, t2}},
+	} {
+		if _, err := tx.Exec(ctx, stmt.sql, stmt.args...); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatalf("seed failed: %v", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	protectedMux := http.NewServeMux()
+	router := policy.Router{Mux: protectedMux, DB: database, Subject: auth.Subject}
+	Register(router, database)
+	protectedHandler := auth.Authenticate(staticVerifier{}, protectedMux)
+
+	publicMux := http.NewServeMux()
+	RegisterPublic(publicMux, database)
+
+	callProtected := func(method, path, body string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer ada")
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		protectedHandler.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s: status=%d want=%d body=%s", method, path, w.Code, want, w.Body.String())
+		}
+		return w
+	}
+	callPublic := func(path string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		w := httptest.NewRecorder()
+		publicMux.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("GET %s: status=%d want=%d body=%s", path, w.Code, want, w.Body.String())
+		}
+		return w
+	}
+	decode := func(w *httptest.ResponseRecorder) Portfolio {
+		t.Helper()
+		var p Portfolio
+		if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	// Upload custom avatar and rename display_name.
+	var photo bytes.Buffer
+	if err := jpeg.Encode(&photo, image.NewRGBA(image.Rect(0, 0, 8, 8)), nil); err != nil {
+		t.Fatal(err)
+	}
+	p := decode(callProtected("PATCH", "/api/v1/me/portfolio", fmt.Sprintf(
+		`{"display_name":"Custom Ada","avatar_jpeg":%q,"portfolio_public":true,"version":"1"}`,
+		base64.StdEncoding.EncodeToString(photo.Bytes()),
+	), 200))
+	if p.Version != "2" || p.CustomDisplayName == nil || !*p.CustomDisplayName || p.AvatarURL == nil || !strings.HasPrefix(*p.AvatarURL, avatarPath) {
+		t.Fatalf("unexpected after identity patch: %+v", p)
+	}
+
+	// Immutable cache header on UUID avatar.
+	av := callPublic(*p.AvatarURL, 200)
+	if cc := av.Header().Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
+		t.Fatalf("avatar Cache-Control = %q, want public, max-age=31536000, immutable", cc)
+	}
+
+	// Stale version rejected with 409 stale_version.
+	stale := callProtected("PATCH", "/api/v1/me/portfolio", `{"version":"1","bio":"stale"}`, 409)
+	if !strings.Contains(stale.Body.String(), `"code":"stale_version"`) {
+		t.Fatalf("expected stale_version, got %s", stale.Body.String())
+	}
+
+	// Clear custom photo + reset custom_display_name using matching version.
+	oldAvatar := *p.AvatarURL
+	p = decode(callProtected("PATCH", "/api/v1/me/portfolio", `{"version":"2","avatar_jpeg":null,"display_name":null}`, 200))
+	if p.Version != "3" || p.AvatarURL != nil || p.CustomDisplayName == nil || *p.CustomDisplayName {
+		t.Fatalf("expected cleared custom identity, got %+v", p)
+	}
+	callPublic(oldAvatar, 404)
+
+	// Hide privSpace, hide bookPub, pin bookPin, enable currently reading, hide dates.
+	p = decode(callProtected("PATCH", "/api/v1/me/portfolio", fmt.Sprintf(
+		`{"hidden_space_ids":[%q],"hidden_book_ids":[%q],"pinned_book_ids":[%q],"show_currently_reading":true,"show_dates":false}`,
+		privSpace, bookPub, bookPin,
+	), 200))
+	if p.Version != "4" || len(p.Spaces) != 2 || len(p.HiddenSpaceIDs) != 1 || len(p.HiddenBookIDs) != 1 || len(p.PinnedBookIDs) != 1 {
+		t.Fatalf("unexpected curated owner portfolio: %+v", p)
+	}
+	if p.FinishedBooks[0].BookID != bookPin || !p.FinishedBooks[0].Pinned || p.FinishedBooks[0].SpaceID == nil {
+		t.Fatalf("expected pinned book with space_id first on owner view: %+v", p.FinishedBooks)
+	}
+
+	// Public view respects all filters and privacy flags without leaking space_id.
+	pub := decode(callPublic("/api/v1/portfolios/"+*p.Handle, 200))
+	if len(pub.FinishedBooks) != 1 || pub.FinishedBooks[0].BookID != bookPin || !pub.FinishedBooks[0].Pinned || pub.FinishedBooks[0].SpaceID != nil || pub.FinishedBooks[0].FinishedAt != nil {
+		t.Fatalf("unexpected public finished books: %+v", pub.FinishedBooks)
+	}
+	if len(pub.CurrentlyReading) != 1 || pub.CurrentlyReading[0].BookID != bookReading || pub.CurrentlyReading[0].LastReadAt != nil {
+		t.Fatalf("unexpected public currently reading: %+v", pub.CurrentlyReading)
+	}
+	if pub.Stats.BooksFinished != 1 || pub.Stats.PagesRead != 400 || pub.Stats.CurrentlyReading != 1 {
+		t.Fatalf("unexpected public stats: %+v", pub.Stats)
+	}
+
+	// Reject hiding a space the user does not belong to.
+	callProtected("PATCH", "/api/v1/me/portfolio", fmt.Sprintf(`{"hidden_space_ids":[%q]}`, uuid.New()), 422)
 }

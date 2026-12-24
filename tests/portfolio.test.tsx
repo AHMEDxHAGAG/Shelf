@@ -115,9 +115,10 @@ afterEach(() => {
 });
 
 describe("PortfolioPage — self mode", () => {
-  it("renders milestone and finished books while hiding in-progress books", async () => {
+  it("renders milestone, currently reading section, and finished books", async () => {
     authenticate();
     const portfolio = makePortfolio({
+      show_currently_reading: false,
       stats: {
         books_finished: 6,
         currently_reading: 1,
@@ -147,7 +148,11 @@ describe("PortfolioPage — self mode", () => {
     expect(screen.getByText("Books finished")).toBeInTheDocument();
     expect(screen.getByText("Pages read")).toBeInTheDocument();
     expect(screen.getByText("Chapters completed")).toBeInTheDocument();
-    expect(screen.queryByText("1 in progress")).not.toBeInTheDocument();
+
+    // Currently Reading shelf is shown to owner with privacy toggle
+    expect(screen.getByRole("heading", { level: 2, name: "Currently Reading" })).toBeInTheDocument();
+    expect(screen.getByText("Piranesi")).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: /piranesi/i })).toHaveAttribute("aria-valuenow", "37");
 
     // Trophy Shelf is the default view; switch to 3D Covers for cover assertions.
     expect(container.querySelector(".shelf3d")).toBeInTheDocument();
@@ -156,8 +161,9 @@ describe("PortfolioPage — self mode", () => {
     // Year grouping headings in descending order, undated last under "Completed"
     const yearHeadings = screen
       .getAllByRole("heading", { level: 3 })
+      .filter((node) => /·/.test(node.textContent ?? ""))
       .map((node) => node.textContent?.replace(/\s+/g, " ").trim());
-    expect(yearHeadings.slice(0, 3)).toEqual([
+    expect(yearHeadings).toEqual([
       "2026 · 1 book",
       "2025 · 1 book",
       "Completed · 1 book",
@@ -168,9 +174,6 @@ describe("PortfolioPage — self mode", () => {
     expect(screen.getByText("The Left Hand of Darkness")).toBeInTheDocument();
     expect(screen.getByText("Dec 2026 · 312 pp")).toBeInTheDocument();
     expect(screen.getByText("Jul 2025 · 165 pp")).toBeInTheDocument();
-
-    expect(screen.queryByRole("heading", { name: "On the Nightstand" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Piranesi")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /back to shelf/i }));
     expect(onBack).toHaveBeenCalledTimes(1);
@@ -656,5 +659,169 @@ describe("PortfolioPage — public mode", () => {
     render(<PortfolioPage mode="public" handle="ada-lovelace" isAuthenticated={false} />);
     expect(await screen.findByText("Master Archivist")).toBeInTheDocument();
     expect(screen.queryByText(/in progress/i)).not.toBeInTheDocument();
+  });
+
+  it("supports removing custom photo, resetting to Google profile, interactive 3D covers, privacy controls, and pinned showcase", async () => {
+    authenticate();
+    const spaceA = "10000000-0000-4000-8000-00000000000a";
+    const spaceB = "10000000-0000-4000-8000-00000000000b";
+    const book1 = "00000000-0000-0000-0000-000000000001";
+    const customAvatar = "/api/v1/avatars/11111111-1111-4111-8111-111111111111";
+
+    let state = makePortfolio({
+      display_name: "Custom Ada",
+      avatar_url: customAvatar,
+      custom_display_name: true,
+      version: "3",
+      show_currently_reading: false,
+      show_stats: true,
+      show_dates: true,
+      spaces: [
+        { space_id: spaceA, name: "Sci-Fi Club", hidden: false },
+        { space_id: spaceB, name: "Private Diary", hidden: false },
+      ],
+      hidden_space_ids: [],
+      hidden_book_ids: [],
+      pinned_book_ids: [],
+      finished_books: [
+        makeBook({ book_id: book1, space_id: spaceA, title: "The Left Hand of Darkness", pinned: false, hidden: false }),
+        makeBook({ book_id: "00000000-0000-0000-0000-000000000002", space_id: spaceB, title: "Invisible Cities", cover_url: null, finished_at: "2025-07-04T12:00:00Z" }),
+      ],
+    });
+
+    const patchBodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        const url = new URL(request.url, window.location.origin);
+        if (url.pathname === "/api/v1/me/sync" && request.method === "POST") {
+          return Response.json({ id: "reader-1", display_name: "Google Ada", avatar_url: "https://lh3.googleusercontent.com/ada" });
+        }
+        if (url.pathname === "/api/v1/me/portfolio" && request.method === "PATCH") {
+          const body = (await request.json()) as Record<string, unknown>;
+          patchBodies.push(body);
+          if ("avatar_jpeg" in body && body.avatar_jpeg === null) {
+            state = { ...state, avatar_url: null };
+          }
+          if ("display_name" in body && body.display_name === null) {
+            state = { ...state, custom_display_name: false };
+          }
+          if (typeof body.show_currently_reading === "boolean") {
+            state = { ...state, show_currently_reading: body.show_currently_reading };
+          }
+          if (typeof body.show_stats === "boolean") {
+            state = { ...state, show_stats: body.show_stats };
+          }
+          if (typeof body.show_dates === "boolean") {
+            state = { ...state, show_dates: body.show_dates };
+          }
+          if (Array.isArray(body.hidden_space_ids)) {
+            state = { ...state, hidden_space_ids: body.hidden_space_ids as string[] };
+          }
+          if (Array.isArray(body.hidden_book_ids)) {
+            const hiddenSet = new Set(body.hidden_book_ids as string[]);
+            state = {
+              ...state,
+              hidden_book_ids: body.hidden_book_ids as string[],
+              finished_books: state.finished_books.map((b) => ({ ...b, hidden: hiddenSet.has(b.book_id) })),
+            };
+          }
+          if (Array.isArray(body.pinned_book_ids)) {
+            const pinnedSet = new Set(body.pinned_book_ids as string[]);
+            state = {
+              ...state,
+              pinned_book_ids: body.pinned_book_ids as string[],
+              finished_books: state.finished_books.map((b) => ({ ...b, pinned: pinnedSet.has(b.book_id) })),
+            };
+          }
+          state = { ...state, version: String(Number(state.version ?? "1") + 1) };
+          return Response.json(state);
+        }
+        return Response.json(state);
+      }),
+    );
+
+    const onOpenBook = vi.fn();
+    render(<PortfolioPage mode="self" onOpenBook={onOpenBook} />);
+    await screen.findByRole("heading", { level: 1, name: "Custom Ada" });
+
+    // 1. Toggle Currently Reading shelf publicly
+    fireEvent.click(screen.getByRole("switch", { name: /show currently reading shelf publicly/i }));
+    await waitFor(() => {
+      expect(patchBodies[0]).toEqual({ version: "3", show_currently_reading: true });
+    });
+
+    // 2. Open Privacy controls drawer and toggle space visibility + stats
+    fireEvent.click(screen.getByRole("button", { name: /privacy/i }));
+    fireEvent.click(screen.getByRole("switch", { name: /include private diary on public portfolio/i }));
+    await waitFor(() => {
+      expect(patchBodies[1]).toEqual({ version: "4", hidden_space_ids: [spaceB] });
+    });
+
+    // 3. Switch to 3D Covers, click a cover to inspect, jump to space, pin, and hide
+    fireEvent.click(screen.getByRole("button", { name: /3d covers/i }));
+    fireEvent.click(screen.getByRole("button", { name: /inspect the left hand of darkness/i }));
+    const detail = screen.getByLabelText("Selected finished volume: The Left Hand of Darkness");
+
+    fireEvent.click(within(detail).getByRole("button", { name: /open in space/i }));
+    expect(onOpenBook).toHaveBeenCalledWith(spaceA, book1);
+
+    fireEvent.click(within(detail).getByRole("button", { name: /pin to top/i }));
+    await waitFor(() => {
+      expect(patchBodies[2]).toEqual({ version: "5", pinned_book_ids: [book1] });
+    });
+    expect(await screen.findByRole("heading", { level: 3, name: /pinned/i })).toBeInTheDocument();
+
+    fireEvent.click(within(screen.getByLabelText("Selected finished volume: The Left Hand of Darkness")).getByRole("button", { name: /hide publicly/i }));
+    await waitFor(() => {
+      expect(patchBodies[3]).toEqual({ version: "6", hidden_book_ids: [book1] });
+    });
+
+    // 4. Open Edit Profile, test Remove custom photo staging -> Save sends avatar_jpeg: null
+    fireEvent.click(screen.getByRole("button", { name: /^edit profile$/i }));
+    const dialog = within(screen.getByRole("dialog", { name: /edit reading profile/i }));
+    fireEvent.click(dialog.getByRole("button", { name: /remove custom photo/i }));
+    expect(dialog.getByRole("button", { name: /undo photo removal/i })).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => {
+      expect(patchBodies[4]).toMatchObject({ version: "7", avatar_jpeg: null });
+    });
+
+    // 5. Re-open Edit Profile and click Reset to Google profile
+    fireEvent.click(screen.getByRole("button", { name: /^edit profile$/i }));
+    const resetDialog = within(screen.getByRole("dialog", { name: /edit reading profile/i }));
+    fireEvent.click(resetDialog.getByRole("button", { name: /reset to google profile/i }));
+    await waitFor(() => {
+      expect(patchBodies[5]).toMatchObject({ version: "8", display_name: null });
+    });
+    expect(await resetDialog.findByText(/profile reset to your google account/i)).toBeInTheDocument();
+  });
+
+  it("hides stats ledger and currently reading section publicly when privacy flags are false", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          makePortfolio({
+            show_stats: false,
+            show_currently_reading: false,
+            show_dates: false,
+            currently_reading: [],
+            finished_books: [
+              makeBook({ pinned: true, finished_at: undefined }),
+            ],
+          }),
+        ),
+      ),
+    );
+
+    render(<PortfolioPage mode="public" handle="ada-lovelace" isAuthenticated={false} />);
+    await screen.findByRole("heading", { level: 1, name: "Ada Lovelace" });
+    expect(screen.queryByText("Books finished")).not.toBeInTheDocument();
+    expect(screen.queryByText("Pages read")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Currently Reading" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /3d covers/i }));
+    expect(screen.getByRole("heading", { level: 3, name: /pinned/i })).toBeInTheDocument();
   });
 });
