@@ -103,12 +103,16 @@ func (o *optional[T]) UnmarshalJSON(data []byte) error {
 }
 
 type patchInput struct {
+	DisplayName     optional[string] `json:"display_name"`
+	AvatarJPEG      optional[string] `json:"avatar_jpeg"`
 	Handle          optional[string] `json:"handle"`
 	Bio             optional[string] `json:"bio"`
 	PortfolioPublic optional[bool]   `json:"portfolio_public"`
 }
 
 type parsedPatch struct {
+	displayName        *string
+	avatar             []byte
 	handlePresent      bool
 	handleCleared      bool
 	userSuppliedHandle bool
@@ -157,6 +161,7 @@ func Register(mux policy.Registrar, database *db.DB) {
 func RegisterPublic(mux *http.ServeMux, database *db.DB) {
 	r := routes{database: database}
 	mux.HandleFunc("GET /api/v1/portfolios/{handle}", r.getPublic)
+	mux.HandleFunc("GET "+avatarPath+"{avatarId}", r.getAvatar)
 }
 
 func isReservedHandle(handle string) bool {
@@ -199,6 +204,25 @@ func normalizeBio(raw string) (*string, bool) {
 func parsePatchInput(input patchInput) (parsedPatch, []string) {
 	var parsed parsedPatch
 	var invalid []string
+
+	if input.DisplayName.present {
+		if input.DisplayName.value == nil || !httpx.ValidText(strings.TrimSpace(*input.DisplayName.value), 120) ||
+			strings.ContainsAny(*input.DisplayName.value, "\r\n") {
+			invalid = append(invalid, "display_name")
+		} else {
+			name := strings.TrimSpace(*input.DisplayName.value)
+			parsed.displayName = &name
+		}
+	}
+	if input.AvatarJPEG.present {
+		if input.AvatarJPEG.value == nil {
+			invalid = append(invalid, "avatar_jpeg")
+		} else if avatar, ok := normalizeAvatar(*input.AvatarJPEG.value); ok {
+			parsed.avatar = avatar
+		} else {
+			invalid = append(invalid, "avatar_jpeg")
+		}
+	}
 
 	if input.Handle.present {
 		parsed.handlePresent = true
@@ -646,6 +670,23 @@ func (r routes) patchMine(w http.ResponseWriter, req *http.Request) {
 			Scan(&profile.DisplayName, &profile.AvatarURL, &profile.Handle, &profile.Bio, &profile.PortfolioPublic)
 		if err != nil {
 			return err
+		}
+
+		if parsed.displayName != nil {
+			if _, err := tx.Exec(ctx, `UPDATE shelf.profiles SET display_name = $2, custom_display_name = true
+				WHERE id = $1`, sub, *parsed.displayName); err != nil {
+				return err
+			}
+			profile.DisplayName = *parsed.displayName
+		}
+		if parsed.avatar != nil {
+			avatarID := uuid.New()
+			url := avatarPath + avatarID.String()
+			if _, err := tx.Exec(ctx, `UPDATE shelf.profiles SET avatar_url = $2, avatar_id = $3, avatar_image = $4
+				WHERE id = $1`, sub, url, avatarID, parsed.avatar); err != nil {
+				return err
+			}
+			profile.AvatarURL = &url
 		}
 
 		nextPublic := profile.PortfolioPublic

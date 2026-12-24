@@ -27,6 +27,7 @@ import type { components } from "@/api/generated/schema";
 import { Shelf3D } from "@/features/shelf/Shelf3D";
 import type { Card } from "@/features/shelf/types";
 import { ShelfBrand } from "@/features/spaces/ShelfBookplate";
+import { resizeCover } from "@/lib/images";
 import { Avatar, BookCover, Button, ErrorBanner, LoadingState, cx } from "@/ui";
 
 type Cover = components["schemas"]["Cover"];
@@ -47,6 +48,7 @@ export interface PortfolioPageProps {
   onOpenPublicPortfolio?: (handle: string) => void;
   /** Called when signed-out visitor clicks "Start your own shelf" */
   onStartOwnShelf?: () => void;
+  onIdentitySaved?: (identity: Pick<Portfolio, "display_name" | "avatar_url">) => void;
 }
 
 type LibraryView = "covers" | "shelf";
@@ -255,6 +257,9 @@ function EditProfileDialog({
   onClose,
   onSaved,
 }: EditProfileDialogProps) {
+  const [draftName, setDraftName] = useState(portfolio.display_name);
+  const [draftPhoto, setDraftPhoto] = useState<string | null>(null);
+  const [preparingPhoto, setPreparingPhoto] = useState(false);
   const [draftHandle, setDraftHandle] = useState(portfolio.handle ?? "");
   const [draftBio, setDraftBio] = useState(portfolio.bio ?? "");
   const [draftPublic, setDraftPublic] = useState(portfolio.portfolio_public);
@@ -262,6 +267,9 @@ function EditProfileDialog({
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const nameInputId = useId();
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const photoRequest = useRef(0);
   const handleInputRef = useRef<HTMLInputElement>(null);
   const bioInputRef = useRef<HTMLTextAreaElement>(null);
   const savingRef = useRef(false);
@@ -274,6 +282,9 @@ function EditProfileDialog({
 
   useEffect(() => {
     if (!open) return;
+    setDraftName(portfolio.display_name);
+    setDraftPhoto(null);
+    setPreparingPhoto(false);
     setDraftHandle(portfolio.handle ?? "");
     setDraftBio(portfolio.bio ?? "");
     setDraftPublic(portfolio.portfolio_public);
@@ -285,8 +296,11 @@ function EditProfileDialog({
       if (initialFocusField === "bio") bioInputRef.current?.focus();
       else handleInputRef.current?.focus();
     });
-    return () => cancelAnimationFrame(frame);
-  }, [open, initialFocusField, portfolio.handle, portfolio.bio, portfolio.portfolio_public]);
+    return () => {
+      photoRequest.current += 1;
+      cancelAnimationFrame(frame);
+    };
+  }, [open, initialFocusField, portfolio.display_name, portfolio.avatar_url, portfolio.handle, portfolio.bio, portfolio.portfolio_public]);
 
   if (!open) return null;
 
@@ -296,9 +310,35 @@ function EditProfileDialog({
   const showNormalizedPreview =
     normalizedHandle.length > 0 && draftHandle !== normalizedHandle;
 
+  async function preparePhoto(file: File) {
+    const request = ++photoRequest.current;
+    setPreparingPhoto(true);
+    setFormError(null);
+    try {
+      const { blob } = await resizeCover(file, {
+        preferredMime: "image/jpeg",
+        maxDimension: 384,
+        maxOutputBytes: 96_000,
+      });
+      const preview = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error("Could not read the selected photo."));
+        reader.readAsDataURL(blob);
+      });
+      if (request === photoRequest.current) setDraftPhoto(preview);
+    } catch (cause) {
+      if (request === photoRequest.current) {
+        setFormError(cause instanceof Error ? cause.message : "Could not prepare the photo.");
+      }
+    } finally {
+      if (request === photoRequest.current) setPreparingPhoto(false);
+    }
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (savingRef.current) return;
+    if (savingRef.current || preparingPhoto) return;
 
     setHandleError(null);
     setFormError(null);
@@ -325,7 +365,16 @@ function EditProfileDialog({
       return;
     }
 
+    const name = draftName.trim();
+    if (!name || Array.from(name).length > 120) {
+      setFormError("Enter a display name between 1 and 120 characters.");
+      document.getElementById(nameInputId)?.focus();
+      return;
+    }
+
     const body: UpdatePortfolio = {
+      ...(name !== portfolio.display_name ? { display_name: name } : {}),
+      ...(draftPhoto ? { avatar_jpeg: draftPhoto.slice(draftPhoto.indexOf(",") + 1) } : {}),
       handle: normalizedHandle.length > 0 ? normalizedHandle : null,
       bio: trimmedBio.length > 0 ? trimmedBio : null,
       portfolio_public: draftPublic,
@@ -379,7 +428,7 @@ function EditProfileDialog({
       <form
         noValidate
         onSubmit={(event) => void handleSubmit(event)}
-        className="w-full max-w-lg overflow-hidden rounded-2xl border border-line bg-surface text-ink shadow-[0_24px_64px_-16px_rgba(24,20,14,0.38)] ring-1 ring-ink/5"
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-line bg-surface text-ink shadow-[0_24px_64px_-16px_rgba(24,20,14,0.38)] ring-1 ring-ink/5"
       >
         <div className="flex items-start justify-between gap-4 border-b border-line/80 bg-canvas/70 px-6 py-5">
           <div className="min-w-0">
@@ -393,7 +442,7 @@ function EditProfileDialog({
               Edit reading profile
             </h2>
             <p id={descId} className="mt-1 text-xs leading-relaxed text-muted">
-              Customize your public portfolio address, short bio, and sharing visibility.
+              Update how you appear on Shelf and what you share on your portfolio.
             </p>
           </div>
           <button
@@ -409,6 +458,44 @@ function EditProfileDialog({
 
         <div className="space-y-5 px-6 py-5">
           {formError ? <ErrorBanner message={formError} /> : null}
+
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <Avatar name={draftName || portfolio.display_name} avatarUrl={draftPhoto ?? portfolio.avatar_url} size="lg" />
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                aria-label="Profile picture"
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (file) void preparePhoto(file);
+                }}
+              />
+              <Button size="sm" disabled={saving || preparingPhoto} onClick={() => photoInputRef.current?.click()}>
+                {preparingPhoto ? "Preparing photo…" : "Change photo"}
+              </Button>
+              {draftPhoto && (
+                <Button size="sm" variant="ghost" disabled={saving || preparingPhoto} onClick={() => setDraftPhoto(null)}>
+                  Undo photo change
+                </Button>
+              )}
+            </div>
+            <div>
+              <label htmlFor={nameInputId} className="block text-sm font-medium text-ink">Display name</label>
+              <input
+                id={nameInputId}
+                value={draftName}
+                onChange={(event) => { setDraftName(event.target.value); setFormError(null); }}
+                readOnly={saving}
+                autoComplete="name"
+                dir="auto"
+                className="mt-1 min-h-11 w-full rounded-lg border border-line bg-canvas/55 px-3 text-base text-ink"
+              />
+            </div>
+          </div>
 
           <div className="space-y-1.5">
             <label htmlFor={handleInputId} className="block text-sm font-medium text-ink">
@@ -531,7 +618,7 @@ function EditProfileDialog({
             type="submit"
             variant="primary"
             size="sm"
-            disabled={saving || bioTooLong}
+            disabled={saving || bioTooLong || preparingPhoto}
             className="px-4"
           >
             {saving ? "Saving…" : "Save changes"}
@@ -549,6 +636,7 @@ export function PortfolioPage({
   onBack,
   onOpenPublicPortfolio,
   onStartOwnShelf,
+  onIdentitySaved,
 }: PortfolioPageProps) {
   const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1309,6 +1397,7 @@ export function PortfolioPage({
                 onClose={closeEditDialog}
                 onSaved={(updated) => {
                   setPortfolio(updated);
+                  onIdentitySaved?.(updated);
                   setActionError(null);
                 }}
               />

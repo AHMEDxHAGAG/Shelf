@@ -31,10 +31,13 @@ func RegisterProfiles(mux policy.Registrar, database *db.DB, proxy *Proxy) {
 		if err == nil {
 			ctx, cancel := context.WithTimeout(r.Context(), db.Timeout)
 			defer cancel()
-			_, err = database.Exec(ctx, `INSERT INTO shelf.profiles (id, display_name, avatar_url)
+			err = database.QueryRow(ctx, `INSERT INTO shelf.profiles AS current (id, display_name, avatar_url)
 				VALUES ($1, $2, $3) ON CONFLICT (id) DO UPDATE
-				SET display_name = EXCLUDED.display_name, avatar_url = EXCLUDED.avatar_url, synced_at = now()`,
-				profile.ID, profile.DisplayName, profile.AvatarURL)
+				SET display_name = CASE WHEN current.custom_display_name THEN current.display_name ELSE EXCLUDED.display_name END,
+					avatar_url = CASE WHEN current.avatar_id IS NOT NULL THEN current.avatar_url ELSE EXCLUDED.avatar_url END,
+					synced_at = now()
+				RETURNING display_name, avatar_url`, profile.ID, profile.DisplayName, profile.AvatarURL).
+				Scan(&profile.DisplayName, &profile.AvatarURL)
 		}
 		if err != nil {
 			httpx.WriteError(w, r, err)

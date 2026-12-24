@@ -596,3 +596,85 @@ describe("TrashPanel", () => {
     expect(onSelectExisting).toHaveBeenCalledWith("b-live");
   });
 });
+
+describe("AddBookDialog ISBN handling", () => {
+  it("submits Open Library prefilled ISBN (falling back to work/secondary edition) and allows optional ISBN in manual mode", async () => {
+    const submittedBodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const req = input as Request;
+        submittedBodies.push((await req.json()) as Record<string, unknown>);
+        return Response.json(baseBook, { status: 201 });
+      }),
+    );
+
+    const onCreated = vi.fn();
+    render(
+      <AddBookDialog
+        open
+        onClose={() => {}}
+        spaceId="s1"
+        canAddBooks
+        onCreated={onCreated}
+        renderSearchStep={({ onSelectPrefill, onSwitchToManual }) => (
+          <div>
+            <button
+              type="button"
+              onClick={() =>
+                onSelectPrefill({
+                  provider: "ol",
+                  provider_id: "OL893415W",
+                  title: "Dune",
+                  author: "Frank Herbert",
+                  ol_work_id: "OL893415W",
+                  isbn13: "9780441172719",
+                  cover_ref: null,
+                  pages: 658,
+                  description: null,
+                  editions: [
+                    {
+                      label: "Cover Edition",
+                      isbn13: null,
+                      ol_edition_id: "OL2M",
+                      pages: 658,
+                      toc_source: "manual",
+                      chapters: [],
+                    },
+                  ],
+                  warnings: [],
+                })
+              }
+            >
+              Pick OL Hit
+            </button>
+            <button type="button" onClick={onSwitchToManual}>
+              Manual Mode
+            </button>
+          </div>
+        )}
+      />,
+    );
+
+    // 1. Open Library prefill carries isbn13 into the visible ISBN input and submits it.
+    fireEvent.click(screen.getByRole("button", { name: "Pick OL Hit" }));
+    expect(screen.getByLabelText(/isbn-10 or isbn-13/i)).toHaveValue("9780441172719");
+    fireEvent.click(screen.getByRole("button", { name: /^add book$/i }));
+
+    await waitFor(() => expect(submittedBodies).toHaveLength(1));
+    expect((submittedBodies[0]?.edition as { isbn13: string | null }).isbn13).toBe("9780441172719");
+
+    // 2. Going back and switching to manual mode clears stale prefill and keeps ISBN optional.
+    fireEvent.click(screen.getByRole("button", { name: /back/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Manual Mode" }));
+    expect(screen.getByLabelText(/isbn-10 or isbn-13/i)).toHaveValue("");
+
+    fireEvent.change(screen.getByLabelText(/^title/i), { target: { value: "Homemade Notes" } });
+    fireEvent.change(screen.getByLabelText(/^author/i), { target: { value: "Ada Lovelace" } });
+    fireEvent.click(screen.getByRole("button", { name: /^add book$/i }));
+
+    await waitFor(() => expect(submittedBodies).toHaveLength(2));
+    expect((submittedBodies[1]?.edition as { isbn13: string | null }).isbn13).toBeNull();
+    expect(submittedBodies[1]?.ol_work_id).toBeNull();
+  });
+});

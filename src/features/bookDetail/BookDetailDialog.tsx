@@ -1525,6 +1525,11 @@ export function BookDetailDialog({
                           </option>
                         ))}
                       </select>
+                      {edition?.isbn13 ? (
+                        <p className="mt-1 text-[11px] text-muted tabular-nums">
+                          ISBN {edition.isbn13}
+                        </p>
+                      ) : null}
                     </div>
                   ) : book.editions.length > 0 ? (
                     <p className="text-xs text-muted">
@@ -1533,6 +1538,12 @@ export function BookDetailDialog({
                         <>
                           <span aria-hidden="true"> · </span>
                           <span className="tabular-nums">{edition.pages} pages</span>
+                        </>
+                      ) : null}
+                      {edition?.isbn13 ? (
+                        <>
+                          <span aria-hidden="true"> · </span>
+                          <span className="tabular-nums">ISBN {edition.isbn13}</span>
                         </>
                       ) : null}
                     </p>

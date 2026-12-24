@@ -1,9 +1,13 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -70,12 +74,14 @@ func integrationDB(t *testing.T) *db.DB {
 			t.Error(err)
 		}
 	})
-	pageMigration, err := migrations.Migrations.ReadFile("migrations/0004_reading_page.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := database.Exec(t.Context(), string(pageMigration)); err != nil {
-		t.Fatal(err)
+	for _, version := range []string{"0003_reader_portfolio", "0004_reading_page", "0005_profile_identity"} {
+		script, err := migrations.Migrations.ReadFile("migrations/" + version + ".up.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := database.Exec(t.Context(), string(script)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return database
 }
@@ -154,6 +160,26 @@ func TestWalkingSkeleton(t *testing.T) {
 	if persisted.AvatarURL == nil || *persisted.AvatarURL != *profile.AvatarURL || persisted.ID != profile.ID {
 		t.Fatalf("profile wasn't persisted: %+v", persisted)
 	}
+	var photo bytes.Buffer
+	if err := jpeg.Encode(&photo, image.NewRGBA(image.Rect(0, 0, 4, 4)), nil); err != nil {
+		t.Fatal(err)
+	}
+	request("PATCH", "/api/v1/me/portfolio", "owner", `{"avatar_jpeg":"invalid"}`, 422)
+	updated := readJSON[policy.Profile](t, request("PATCH", "/api/v1/me/portfolio", "owner",
+		fmt.Sprintf(`{"display_name":"  Shelf Reader  ","avatar_jpeg":%q}`, base64.StdEncoding.EncodeToString(photo.Bytes())), 200))
+	if updated.DisplayName != "Shelf Reader" || updated.AvatarURL == nil || !strings.HasPrefix(*updated.AvatarURL, "/api/v1/avatars/") {
+		t.Fatalf("unexpected updated profile: %+v", updated)
+	}
+	wPhoto := request("GET", *updated.AvatarURL, "", "", 200)
+	if _, err := jpeg.Decode(wPhoto.Body); err != nil {
+		t.Fatal(err)
+	}
+	synchronized := readJSON[policy.Profile](t, request("POST", "/api/v1/me/sync", "owner", "", 200,
+		"Cookie", "__Secure-neon-auth.session_token=owner"))
+	if synchronized.DisplayName != updated.DisplayName || synchronized.AvatarURL == nil || *synchronized.AvatarURL != *updated.AvatarURL {
+		t.Fatalf("sign-in sync replaced saved identity: %+v", synchronized)
+	}
+
 	checkError(request("POST", root, "owner", `{"name":"x","is_owner":true}`, 400), "malformed")
 	checkError(request("POST", root, "owner", `{"name":"`+strings.Repeat("x", 3<<20)+`"}`, 413), "too_large")
 	space := readJSON[spaces.Space](t, request("POST", root, "owner", `{"name":"Reading Group"}`, 201))

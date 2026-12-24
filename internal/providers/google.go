@@ -179,6 +179,9 @@ func (c *Client) fillFromGoogle(ctx context.Context, prefill *Prefill) {
 		if prefill.Title == "" {
 			prefill.Title = hit.Title
 		}
+		if prefill.ISBN13 == nil && hit.ISBN13 != nil {
+			prefill.ISBN13 = hit.ISBN13
+		}
 		if prefill.CoverRef == nil && hit.CoverRef != nil {
 			if !stale && c.rememberGoogleCovers(ctx, []googleVolume{volume}) == nil {
 				// The cover-copy contract uses the same provider discriminator as the cover reference.

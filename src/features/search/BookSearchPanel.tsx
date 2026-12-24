@@ -173,7 +173,11 @@ export function BookSearchPanel({
         if (!data) {
           throw new Error("Missing book details from provider.");
         }
-        onSelectPrefill(data);
+        onSelectPrefill(
+          data.isbn13 == null && hit.isbn13 != null
+            ? { ...data, isbn13: hit.isbn13 }
+            : data,
+        );
       } catch (error) {
         if (controller.signal.aborted || isAbortError(error)) return;
         setPrefillError({

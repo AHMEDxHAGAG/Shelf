@@ -308,6 +308,79 @@ describe("BookSearchPanel", () => {
     expect(await screen.findByText(/no books found/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /enter book manually/i })).toBeInTheDocument();
   });
+
+  it("preserves the Open Library search hit ISBN when prefill omits isbn13", async () => {
+    const onSelectPrefill = vi.fn();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const request = input instanceof Request ? input : new Request(String(input));
+      const url = new URL(request.url);
+      if (url.pathname === `/api/v1/spaces/${spaceId}/search`) {
+        return jsonResponse({
+          items: [
+            {
+              provider: "ol",
+              provider_id: "OL893415W",
+              title: "Dune",
+              author: "Frank Herbert",
+              ol_work_id: "OL893415W",
+              isbn13: "9780441172719",
+              cover_ref: "12345",
+              pages: 658,
+            },
+          ],
+          next_cursor: null,
+        });
+      }
+      if (url.pathname === `/api/v1/spaces/${spaceId}/providers/ol/OL893415W`) {
+        return jsonResponse({
+          provider: "ol",
+          provider_id: "OL893415W",
+          title: "Dune",
+          author: "Frank Herbert",
+          ol_work_id: "OL893415W",
+          isbn13: null,
+          cover_ref: "12345",
+          pages: 658,
+          description: null,
+          editions: [
+            {
+              label: "Paperback",
+              isbn13: null,
+              ol_edition_id: "OL123M",
+              pages: 658,
+              toc_source: "manual",
+              chapters: [],
+            },
+          ],
+          warnings: [],
+        });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    render(
+      <BookSearchPanel
+        spaceId={spaceId}
+        onSelectPrefill={onSelectPrefill}
+        onManualEntry={() => {}}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText(/search by title, author, or isbn/i), {
+      target: { value: "Dune" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^search$/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /dune\s+open library/i }));
+
+    await waitFor(() =>
+      expect(onSelectPrefill).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ol_work_id: "OL893415W",
+          isbn13: "9780441172719",
+        }),
+      ),
+    );
+  });
 });
 
 describe("CoverPicker", () => {

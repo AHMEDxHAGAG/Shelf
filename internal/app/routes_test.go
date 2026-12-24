@@ -65,6 +65,11 @@ func TestOpenAPIOperationsReachRuntimeHandlers(t *testing.T) {
 					if response.Code != http.StatusOK || strings.TrimSpace(response.Body.String()) != `{"status":"ok"}` {
 						t.Fatalf("health returned %d %s", response.Code, response.Body)
 					}
+				case path == "/avatars/{avatarId}":
+					_, pattern := publicRoutes(database).Handler(httptest.NewRequest(method, requestPath, nil))
+					if pattern != method+" "+prefix+path {
+						t.Fatalf("unexpected public avatar route %q", pattern)
+					}
 				case prefix == "/api":
 					// The trusted auth proxy checks the registered method before upstream I/O.
 					wrongMethod := http.MethodGet

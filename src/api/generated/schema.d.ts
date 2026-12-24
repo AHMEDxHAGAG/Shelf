@@ -79,6 +79,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/avatars/{avatarId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a Shelf profile photo */
+        get: operations["getAvatar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spaces": {
         parameters: {
             query?: never;
@@ -769,7 +786,7 @@ export interface components {
         Profile: {
             id: string;
             display_name: string;
-            /** Format: uri */
+            /** Format: uri-reference */
             avatar_url: string | null;
         };
         PortfolioBook: {
@@ -797,7 +814,7 @@ export interface components {
         };
         Portfolio: {
             display_name: string;
-            /** Format: uri */
+            /** Format: uri-reference */
             avatar_url: string | null;
             handle: string | null;
             bio: string | null;
@@ -808,6 +825,10 @@ export interface components {
         };
         /** @description Partial update for personal reading portfolio settings. */
         UpdatePortfolio: {
+            /** @description Display name to use in Shelf. */
+            display_name?: string;
+            /** @description Base64-encoded JPEG at most 384 pixels per side and 96 KB before encoding. */
+            avatar_jpeg?: string;
             /** @description Custom public handle slug, or empty/null to clear when private or auto-generate when public. */
             handle?: string | null;
             /** @description Short reader bio up to 280 characters. Empty or null clears the bio. */
@@ -1929,6 +1950,30 @@ export interface operations {
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getAvatar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                avatarId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Profile photo. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            404: components["responses"]["Unavailable"];
             default: components["responses"]["Error"];
         };
     };

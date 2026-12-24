@@ -105,6 +105,7 @@ function AuthenticatedShelf({ profile, onSignOut, joinedSpace, route, navigate, 
   navigateToProfile: ReturnType<typeof useShelfRoute>["navigateToProfile"];
   navigateToPortfolio: ReturnType<typeof useShelfRoute>["navigateToPortfolio"];
 }) {
+  const { updateProfileIdentity } = useAuth();
   const [spaces, setSpaces] = useState<Space[] | undefined>(() => joinedSpace ? [joinedSpace] : undefined);
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
@@ -192,6 +193,7 @@ function AuthenticatedShelf({ profile, onSignOut, joinedSpace, route, navigate, 
       {route.profile ? (
         <PortfolioPage
           mode="self"
+          onIdentitySaved={updateProfileIdentity}
           isAuthenticated
           onBack={() => navigate(space?.id)}
           onOpenPublicPortfolio={(handle) => navigateToPortfolio(handle)}
@@ -259,8 +261,8 @@ function SpaceWorkspace({
   const { snapshot, error, unavailable, invalidate } = useShelfPolling(space.id, cache);
   const directory = useSpaceMembers(space.id, space.my_membership);
   const membersById = useMemo(() => Object.fromEntries(
-    directory.members.map((member) => [member.profile.id, member]),
-  ), [directory.members]);
+    directory.members.map((member) => [member.profile.id, member.profile.id === profile.id ? { ...member, profile } : member]),
+  ), [directory.members, profile]);
   const membership = membersById[profile.id] ?? space.my_membership;
   const flags = membership.flags;
   const [query, setQuery] = useState("");

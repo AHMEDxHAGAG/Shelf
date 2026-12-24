@@ -217,6 +217,7 @@ func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefi
 		prefill.Warnings = append(prefill.Warnings, "Some Open Library book metadata is temporarily unavailable.")
 	}
 	var coverEdition string
+	var searchISBN *string
 	for _, doc := range search.Docs {
 		hit := doc.hit()
 		if hit.ProviderID != workID {
@@ -224,6 +225,7 @@ func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefi
 		}
 		prefill.Author = hit.Author
 		prefill.Pages = hit.Pages
+		searchISBN = hit.ISBN13
 		if prefill.Title == "" {
 			prefill.Title = hit.Title
 		}
@@ -275,7 +277,7 @@ func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefi
 		draft, audio := edition.draft()
 		audioSkipped = audioSkipped || audio
 		prefill.Editions = append(prefill.Editions, draft)
-		if prefill.ISBN13 == nil && len(prefill.Editions) == 1 {
+		if prefill.ISBN13 == nil && draft.ISBN13 != nil {
 			prefill.ISBN13 = draft.ISBN13
 		}
 		if prefill.Pages == nil && len(prefill.Editions) == 1 {
@@ -308,6 +310,28 @@ func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefi
 	}
 	for _, edition := range list.Entries {
 		add(edition)
+	}
+	if prefill.ISBN13 == nil {
+		for _, edition := range allEntries {
+			if !edition.english() {
+				continue
+			}
+			if found := firstISBN(edition.ISBN13, edition.ISBN10); found != nil {
+				prefill.ISBN13 = found
+				break
+			}
+		}
+	}
+	if prefill.ISBN13 == nil {
+		for _, edition := range allEntries {
+			if found := firstISBN(edition.ISBN13, edition.ISBN10); found != nil {
+				prefill.ISBN13 = found
+				break
+			}
+		}
+	}
+	if prefill.ISBN13 == nil && searchISBN != nil {
+		prefill.ISBN13 = searchISBN
 	}
 	if prefill.Author == nil && len(work.Authors) > 0 {
 		if authorID := olID(work.Authors[0].Author.Key, "/authors/", authorIDPattern); authorID != "" {

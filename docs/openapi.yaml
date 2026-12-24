@@ -197,6 +197,32 @@ paths:
         default:
           $ref: '#/components/responses/Error'
       security: []
+  /avatars/{avatarId}:
+    get:
+      tags: [portfolio]
+      summary: Get a Shelf profile photo
+      operationId: getAvatar
+      x-shelf-permission: public
+      security: []
+      parameters:
+        - name: avatarId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Profile photo.
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /spaces:
     get:
       tags: [spaces]
@@ -2343,8 +2369,8 @@ components:
           pattern: \S
         avatar_url:
           type: [string, 'null']
-          format: uri
-          pattern: ^https://
+          format: uri-reference
+          pattern: '^(https://|/api/v1/avatars/)'
     PortfolioBook:
       type: object
       additionalProperties: false
@@ -2442,8 +2468,8 @@ components:
           pattern: \S
         avatar_url:
           type: [string, 'null']
-          format: uri
-          pattern: ^https://
+          format: uri-reference
+          pattern: '^(https://|/api/v1/avatars/)'
         handle:
           type: [string, 'null']
           minLength: 1
@@ -2469,6 +2495,15 @@ components:
       description: Partial update for personal reading portfolio settings.
       additionalProperties: false
       properties:
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Display name to use in Shelf.
+        avatar_jpeg:
+          type: string
+          maxLength: 128000
+          description: Base64-encoded JPEG at most 384 pixels per side and 96 KB before encoding.
         handle:
           type: [string, 'null']
           maxLength: 40

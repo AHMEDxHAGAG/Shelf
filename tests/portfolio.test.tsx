@@ -16,6 +16,7 @@ import {
   setAccessToken,
 } from "../src/api/client";
 import type { components } from "../src/api/generated/schema";
+import * as images from "../src/lib/images";
 import { PortfolioPage } from "../src/features/portfolio";
 
 type Portfolio = components["schemas"]["Portfolio"];
@@ -173,6 +174,38 @@ describe("PortfolioPage — self mode", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /back to shelf/i }));
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("previews and saves a new display name and profile photo", async () => {
+    authenticate();
+    const avatar = "/api/v1/avatars/11111111-1111-4111-8111-111111111111";
+    const resized = new Blob(["picture"], { type: "image/jpeg" });
+    vi.spyOn(images, "resizeCover").mockResolvedValue({
+      blob: resized, mime: "image/jpeg", width: 128, height: 128, bytes: resized.size,
+    });
+    const onIdentitySaved = vi.fn();
+    const fetchMock = vi.fn(async (request: Request) => {
+      if (request.method === "PATCH") {
+        expect(await request.json()).toMatchObject({ display_name: "Ada Reader", avatar_jpeg: btoa("picture") });
+        return Response.json(makePortfolio({ display_name: "Ada Reader", avatar_url: avatar }));
+      }
+      return Response.json(makePortfolio());
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<PortfolioPage mode="self" onIdentitySaved={onIdentitySaved} />);
+    await screen.findByRole("heading", { name: "Ada Lovelace" });
+    fireEvent.click(screen.getByRole("button", { name: /^edit profile$/i }));
+    const dialog = within(screen.getByRole("dialog", { name: "Edit reading profile" }));
+    fireEvent.change(dialog.getByLabelText("Display name"), { target: { value: "  Ada Reader  " } });
+    fireEvent.change(dialog.getByLabelText("Profile picture"), {
+      target: { files: [new File(["original"], "photo.jpg", { type: "image/jpeg" })] },
+    });
+    await dialog.findByRole("button", { name: "Undo photo change" });
+    expect(dialog.getByRole("img")).toHaveAttribute("src", expect.stringMatching(/^data:image\/jpeg;base64,/));
+    fireEvent.click(dialog.getByRole("button", { name: "Save changes" }));
+    await screen.findByRole("heading", { name: "Ada Reader" });
+    expect(onIdentitySaved).toHaveBeenCalledWith(expect.objectContaining({ display_name: "Ada Reader", avatar_url: avatar }));
   });
 
   it("switches between 3D Covers and Trophy Shelf view and inspects selected finished volumes", async () => {

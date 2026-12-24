@@ -82,7 +82,7 @@ func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerif
 			httpx.JSON(w, http.StatusOK, struct {
 				Status string `json:"status"`
 			}{"ok"})
-		case strings.HasPrefix(r.URL.Path, "/api/v1/portfolios/") && r.Method == http.MethodGet:
+		case r.Method == http.MethodGet && (strings.HasPrefix(r.URL.Path, "/api/v1/portfolios/") || strings.HasPrefix(r.URL.Path, "/api/v1/avatars/")):
 			if database == nil {
 				httpx.WriteError(w, r, httpx.Temporary)
 				return

@@ -537,3 +537,53 @@ func TestOpenLibraryRetryAfterStopsAnAlreadyReservedRequest(t *testing.T) {
 		t.Fatal("queued request failed to exit during the cooldown")
 	}
 }
+
+func TestOpenLibraryPrefillResolvesISBNFallbacks(t *testing.T) {
+	database := providerDatabase(t)
+	ol := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/works/OL100W.json":
+			fmt.Fprint(w, `{"title":"No Cover ISBN Book"}`)
+		case "/search.json":
+			switch r.URL.Query().Get("q") {
+			case "key:/works/OL100W":
+				fmt.Fprint(w, `{"numFound":1,"docs":[{"key":"/works/OL100W","title":"No Cover ISBN Book","author_name":["Author One"],"cover_edition_key":"OL101M"}]}`)
+			case "key:/works/OL200W":
+				fmt.Fprint(w, `{"numFound":1,"docs":[{"key":"/works/OL200W","title":"Search ISBN Only","author_name":["Author Two"],"isbn":["0-306-40615-2"]}]}`)
+			default:
+				fmt.Fprint(w, `{"numFound":0,"docs":[]}`)
+			}
+		case "/books/OL101M.json":
+			fmt.Fprint(w, `{"key":"/books/OL101M","title":"First edition without ISBN","works":[{"key":"/works/OL100W"}]}`)
+		case "/works/OL100W/editions.json":
+			fmt.Fprint(w, `{"entries":[{"key":"/books/OL101M","title":"First edition without ISBN"},{"key":"/books/OL102M","title":"Second edition with ISBN","isbn_13":["9780441172719"]}]}`)
+		case "/works/OL200W.json":
+			fmt.Fprint(w, `{"title":"Search ISBN Only"}`)
+		case "/works/OL200W/editions.json":
+			fmt.Fprint(w, `{"entries":[{"key":"/books/OL201M","title":"Edition lacking ISBN"}]}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ol.Close()
+
+	client := New(database, Config{OpenLibraryContact: "books@example.test"})
+	client.olURL = ol.URL
+	client.audibleURL, client.audnexURL = "", ""
+
+	prefill, err := client.olPrefill(t.Context(), "OL100W", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prefill.ISBN13 == nil || *prefill.ISBN13 != "9780441172719" {
+		t.Fatalf("secondary edition ISBN fallback = %v, want 9780441172719", prefill.ISBN13)
+	}
+
+	prefill2, err := client.olPrefill(t.Context(), "OL200W", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prefill2.ISBN13 == nil || *prefill2.ISBN13 != "9780306406157" {
+		t.Fatalf("search doc ISBN fallback = %v, want 9780306406157", prefill2.ISBN13)
+	}
+}

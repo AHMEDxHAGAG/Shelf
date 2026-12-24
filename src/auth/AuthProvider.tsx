@@ -11,8 +11,9 @@ import {
 import { ApiError, api, clearAccessToken, confirmSession, onSessionInvalidated, setAccessToken } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { clearInviteToken } from "@/features/invites/inviteStorage";
-import { ShelfBookplate, ShelfBrand } from "@/features/spaces/ShelfBookplate";
+import { ShelfBrand } from "@/features/spaces/ShelfBookplate";
 import { Button, ErrorBanner, cx } from "@/ui";
+import { LoginShelfWall } from "./LoginShelfWall";
 import { useAuth } from "./useAuth";
 
 type Profile = components["schemas"]["Profile"];
@@ -25,6 +26,7 @@ export type AuthStatus = "loading" | "authenticated" | "unauthenticated";
 export interface AuthContextValue {
   status: AuthStatus;
   profile: Profile | null;
+  updateProfileIdentity?: (identity: Pick<Profile, "display_name" | "avatar_url">) => void;
   error: string | null;
   isSigningIn: boolean;
   sessionGeneration: number;
@@ -401,10 +403,15 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
     setError(null);
   }, []);
 
+  const updateProfileIdentity = useCallback(({ display_name, avatar_url }: Pick<Profile, "display_name" | "avatar_url">) => {
+    setProfile((current) => current ? { ...current, display_name, avatar_url } : current);
+  }, []);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       status,
       profile,
+      updateProfileIdentity,
       sessionGeneration,
       error,
       isSigningIn,
@@ -413,7 +420,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       retryAuth,
       clearError,
     }),
-    [status, profile, sessionGeneration, error, isSigningIn, signInWithGoogle, signOut, retryAuth, clearError],
+    [status, profile, updateProfileIdentity, sessionGeneration, error, isSigningIn, signInWithGoogle, signOut, retryAuth, clearError],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
@@ -426,7 +433,7 @@ export interface SignInScreenProps {
 
 function GoogleMark() {
   return (
-    <svg className="h-6 w-6 shrink-0 rounded-full bg-white p-1" viewBox="0 0 24 24" aria-hidden="true">
+    <svg className="h-[18px] w-[18px] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
       <path
         fill="#4285F4"
         d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.53 5.53 0 0 1-2.4 3.63v3h3.88c2.27-2.09 3.54-5.17 3.54-8.87Z"
@@ -451,15 +458,18 @@ export function SignInScreen({ callbackURL, className }: SignInScreenProps) {
   const { error, isSigningIn, signInWithGoogle, retryAuth, clearError } = useAuth();
 
   return (
-    <div className={cx("frontispiece", className)}>
-      <main className="book-spread">
-        <div className="title-page">
+    <div className={cx("login-shell", className)}>
+      <div className="login-pane">
+        <header className="login-header">
           <ShelfBrand />
-          <h1 className="font-serif text-accent">
-            A shelf to <em className="block font-normal">share.</em>
+        </header>
+
+        <main className="login-main">
+          <h1 className="font-serif text-[clamp(2.5rem,4.4vw,4rem)] leading-[1.03] font-normal tracking-[-0.035em] text-ink">
+            Shared shelves for reading together.
           </h1>
-          <p className="max-w-sm text-base leading-relaxed text-muted">
-            Keep the books you read with friends in one place and follow each other’s progress, chapter by chapter.
+          <p className="mt-5 max-w-[38ch] text-[1.02rem] leading-[1.6] text-muted">
+            Collect books with friends, bookmark your chapter, and see where everyone is without losing your place.
           </p>
 
           {error ? (
@@ -467,23 +477,35 @@ export function SignInScreen({ callbackURL, className }: SignInScreenProps) {
               message={error}
               onRetry={() => void retryAuth()}
               onDismiss={clearError}
-              className="mt-6"
+              className="mt-7 w-full max-w-sm"
             />
           ) : null}
 
-          <Button
-            variant="secondary"
-            size="lg"
-            onClick={() => void signInWithGoogle(callbackURL)}
-            disabled={isSigningIn}
-            className="mt-7 gap-3 rounded-md border-accent bg-accent text-sm text-surface hover:bg-[#153524]"
-          >
-            <GoogleMark />
-            <span>{isSigningIn ? "Redirecting to Google…" : "Continue with Google"}</span>
-          </Button>
-        </div>
-        <ShelfBookplate className="illustration-page" />
-      </main>
+          <div className="mt-9 flex w-full max-w-sm flex-col items-start gap-3">
+            <Button
+              variant="secondary"
+              size="lg"
+              onClick={() => void signInWithGoogle(callbackURL)}
+              disabled={isSigningIn}
+              className="w-full justify-center gap-3 rounded-lg border-ink/20 bg-surface px-5 text-[0.95rem] font-medium text-ink shadow-[0_1px_2px_rgba(34,37,29,0.06)] hover:border-ink/40 hover:bg-white sm:w-auto sm:min-w-[264px]"
+            >
+              <GoogleMark />
+              <span>{isSigningIn ? "Redirecting to Google…" : "Continue with Google"}</span>
+            </Button>
+            <p className="text-xs text-muted/90">
+              Sign in with Google. No separate password required.
+            </p>
+          </div>
+        </main>
+
+        <footer className="login-footer">
+          <span>Invite-only spaces</span>
+          <span aria-hidden="true">·</span>
+          <span>Chapter progress &amp; reading lists</span>
+        </footer>
+      </div>
+
+      <LoginShelfWall />
     </div>
   );
 }
