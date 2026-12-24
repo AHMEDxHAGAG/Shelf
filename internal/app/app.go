@@ -217,6 +217,7 @@ func isHeavyMutation(method, p string) bool {
 	return strings.HasSuffix(p, "/covers/upload") ||
 		strings.HasSuffix(p, "/covers/copy") ||
 		strings.HasSuffix(p, "/books") ||
+		strings.HasSuffix(p, "/books/import") ||
 		strings.HasSuffix(p, "/invites") ||
 		strings.HasSuffix(p, "/pdf/upload-intent") ||
 		strings.HasSuffix(p, "/pdf/complete")
