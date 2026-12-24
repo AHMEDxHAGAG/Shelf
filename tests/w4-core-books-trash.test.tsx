@@ -4,8 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken, confirmSession, setAccessToken } from "../src/api/client";
 import type { components } from "../src/api/generated/schema";
 import { BookDetailDialog } from "../src/features/bookDetail";
-import { AddBookDialog } from "../src/features/bookForm";
-import { EditChaptersDialog } from "../src/features/chapters";
+import { AddBookDialog, EditBookDialog } from "../src/features/bookForm";
+import {
+  ChapterEditor,
+  EditChaptersDialog,
+  MAX_CHAPTERS,
+  createChapterRow,
+} from "../src/features/chapters";
+import { buildReplacedChapterRows } from "../src/features/chapters/ChapterEditor";
 import { TrashPanel } from "../src/features/trash";
 
 type Book = components["schemas"]["Book"];
@@ -677,4 +683,477 @@ describe("AddBookDialog ISBN handling", () => {
     expect((submittedBodies[1]?.edition as { isbn13: string | null }).isbn13).toBeNull();
     expect(submittedBodies[1]?.ol_work_id).toBeNull();
   });
+});
+
+describe("Issue #25 AddBookDialog & EditBookDialog regressions", () => {
+  it.each([
+    ["title", () => screen.getByLabelText(/^title/i), "Dune Messiah"],
+    ["author", () => screen.getByLabelText(/^author/i), "Brian Herbert"],
+    ["isbn", () => screen.getByLabelText(/isbn-10 or isbn-13/i), "9780441172719"],
+    ["ol_work_id", () => screen.getByLabelText(/open library work id/i), "OL99999W"],
+    ["ol_edition_id", () => screen.getByLabelText(/open library edition id/i), "OL88888M"],
+  ])("clears conflict and re-enables Submit when editing %s", async (_field, getInput, nextValue) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          {
+            error: {
+              code: "duplicate_book",
+              message: "Duplicate",
+              request_id: "req-dup-clear",
+              details: {
+                matched_by: "ol_work_id",
+                candidates: [{ book: baseBook, editions: baseBook.editions }],
+                actions: ["track_existing", "add_edition"],
+              },
+            },
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+
+    render(<AddBookDialog open onClose={() => {}} spaceId="s1" canAddBooks />);
+    fireEvent.change(screen.getByLabelText(/^title/i), { target: { value: "Dune" } });
+    fireEvent.change(screen.getByLabelText(/^author/i), { target: { value: "Frank Herbert" } });
+    fireEvent.click(screen.getByRole("button", { name: /^add book$/i }));
+
+    expect(await screen.findByText(/already on this shelf/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^add book$/i })).toBeDisabled();
+
+    fireEvent.change(getInput(), { target: { value: nextValue } });
+    expect(screen.queryByText(/already on this shelf/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^add book$/i })).toBeEnabled();
+  });
+
+  it("focuses #book-search-input cleanly when opening in search mode", async () => {
+    render(
+      <AddBookDialog
+        open
+        onClose={() => {}}
+        spaceId="s1"
+        initialMode="search"
+        renderSearchStep={() => (
+          <input id="book-search-input" aria-label="Search books" type="text" />
+        )}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Search books")).toHaveFocus();
+    });
+  });
+
+  it("rejects submitting more than MAX_CHAPTERS in AddBookDialog", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<AddBookDialog open onClose={() => {}} spaceId="s1" />);
+    fireEvent.change(screen.getByLabelText(/^title/i), { target: { value: "Huge Book" } });
+    fireEvent.change(screen.getByLabelText(/^author/i), { target: { value: "Author" } });
+
+    // Paste 1005 chapters -> ChapterEditor truncates to 1000 and warns.
+    const lines = Array.from({ length: MAX_CHAPTERS + 5 }, (_, i) => `Chapter ${i + 1}`).join("\n");
+    fireEvent.click(screen.getByRole("tab", { name: "Paste TOC" }));
+    fireEvent.change(screen.getByRole("textbox", { name: /paste table of contents/i }), {
+      target: { value: lines },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /use parsed chapters/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/first 1,000 chapters were kept/i);
+    expect(screen.getByText(/1000 chapters will be saved/i)).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("clears possibleDuplicate in EditBookDialog when title, author, or ol_work_id changes", async () => {
+    const fetchMock = vi.fn(async () =>
+      Response.json(
+        {
+          error: {
+            code: "possible_duplicate",
+            message: "Possible duplicate",
+            request_id: "req-edit-pd",
+            details: {
+              matched_by: "title_author",
+              candidates: [{ book: { ...baseBook, id: "b2" }, editions: [] }],
+              actions: ["track_existing", "confirm_distinct"],
+              digest: "stale-digest",
+            },
+          },
+        },
+        { status: 409 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <EditBookDialog
+        open
+        onClose={() => {}}
+        spaceId="s1"
+        book={baseBook}
+        onSaved={vi.fn()}
+      />,
+    );
+
+    const triggerConflictAndEdit = async (input: HTMLElement, nextValue: string) => {
+      fireEvent.change(input, { target: { value: nextValue } });
+      fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+      expect(await screen.findByRole("alert", { name: /possible duplicate/i })).toBeInTheDocument();
+      fireEvent.change(input, { target: { value: `${nextValue} x` } });
+      expect(screen.queryByRole("alert", { name: /possible duplicate/i })).not.toBeInTheDocument();
+    };
+
+    await triggerConflictAndEdit(screen.getByLabelText(/^title/i), "Dune Revised");
+    await triggerConflictAndEdit(screen.getByLabelText(/^author/i), "F. Herbert");
+    await triggerConflictAndEdit(screen.getByLabelText(/open library work id/i), "OL12345W");
+  });
+
+  it("preserves unsaved edits in EditBookDialog on same-id re-render and resets when book.id changes", () => {
+    const { rerender } = render(
+      <EditBookDialog
+        open
+        onClose={() => {}}
+        spaceId="s1"
+        book={baseBook}
+        onSaved={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText(/^title/i), { target: { value: "Dune Unsaved" } });
+
+    // Re-render with fresh object reference, same id and version.
+    rerender(
+      <EditBookDialog
+        open
+        onClose={() => {}}
+        spaceId="s1"
+        book={{ ...baseBook }}
+        onSaved={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText(/^title/i)).toHaveValue("Dune Unsaved");
+
+    // Re-render with a different book id -> resets form.
+    rerender(
+      <EditBookDialog
+        open
+        onClose={() => {}}
+        spaceId="s1"
+        book={{ ...baseBook, id: "b2", title: "Dune Messiah" }}
+        onSaved={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText(/^title/i)).toHaveValue("Dune Messiah");
+  });
+
+  it("handles 409 deleted_match in EditBookDialog and retries with create_new_after_delete", async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const req = input as Request;
+        const body = await req.json();
+        calls += 1;
+        if (calls === 1) {
+          return Response.json(
+            {
+              error: {
+                code: "deleted_match",
+                message: "Deleted match",
+                request_id: "req-edit-dm",
+                details: {
+                  matched_by: "ol_work_id",
+                  candidates: [{ book: { ...baseBook, id: "b-trash", title: "Trashed Dune" }, editions: [] }],
+                  actions: ["restore", "create_new_after_delete"],
+                  digest: "edit-dm-digest",
+                },
+              },
+            },
+            { status: 409 },
+          );
+        }
+        expect(body.decision).toEqual({
+          create_new_after_delete: true,
+          digest: "edit-dm-digest",
+        });
+        return Response.json({ ...baseBook, ol_work_id: "OL777W", version: "4" });
+      }),
+    );
+
+    const onSaved = vi.fn();
+    render(
+      <EditBookDialog
+        open
+        onClose={() => {}}
+        spaceId="s1"
+        book={baseBook}
+        onSaved={onSaved}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText(/open library work id/i), {
+      target: { value: "OL777W" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    expect(await screen.findByRole("alert", { name: /matching book found in trash/i })).toBeInTheDocument();
+    expect(screen.getByText(/Trashed Dune/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /save changes anyway/i }));
+    await waitFor(() => {
+      expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ ol_work_id: "OL777W" }));
+    });
+  });
+});
+
+describe("Issue #26 & #29 ChapterEditor regressions", () => {
+  it("preserves matching server IDs in order, consumes each once, and caps at MAX_CHAPTERS", () => {
+    const existing = [
+      createChapterRow("Prologue", "id-pro"),
+      createChapterRow("Interlude", "id-int-1"),
+      createChapterRow("Interlude", "id-int-2"),
+      createChapterRow("Epilogue", "id-epi"),
+    ];
+
+    const replaced = buildReplacedChapterRows(existing, [
+      "  prologue  ",
+      "INTERLUDE",
+      "New Chapter",
+      "interlude",
+      "interlude",
+    ]);
+
+    expect(replaced.rows.map((r) => ({ id: r.id, title: r.title }))).toEqual([
+      { id: "id-pro", title: "prologue" },
+      { id: "id-int-1", title: "INTERLUDE" },
+      { id: undefined, title: "New Chapter" },
+      { id: "id-int-2", title: "interlude" },
+      { id: undefined, title: "interlude" },
+    ]);
+    expect(replaced.preservedCount).toBe(3);
+    expect(replaced.removedIdCount).toBe(1);
+    expect(replaced.truncatedCount).toBe(0);
+
+    const overflow = buildReplacedChapterRows(
+      [],
+      Array.from({ length: MAX_CHAPTERS + 12 }, (_, i) => `Ch ${i + 1}`),
+    );
+    expect(overflow.rows).toHaveLength(MAX_CHAPTERS);
+    expect(overflow.truncatedCount).toBe(12);
+  });
+
+  it("preserves matching IDs and requires inline confirmation before replacing tracked chapters", async () => {
+    const submittedBodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const req = input as Request;
+        submittedBodies.push((await req.json()) as Record<string, unknown>);
+        return Response.json({ ...baseEdition, version: "3" });
+      }),
+    );
+
+    render(
+      <EditChaptersDialog
+        open
+        onClose={() => {}}
+        spaceId="s1"
+        bookId="b1"
+        edition={baseEdition}
+        onSaved={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Paste TOC" }));
+    fireEvent.change(screen.getByRole("textbox", { name: /paste table of contents/i }), {
+      target: { value: "  book one:   dune \nBrand New Chapter" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /use parsed chapters/i }));
+
+    const confirmBox = await screen.findByRole("alert", { name: /confirm replacing chapters/i });
+    expect(confirmBox).toHaveTextContent(/remove 1 existing tracked chapter/i);
+    expect(confirmBox).toHaveTextContent(/1 matching chapter will keep its saved ID/i);
+
+    fireEvent.click(within(confirmBox).getByRole("button", { name: /replace chapters/i }));
+    fireEvent.click(screen.getByRole("button", { name: /save chapters/i }));
+
+    await waitFor(() => expect(submittedBodies).toHaveLength(1));
+    expect(submittedBodies[0]?.chapters).toEqual([
+      { id: "c1", title: "book one: dune" },
+      { title: "Brand New Chapter" },
+    ]);
+  });
+
+  it("shows honest catalog note and sends valid toc_source when /chapters/suggest returns source=catalog", async () => {
+    let savedBody: Record<string, unknown> | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const req = input as Request;
+        const url = new URL(req.url);
+        if (url.pathname === "/api/v1/spaces/s1/chapters/suggest") {
+          return Response.json({
+            source: "catalog",
+            chapters: [
+              { title: "Book One: Dune" },
+              { title: "Book Two: Muad'Dib" },
+              { title: "Book Three: The Prophet" },
+            ],
+          });
+        }
+        savedBody = (await req.json()) as Record<string, unknown>;
+        return Response.json({ ...baseEdition, version: "3" });
+      }),
+    );
+
+    render(
+      <EditChaptersDialog
+        open
+        onClose={() => {}}
+        spaceId="s1"
+        bookId="b1"
+        edition={baseEdition}
+        bookTitle="Dune"
+        onSaved={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /fetch chapters/i }));
+    expect(
+      await screen.findByText(/Suggested from audiobook catalog — review before saving/i),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /save chapters/i }));
+    await waitFor(() => expect(savedBody).not.toBeNull());
+    expect(savedBody?.["toc_source"]).toBe("manual");
+    expect(savedBody?.["chapters"]).toEqual([
+      { id: "c1", title: "Book One: Dune" },
+      { id: "c2", title: "Book Two: Muad'Dib" },
+      { title: "Book Three: The Prophet" },
+    ]);
+  });
+
+  it("falls back to manual tab when olEntries becomes empty", async () => {
+    const { rerender } = render(
+      <ChapterEditor
+        rows={[createChapterRow("Chapter 1")]}
+        tocSource="manual"
+        olEntries={[{ title: "OL Chapter 1", level: 0 }]}
+        onChange={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Open Library" }));
+    expect(screen.getByRole("tabpanel", { name: /open library toc preview/i })).toBeInTheDocument();
+
+    rerender(
+      <ChapterEditor
+        rows={[createChapterRow("Chapter 1")]}
+        tocSource="manual"
+        olEntries={[]}
+        onChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("tabpanel", { name: /manual chapter list/i })).toBeInTheDocument();
+  });
+
+  it("preserves dirty chapter rows on polling re-render and resets on edition.id change", () => {
+    const { rerender } = render(
+      <EditChaptersDialog
+        open
+        onClose={() => {}}
+        spaceId="s1"
+        bookId="b1"
+        edition={baseEdition}
+        onSaved={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Chapter 1 title"), {
+      target: { value: "Dirty Chapter One" },
+    });
+
+    // Polling re-render with identical edition.id.
+    rerender(
+      <EditChaptersDialog
+        open
+        onClose={() => {}}
+        spaceId="s1"
+        bookId="b1"
+        edition={{ ...baseEdition, version: "9" }}
+        onSaved={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText("Chapter 1 title")).toHaveValue("Dirty Chapter One");
+
+    // Different edition.id -> resets rows.
+    rerender(
+      <EditChaptersDialog
+        open
+        onClose={() => {}}
+        spaceId="s1"
+        bookId="b1"
+        edition={{
+          ...baseEdition,
+          id: "e2",
+          label: "Hardcover",
+          chapters: [{ id: "c9", title: "Hardcover Ch 1", position: 0 }],
+        }}
+        onSaved={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText("Chapter 1 title")).toHaveValue("Hardcover Ch 1");
+  });
+
+  it("uses accessible light-surface warning icon color without dark:text-[#deb77c]", async () => {
+    const { container } = render(
+      <ChapterEditor
+        rows={[]}
+        tocSource="manual"
+        onChange={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Paste TOC" }));
+    fireEvent.change(screen.getByRole("textbox", { name: /paste table of contents/i }), {
+      target: { value: "Chapter 1\nChapter 1" },
+    });
+
+    expect(await screen.findByText(/repeated title/i)).toBeInTheDocument();
+    expect(container.querySelector(".dark\\:text-\\[\\#deb77c\\]")).toBeNull();
+    const warningIcon = container.querySelector("svg.text-\\[\\#8a4b14\\]");
+    expect(warningIcon).not.toBeNull();
+  });
+
+  it("blocks saving more than MAX_CHAPTERS in EditChaptersDialog", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const hugeEdition: Edition = {
+      ...baseEdition,
+      chapters: Array.from({ length: MAX_CHAPTERS + 1 }, (_, i) => ({
+        id: `c-${i}`,
+        title: `Chapter ${i + 1}`,
+        position: i,
+      })),
+    };
+
+    render(
+      <EditChaptersDialog
+        open
+        onClose={() => {}}
+        spaceId="s1"
+        bookId="b1"
+        edition={hugeEdition}
+        onSaved={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /save chapters/i }));
+    expect(await screen.findByText(/at most 1,000 chapters/i)).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+  }, 15_000);
 });

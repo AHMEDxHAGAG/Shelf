@@ -197,16 +197,24 @@ func checkMatches(ctx context.Context, tx pgx.Tx, spaceID uuid.UUID, member poli
 		return false, &httpx.Error{Status: 409, Code: "possible_duplicate", Message: "A book with this title and author is already on the shelf.",
 			Details: conflictDetails{MatchedBy: kind, Candidates: items, Actions: &actions, Digest: hash}}
 	}
-	if !checkTrash || !member.Flags.Trash {
+	if !checkTrash {
 		return false, nil
 	}
-	hits, err = matchingBooks(ctx, tx, spaceID, excludedBook, id, false)
+	return false, checkTrashMatches(ctx, tx, spaceID, member, id, excludedBook, choice)
+}
+
+func checkTrashMatches(ctx context.Context, tx pgx.Tx, spaceID uuid.UUID, member policy.Member, id identity,
+	excludedBook uuid.UUID, choice *decision) error {
+	if !member.Flags.Trash {
+		return nil
+	}
+	hits, err := matchingBooks(ctx, tx, spaceID, excludedBook, id, false)
 	if err != nil || len(hits) == 0 {
-		return false, err
+		return err
 	}
 	items, err := loadCandidates(ctx, tx, spaceID, hits, false)
 	if err != nil {
-		return false, err
+		return err
 	}
 	best := 3
 	for _, hit := range hits {
@@ -215,9 +223,9 @@ func checkMatches(ctx context.Context, tx pgx.Tx, spaceID uuid.UUID, member poli
 	kind := matchKinds[best]
 	hash := freshnessDigest(spaceID, excludedBook, id, items, "deleted:"+kind)
 	if choice != nil && choice.NewAfterDelete && choice.Digest == hash {
-		return false, nil
+		return nil
 	}
 	actions := []string{"restore", "create_new_after_delete"}
-	return false, &httpx.Error{Status: 409, Code: "deleted_match", Message: "A matching book is in the trash.",
+	return &httpx.Error{Status: 409, Code: "deleted_match", Message: "A matching book is in the trash.",
 		Details: conflictDetails{MatchedBy: kind, Candidates: items, Actions: &actions, Digest: hash}}
 }

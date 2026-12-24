@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { Button, Dialog, ErrorBanner } from "@/ui";
@@ -52,23 +52,45 @@ export function EditBookDialog({
     candidates: Candidate[];
     digest: string;
   } | null>(null);
+  const [deletedMatch, setDeletedMatch] = useState<{
+    matchedBy: "ol_work_id" | "isbn13" | "ol_edition_id" | "title_author";
+    candidates: Candidate[];
+    digest: string;
+  } | null>(null);
 
+  const wasOpenRef = useRef(false);
+  const initializedBookIdRef = useRef<string | null>(null);
   const titleId = useId();
   const authorId = useId();
   const descriptionId = useId();
   const workIdId = useId();
 
   useEffect(() => {
-    if (!open) return;
-    setTitle(book.title);
-    setAuthor(book.author);
-    setDescription(book.description ?? "");
-    setOlWorkId(book.ol_work_id ?? "");
-    setCover(book.cover);
-    setSaving(false);
-    setError(null);
-    setPossibleDuplicate(null);
+    if (!open) {
+      wasOpenRef.current = false;
+      initializedBookIdRef.current = null;
+      return;
+    }
+    if (!wasOpenRef.current || initializedBookIdRef.current !== book.id) {
+      wasOpenRef.current = true;
+      initializedBookIdRef.current = book.id;
+      setTitle(book.title);
+      setAuthor(book.author);
+      setDescription(book.description ?? "");
+      setOlWorkId(book.ol_work_id ?? "");
+      setCover(book.cover);
+      setSaving(false);
+      setError(null);
+      setPossibleDuplicate(null);
+      setDeletedMatch(null);
+    }
   }, [open, book]);
+
+  function clearIdentityConflicts() {
+    if (error) setError(null);
+    if (possibleDuplicate) setPossibleDuplicate(null);
+    if (deletedMatch) setDeletedMatch(null);
+  }
 
   async function submitPatch(decision?: Decision) {
     if (saving || coverBusy) return;
@@ -117,6 +139,7 @@ export function EditBookDialog({
     setSaving(true);
     setError(null);
     setPossibleDuplicate(null);
+    setDeletedMatch(null);
     try {
       const { data } = await api.PATCH("/spaces/{spaceId}/books/{bookId}", {
         params: { path: { spaceId, bookId: book.id } },
@@ -136,6 +159,15 @@ export function EditBookDialog({
         cause.payload.code === "possible_duplicate"
       ) {
         setPossibleDuplicate({
+          candidates: cause.payload.details.candidates,
+          digest: cause.payload.details.digest,
+        });
+      } else if (
+        cause instanceof ApiError &&
+        cause.payload.code === "deleted_match"
+      ) {
+        setDeletedMatch({
+          matchedBy: cause.payload.details.matched_by,
           candidates: cause.payload.details.candidates,
           digest: cause.payload.details.digest,
         });
@@ -204,6 +236,58 @@ export function EditBookDialog({
           </div>
         ) : null}
 
+        {deletedMatch ? (
+          <div
+            role="alert"
+            aria-label="Matching book found in trash"
+            className="space-y-3 rounded-xl border border-accent/40 bg-accent/10 p-4"
+          >
+            <p className="text-sm font-medium text-ink">
+              A deleted book in the trash already matches this{" "}
+              {deletedMatch.matchedBy === "ol_work_id"
+                ? "Open Library work ID"
+                : deletedMatch.matchedBy === "isbn13"
+                  ? "ISBN-13"
+                  : deletedMatch.matchedBy === "ol_edition_id"
+                    ? "Open Library edition ID"
+                    : "title and author"}
+              . Save these changes anyway?
+            </p>
+            {deletedMatch.candidates.length > 0 ? (
+              <ul className="space-y-1 text-xs text-muted">
+                {deletedMatch.candidates.map((candidate) => (
+                  <li key={candidate.book.id} dir="auto">
+                    {candidate.book.title} — {candidate.book.author}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={saving || coverBusy}
+                onClick={() =>
+                  void submitPatch({
+                    create_new_after_delete: true,
+                    digest: deletedMatch.digest,
+                  })
+                }
+              >
+                {saving ? "Saving..." : "Save changes anyway"}
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={saving}
+                onClick={() => setDeletedMatch(null)}
+              >
+                Keep editing
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label htmlFor={titleId} className="block text-sm font-medium text-ink">
@@ -217,7 +301,7 @@ export function EditBookDialog({
               disabled={saving}
               onChange={(event) => {
                 setTitle(event.target.value);
-                if (error) setError(null);
+                clearIdentityConflicts();
               }}
               className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-base text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
             />
@@ -235,7 +319,7 @@ export function EditBookDialog({
               disabled={saving}
               onChange={(event) => {
                 setAuthor(event.target.value);
-                if (error) setError(null);
+                clearIdentityConflicts();
               }}
               className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-base text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
             />
@@ -270,7 +354,7 @@ export function EditBookDialog({
             disabled={saving}
             onChange={(event) => {
               setOlWorkId(event.target.value);
-              if (error) setError(null);
+              clearIdentityConflicts();
             }}
             placeholder="e.g. OL45804W"
             className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
