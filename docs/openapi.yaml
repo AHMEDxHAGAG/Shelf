@@ -1641,6 +1641,134 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+    post:
+      tags: [chapters]
+      summary: Add a chapter to an edition
+      operationId: createChapter
+      x-shelf-permission: E
+      description: Inserts a single chapter at the optional zero-based position (appending when omitted) and shifts subsequent chapters cleanly. Preserves toc_source.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateChapter'
+      responses:
+        '201':
+          description: The updated edition including the newly added chapter.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Edition'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters/{chapterId}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+      - $ref: '#/components/parameters/EditionId'
+      - $ref: '#/components/parameters/ChapterId'
+    patch:
+      tags: [chapters]
+      summary: Update a single chapter
+      operationId: updateChapter
+      x-shelf-permission: E
+      description: Renames, moves to a new zero-based position, or updates optional start_page/end_page on a single active chapter without replacing the entire chapter list. Omit start_page or end_page to preserve its value, or send null to clear it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateChapter'
+      responses:
+        '200':
+          description: The updated edition with its active chapter list.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Edition'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [chapters]
+      summary: Retire a single chapter
+      operationId: deleteChapter
+      x-shelf-permission: E
+      description: Retires a single active chapter and compacts remaining positions. Retiring a checked chapter requires the current removal digest via confirm_removal, matching PUT /chapters semantics.
+      parameters:
+        - $ref: '#/components/parameters/EditionVersion'
+        - $ref: '#/components/parameters/ConfirmRemoval'
+      responses:
+        '200':
+          description: The updated edition with its remaining active chapters.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Edition'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/ReplaceChaptersConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /spaces/{spaceId}/books/{bookId}/progress:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
@@ -2305,6 +2433,14 @@ components:
       schema:
         type: string
         format: uuid
+    ConfirmRemoval:
+      name: confirm_removal
+      in: query
+      required: false
+      description: Opaque server-issued confirmation digest required when retiring a checked chapter.
+      schema:
+        type: string
+        minLength: 1
     UserId:
       name: userId
       in: path
@@ -4129,6 +4265,60 @@ components:
           type: string
           minLength: 1
           description: Opaque server-issued confirmation digest.
+    CreateChapter:
+      type: object
+      additionalProperties: false
+      required: [version, title]
+      properties:
+        version:
+          $ref: '#/components/schemas/Version'
+        title:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        position:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 999
+          description: Optional zero-based insert position. Omit or pass null to append at the end.
+        start_page:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
+          description: Optional first page of the chapter.
+        end_page:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
+          description: Optional last page of the chapter. Must be greater than or equal to start_page when both are set.
+    UpdateChapter:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version:
+          $ref: '#/components/schemas/Version'
+        title:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        position:
+          type: integer
+          minimum: 0
+          maximum: 999
+          description: Optional new zero-based position for the chapter.
+        start_page:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
+          description: Optional first page of the chapter. Omit to preserve, send null to clear.
+        end_page:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
+          description: Optional last page of the chapter. Omit to preserve, send null to clear.
     SelectEdition:
       type: object
       additionalProperties: false
