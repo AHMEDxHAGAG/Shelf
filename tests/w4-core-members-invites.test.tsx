@@ -37,6 +37,24 @@ const ownerMember: Member = {
   joined_at: "2026-12-01T00:00:00Z",
 };
 
+const editorMember: Member = {
+  profile: {
+    id: "u-editor",
+    display_name: "Priya Nair",
+    avatar_url: null,
+  },
+  is_owner: false,
+  flags: {
+    can_add_books: true,
+    can_edit_books: true,
+    can_delete_books: true,
+    can_invite: false,
+    can_track_progress: true,
+  },
+  version: "4",
+  joined_at: "2026-12-03T00:00:00Z",
+};
+
 const readerMember: Member = {
   profile: {
     id: "u-reader",
@@ -117,7 +135,7 @@ describe("MembersPanel", () => {
     ).toBe("Custom");
   });
 
-  it("renders avatars with no-referrer, toggles individual switches, and handles last_owner", async () => {
+  it("renders avatars with no-referrer, toggles individual switches, and guides solo-owner leave into transfer", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const req = input as Request;
       const path = new URL(req.url).pathname;
@@ -173,12 +191,13 @@ describe("MembersPanel", () => {
       expect(onMemberUpdated).toHaveBeenCalledTimes(1);
     });
 
+    // The owner here is the solo owner, so Leave guides into the transfer
+    // flow instead of sending a leave request that would fail last_owner.
     fireEvent.click(screen.getByRole("button", { name: /leave space/i }));
-    fireEvent.click(screen.getByRole("button", { name: /confirm leave/i }));
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      /promote another owner before leaving or demoting yourself/i,
-    );
+    expect(screen.getByRole("region", { name: "Transfer ownership" })).toBeInTheDocument();
+    expect(screen.getByText(/only owner/i)).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Leave the space" })).toBeChecked();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("handles stale_version and triggers refresh", async () => {
@@ -256,6 +275,348 @@ describe("MembersPanel", () => {
     fireEvent.click(screen.getByRole("switch", { name: "Invite members for Maya Lin" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm demote" }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  });
+
+  it("transfers ownership to the selected member and stays as a Reader", async () => {
+    const successor: Member = {
+      ...editorMember,
+      is_owner: true,
+      flags: { ...ownerMember.flags },
+      version: "5",
+    };
+    const transferredSpace: Space = {
+      id: "s1",
+      name: "Reading group",
+      revision: "8",
+      my_membership: {
+        ...ownerMember,
+        is_owner: false,
+        flags: { ...readerMember.flags },
+        version: "2",
+      },
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const req = input as Request;
+      const path = new URL(req.url).pathname;
+      if (req.method === "POST" && path === "/api/v1/spaces/s1/transfer-ownership") {
+        expect(await req.json()).toEqual({
+          revision: "7",
+          target_user_id: "u-editor",
+          target_version: "4",
+          previous_owner_action: "reader",
+        });
+        return Response.json({ space: transferredSpace, successor });
+      }
+      throw new Error(`Unexpected ${req.method} ${path}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onMemberUpdated = vi.fn();
+    const onOwnershipTransferred = vi.fn();
+    const onRefresh = vi.fn();
+    const onLeftSpace = vi.fn();
+    render(
+      <MembersPanel
+        spaceId="s1"
+        spaceRevision="7"
+        members={[ownerMember, readerMember, editorMember]}
+        currentUserId="u-owner"
+        canManage
+        onMemberUpdated={onMemberUpdated}
+        onOwnershipTransferred={onOwnershipTransferred}
+        onRefresh={onRefresh}
+        onLeftSpace={onLeftSpace}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /transfer ownership/i }));
+    fireEvent.change(screen.getByRole("combobox", { name: /new owner/i }), {
+      target: { value: "u-editor" },
+    });
+    expect(screen.getByRole("radio", { name: "Stay as a Reader" })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: /confirm transfer/i }));
+
+    await waitFor(() => {
+      expect(onOwnershipTransferred).toHaveBeenCalledWith({
+        space: transferredSpace,
+        successor,
+        previousOwnerAction: "reader",
+      });
+    });
+    expect(onMemberUpdated).toHaveBeenCalledWith(successor);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(onLeftSpace).not.toHaveBeenCalled();
+    expect(screen.queryByRole("region", { name: "Transfer ownership" })).not.toBeInTheDocument();
+  });
+
+  it("transfers ownership with leave and navigates away without refreshing members", async () => {
+    const successor: Member = {
+      ...readerMember,
+      is_owner: true,
+      flags: { ...ownerMember.flags },
+      version: "3",
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const req = input as Request;
+      const path = new URL(req.url).pathname;
+      if (req.method === "POST" && path === "/api/v1/spaces/s1/transfer-ownership") {
+        expect(await req.json()).toEqual({
+          revision: "7",
+          target_user_id: "u-reader",
+          target_version: "2",
+          previous_owner_action: "leave",
+        });
+        return Response.json({ space: null, successor });
+      }
+      throw new Error(`Unexpected ${req.method} ${path}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onMemberUpdated = vi.fn();
+    const onOwnershipTransferred = vi.fn();
+    const onRefresh = vi.fn();
+    const onLeftSpace = vi.fn();
+    render(
+      <MembersPanel
+        spaceId="s1"
+        spaceRevision="7"
+        members={[ownerMember, readerMember, editorMember]}
+        currentUserId="u-owner"
+        canManage
+        onMemberUpdated={onMemberUpdated}
+        onOwnershipTransferred={onOwnershipTransferred}
+        onRefresh={onRefresh}
+        onLeftSpace={onLeftSpace}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /transfer ownership/i }));
+    fireEvent.click(screen.getByRole("radio", { name: "Leave the space" }));
+    fireEvent.click(screen.getByRole("button", { name: /confirm transfer/i }));
+
+    await waitFor(() => expect(onLeftSpace).toHaveBeenCalledTimes(1));
+    expect(onOwnershipTransferred).toHaveBeenCalledWith({
+      space: null,
+      successor,
+      previousOwnerAction: "leave",
+    });
+    expect(onMemberUpdated).not.toHaveBeenCalled();
+    expect(onRefresh).not.toHaveBeenCalled();
+  });
+
+  it("guides a solo owner from Leave space into transfer with leave preselected", async () => {
+    const successor: Member = {
+      ...readerMember,
+      is_owner: true,
+      flags: { ...ownerMember.flags },
+      version: "3",
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const req = input as Request;
+      const path = new URL(req.url).pathname;
+      if (req.method === "POST" && path === "/api/v1/spaces/s1/transfer-ownership") {
+        expect(await req.json()).toEqual({
+          revision: "7",
+          target_user_id: "u-reader",
+          target_version: "2",
+          previous_owner_action: "leave",
+        });
+        return Response.json({ space: null, successor });
+      }
+      throw new Error(`Unexpected ${req.method} ${path}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onLeftSpace = vi.fn();
+
+    render(
+      <MembersPanel
+        spaceId="s1"
+        spaceRevision="7"
+        members={[ownerMember, readerMember]}
+        currentUserId="u-owner"
+        canManage
+        onLeftSpace={onLeftSpace}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /leave space/i }));
+    expect(screen.getByRole("region", { name: "Transfer ownership" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Leave the space" })).toBeChecked();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /confirm transfer/i }));
+    await waitFor(() => expect(onLeftSpace).toHaveBeenCalledTimes(1));
+  });
+
+  it("shows stale guidance, refreshes, and keeps the transfer open on stale_version", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          {
+            error: {
+              code: "stale_version",
+              message: "Stale",
+              request_id: "req-stale-transfer",
+              details: { current_version: "9" },
+            },
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+    const onRefresh = vi.fn();
+    const onOwnershipTransferred = vi.fn();
+
+    render(
+      <MembersPanel
+        spaceId="s1"
+        spaceRevision="7"
+        members={[ownerMember, readerMember]}
+        currentUserId="u-owner"
+        canManage
+        onRefresh={onRefresh}
+        onOwnershipTransferred={onOwnershipTransferred}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /transfer ownership/i }));
+    fireEvent.click(screen.getByRole("radio", { name: "Stay as an Owner" }));
+    fireEvent.click(screen.getByRole("button", { name: /confirm transfer/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/changed elsewhere/i);
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
+    expect(onOwnershipTransferred).not.toHaveBeenCalled();
+    expect(screen.getByRole("region", { name: "Transfer ownership" })).toBeInTheDocument();
+  });
+
+  it("loads the current space revision when no spaceRevision prop is given", async () => {
+    const successor: Member = {
+      ...readerMember,
+      is_owner: true,
+      flags: { ...ownerMember.flags },
+      version: "3",
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const req = input as Request;
+      const path = new URL(req.url).pathname;
+      if (req.method === "GET" && path === "/api/v1/spaces/s1") {
+        return Response.json({
+          id: "s1",
+          name: "Reading group",
+          revision: "11",
+          my_membership: ownerMember,
+        });
+      }
+      if (req.method === "POST" && path === "/api/v1/spaces/s1/transfer-ownership") {
+        expect(await req.json()).toEqual({
+          revision: "11",
+          target_user_id: "u-reader",
+          target_version: "2",
+          previous_owner_action: "stay_owner",
+        });
+        return Response.json({
+          space: {
+            id: "s1",
+            name: "Reading group",
+            revision: "12",
+            my_membership: { ...ownerMember, version: "2" },
+          },
+          successor,
+        });
+      }
+      throw new Error(`Unexpected ${req.method} ${path}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onOwnershipTransferred = vi.fn();
+
+    render(
+      <MembersPanel
+        spaceId="s1"
+        members={[ownerMember, readerMember]}
+        currentUserId="u-owner"
+        canManage
+        onOwnershipTransferred={onOwnershipTransferred}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /transfer ownership/i }));
+    fireEvent.click(screen.getByRole("radio", { name: "Stay as an Owner" }));
+    fireEvent.click(screen.getByRole("button", { name: /confirm transfer/i }));
+
+    await waitFor(() => {
+      expect(onOwnershipTransferred).toHaveBeenCalledWith({
+        space: {
+          id: "s1",
+          name: "Reading group",
+          revision: "12",
+          my_membership: { ...ownerMember, version: "2" },
+        },
+        successor,
+        previousOwnerAction: "stay_owner",
+      });
+    });
+  });
+
+  it("disables transfer confirmation when a solo owner has no other members", () => {
+    render(
+      <MembersPanel
+        spaceId="s1"
+        spaceRevision="7"
+        members={[ownerMember]}
+        currentUserId="u-owner"
+        canManage
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /leave space/i }));
+    expect(screen.getByText(/no other active members/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /confirm transfer/i })).toBeDisabled();
+  });
+
+  it("hides transfer from non-owners and keeps direct leave for a co-owner", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const req = input as Request;
+      const path = new URL(req.url).pathname;
+      if (req.method === "POST" && path === "/api/v1/spaces/s1/leave") {
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected ${req.method} ${path}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const coOwnerMember: Member = {
+      ...readerMember,
+      is_owner: true,
+      flags: { ...ownerMember.flags },
+    };
+    const onLeftSpace = vi.fn();
+    const { rerender } = render(
+      <MembersPanel
+        spaceId="s1"
+        spaceRevision="7"
+        members={[ownerMember, readerMember]}
+        currentUserId="u-reader"
+        canManage={false}
+        onLeftSpace={onLeftSpace}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /transfer ownership/i })).not.toBeInTheDocument();
+
+    rerender(
+      <MembersPanel
+        spaceId="s1"
+        spaceRevision="7"
+        members={[ownerMember, coOwnerMember]}
+        currentUserId="u-owner"
+        canManage
+        onLeftSpace={onLeftSpace}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /leave space/i }));
+    expect(screen.queryByRole("region", { name: "Transfer ownership" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /confirm leave/i }));
+    await waitFor(() => expect(onLeftSpace).toHaveBeenCalledTimes(1));
   });
 });
 

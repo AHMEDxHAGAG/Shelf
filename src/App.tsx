@@ -828,9 +828,16 @@ function SpaceWorkspace({
         <Dialog open onClose={closePanel} returnFocusRef={manageButtonRef} title="Space members" size="lg">
           {directory.error && <ErrorBanner message={directory.error} onRetry={() => void directory.refresh()} />}
           <MembersPanel spaceId={space.id} members={memberList} currentUserId={profile.id}
+            spaceRevision={snapshot?.revision ?? space.revision}
             canManage={membership.is_owner} hideHeading onLeftSpace={onLeft} onRefresh={directory.refresh}
             onMemberUpdated={(member) => { directory.update(member); invalidate(); }}
-            onMemberRemoved={(id) => { directory.remove(id); invalidate(); }} />
+            onMemberRemoved={(id) => { directory.remove(id); invalidate(); }}
+            onOwnershipTransferred={({ space: transferredSpace }) => {
+              if (transferredSpace) {
+                onSpaceSaved(transferredSpace);
+                invalidate();
+              }
+            }} />
         </Dialog>
       )}
       {!selectedBookId && panel === "invites" && canSeeInvites && (
