@@ -77,6 +77,8 @@ export interface BookDetailDialogProps {
   canTrackProgress: boolean;
   spaceId?: string;
   onOpenPortfolio?: (handle: string) => void;
+  initialChapterId?: string | null;
+  openToChapters?: boolean;
   canAddBooks?: boolean;
   canEditBooks?: boolean;
   canDeleteBooks?: boolean;
@@ -693,6 +695,8 @@ export function BookDetailDialog({
   canTrackProgress,
   spaceId,
   onOpenPortfolio,
+  initialChapterId = null,
+  openToChapters = false,
   canAddBooks = false,
   canEditBooks = false,
   canDeleteBooks = false,
@@ -1216,8 +1220,13 @@ export function BookDetailDialog({
 
   const anchorKey =
     edition && sortedChapters.length > 0
-      ? `${book?.id ?? ""}:${edition.id}:${trackingViewedEdition ? "t" : "u"}`
+      ? `${book?.id ?? ""}:${edition.id}:${trackingViewedEdition ? "t" : "u"}:${initialChapterId ?? ""}`
       : null;
+
+  const initialChapterIndex = useMemo(() => {
+    if (!initialChapterId || sortedChapters.length === 0) return -1;
+    return sortedChapters.findIndex((ch) => ch.id === initialChapterId);
+  }, [initialChapterId, sortedChapters]);
 
   useEffect(() => {
     if (!anchorKey) return;
@@ -1225,6 +1234,9 @@ export function BookDetailDialog({
       autoAnchorKeyRef.current = anchorKey;
       if (previewedFriendChapterIndex >= 0) {
         setActiveRangeIndex(Math.floor(previewedFriendChapterIndex / CHAPTER_RANGE_SIZE));
+      } else if (initialChapterIndex >= 0) {
+        setActiveRangeIndex(Math.floor(initialChapterIndex / CHAPTER_RANGE_SIZE));
+        pendingScrollChapterRef.current = sortedChapters[initialChapterIndex]!.id;
       } else {
         setActiveRangeIndex(myChapterRangeIndex);
         if (myCurrentChapter) {
@@ -1232,25 +1244,14 @@ export function BookDetailDialog({
         }
       }
     }
-  }, [anchorKey, myChapterRangeIndex, myCurrentChapter, previewedFriendChapterIndex]);
-
-  useEffect(() => {
-    const targetId = pendingScrollChapterRef.current;
-    if (!targetId) return;
-    const container = chapterScrollRef.current;
-    const row = chapterRowRefs.current.get(targetId);
-    if (!container || !row) return;
-    pendingScrollChapterRef.current = null;
-    if (container.scrollHeight > container.clientHeight) {
-      const containerRect = container.getBoundingClientRect();
-      const rowRect = row.getBoundingClientRect();
-      const targetTop =
-        container.scrollTop +
-        (rowRect.top - containerRect.top) -
-        (container.clientHeight - rowRect.height) / 2;
-      container.scrollTop = Math.max(0, targetTop);
-    }
-  }, [activeRangeIndex, sortedChapters]);
+  }, [
+    anchorKey,
+    initialChapterIndex,
+    myChapterRangeIndex,
+    myCurrentChapter,
+    previewedFriendChapterIndex,
+    sortedChapters,
+  ]);
 
   const chapterRanges = useMemo(() => {
     const ranges: {
@@ -1385,12 +1386,33 @@ export function BookDetailDialog({
     if (book?.id && mobileTabOverride?.bookId === book.id) {
       return mobileTabOverride.tab;
     }
+    if (openToChapters || initialChapterId) {
+      return "chapters";
+    }
     if (book?.id) {
       const remembered = mobileTabByBookId.get(book.id);
       if (remembered) return remembered;
     }
     return otherReaders.length ? "circle" : "chapters";
-  }, [book?.id, otherReaders.length, mobileTabOverride]);
+  }, [book?.id, initialChapterId, mobileTabOverride, openToChapters, otherReaders.length]);
+
+  useEffect(() => {
+    const targetId = pendingScrollChapterRef.current;
+    if (!targetId) return;
+    const container = chapterScrollRef.current;
+    const row = chapterRowRefs.current.get(targetId);
+    if (!container || !row) return;
+    pendingScrollChapterRef.current = null;
+    if (container.scrollHeight > container.clientHeight) {
+      const containerRect = container.getBoundingClientRect();
+      const rowRect = row.getBoundingClientRect();
+      const targetTop =
+        container.scrollTop +
+        (rowRect.top - containerRect.top) -
+        (container.clientHeight - rowRect.height) / 2;
+      container.scrollTop = Math.max(0, targetTop);
+    }
+  }, [activeRangeIndex, effectiveMobileTab, sortedChapters]);
 
   function selectMobileTab(tab: "circle" | "chapters") {
     if (book?.id) {

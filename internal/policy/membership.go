@@ -60,6 +60,7 @@ const (
 	Manage
 	AddOrEdit
 	InviteOrManage
+	OwnerOrEdit
 )
 
 func Require(ctx context.Context, q db.Queryer, spaceID uuid.UUID, sub string, capability Capability) (Member, error) {
@@ -93,6 +94,8 @@ func Require(ctx context.Context, q db.Queryer, spaceID uuid.UUID, sub string, c
 		allowed = member.Flags.Add || member.Flags.Edit
 	case InviteOrManage:
 		allowed = member.Flags.Invite || member.Owner
+	case OwnerOrEdit:
+		allowed = member.Owner || member.Flags.Edit
 	}
 	if !allowed {
 		return Member{}, httpx.Forbidden

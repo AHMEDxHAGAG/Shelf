@@ -1,4 +1,5 @@
 import {
+  READING_STATUS_FILTER_OPTIONS,
   resolveReadingStatus,
   type ReadingStatus,
   type ReadingStatusFilter,
@@ -240,6 +241,43 @@ export function filterAndSortBooks(
   });
 
   return indexed.map((entry) => entry.book);
+}
+
+export function describeActiveShelfFilters(
+  options: Pick<
+    ShelfQueryOptions,
+    "query" | "statusFilter" | "readerFilter" | "noChaptersOnly"
+  >,
+  membersById?: Readonly<Record<string, { profile: { display_name: string } }>>,
+): string[] {
+  const labels: string[] = [];
+  const { query, statusFilter, readerFilter, noChaptersOnly } = options;
+
+  if (readerFilter === "active") {
+    labels.push("With active readers");
+  } else if (readerFilter !== "all") {
+    labels.push(membersById?.[readerFilter]?.profile.display_name ?? "Selected member");
+  }
+
+  if (statusFilter !== "all") {
+    if (readerFilter === "all" && statusFilter === "reading") {
+      labels.push("In progress");
+    } else {
+      const option = READING_STATUS_FILTER_OPTIONS.find((item) => item.value === statusFilter);
+      labels.push(option?.label ?? statusFilter);
+    }
+  }
+
+  if (noChaptersOnly) {
+    labels.push("No chapters");
+  }
+
+  const trimmedQuery = query.trim();
+  if (trimmedQuery) {
+    labels.push(`“${trimmedQuery}”`);
+  }
+
+  return labels;
 }
 
 export function formatShelfResultSummary(

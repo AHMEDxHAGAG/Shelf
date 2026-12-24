@@ -8,7 +8,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { ChevronDown, Keyboard, Library, List, Mail, Pencil, Plus, Search, Settings2, Trash2, Users, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, BookOpen, ChevronDown, Keyboard, Library, List, Mail, Pencil, Plus, Search, Settings2, Trash2, Users, Volume2, VolumeX } from "lucide-react";
 import { animate } from "motion";
 import { ApiError, api, onSessionInvalidated } from "@/api/client";
 import type { components } from "@/api/generated/schema";
@@ -19,6 +19,7 @@ import {
 } from "@/features/bookDetail";
 import { SelectedBook } from "@/features/bookDetail/SelectedBook";
 import { AddBookDialog } from "@/features/bookForm";
+import { CatalogTransferDialog } from "@/features/catalogTransfer";
 import { InvitesPanel, JoinSpacePage, clearInviteToken } from "@/features/invites";
 import { MembersPanel } from "@/features/members";
 import { PortfolioPage } from "@/features/portfolio";
@@ -26,6 +27,7 @@ import { BookSearchPanel, CoverPicker } from "@/features/search";
 import { ShortcutsDialog, useGlobalShortcuts } from "@/features/shortcuts";
 import { BookLaunchOverlay } from "@/features/shelf/BookLaunchOverlay";
 import { BookIndex } from "@/features/shelf/BookIndex";
+import { useContinueReading } from "@/features/shelf/continueReading";
 import {
   READING_STATUS_FILTER_OPTIONS,
   resolveReadingStatus,
@@ -34,6 +36,7 @@ import {
 import { Shelf3D } from "@/features/shelf/Shelf3D";
 import {
   SHELF_SORT_OPTIONS,
+  describeActiveShelfFilters,
   filterAndSortBooks,
   formatShelfResultSummary,
   hasActiveShelfFilters,
@@ -66,7 +69,7 @@ type Space = components["schemas"]["Space"];
 type Profile = components["schemas"]["Profile"];
 type Invite = components["schemas"]["Invite"];
 type Card = components["schemas"]["Card"];
-type ModalPanel = "rename" | "delete-space";
+type ModalPanel = "rename" | "delete-space" | "transfer";
 type Panel = RoutePanel | ModalPanel;
 type ShelfView = "shelf" | "index";
 type Navigation = ReturnType<typeof useShelfRoute>["navigate"];
@@ -665,6 +668,7 @@ function SpaceWorkspace({
   const [loadedBookTitle, setLoadedBookTitle] = useState<{ bookId: string; title: string } | null>(null);
   const [restoreCandidate, setRestoreCandidate] = useState<Card>();
   const [launchOrigin, setLaunchOrigin] = useState<BookLaunchOrigin | null>(null);
+  const [resumeTarget, setResumeTarget] = useState<{ bookId: string; chapterId: string | null } | null>(null);
   const clearLaunchOrigin = useCallback(() => setLaunchOrigin(null), []);
   const heading = useRef<HTMLHeadingElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -682,6 +686,8 @@ function SpaceWorkspace({
   const lastMemberRevision = useRef<string>(null);
   const lostAccess = unavailable || directory.unavailable;
   const canSeeInvites = flags.can_invite || membership.is_owner;
+  const canExportCatalog = membership.is_owner || flags.can_edit_books;
+  const canTransferCatalog = canExportCatalog || flags.can_add_books;
 
   const addOpen = !selectedBookId && !modalPanel && routePanel === "add" && flags.can_add_books;
   const urlPanel =
@@ -779,8 +785,12 @@ function SpaceWorkspace({
     if ((modalPanel === "rename" || modalPanel === "delete-space") && !membership.is_owner) {
       setModalPanel(undefined);
     }
+    if (modalPanel === "transfer" && !canTransferCatalog) {
+      setModalPanel(undefined);
+    }
   }, [
     canSeeInvites,
+    canTransferCatalog,
     flags.can_add_books,
     flags.can_delete_books,
     membership.is_owner,
@@ -838,7 +848,12 @@ function SpaceWorkspace({
     }
   }
 
-  function selectBook(id: string, origin?: BookLaunchOrigin, replace = false) {
+  function selectBook(
+    id: string,
+    origin?: BookLaunchOrigin,
+    replace = false,
+    nextResumeTarget: { bookId: string; chapterId: string | null } | null = null,
+  ) {
     const fromShelf = !selectedBookId && !replace;
     if (fromShelf) {
       shelfScroll.current = window.scrollY;
@@ -847,11 +862,13 @@ function SpaceWorkspace({
     }
     setModalPanel(undefined);
     setLaunchOrigin(origin ?? null);
+    setResumeTarget(nextResumeTarget);
     onSelectBook(id, fromShelf, replace);
   }
 
   function closeBook(deleted = false) {
     setLaunchOrigin(null);
+    setResumeTarget(null);
     deletedBookRef.current = deleted;
     const fromShelf =
       openedFromShelfRef.current ||
@@ -901,6 +918,33 @@ function SpaceWorkspace({
     readerFilter,
     noChaptersOnly,
   });
+  const activeFilterLabels = useMemo(
+    () =>
+      describeActiveShelfFilters(
+        { query, statusFilter, readerFilter, noChaptersOnly },
+        membersById,
+      ),
+    [membersById, noChaptersOnly, query, readerFilter, statusFilter],
+  );
+  const myProgressCounts = useMemo(() => {
+    const allBooks = snapshot?.books ?? [];
+    let inProgress = 0;
+    let finished = 0;
+    for (const book of allBooks) {
+      const mine = book.readers.find((reader) => reader.user_id === profile.id);
+      if (!mine) continue;
+      const status = resolveReadingStatus(mine);
+      if (status === "reading") inProgress += 1;
+      else if (status === "finished") finished += 1;
+    }
+    return { all: allBooks.length, inProgress, finished };
+  }, [profile.id, snapshot?.books]);
+  const continueReading = useContinueReading(
+    space.id,
+    profile.id,
+    snapshot?.books,
+    snapshot?.revision,
+  );
   const books = useMemo(() => {
     if (!snapshot) return undefined;
     return filterAndSortBooks(snapshot.books, {
@@ -1009,6 +1053,85 @@ function SpaceWorkspace({
               <List size={17} aria-hidden="true" /><span className="hidden sm:inline">Index</span>
             </button>
           </div>
+        </div>
+
+        {continueReading && (
+          <aside aria-label="Continue reading" className="mb-4">
+            <button
+              type="button"
+              onClick={() => {
+                onBookOpenSound();
+                selectBook(continueReading.book.id, undefined, false, {
+                  bookId: continueReading.book.id,
+                  chapterId: continueReading.reader.current_chapter_id ?? null,
+                });
+              }}
+              className="group flex w-full items-center justify-between gap-3 rounded-xl border border-accent/25 bg-surface/90 px-4 py-3 text-left transition-colors hover:border-accent/45 hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto sm:max-w-xl"
+            >
+              <span className="flex min-w-0 items-center gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-accent/20 bg-accent/[0.08] text-accent">
+                  <BookOpen size={17} aria-hidden="true" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-[11px] font-semibold tracking-[0.12em] text-accent uppercase">
+                    Continue reading
+                  </span>
+                  <span dir="auto" className="block truncate font-serif text-lg leading-snug text-ink">
+                    {continueReading.book.title}
+                  </span>
+                  {continueReading.meta && (
+                    <span dir="auto" className="block truncate text-xs text-muted tabular-nums">
+                      {continueReading.meta}
+                    </span>
+                  )}
+                </span>
+              </span>
+              <ArrowRight
+                size={16}
+                aria-hidden="true"
+                className="shrink-0 text-accent motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5"
+              />
+            </button>
+          </aside>
+        )}
+
+        <div
+          role="group"
+          aria-label="My reading progress"
+          className="mb-3 flex flex-wrap items-center gap-1.5"
+        >
+          {(
+            [
+              { value: "all", label: "All books", count: myProgressCounts.all },
+              { value: "reading", label: "In progress", count: myProgressCounts.inProgress },
+              { value: "finished", label: "Finished", count: myProgressCounts.finished },
+            ] as const
+          ).map((item) => {
+            const active = readerFilter === "all" && statusFilter === item.value;
+            return (
+              <button
+                key={item.value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  setReaderFilter("all");
+                  setStatusFilter(item.value);
+                }}
+                className={
+                  active
+                    ? "inline-flex min-h-9 items-center gap-1.5 rounded-full border border-accent bg-accent px-3.5 text-xs font-medium text-surface transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    : "inline-flex min-h-9 items-center gap-1.5 rounded-full border border-line bg-surface/90 px-3.5 text-xs font-medium text-muted transition-colors hover:border-accent/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                }
+              >
+                <span>{item.label}</span>
+                {snapshot && (
+                  <span aria-hidden="true" className="text-[11px] opacity-75 tabular-nums">
+                    {item.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
         <div className="mb-5 flex flex-wrap items-center gap-2">
@@ -1187,6 +1310,25 @@ function SpaceWorkspace({
                     <Mail size={14} className="text-muted" aria-hidden="true" /> Invites
                   </Button>
                 )}
+                {canTransferCatalog && (
+                  <Button
+                    role="menuitem"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setSettings(false);
+                      setModalPanel("transfer");
+                    }}
+                    className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
+                  >
+                    <ArrowLeftRight size={14} className="text-muted" aria-hidden="true" />{" "}
+                    {flags.can_add_books && canExportCatalog
+                      ? "Import / export"
+                      : canExportCatalog
+                        ? "Export catalog"
+                        : "Import books"}
+                  </Button>
+                )}
                 {flags.can_delete_books && (
                   <Button
                     role="menuitem"
@@ -1311,6 +1453,8 @@ function SpaceWorkspace({
             onClose={closeBook}
             onChanged={invalidate}
             onOpenPortfolio={onOpenPortfolio}
+            initialChapterId={resumeTarget?.bookId === selectedBookId ? resumeTarget.chapterId : null}
+            openToChapters={resumeTarget?.bookId === selectedBookId}
           />
         </BookDetailEntrance>
       )}
@@ -1379,6 +1523,21 @@ function SpaceWorkspace({
           />
         </Dialog>
       )}
+      {!selectedBookId && panel === "transfer" && canTransferCatalog && (
+        <CatalogTransferDialog
+          open
+          spaceId={space.id}
+          spaceName={space.name}
+          canImport={flags.can_add_books}
+          canExport={canExportCatalog}
+          canTrackProgress={flags.can_track_progress}
+          returnFocusRef={manageButtonRef}
+          onClose={() => closePanel()}
+          onImported={() => {
+            invalidate();
+          }}
+        />
+      )}
       {!selectedBookId && panel === "trash" && flags.can_delete_books && (
         <Dialog open onClose={() => closePanel()} returnFocusRef={manageButtonRef} title="Deleted books" size="lg">
           <TrashPanel spaceId={space.id} canDeleteBooks hideHeading candidate={restoreCandidate}
@@ -1409,15 +1568,23 @@ function SpaceWorkspace({
               <div className="shelf3d-row">
                 <div className="m-auto text-center font-serif text-xl text-[#f5e7cb] italic">
                   {hasFilters ? (
-                    <>
-                      No matching books{" "}
-                      <button
-                        className="underline underline-offset-4 hover:text-white"
-                        onClick={clearAllFilters}
-                      >
-                        {hasNonSearchFilters ? "Clear filters" : "Clear search"}
-                      </button>
-                    </>
+                    <div className="space-y-2 px-4">
+                      <div>
+                        No matching books{" "}
+                        <button
+                          className="underline underline-offset-4 hover:text-white"
+                          onClick={clearAllFilters}
+                        >
+                          {hasNonSearchFilters ? "Clear filters" : "Clear search"}
+                        </button>
+                      </div>
+                      {activeFilterLabels.length > 0 && (
+                        <p className="font-sans text-xs font-normal not-italic text-[#f5e7cb]/85">
+                          {activeFilterLabels.length === 1 ? "Active filter: " : "Active filters: "}
+                          {activeFilterLabels.join(", ")}
+                        </p>
+                      )}
+                    </div>
                   ) : (
                     "This shelf is empty"
                   )}
