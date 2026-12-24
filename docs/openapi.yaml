@@ -3849,6 +3849,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Reader'
+        has_chapters:
+          type: boolean
     DeletedCard:
       type: object
       additionalProperties: false

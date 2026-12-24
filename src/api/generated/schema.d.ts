@@ -1330,6 +1330,7 @@ export interface components {
             cover: components["schemas"]["Cover"] | null;
             version: components["schemas"]["Version"];
             readers: components["schemas"]["Reader"][];
+            has_chapters?: boolean;
         };
         DeletedCard: {
             /** Format: uuid */

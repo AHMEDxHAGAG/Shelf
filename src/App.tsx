@@ -27,6 +27,15 @@ import {
   type ReadingStatusFilter,
 } from "@/features/shelf/readingStatus";
 import { Shelf3D } from "@/features/shelf/Shelf3D";
+import {
+  SHELF_SORT_OPTIONS,
+  filterAndSortBooks,
+  formatShelfResultSummary,
+  hasActiveShelfFilters,
+  parseShelfSort,
+  type ReaderFilter,
+  type ShelfSort,
+} from "@/features/shelf/shelfQuery";
 import type { BookLaunchOrigin } from "@/features/shelf/types";
 import { DeleteSpaceDialog, SPACE_NAME_MAX_LENGTH, SpaceSwitcher } from "@/features/spaces";
 import { TrashPanel, useTrashCount } from "@/features/trash";
@@ -233,6 +242,7 @@ function AuthenticatedShelf({
   const [error, setError] = useState<string>();
   const [panelResetTick, setPanelResetTick] = useState(0);
   const [shelfView, setShelfView] = useState<ShelfView>(() => parseShelfView(readPreference("shelf.view")));
+  const [shelfSort, setShelfSort] = useState<ShelfSort>(() => parseShelfSort(readPreference("shelf.sort")));
   const [sound, setSound] = useState(() => readPreference("shelf.sound") === "on");
   const [reducedMotion, setReducedMotion] = useState(prefersReducedMotion);
   const audio = useRef<BookSounds>(null);
@@ -405,6 +415,11 @@ function AuthenticatedShelf({
             setShelfView(next);
             writePreference("shelf.view", next);
           }}
+          sort={shelfSort}
+          onSortChange={(next) => {
+            setShelfSort(next);
+            writePreference("shelf.sort", next);
+          }}
           sound={sound && !reducedMotion}
           reducedMotion={reducedMotion}
           onToggleSound={() => {
@@ -452,6 +467,8 @@ interface SpaceWorkspaceProps {
   onSelectBook: (id: string | null, fromShelf?: boolean) => void;
   indexView: boolean;
   onViewChange: (next: ShelfView) => void;
+  sort: ShelfSort;
+  onSortChange: (next: ShelfSort) => void;
   sound: boolean;
   reducedMotion: boolean;
   onToggleSound: () => void;
@@ -468,7 +485,7 @@ interface SpaceWorkspaceProps {
 
 function SpaceWorkspace({
   space, profile, cache, panelResetTick, selectedBookId, onSelectBook,
-  indexView, onViewChange,
+  indexView, onViewChange, sort, onSortChange,
   sound, reducedMotion, onToggleSound, onBookOpenSound, onBookCloseSound,
   onSpaceSaved, onRefreshSpaces, onMembershipChanged, onOpenPortfolio, onDeleted, onLeft, onUnavailable,
 }: SpaceWorkspaceProps) {
@@ -502,6 +519,8 @@ function SpaceWorkspace({
   const trashCount = useTrashCount(space.id, flags.can_delete_books);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<ReadingStatusFilter>("all");
+  const [readerFilter, setReaderFilter] = useState<ReaderFilter>("all");
+  const [noChaptersOnly, setNoChaptersOnly] = useState(false);
   const [settings, setSettings] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [panel, setPanel] = useState<Panel>();
@@ -635,17 +654,42 @@ function SpaceWorkspace({
     if (bookId) selectBook(bookId);
   }
 
-  const term = query.trim().toLocaleLowerCase();
-  const hasFilters = Boolean(term) || statusFilter !== "all";
-  const books = snapshot?.books.filter((book) => {
-    if (term && !(book.title + " " + book.author).toLocaleLowerCase().includes(term)) {
-      return false;
+  useEffect(() => {
+    if (readerFilter === "all" || readerFilter === "active") return;
+    if (directory.members.length > 0 && !membersById[readerFilter]) {
+      setReaderFilter("all");
     }
-    if (statusFilter === "all") return true;
-    const mine = book.readers.find((reader) => reader.user_id === profile.id);
-    if (statusFilter === "untracked") return !mine;
-    return mine ? resolveReadingStatus(mine) === statusFilter : false;
+  }, [directory.members.length, membersById, readerFilter]);
+
+  function clearAllFilters() {
+    setQuery("");
+    setStatusFilter("all");
+    setReaderFilter("all");
+    setNoChaptersOnly(false);
+  }
+
+  const hasNonSearchFilters =
+    statusFilter !== "all" || readerFilter !== "all" || noChaptersOnly;
+  const hasFilters = hasActiveShelfFilters({
+    query,
+    statusFilter,
+    readerFilter,
+    noChaptersOnly,
   });
+  const books = useMemo(() => {
+    if (!snapshot) return undefined;
+    return filterAndSortBooks(snapshot.books, {
+      userId: profile.id,
+      query,
+      statusFilter,
+      readerFilter,
+      noChaptersOnly,
+      sort,
+    });
+  }, [noChaptersOnly, profile.id, query, readerFilter, snapshot, sort, statusFilter]);
+  const resultSummary = snapshot && books
+    ? formatShelfResultSummary(books.length, snapshot.books.length, hasFilters)
+    : "";
   const browsing = !addOpen && !selectedBookId && !panel;
 
   useEffect(() => {
@@ -745,9 +789,54 @@ function SpaceWorkspace({
             aria-label="Filter by reading status"
             value={statusFilter}
             onChange={(event) => setStatusFilter(event.target.value as ReadingStatusFilter)}
-            className="h-10 rounded-lg border border-line bg-surface/90 px-2.5 text-xs font-medium text-ink focus:border-accent focus:outline-none sm:mr-auto"
+            className="h-10 rounded-lg border border-line bg-surface/90 px-2.5 text-xs font-medium text-ink focus:border-accent focus:outline-none"
           >
             {READING_STATUS_FILTER_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by reader"
+            value={readerFilter}
+            onChange={(event) => setReaderFilter(event.target.value as ReaderFilter)}
+            className="h-10 rounded-lg border border-line bg-surface/90 px-2.5 text-xs font-medium text-ink focus:border-accent focus:outline-none"
+          >
+            <option value="all">All readers</option>
+            <option value="active">With active readers</option>
+            {memberList.length > 0 && (
+              <optgroup label="Space members">
+                {memberList.map((member) => (
+                  <option key={member.profile.id} value={member.profile.id}>
+                    {member.profile.id === profile.id
+                      ? `${member.profile.display_name} (you)`
+                      : member.profile.display_name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+          <button
+            type="button"
+            aria-pressed={noChaptersOnly}
+            title="Show only books without chapters"
+            onClick={() => setNoChaptersOnly((current) => !current)}
+            className={
+              noChaptersOnly
+                ? "h-10 shrink-0 rounded-lg border border-accent/40 bg-accent/10 px-2.5 text-xs font-medium text-accent transition-colors focus:border-accent focus:outline-none"
+                : "h-10 shrink-0 rounded-lg border border-line bg-surface/90 px-2.5 text-xs font-medium text-muted transition-colors hover:text-ink focus:border-accent focus:outline-none"
+            }
+          >
+            No chapters
+          </button>
+          <select
+            aria-label="Sort books"
+            value={sort}
+            onChange={(event) => onSortChange(event.target.value as ShelfSort)}
+            className="h-10 rounded-lg border border-line bg-surface/90 px-2.5 text-xs font-medium text-ink focus:border-accent focus:outline-none sm:mr-auto"
+          >
+            {SHELF_SORT_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
               </option>
@@ -902,6 +991,25 @@ function SpaceWorkspace({
             </Button>
           )}
         </div>
+        <div className={hasFilters && snapshot ? "mb-3 flex flex-wrap items-center gap-x-3 gap-y-1" : "sr-only"}>
+          <p
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            className="text-xs font-medium text-muted tabular-nums"
+          >
+            {resultSummary}
+          </p>
+          {hasFilters && books && books.length > 0 && (
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="text-xs font-medium text-accent underline underline-offset-4 hover:opacity-80"
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
       </div>
       {addOpen && !selectedBookId && flags.can_add_books && (
         <AddBookDialog
@@ -1016,12 +1124,9 @@ function SpaceWorkspace({
                       No matching books{" "}
                       <button
                         className="underline underline-offset-4 hover:text-white"
-                        onClick={() => {
-                          setQuery("");
-                          setStatusFilter("all");
-                        }}
+                        onClick={clearAllFilters}
                       >
-                        {statusFilter === "all" ? "Clear search" : "Clear filters"}
+                        {hasNonSearchFilters ? "Clear filters" : "Clear search"}
                       </button>
                     </>
                   ) : (

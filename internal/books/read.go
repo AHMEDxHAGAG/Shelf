@@ -21,12 +21,13 @@ type Cover struct {
 }
 
 type Card struct {
-	ID      uuid.UUID         `json:"id"`
-	Title   string            `json:"title"`
-	Author  string            `json:"author"`
-	Cover   *Cover            `json:"cover"`
-	Version string            `json:"version"`
-	Readers []progress.Reader `json:"readers"`
+	ID          uuid.UUID         `json:"id"`
+	Title       string            `json:"title"`
+	Author      string            `json:"author"`
+	Cover       *Cover            `json:"cover"`
+	Version     string            `json:"version"`
+	Readers     []progress.Reader `json:"readers"`
+	HasChapters *bool             `json:"has_chapters,omitempty"`
 }
 
 type Book struct {
@@ -91,6 +92,11 @@ func Register(mux policy.Registrar, database *db.DB) {
 
 const cardColumns = "b.id, b.title, b.author, b.version::text, c.id, c.public_url"
 const coverJoin = " LEFT JOIN shelf.covers c ON (c.space_id, c.id) = (b.space_id, b.cover_id)"
+const hasChaptersExpr = `EXISTS (
+	SELECT 1 FROM shelf.editions e
+	JOIN shelf.chapters ch ON ch.edition_id = e.id AND ch.retired_at IS NULL
+	WHERE e.space_id = b.space_id AND e.book_id = b.id
+)`
 
 func scanCard(row pgx.Row, card *Card, extra ...any) error {
 	var id *uuid.UUID
@@ -164,14 +170,16 @@ func (r routes) shelf(w http.ResponseWriter, req *http.Request) {
 		if unchanged {
 			return nil
 		}
-		rows, err := tx.Query(ctx, "SELECT "+cardColumns+" FROM shelf.books b"+coverJoin+
+		rows, err := tx.Query(ctx, "SELECT "+cardColumns+", "+hasChaptersExpr+" FROM shelf.books b"+coverJoin+
 			" WHERE b.space_id = $1 AND b.active ORDER BY b.created_at, b.id", spaceID)
 		if err != nil {
 			return err
 		}
 		result.Books, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Card, error) {
 			var card Card
-			err := scanCard(row, &card)
+			var hasChapters bool
+			err := scanCard(row, &card, &hasChapters)
+			card.HasChapters = &hasChapters
 			return card, err
 		})
 		if err != nil || len(result.Books) == 0 {
