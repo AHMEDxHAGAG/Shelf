@@ -114,3 +114,20 @@ jobs:
 
       - name: Lint OpenAPI specification
         run: npx --yes @redocly/cli@1.34.5 lint docs/openapi.yaml
+
+  security:
+    name: Go Vulnerability Check
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache: true
+
+      - name: Run govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...

@@ -30,7 +30,7 @@ var (
 	unsupportedImage = &httpx.Error{Status: http.StatusUnsupportedMediaType, Code: "unsupported_media",
 		Message: "Use a static JPEG, WebP, or PNG image."}
 	unsupportedUploadImage = &httpx.Error{Status: http.StatusUnsupportedMediaType, Code: "unsupported_media",
-		Message: "Upload a static JPEG or WebP image."}
+		Message: "Upload a static JPEG, WebP, or PNG image."}
 )
 
 func imageTooLarge(limit int) *httpx.Error {

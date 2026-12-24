@@ -222,8 +222,8 @@ func TestDownloadImageErrorClassificationAndSniffing(t *testing.T) {
 	if ua := buildUserAgent("me@example.test"); ua != "Shelf/1.0 (me@example.test)" {
 		t.Fatalf("contact User-Agent = %q", ua)
 	}
-	if strings.Contains(strings.ToLower(unsupportedUploadImage.Message), "png") {
-		t.Fatalf("upload unsupported message contradicts upload filter: %q", unsupportedUploadImage.Message)
+	if !strings.Contains(strings.ToLower(unsupportedUploadImage.Message), "png") {
+		t.Fatalf("upload unsupported message omits png: %q", unsupportedUploadImage.Message)
 	}
 
 	const coverURL = "https://covers.openlibrary.org/b/id/42-M.jpg?default=false"
