@@ -71,8 +71,10 @@ type routes struct{ database *db.DB }
 func Register(mux policy.Registrar, database *db.DB) {
 	r := routes{database}
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/shelf", r.shelf)
+	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/export", r.exportCatalog)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/books", r.list)
 	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/books", r.create)
+	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/books/import", r.importBooks)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/trash", r.trash)
 	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/trash", r.emptyTrash)
 	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/trash/{bookId}", r.permanentlyDelete)
