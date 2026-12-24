@@ -37,7 +37,13 @@ function measureDestination(): StageRect {
   const height = compact ? 224 : 248;
   const left = compact
     ? Math.max(24, Math.round((viewportWidth - width) / 2))
-    : Math.max(24, Math.round((viewportWidth - 1152) / 2 + 48));
+    : viewportWidth >= 1280
+      ? Math.round(
+          (viewportWidth - Math.min(viewportWidth, 1760)) / 2 +
+            Math.min(viewportWidth, 1760) -
+            248,
+        )
+      : Math.max(24, Math.round((viewportWidth - Math.min(viewportWidth, 1760)) / 2 + 48));
   const top = compact ? 184 : 200;
   return { left, top, width, height };
 }

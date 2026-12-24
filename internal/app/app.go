@@ -15,6 +15,7 @@ import (
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/AHMEDxHAGAG/Shelf/internal/invites"
 	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
+	"github.com/AHMEDxHAGAG/Shelf/internal/portfolio"
 	"github.com/AHMEDxHAGAG/Shelf/internal/progress"
 	"github.com/AHMEDxHAGAG/Shelf/internal/providers"
 	"github.com/AHMEDxHAGAG/Shelf/internal/spaces"
@@ -70,6 +71,7 @@ func newHandler(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerifier)
 }
 
 func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerifier, handlers Handlers) http.Handler {
+	publicAPI := publicRoutes(database)
 	api := protectedRoutes(database, proxy, handlers)
 	protected := auth.Authenticate(verifier, api)
 	return httpx.RequestID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -80,6 +82,17 @@ func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerif
 			httpx.JSON(w, http.StatusOK, struct {
 				Status string `json:"status"`
 			}{"ok"})
+		case strings.HasPrefix(r.URL.Path, "/api/v1/portfolios/") && r.Method == http.MethodGet:
+			if database == nil {
+				httpx.WriteError(w, r, httpx.Temporary)
+				return
+			}
+			if r.URL.RawPath != "" || r.URL.IsAbs() || strings.Contains(r.URL.Path, "//") ||
+				strings.Contains(r.URL.Path, "/./") || strings.Contains(r.URL.Path, "/../") {
+				httpx.WriteError(w, r, httpx.Unavailable)
+				return
+			}
+			publicAPI.ServeHTTP(w, r)
 		case r.URL.Path == "/api/auth" || strings.HasPrefix(r.URL.Path, "/api/auth/"):
 			if proxy == nil {
 				httpx.WriteError(w, r, httpx.Temporary)
@@ -103,6 +116,17 @@ func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerif
 	}))
 }
 
+func publicRoutes(database *db.DB) *http.ServeMux {
+	api := http.NewServeMux()
+	if database != nil {
+		portfolio.RegisterPublic(api, database)
+	}
+	api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteError(w, r, httpx.Unavailable)
+	})
+	return api
+}
+
 func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *http.ServeMux {
 	api := http.NewServeMux()
 	if database != nil {
@@ -110,6 +134,7 @@ func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *htt
 		spaces.Register(router, database)
 		books.Register(router, database)
 		progress.Register(router, database)
+		portfolio.Register(router, database)
 		origin := func(r *http.Request) string {
 			if proxy == nil {
 				return ""

@@ -86,9 +86,11 @@ function getSafeCallbackURL(callbackURL?: string): string {
   const url = callbackURL?.startsWith("/") && !callbackURL.startsWith("//") && !callbackURL.includes("\\")
     ? new URL(callbackURL, current)
     : current;
-  const allowedPaths = ["/", "/login", "/join", "/spaces"];
+  const allowedPaths = ["/", "/login", "/join", "/spaces", "/profile"];
   if (url.origin !== current.origin ||
-    (!allowedPaths.includes(url.pathname) && !/^\/spaces\/[A-Za-z0-9_-]+$/.test(url.pathname))) return "/";
+    (!allowedPaths.includes(url.pathname) &&
+      !/^\/spaces\/[A-Za-z0-9_-]+$/.test(url.pathname) &&
+      !/^\/u\/[A-Za-z0-9_-]+$/.test(url.pathname))) return "/";
   url.searchParams.delete(VERIFIER_PARAM);
   return `${url.pathname}${url.search}`;
 }
@@ -451,11 +453,11 @@ export function SignInScreen({ callbackURL, className }: SignInScreenProps) {
   return (
     <div className={cx("min-h-dvh bg-canvas text-ink", className)}>
       <header className="border-b border-line">
-        <div className="mx-auto flex min-h-[3.25rem] max-w-6xl items-center px-4 sm:px-6">
+        <div className="mx-auto flex min-h-13 max-w-[1760px] items-center px-5 sm:px-8 xl:px-12">
           <ShelfBrand />
         </div>
       </header>
-      <main className="mx-auto grid max-w-6xl items-center gap-9 px-4 py-12 sm:px-6 sm:py-16 md:grid-cols-[0.9fr_1fr] md:gap-14 lg:py-20">
+      <main className="mx-auto grid max-w-[1760px] items-center gap-9 px-5 py-12 sm:px-8 sm:py-16 md:grid-cols-[0.9fr_1fr] md:gap-14 lg:py-20 xl:px-12">
         <div className="max-w-md">
           <h1 className="font-serif text-[clamp(3rem,7vw,5.5rem)] leading-[0.98] tracking-[-0.05em] text-accent">
             A shelf to <em className="font-normal">share.</em>

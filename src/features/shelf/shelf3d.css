@@ -264,8 +264,8 @@
   left: 6px;
   right: 6px;
   height: 5px;
-  border-block: 1px solid currentColor;
-  opacity: 0.48;
+  border-block: 1px solid var(--shelf-foil, currentColor);
+  opacity: 0.52;
   content: "";
 }
 
@@ -305,8 +305,8 @@
 .shelf3d-slot[data-binding="4"] .shelf3d-spine::after {
   height: 2.5px;
   border-block-end: 0;
-  background: currentColor;
-  opacity: 0.52;
+  background: var(--shelf-foil, currentColor);
+  opacity: 0.56;
 }
 
 .shelf3d-slot[data-binding="2"] .shelf3d-spine {
@@ -322,8 +322,8 @@
   width: 6px;
   height: 6px;
   margin-inline: auto;
-  border: 1px solid currentColor;
-  opacity: 0.55;
+  border: 1px solid var(--shelf-foil, currentColor);
+  opacity: 0.58;
   transform: rotate(45deg);
 }
 
@@ -348,6 +348,39 @@
     var(--shelf-cloth);
   font-variant: small-caps;
   font-weight: 700;
+}
+
+/* Recessed framed mini cover emblem anchored near the foot of covered spines */
+.shelf3d-spine-emblem {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  display: block;
+  width: 26px;
+  height: 34px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--shelf-foil, currentColor) 70%, transparent);
+  border-radius: 2px;
+  background: rgba(14, 8, 5, 0.36);
+  box-shadow:
+    inset 0 1px 2px rgba(8, 4, 2, 0.55),
+    0 1px 0 rgba(255, 246, 224, 0.16),
+    0 0 0 1px rgba(10, 5, 3, 0.42);
+  writing-mode: horizontal-tb;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.shelf3d-spine-emblem > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+
+.shelf3d-slot[data-has-emblem] .shelf3d-spine {
+  padding-bottom: 66px;
 }
 
 .shelf3d-cover,
@@ -507,6 +540,19 @@
   transform: translate(0, 6px);
 }
 
+/* Row 1 tooltip drops neatly over the walnut plank lip below Row 1, never colliding with the toolbar above */
+.shelf3d-slot[data-first-row] .shelf3d-tooltip {
+  top: calc(100% + 10px);
+  bottom: auto;
+  z-index: 20;
+  transform: translate(-50%, -6px);
+}
+
+.shelf3d-slot[data-first-row][data-near-left] .shelf3d-tooltip,
+.shelf3d-slot[data-first-row][data-near-edge] .shelf3d-tooltip {
+  transform: translate(0, -6px);
+}
+
 .shelf3d-tooltip > strong {
   overflow: hidden;
   font-family: var(--font-sans);
@@ -546,9 +592,12 @@
   box-shadow: 0 0 0 2px #26150e;
 }
 
-.shelf3d-slot:has(.shelf3d-hit:focus-visible),
 .shelf3d-slot[data-selected] {
   z-index: 4;
+}
+
+.shelf3d-slot:has(.shelf3d-hit:focus-visible) {
+  z-index: 10;
 }
 
 .shelf3d-slot:not([data-resting]):is(:has(.shelf3d-hit:focus-visible), [data-selected])::before {
@@ -570,7 +619,7 @@
 }
 
 .shelf3d-slot[data-hovered]:not([data-resting]) {
-  z-index: 6;
+  z-index: 12;
 }
 
 .shelf3d-slot[data-hovered]:not([data-resting])::before {
@@ -593,7 +642,7 @@
 
 @media (any-hover: hover) {
   .shelf3d-slot:not([data-resting]):has(.shelf3d-hit:hover) {
-    z-index: 6;
+    z-index: 12;
   }
 
   .shelf3d-slot:not([data-resting]):has(.shelf3d-hit:hover)::before {
@@ -628,6 +677,16 @@
 .shelf3d[data-compact] .shelf3d-spine {
   padding: 18px 5px 18px;
   gap: 4px;
+}
+
+.shelf3d[data-compact] .shelf3d-spine-emblem {
+  bottom: 19px;
+  width: 20px;
+  height: 26px;
+}
+
+.shelf3d[data-compact] .shelf3d-slot[data-has-emblem] .shelf3d-spine {
+  padding-bottom: 52px;
 }
 
 .shelf3d[data-compact] .shelf3d-slot[data-binding="1"] .shelf3d-spine {

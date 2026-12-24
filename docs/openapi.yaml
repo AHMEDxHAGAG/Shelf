@@ -14,6 +14,8 @@ tags:
     description: Same-origin proxy for Google sign-in and session management.
   - name: profile
     description: Read and synchronize the authenticated profile.
+  - name: portfolio
+    description: Manage personal reading portfolio settings and view public reading portfolios.
   - name: spaces
     description: Create and manage shared shelves.
   - name: members
@@ -104,6 +106,97 @@ paths:
       security:
         - bearerAuth: []
           sessionCookie: []
+  /me/portfolio:
+    get:
+      tags: [portfolio]
+      summary: Get my reading portfolio
+      operationId: getMyPortfolio
+      x-shelf-permission: U
+      responses:
+        '200':
+          description: The authenticated user's reading portfolio.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Portfolio'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      tags: [portfolio]
+      summary: Update my reading portfolio settings
+      operationId: updateMyPortfolio
+      x-shelf-permission: U
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePortfolio'
+      responses:
+        '200':
+          description: The updated reading portfolio.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Portfolio'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/HandleTaken'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /portfolios/{handle}:
+    parameters:
+      - $ref: '#/components/parameters/PortfolioHandle'
+    get:
+      tags: [portfolio]
+      summary: Get a public reading portfolio
+      operationId: getPublicPortfolio
+      x-shelf-permission: public
+      responses:
+        '200':
+          description: The public reading portfolio for this handle.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Portfolio'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+      security: []
   /spaces:
     get:
       tags: [spaces]
@@ -1693,6 +1786,16 @@ components:
       schema:
         type: string
         minLength: 1
+    PortfolioHandle:
+      name: handle
+      in: path
+      required: true
+      description: Public reader portfolio handle.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 40
+        pattern: ^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])?$
     Provider:
       name: provider
       in: path
@@ -1860,6 +1963,28 @@ components:
             properties:
               error:
                 $ref: '#/components/schemas/UnavailableError'
+    NotFound:
+      description: The requested reading portfolio was not found.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                $ref: '#/components/schemas/NotFoundError'
+    HandleTaken:
+      description: The requested portfolio handle is already taken.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                $ref: '#/components/schemas/HandleTakenError'
     InviteUnavailable:
       description: The invitation is unavailable.
       content:
@@ -2220,6 +2345,141 @@ components:
           type: [string, 'null']
           format: uri
           pattern: ^https://
+    PortfolioBook:
+      type: object
+      additionalProperties: false
+      required:
+        - book_id
+        - title
+        - author
+        - cover_url
+        - edition_label
+        - pages
+        - total_chapters
+        - completed_chapters
+        - percent
+      properties:
+        book_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+          pattern: \S
+        author:
+          type: string
+          minLength: 1
+          maxLength: 300
+          pattern: \S
+        cover_url:
+          type: [string, 'null']
+          format: uri
+          pattern: ^https://
+        edition_label:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: \S
+        pages:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
+        total_chapters:
+          type: integer
+          minimum: 0
+          maximum: 1000
+        completed_chapters:
+          type: integer
+          minimum: 0
+          maximum: 1000
+        percent:
+          type: integer
+          minimum: 0
+          maximum: 100
+        finished_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        last_read_at:
+          type: string
+          format: date-time
+          pattern: Z$
+    PortfolioStats:
+      type: object
+      additionalProperties: false
+      required: [books_finished, currently_reading, chapters_read, pages_read]
+      properties:
+        books_finished:
+          type: integer
+          minimum: 0
+        currently_reading:
+          type: integer
+          minimum: 0
+        chapters_read:
+          type: integer
+          minimum: 0
+        pages_read:
+          type: integer
+          minimum: 0
+    Portfolio:
+      type: object
+      additionalProperties: false
+      required:
+        - display_name
+        - avatar_url
+        - handle
+        - bio
+        - portfolio_public
+        - stats
+        - finished_books
+        - currently_reading
+      properties:
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        avatar_url:
+          type: [string, 'null']
+          format: uri
+          pattern: ^https://
+        handle:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 40
+          pattern: ^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])?$
+        bio:
+          type: [string, 'null']
+          maxLength: 280
+        portfolio_public:
+          type: boolean
+        stats:
+          $ref: '#/components/schemas/PortfolioStats'
+        finished_books:
+          type: array
+          items:
+            $ref: '#/components/schemas/PortfolioBook'
+        currently_reading:
+          type: array
+          items:
+            $ref: '#/components/schemas/PortfolioBook'
+    UpdatePortfolio:
+      type: object
+      description: Partial update for personal reading portfolio settings.
+      additionalProperties: false
+      properties:
+        handle:
+          type: [string, 'null']
+          maxLength: 40
+          description: Custom public handle slug, or empty/null to clear when private or auto-generate when public.
+        bio:
+          type: [string, 'null']
+          maxLength: 280
+          description: Short reader bio up to 280 characters. Empty or null clears the bio.
+        portfolio_public:
+          type: boolean
+          description: Whether the reading portfolio is publicly accessible at /portfolios/{handle}.
     Space:
       type: object
       additionalProperties: false
@@ -3146,6 +3406,36 @@ components:
         request_id:
           type: string
           minLength: 1
+    NotFoundError:
+      type: object
+      description: The requested reading portfolio was not found.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: not_found
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+    HandleTakenError:
+      type: object
+      description: The requested portfolio handle is already taken.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: handle_taken
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
     InviteUnavailableError:
       type: object
       description: The invitation is unavailable.
@@ -3525,6 +3815,8 @@ components:
             - $ref: '#/components/schemas/UnauthenticatedError'
             - $ref: '#/components/schemas/ForbiddenError'
             - $ref: '#/components/schemas/UnavailableError'
+            - $ref: '#/components/schemas/NotFoundError'
+            - $ref: '#/components/schemas/HandleTakenError'
             - $ref: '#/components/schemas/InviteUnavailableError'
             - $ref: '#/components/schemas/DuplicateBookError'
             - $ref: '#/components/schemas/PossibleDuplicateError'

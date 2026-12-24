@@ -41,6 +41,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/portfolio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get my reading portfolio */
+        get: operations["getMyPortfolio"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update my reading portfolio settings */
+        patch: operations["updateMyPortfolio"];
+        trace?: never;
+    };
+    "/portfolios/{handle}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Public reader portfolio handle. */
+                handle: components["parameters"]["PortfolioHandle"];
+            };
+            cookie?: never;
+        };
+        /** Get a public reading portfolio */
+        get: operations["getPublicPortfolio"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spaces": {
         parameters: {
             query?: never;
@@ -734,6 +772,49 @@ export interface components {
             /** Format: uri */
             avatar_url: string | null;
         };
+        PortfolioBook: {
+            /** Format: uuid */
+            book_id: string;
+            title: string;
+            author: string;
+            /** Format: uri */
+            cover_url: string | null;
+            edition_label: string;
+            pages: number | null;
+            total_chapters: number;
+            completed_chapters: number;
+            percent: number;
+            /** Format: date-time */
+            finished_at?: string;
+            /** Format: date-time */
+            last_read_at?: string;
+        };
+        PortfolioStats: {
+            books_finished: number;
+            currently_reading: number;
+            chapters_read: number;
+            pages_read: number;
+        };
+        Portfolio: {
+            display_name: string;
+            /** Format: uri */
+            avatar_url: string | null;
+            handle: string | null;
+            bio: string | null;
+            portfolio_public: boolean;
+            stats: components["schemas"]["PortfolioStats"];
+            finished_books: components["schemas"]["PortfolioBook"][];
+            currently_reading: components["schemas"]["PortfolioBook"][];
+        };
+        /** @description Partial update for personal reading portfolio settings. */
+        UpdatePortfolio: {
+            /** @description Custom public handle slug, or empty/null to clear when private or auto-generate when public. */
+            handle?: string | null;
+            /** @description Short reader bio up to 280 characters. Empty or null clears the bio. */
+            bio?: string | null;
+            /** @description Whether the reading portfolio is publicly accessible at /portfolios/{handle}. */
+            portfolio_public?: boolean;
+        };
         Space: {
             /** Format: uuid */
             id: string;
@@ -1108,6 +1189,20 @@ export interface components {
             message: string;
             request_id: string;
         };
+        /** @description The requested reading portfolio was not found. */
+        NotFoundError: {
+            /** @constant */
+            code: "not_found";
+            message: string;
+            request_id: string;
+        };
+        /** @description The requested portfolio handle is already taken. */
+        HandleTakenError: {
+            /** @constant */
+            code: "handle_taken";
+            message: string;
+            request_id: string;
+        };
         /** @description The invitation is unavailable. */
         InviteUnavailableError: {
             /** @constant */
@@ -1265,7 +1360,7 @@ export interface components {
             request_id: string;
         };
         ErrorResponse: {
-            error: components["schemas"]["MalformedError"] | components["schemas"]["UnauthenticatedError"] | components["schemas"]["ForbiddenError"] | components["schemas"]["UnavailableError"] | components["schemas"]["InviteUnavailableError"] | components["schemas"]["DuplicateBookError"] | components["schemas"]["PossibleDuplicateError"] | components["schemas"]["IdentityConflictError"] | components["schemas"]["DeletedMatchError"] | components["schemas"]["RestoreConflictError"] | components["schemas"]["ConfirmationRequiredError"] | components["schemas"]["LastOwnerError"] | components["schemas"]["StaleVersionError"] | components["schemas"]["TooLargeError"] | components["schemas"]["UnsupportedMediaError"] | components["schemas"]["InvalidInputError"] | components["schemas"]["RateLimitedError"] | components["schemas"]["ProviderFailureError"] | components["schemas"]["TemporarilyUnavailableError"] | components["schemas"]["InternalErrorError"];
+            error: components["schemas"]["MalformedError"] | components["schemas"]["UnauthenticatedError"] | components["schemas"]["ForbiddenError"] | components["schemas"]["UnavailableError"] | components["schemas"]["NotFoundError"] | components["schemas"]["HandleTakenError"] | components["schemas"]["InviteUnavailableError"] | components["schemas"]["DuplicateBookError"] | components["schemas"]["PossibleDuplicateError"] | components["schemas"]["IdentityConflictError"] | components["schemas"]["DeletedMatchError"] | components["schemas"]["RestoreConflictError"] | components["schemas"]["ConfirmationRequiredError"] | components["schemas"]["LastOwnerError"] | components["schemas"]["StaleVersionError"] | components["schemas"]["TooLargeError"] | components["schemas"]["UnsupportedMediaError"] | components["schemas"]["InvalidInputError"] | components["schemas"]["RateLimitedError"] | components["schemas"]["ProviderFailureError"] | components["schemas"]["TemporarilyUnavailableError"] | components["schemas"]["InternalErrorError"];
         };
         SocialSignIn: {
             /** @constant */
@@ -1373,6 +1468,28 @@ export interface components {
             content: {
                 "application/json": {
                     error: components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+        /** @description The requested reading portfolio was not found. */
+        NotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    error: components["schemas"]["NotFoundError"];
+                };
+            };
+        };
+        /** @description The requested portfolio handle is already taken. */
+        HandleTaken: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    error: components["schemas"]["HandleTakenError"];
                 };
             };
         };
@@ -1619,6 +1736,8 @@ export interface components {
         ChapterId: string;
         /** @description Opaque profile subject. */
         UserId: string;
+        /** @description Public reader portfolio handle. */
+        PortfolioHandle: string;
         /** @description Metadata provider. */
         Provider: "ol" | "google";
         /** @description Open Library work ID or Google Books volume ID. */
@@ -1712,6 +1831,95 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getMyPortfolio: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The authenticated user's reading portfolio. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Portfolio"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateMyPortfolio: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePortfolio"];
+            };
+        };
+        responses: {
+            /** @description The updated reading portfolio. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Portfolio"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["HandleTaken"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getPublicPortfolio: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Public reader portfolio handle. */
+                handle: components["parameters"]["PortfolioHandle"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The public reading portfolio for this handle. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Portfolio"];
+                };
+            };
+            404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];

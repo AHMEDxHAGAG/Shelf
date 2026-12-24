@@ -1,14 +1,17 @@
 import type { components } from "../../api/generated/schema";
+import type { SpinePalette } from "./bookColor";
 
 export type Card = components["schemas"]["Card"];
 export type Member = components["schemas"]["Member"];
 export type Reader = components["schemas"]["Reader"];
+export type { SpinePalette };
 
 export interface BookLaunchOrigin {
   book: Card;
   rect: { left: number; top: number; width: number; height: number };
   cloth: string;
   ink: string;
+  foil?: string;
 }
 
 export interface Shelf3DProps {

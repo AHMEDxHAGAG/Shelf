@@ -1,45 +1,45 @@
 import "./setup-jest-dom";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { components } from "../src/api/generated/schema";
 import { BookDetailDialog } from "../src/features/bookDetail";
 
 type Book = components["schemas"]["Book"];
+type Chapter = components["schemas"]["Chapter"];
 type Edition = components["schemas"]["Edition"];
 type Member = components["schemas"]["Member"];
 type Progress = components["schemas"]["Progress"];
 
-const membersById: Record<string, Member> = {
-  u1: {
-    profile: { id: "u1", display_name: "Maya Lin", avatar_url: null },
-    is_owner: true,
+function makeMember(
+  id: string,
+  displayName: string,
+  avatarUrl: string | null = null,
+  isOwner = false,
+): Member {
+  return {
+    profile: { id, display_name: displayName, avatar_url: avatarUrl },
+    is_owner: isOwner,
     flags: {
-      can_add_books: true,
-      can_edit_books: true,
-      can_delete_books: true,
-      can_invite: true,
+      can_add_books: isOwner,
+      can_edit_books: isOwner,
+      can_delete_books: isOwner,
+      can_invite: isOwner,
       can_track_progress: true,
     },
     version: "1",
     joined_at: "2026-12-01T00:00:00Z",
-  },
-  u2: {
-    profile: {
-      id: "u2",
-      display_name: "Omar Farouk",
-      avatar_url: "https://lh3.googleusercontent.com/omar.png",
-    },
-    is_owner: false,
-    flags: {
-      can_add_books: false,
-      can_edit_books: false,
-      can_delete_books: false,
-      can_invite: false,
-      can_track_progress: true,
-    },
-    version: "1",
-    joined_at: "2026-12-02T00:00:00Z",
-  },
+  };
+}
+
+const membersById: Record<string, Member> = {
+  u1: makeMember("u1", "Maya Lin", null, true),
+  u2: makeMember("u2", "Omar Farouk", "https://lh3.googleusercontent.com/omar.png"),
+  u3: makeMember("u3", "Samir Patel"),
+  u4: makeMember("u4", "Grace Hopper"),
+  u5: makeMember("u5", "Jordan Reed"),
+  u6: makeMember("u6", "David Chen"),
+  u7: makeMember("u7", "Elena Rostova"),
+  u8: makeMember("u8", "Ada Reader"),
 };
 
 const book: Book = {
@@ -83,12 +83,76 @@ const edition: Edition = {
   ],
 };
 
+function makeLongEdition(count = 100): Edition {
+  const chapters: Chapter[] = Array.from({ length: count }, (_, idx) => ({
+    id: `c${idx + 1}`,
+    title:
+      idx === 4
+        ? "Arrival at Lyme Regis"
+        : idx === 37
+          ? "A Sudden Fall on the Cobb"
+          : idx === 41
+            ? "Lady Russell's Quiet Counsel"
+            : idx === 86
+              ? "Letters from Uppercross"
+              : `Chapter Title ${idx + 1}`,
+    position: idx,
+  }));
+
+  return {
+    id: "e1",
+    label: "Penguin Classics Paperback",
+    isbn13: null,
+    ol_edition_id: null,
+    pages: 312,
+    toc_source: "manual",
+    version: "1",
+    total: count,
+    chapters,
+  };
+}
+
+function makeLongBook(id = "b-long"): Book {
+  return {
+    id,
+    title: "Persuasion",
+    author: "Jane Austen",
+    description: "Anne Elliot encounters Captain Wentworth eight years after their broken engagement.",
+    ol_work_id: null,
+    cover: null,
+    version: "1",
+    readers: [],
+    editions: [
+      {
+        id: "e1",
+        label: "Penguin Classics Paperback",
+        isbn13: null,
+        ol_edition_id: null,
+        pages: 312,
+        toc_source: "manual",
+        version: "1",
+        total: 100,
+      },
+      {
+        id: "e2",
+        label: "Illustrated",
+        isbn13: null,
+        ol_edition_id: null,
+        pages: 340,
+        toc_source: "manual",
+        version: "1",
+        total: 24,
+      },
+    ],
+  };
+}
+
 afterEach(() => {
   cleanup();
 });
 
 describe("BookDetailDialog", () => {
-  it("shows friends' progress and lets an untracked reader start tracking", () => {
+  it("shows friends' progress in the flat reading circle and lets an untracked reader start tracking", () => {
     const onTrackProgress = vi.fn();
     const progress: Progress = {
       readers: [
@@ -114,16 +178,26 @@ describe("BookDetailDialog", () => {
 
     expect(screen.getByRole("heading", { name: "Earthsea" })).toBeInTheDocument();
     expect(screen.getByText("A young wizard learns the balance of magic.")).toBeInTheDocument();
-    expect(screen.getByText("Omar Farouk")).toBeInTheDocument();
-    expect(screen.getByText("1/2 · 50%")).toBeInTheDocument();
-    expect(screen.getByText("No chapters yet")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Reading Circle" })).toBeInTheDocument();
+    expect(screen.getByText("2 readers")).toBeInTheDocument();
+    // Anti-slop: zero progressbars rendered on the Reading Desk
+    expect(screen.queryByRole("progressbar")).toBeNull();
+
+    const circleList = screen.getByRole("list", { name: "Reading circle members" });
+    expect(within(circleList).getByText("Omar Farouk")).toBeInTheDocument();
+    expect(within(circleList).getByText("Ch. 2 · The Shadow")).toBeInTheDocument();
+    expect(within(circleList).getByText("1/2")).toBeInTheDocument();
+    // Same edition as viewed is NOT repeated on Omar's row; different edition IS shown on Maya's row
+    expect(within(circleList).queryByText(/Paperback/)).not.toBeInTheDocument();
+    expect(within(circleList).getByText("· Illustrated")).toBeInTheDocument();
+    expect(within(circleList).getByText("No chapters yet")).toBeInTheDocument();
     expect(screen.getByAltText("Omar Farouk")).toHaveAttribute("referrerpolicy", "no-referrer");
 
     fireEvent.click(screen.getByRole("button", { name: /track my progress/i }));
     expect(onTrackProgress).toHaveBeenCalledWith("e1");
   });
 
-  it("renders chapter checkboxes and calls onToggleChapter when tracking", () => {
+  it("collapses Zone 2 for solo readers, renders chapter checkboxes, and calls onToggleChapter", () => {
     const onToggleChapter = vi.fn();
     const progress: Progress = {
       readers: [{ user_id: "u1", edition_id: "e1", done: 1, total: 2, percent: 50 }],
@@ -152,7 +226,15 @@ describe("BookDetailDialog", () => {
       />,
     );
 
-    expect(screen.getByText("1/2 (50%)")).toBeInTheDocument();
+    // Solo reader collapses Reading Circle column and shows concise 1-line note
+    expect(screen.queryByRole("heading", { name: "Reading Circle" })).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Reading solo — invite friends from Space settings to follow each other's chapters.",
+      ),
+    ).toBeInTheDocument();
+
+    expect(screen.getByText("1/2")).toBeInTheDocument();
     const ch1 = screen.getByRole("checkbox", { name: "A Warrior in the Mist" });
     const ch2 = screen.getByRole("checkbox", { name: "The Shadow" });
     expect(ch1).toBeChecked();
@@ -181,43 +263,77 @@ describe("BookDetailDialog", () => {
         membersById={membersById}
         currentUserId="u1"
         canTrackProgress={false}
+        onSetPosition={vi.fn()}
       />,
     );
 
     expect(screen.queryByRole("button", { name: /track my progress/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /bookmark actions/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /set .* as current chapter/i })).not.toBeInTheDocument();
     expect(screen.getByText(/view-only access/i)).toBeInTheDocument();
   });
 
-  it("renders a friend's current chapter badge and inline chapter pin", () => {
+  it("displays relative friend deltas and inline chapter pins", () => {
+    const longBook = makeLongBook("b-deltas");
+    const longEdition = makeLongEdition(100);
+    const checkedIds = Array.from({ length: 37 }, (_, i) => `c${i + 1}`);
     const progress: Progress = {
       readers: [
-        {
-          user_id: "u2",
-          edition_id: "e1",
-          done: 1,
-          total: 2,
-          percent: 50,
-          current_chapter_id: "c2",
-          current_chapter_title: "The Shadow",
-          current_chapter_position: 1,
-        },
+        { user_id: "u3", edition_id: "e1", done: 100, total: 100, percent: 100 },
         {
           user_id: "u1",
           edition_id: "e1",
-          done: 2,
-          total: 2,
-          percent: 100,
+          done: 41,
+          total: 100,
+          percent: 41,
+          current_chapter_id: "c42",
+          current_chapter_title: "Lady Russell's Quiet Counsel",
+          current_chapter_position: 41,
         },
+        {
+          user_id: "u5",
+          edition_id: "e1",
+          done: 37,
+          total: 100,
+          percent: 37,
+          current_chapter_id: "c38",
+          current_chapter_title: "A Sudden Fall on the Cobb",
+          current_chapter_position: 37,
+        },
+        {
+          user_id: "u8",
+          edition_id: "e1",
+          done: 37,
+          total: 100,
+          percent: 37,
+          current_chapter_id: "c38",
+          current_chapter_title: "A Sudden Fall on the Cobb",
+          current_chapter_position: 37,
+        },
+        {
+          user_id: "u4",
+          edition_id: "e1",
+          done: 16,
+          total: 100,
+          percent: 16,
+          current_chapter_id: "c17",
+          current_chapter_title: "Chapter Title 17",
+          current_chapter_position: 16,
+        },
+        { user_id: "u6", edition_id: "e1", done: 0, total: 100, percent: 0 },
       ],
       mine: {
-        user_id: "u1",
+        user_id: "u8",
         edition_id: "e1",
-        done: 2,
-        total: 2,
-        percent: 100,
-        version: "4",
-        checked_chapter_ids: ["c1", "c2"],
+        done: 37,
+        total: 100,
+        percent: 37,
+        current_chapter_id: "c38",
+        current_chapter_title: "A Sudden Fall on the Cobb",
+        current_chapter_position: 37,
+        version: "5",
+        checked_chapter_ids: checkedIds,
       },
     };
 
@@ -225,54 +341,317 @@ describe("BookDetailDialog", () => {
       <BookDetailDialog
         open
         onClose={() => {}}
-        book={book}
+        book={longBook}
         progress={progress}
-        edition={edition}
+        edition={longEdition}
         membersById={membersById}
-        currentUserId="u1"
+        currentUserId="u8"
         canTrackProgress
       />,
     );
 
-    expect(screen.getByText("Ch. 2 · The Shadow")).toBeInTheDocument();
-    expect(screen.getByText("Finished")).toBeInTheDocument();
+    const circleList = screen.getByRole("list", { name: "Reading circle members" });
+    expect(within(circleList).getByText("+4 ahead")).toBeInTheDocument();
+    expect(within(circleList).getByText("Same chapter")).toBeInTheDocument();
+    expect(within(circleList).getByText("21 behind")).toBeInTheDocument();
+    expect(within(circleList).getAllByText("Finished").length).toBeGreaterThan(0);
+    expect(within(circleList).getAllByText("Not started").length).toBeGreaterThan(0);
+    expect(within(circleList).getByText("Ch. 42 · Lady Russell's Quiet Counsel")).toBeInTheDocument();
 
+    // Auto-opened to 21-40 where Ch. 38 lives, showing Jordan's inline chapter pin
     const chaptersList = screen.getByRole("list", { name: "Chapters" });
-    const shadowRow = within(chaptersList).getByText("The Shadow").closest("li")!;
-    expect(
-      within(shadowRow).getByLabelText("Omar Farouk is on this chapter"),
-    ).toBeInTheDocument();
-
-    const mistRow = within(chaptersList).getByText("A Warrior in the Mist").closest("li")!;
-    expect(
-      within(mistRow).queryByLabelText(/is on this chapter/i),
-    ).not.toBeInTheDocument();
+    const ch38Row = within(chaptersList).getByText("A Sudden Fall on the Cobb").closest("li")!;
+    expect(within(ch38Row).getByLabelText("Jordan Reed is on this chapter")).toBeInTheDocument();
+    expect(within(ch38Row).getByText("Current")).toBeInTheDocument();
   });
 
-  it("assigns current chapter via I'm here button, quick selector, and Mark finished", () => {
+  it("previews a friend's chapter across ranges without mutating progress and supports other-edition preview", () => {
+    const longBook = makeLongBook("b-preview");
+    const longEdition = makeLongEdition(100);
     const onSetPosition = vi.fn();
+    const onToggleChapter = vi.fn();
+    const onTrackProgress = vi.fn();
+    const onSelectEdition = vi.fn();
+    const checkedIds = Array.from({ length: 37 }, (_, i) => `c${i + 1}`);
+
     const progress: Progress = {
       readers: [
         {
           user_id: "u1",
           edition_id: "e1",
-          done: 0,
-          total: 2,
-          percent: 0,
-          current_chapter_id: "c1",
-          current_chapter_title: "A Warrior in the Mist",
-          current_chapter_position: 0,
+          done: 41,
+          total: 100,
+          percent: 41,
+          current_chapter_id: "c42",
+          current_chapter_title: "Lady Russell's Quiet Counsel",
+          current_chapter_position: 41,
+        },
+        {
+          user_id: "u8",
+          edition_id: "e1",
+          done: 37,
+          total: 100,
+          percent: 37,
+          current_chapter_id: "c38",
+          current_chapter_title: "A Sudden Fall on the Cobb",
+          current_chapter_position: 37,
+        },
+        {
+          user_id: "u7",
+          edition_id: "e2",
+          done: 10,
+          total: 24,
+          percent: 42,
+          current_chapter_id: "e2-c11",
+          current_chapter_title: "Bath Assemble",
+          current_chapter_position: 10,
         },
       ],
       mine: {
-        user_id: "u1",
+        user_id: "u8",
+        edition_id: "e1",
+        done: 37,
+        total: 100,
+        percent: 37,
+        current_chapter_id: "c38",
+        current_chapter_title: "A Sudden Fall on the Cobb",
+        current_chapter_position: 37,
+        version: "5",
+        checked_chapter_ids: checkedIds,
+      },
+    };
+
+    render(
+      <BookDetailDialog
+        open
+        onClose={() => {}}
+        book={longBook}
+        progress={progress}
+        edition={longEdition}
+        membersById={membersById}
+        currentUserId="u8"
+        canTrackProgress
+        onSetPosition={onSetPosition}
+        onToggleChapter={onToggleChapter}
+        onTrackProgress={onTrackProgress}
+        onSelectEdition={onSelectEdition}
+      />,
+    );
+
+    const circleList = screen.getByRole("list", { name: "Reading circle members" });
+    expect(within(circleList).getByText("Other edition")).toBeInTheDocument();
+
+    // Click Maya Lin (Ch. 42) — should jump Zone 3 to 41-60 without mutating progress
+    fireEvent.click(within(circleList).getByText("Maya Lin").closest("button")!);
+
+    expect(onSetPosition).not.toHaveBeenCalled();
+    expect(onToggleChapter).not.toHaveBeenCalled();
+    expect(onTrackProgress).not.toHaveBeenCalled();
+
+    expect(screen.getByText(/Maya Lin's/)).toBeInTheDocument();
+    const chaptersList = screen.getByRole("list", { name: "Chapters" });
+    const ch42Row = within(chaptersList).getByText("Lady Russell's Quiet Counsel").closest("li")!;
+    expect(ch42Row).toHaveAttribute("data-previewed", "true");
+    expect(within(ch42Row).getByText("Maya is here")).toBeInTheDocument();
+
+    // Click "Back to my chapter" restores range 21-40 and clears preview
+    fireEvent.click(screen.getByRole("button", { name: "Back to my chapter" }));
+    expect(screen.queryByText("Maya is here")).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("list", { name: "Chapters" })).getByText("A Sudden Fall on the Cobb"),
+    ).toBeInTheDocument();
+
+    // Click Elena (on Illustrated edition e2) offers "View Illustrated" without switching tracking
+    fireEvent.click(within(circleList).getByText("Elena Rostova").closest("button")!);
+    const viewEditionBtn = screen.getByRole("button", { name: "View Illustrated" });
+    fireEvent.click(viewEditionBtn);
+    expect(onSelectEdition).toHaveBeenCalledWith("e2");
+    expect(onTrackProgress).not.toHaveBeenCalled();
+    expect(onSetPosition).not.toHaveBeenCalled();
+  });
+
+  it("auto-opens the 20-chapter range for your current chapter and filters across all chapters", () => {
+    const longBook = makeLongBook("b-ranges");
+    const longEdition = makeLongEdition(100);
+    const checkedIds = Array.from({ length: 37 }, (_, i) => `c${i + 1}`);
+
+    const progress: Progress = {
+      readers: [
+        {
+          user_id: "u8",
+          edition_id: "e1",
+          done: 37,
+          total: 100,
+          percent: 37,
+          current_chapter_id: "c38",
+          current_chapter_title: "A Sudden Fall on the Cobb",
+          current_chapter_position: 37,
+        },
+      ],
+      mine: {
+        user_id: "u8",
+        edition_id: "e1",
+        done: 37,
+        total: 100,
+        percent: 37,
+        current_chapter_id: "c38",
+        current_chapter_title: "A Sudden Fall on the Cobb",
+        current_chapter_position: 37,
+        version: "5",
+        checked_chapter_ids: checkedIds,
+      },
+    };
+
+    render(
+      <BookDetailDialog
+        open
+        onClose={() => {}}
+        book={longBook}
+        progress={progress}
+        edition={longEdition}
+        membersById={membersById}
+        currentUserId="u8"
+        canTrackProgress
+      />,
+    );
+
+    const rangesGroup = screen.getByRole("group", { name: "Chapter ranges" });
+    const range21to40 = within(rangesGroup).getByRole("button", { name: /21–40/ });
+    expect(range21to40).toHaveAttribute("aria-pressed", "true");
+
+    // Only 20 chapters rendered (21..40), not all 100
+    const chaptersList = screen.getByRole("list", { name: "Chapters" });
+    expect(within(chaptersList).getAllByRole("listitem")).toHaveLength(20);
+    expect(within(chaptersList).getByText("A Sudden Fall on the Cobb")).toBeInTheDocument();
+    expect(within(chaptersList).queryByText("Arrival at Lyme Regis")).not.toBeInTheDocument();
+
+    // Switch to range 61-80 -> shows "Back to my chapter" button
+    fireEvent.click(within(rangesGroup).getByRole("button", { name: /61–80/ }));
+    expect(screen.getByRole("button", { name: "Back to my chapter" })).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("list", { name: "Chapters" })).getByText("Chapter Title 61"),
+    ).toBeInTheDocument();
+
+    // Cross-range jump by chapter number ("87") finds Ch. 87 directly
+    const filterInput = screen.getByRole("textbox", { name: "Filter chapters" });
+    fireEvent.change(filterInput, { target: { value: "87" } });
+    expect(
+      within(screen.getByRole("list", { name: "Chapters" })).getByText("Letters from Uppercross"),
+    ).toBeInTheDocument();
+
+    // Cross-range search by title keyword ("Lyme") finds Ch. 5 directly
+    fireEvent.change(filterInput, { target: { value: "Lyme" } });
+    expect(
+      within(screen.getByRole("list", { name: "Chapters" })).getByText("Arrival at Lyme Regis"),
+    ).toBeInTheDocument();
+
+    // Clearing filter restores the browsed range (61-80)
+    fireEvent.click(screen.getByRole("button", { name: "Clear chapter filter" }));
+    expect(
+      within(screen.getByRole("list", { name: "Chapters" })).getByText("Chapter Title 61"),
+    ).toBeInTheDocument();
+  });
+
+  it("handles forward bookmark updates immediately, confirms backward jumps, and exposes secondary actions menu", async () => {
+    const longBook = makeLongBook("b-jumps");
+    const longEdition = makeLongEdition(40);
+    const checkedIds = Array.from({ length: 37 }, (_, i) => `c${i + 1}`);
+    const onSetPosition = vi.fn().mockResolvedValue(true);
+
+    const progress: Progress = {
+      readers: [
+        {
+          user_id: "u8",
+          edition_id: "e1",
+          done: 37,
+          total: 40,
+          percent: 93,
+          current_chapter_id: "c38",
+          current_chapter_title: "A Sudden Fall on the Cobb",
+          current_chapter_position: 37,
+        },
+      ],
+      mine: {
+        user_id: "u8",
+        edition_id: "e1",
+        done: 37,
+        total: 40,
+        percent: 93,
+        current_chapter_id: "c38",
+        current_chapter_title: "A Sudden Fall on the Cobb",
+        current_chapter_position: 37,
+        version: "5",
+        checked_chapter_ids: checkedIds,
+      },
+    };
+
+    render(
+      <BookDetailDialog
+        open
+        onClose={() => {}}
+        book={longBook}
+        progress={progress}
+        edition={longEdition}
+        membersById={membersById}
+        currentUserId="u8"
+        canTrackProgress
+        onSetPosition={onSetPosition}
+      />,
+    );
+
+    // Forward jump to Ch. 40 executes immediately and shows inline confirmation
+    fireEvent.click(screen.getByRole("button", { name: "Set Chapter Title 40 as current chapter" }));
+    expect(onSetPosition).toHaveBeenCalledWith("current", "c40");
+    expect(await screen.findByText("Bookmark updated to Ch. 40")).toBeInTheDocument();
+
+    onSetPosition.mockClear();
+
+    // Backward jump to Ch. 30 requires confirmation (Ch. 30..37 = 8 checked chapters)
+    fireEvent.click(screen.getByRole("button", { name: "Set Chapter Title 30 as current chapter" }));
+    expect(onSetPosition).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Move bookmark back to Ch. 30? This will uncheck 8 completed chapters."),
+    ).toBeInTheDocument();
+
+    // Cancel aborts without mutating
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onSetPosition).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Move bookmark back to Ch\. 30/)).not.toBeInTheDocument();
+
+    // Re-trigger and Confirm executes the backward jump
+    fireEvent.click(screen.getByRole("button", { name: "Set Chapter Title 30 as current chapter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(onSetPosition).toHaveBeenCalledWith("current", "c30");
+    expect(await screen.findByText("Bookmark updated to Ch. 30")).toBeInTheDocument();
+
+    // Secondary ••• bookmark actions menu: Mark finished and Reset progress
+    fireEvent.click(screen.getByRole("button", { name: "Bookmark actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mark finished" }));
+    expect(onSetPosition).toHaveBeenCalledWith("finished", null);
+
+    fireEvent.click(screen.getByRole("button", { name: "Bookmark actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Reset progress" }));
+    expect(onSetPosition).toHaveBeenCalledWith("reset", null);
+  });
+
+  it("caps large reading circles at 6 readers (keeping you visible) with searchable expansion", () => {
+    const progress: Progress = {
+      readers: [
+        { user_id: "u1", edition_id: "e1", done: 2, total: 2, percent: 100 },
+        { user_id: "u2", edition_id: "e1", done: 2, total: 2, percent: 100 },
+        { user_id: "u3", edition_id: "e1", done: 1, total: 2, percent: 50 },
+        { user_id: "u4", edition_id: "e1", done: 1, total: 2, percent: 50 },
+        { user_id: "u5", edition_id: "e1", done: 1, total: 2, percent: 50 },
+        { user_id: "u6", edition_id: "e1", done: 1, total: 2, percent: 50 },
+        { user_id: "u7", edition_id: "e1", done: 1, total: 2, percent: 50 },
+        { user_id: "u8", edition_id: "e1", done: 0, total: 2, percent: 0 },
+      ],
+      mine: {
+        user_id: "u8",
         edition_id: "e1",
         done: 0,
         total: 2,
         percent: 0,
-        current_chapter_id: "c1",
-        current_chapter_title: "A Warrior in the Mist",
-        current_chapter_position: 0,
         version: "1",
         checked_chapter_ids: [],
       },
@@ -286,39 +665,76 @@ describe("BookDetailDialog", () => {
         progress={progress}
         edition={edition}
         membersById={membersById}
-        currentUserId="u1"
+        currentUserId="u8"
         canTrackProgress
-        onSetPosition={onSetPosition}
       />,
     );
 
-    expect(screen.getByText("You're here")).toBeInTheDocument();
+    const circleList = screen.getByRole("list", { name: "Reading circle members" });
+    expect(within(circleList).getAllByRole("listitem")).toHaveLength(6);
+    // Current user ("Ada Reader") is always kept in the collapsed top 6
+    expect(within(circleList).getByText("Ada Reader")).toBeInTheDocument();
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Set The Shadow as current chapter" }),
-    );
-    expect(onSetPosition).toHaveBeenCalledWith("current", "c2");
+    fireEvent.click(screen.getByRole("button", { name: "View all 8 readers" }));
+    expect(within(circleList).getAllByRole("listitem")).toHaveLength(8);
 
-    const selector = screen.getByRole("combobox", { name: "Assign current chapter" });
-    fireEvent.change(selector, { target: { value: "c2" } });
-    expect(onSetPosition).toHaveBeenCalledWith("current", "c2");
+    const readerSearch = screen.getByRole("textbox", { name: "Filter readers" });
+    fireEvent.change(readerSearch, { target: { value: "Elena" } });
+    expect(within(circleList).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(circleList).getByText("Elena Rostova")).toBeInTheDocument();
 
-    fireEvent.change(selector, { target: { value: "__finished__" } });
-    expect(onSetPosition).toHaveBeenCalledWith("finished");
-
-    fireEvent.change(selector, { target: { value: "__reset__" } });
-    expect(onSetPosition).toHaveBeenCalledWith("reset");
-
-    fireEvent.click(screen.getByRole("button", { name: /mark finished/i }));
-    expect(onSetPosition).toHaveBeenLastCalledWith("finished");
+    fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+    expect(within(circleList).getAllByRole("listitem")).toHaveLength(6);
   });
 
-  it("renders as an editorial region that closes on Escape, strips OL suffix in pill, and toggles long descriptions", () => {
+  it("renders empty-chapters state with permission-gated Add chapters button", () => {
+    const onEditChapters = vi.fn();
+    const emptyEdition: Edition = { ...edition, total: 0, chapters: [] };
+
+    const { rerender } = render(
+      <BookDetailDialog
+        open
+        onClose={() => {}}
+        book={book}
+        progress={{ readers: [], mine: null }}
+        edition={emptyEdition}
+        membersById={membersById}
+        currentUserId="u1"
+        canTrackProgress
+        canEditBooks
+        onEditChapters={onEditChapters}
+      />,
+    );
+
+    expect(screen.getByText("No chapters added to this edition yet.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /add chapters/i }));
+    expect(onEditChapters).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <BookDetailDialog
+        open
+        onClose={() => {}}
+        book={book}
+        progress={{ readers: [], mine: null }}
+        edition={emptyEdition}
+        membersById={membersById}
+        currentUserId="u1"
+        canTrackProgress
+        canEditBooks={false}
+        onEditChapters={onEditChapters}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: /add chapters/i })).not.toBeInTheDocument();
+  });
+
+  it("focuses the editorial region instead of Back button, closes popovers before dialog on Escape, strips OL suffix, and switches mobile tabs", async () => {
     const onClose = vi.fn();
     const longDescription =
       "In the archipelago of Earthsea, a gifted boy named Ged discovers the power of true names and must journey across endless seas to confront a shadow he unwittingly loosed upon the world, learning balance, humility, and the quiet wisdom of the mages of Roke.";
     const longBook: Book = {
       ...book,
+      id: "b-editorial",
       description: longDescription,
       editions: [
         {
@@ -333,23 +749,56 @@ describe("BookDetailDialog", () => {
         open
         onClose={onClose}
         book={longBook}
-        progress={{ readers: [], mine: null }}
+        progress={{
+          readers: [{ user_id: "u2", edition_id: "e1", done: 1, total: 2, percent: 50 }],
+          mine: null,
+        }}
         edition={{ ...edition, label: "Hardcover · OL123456M" }}
         membersById={membersById}
         currentUserId="u1"
+        spaceId="s1"
         canTrackProgress
+        canEditBooks
+        canDeleteBooks
+        onEditMetadata={vi.fn()}
       />,
     );
 
     expect(screen.queryByRole("dialog")).toBeNull();
     const region = screen.getByRole("region", { name: "Earthsea" });
+    // Focus moves to the editorial section, NOT the ← Back button (preventing focus ring on mouse open)
+    expect(region).toHaveFocus();
+    expect(screen.getByRole("button", { name: /back/i })).not.toHaveFocus();
+
     expect(screen.getByText("Hardcover")).toBeInTheDocument();
     expect(screen.queryByText(/OL123456M/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
 
-    const toggle = screen.getByRole("button", { name: /read more/i });
-    fireEvent.click(toggle);
+    // Long description toggle
+    fireEvent.click(screen.getByRole("button", { name: /read more/i }));
     expect(screen.getByRole("button", { name: /show less/i })).toBeInTheDocument();
 
+    // Mobile tablist toggles between Reading Circle and Chapters
+    const circleTab = screen.getByRole("tab", { name: /Reading Circle/ });
+    const chaptersTab = screen.getByRole("tab", { name: /Chapters/ });
+    expect(circleTab).toHaveAttribute("aria-selected", "true");
+    expect(chaptersTab).toHaveAttribute("aria-selected", "false");
+    fireEvent.click(chaptersTab);
+    expect(chaptersTab).toHaveAttribute("aria-selected", "true");
+    expect(circleTab).toHaveAttribute("aria-selected", "false");
+
+    // Manage book popover closes on first Escape without closing the dialog
+    const manageSummary = screen.getByText("Manage book").closest("summary")!;
+    const manageDetails = manageSummary.closest("details")!;
+    expect(manageDetails).not.toHaveAttribute("open");
+    fireEvent.click(manageSummary);
+    expect(manageDetails).toHaveAttribute("open");
+
+    fireEvent.keyDown(region, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    await waitFor(() => expect(manageDetails).not.toHaveAttribute("open"));
+
+    // Second Escape closes the dialog
     fireEvent.keyDown(region, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
   });

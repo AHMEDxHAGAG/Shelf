@@ -169,8 +169,8 @@ export function SelectedBook({
   async function saveProgress(
     action: (signal: AbortSignal) => Promise<Mine | undefined>,
     chapterChange?: ChapterChange,
-  ) {
-    if (!canTrackProgress || !detail || writeInProgress.current || loading) return;
+  ): Promise<boolean> {
+    if (!canTrackProgress || !detail || writeInProgress.current || loading) return false;
     read.current?.abort();
     writeInProgress.current = true;
     setWriting(true);
@@ -181,7 +181,7 @@ export function SelectedBook({
       const mine = await action(signal);
       if (!mine) throw new Error("Could not save your progress.");
       onChanged();
-      if (!mounted.current) return;
+      if (!mounted.current) return true;
       const progress = withMine(detail.progress, mine);
       const edition = detail.edition?.id === mine.edition_id ? detail.edition : null;
       setDetail({ ...detail, progress, edition });
@@ -189,8 +189,9 @@ export function SelectedBook({
         const loadedEdition = await fetchEdition(spaceId, bookId, mine.edition_id, signal);
         if (mounted.current) setDetail({ ...detail, progress, edition: loadedEdition });
       }
+      return true;
     } catch (cause) {
-      if (!mounted.current) return;
+      if (!mounted.current) return false;
       if (cause instanceof ApiError && cause.code === "stale_version") {
         setError("Progress changed elsewhere. Review the latest progress and try again.");
         onChanged();
@@ -198,6 +199,7 @@ export function SelectedBook({
       } else {
         setError(cause instanceof ApiError ? cause.message : "Could not update your reading progress.");
       }
+      return false;
     } finally {
       writeInProgress.current = false;
       if (mounted.current) {
@@ -210,12 +212,12 @@ export function SelectedBook({
   const mine = detail?.progress.mine;
   function browseEdition(editionId: string) {
     viewedEdition.current = editionId;
-    void load();
+    return load();
   }
 
-  function trackEdition(editionId: string) {
+  async function trackEdition(editionId: string) {
     viewedEdition.current = editionId;
-    return saveProgress((signal) =>
+    await saveProgress((signal) =>
       api.PUT("/spaces/{spaceId}/books/{bookId}/progress/me", {
         params: { path: { spaceId, bookId } },
         body: { edition_id: editionId, version: mine?.version ?? "0" },
@@ -223,10 +225,10 @@ export function SelectedBook({
       }).then(({ data }) => data));
   }
 
-  function toggleChapter(chapterId: string, checked: boolean) {
+  async function toggleChapter(chapterId: string, checked: boolean) {
     const edition = detail?.edition;
     if (!mine || !edition || edition.id !== mine.edition_id) return;
-    return saveProgress((signal) =>
+    await saveProgress((signal) =>
       api.PUT("/spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters/{chapterId}/check", {
         params: { path: { spaceId, bookId, editionId: edition.id, chapterId } },
         body: { checked, version: mine.version, edition_version: edition.version },
@@ -237,10 +239,10 @@ export function SelectedBook({
   function setChapterPosition(
     mode: "current" | "finished" | "reset",
     chapterId?: string | null,
-  ) {
+  ): Promise<boolean> {
     const edition = detail?.edition;
-    if (!edition) return;
-    if (mode === "current" && !chapterId) return;
+    if (!edition) return Promise.resolve(false);
+    if (mode === "current" && !chapterId) return Promise.resolve(false);
     viewedEdition.current = edition.id;
     return saveProgress(async (signal) => {
       let version = mine?.version ?? "0";

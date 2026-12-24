@@ -131,4 +131,43 @@ describe("SpaceSwitcher", () => {
     fireEvent.click(screen.getByRole("button", { name: /sign out/i }));
     expect(onSignOut).toHaveBeenCalledTimes(1);
   });
+
+  it("renders profile as an accessible portfolio button when onOpenProfile is provided", () => {
+    const spaces = [makeSpace("s1", "Home Shelf")];
+    const onOpenProfile = vi.fn();
+
+    const { rerender } = render(
+      <SpaceSwitcher
+        spaces={spaces}
+        currentSpaceId="s1"
+        onSelectSpace={vi.fn()}
+        profile={profile}
+        onOpenProfile={onOpenProfile}
+        onSignOut={vi.fn()}
+      />,
+    );
+
+    const profileButton = screen.getByRole("button", {
+      name: "Reading portfolio for Nadia Mansour",
+    });
+    expect(profileButton).not.toHaveAttribute("aria-current");
+    fireEvent.click(profileButton);
+    expect(onOpenProfile).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <SpaceSwitcher
+        spaces={spaces}
+        currentSpaceId="s1"
+        onSelectSpace={vi.fn()}
+        profile={profile}
+        onOpenProfile={onOpenProfile}
+        profileActive
+        onSignOut={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Reading portfolio for Nadia Mansour" }),
+    ).toHaveAttribute("aria-current", "page");
+  });
 });

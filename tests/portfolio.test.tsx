@@ -1,0 +1,566 @@
+import "./setup-jest-dom";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  clearAccessToken,
+  confirmSession,
+  onSessionInvalidated,
+  setAccessToken,
+} from "../src/api/client";
+import type { components } from "../src/api/generated/schema";
+import { PortfolioPage } from "../src/features/portfolio";
+
+type Portfolio = components["schemas"]["Portfolio"];
+type PortfolioBook = components["schemas"]["PortfolioBook"];
+
+function makeToken(sub = "reader-1", seconds = 600) {
+  return `header.${btoa(JSON.stringify({ sub, exp: Date.now() / 1000 + seconds })).replace(/=+$/, "")}.signature`;
+}
+
+function authenticate(sub = "reader-1") {
+  confirmSession(sub, setAccessToken(makeToken(sub), sub));
+}
+
+function makeBook(overrides: Partial<PortfolioBook> = {}): PortfolioBook {
+  return {
+    book_id: "00000000-0000-0000-0000-000000000001",
+    title: "The Left Hand of Darkness",
+    author: "Ursula K. Le Guin",
+    cover_url: "https://covers.example/left-hand.jpg",
+    edition_label: "50th Anniversary Hardcover",
+    pages: 312,
+    total_chapters: 20,
+    completed_chapters: 20,
+    percent: 100,
+    finished_at: "2026-12-10T18:30:00Z",
+    last_read_at: "2026-12-10T18:30:00Z",
+    ...overrides,
+  };
+}
+
+function makePortfolio(overrides: Partial<Portfolio> = {}): Portfolio {
+  const finishedBooks: PortfolioBook[] = overrides.finished_books ?? [
+    makeBook({
+      book_id: "00000000-0000-0000-0000-000000000001",
+      title: "The Left Hand of Darkness",
+      author: "Ursula K. Le Guin",
+      pages: 312,
+      finished_at: "2026-12-10T18:30:00Z",
+    }),
+    makeBook({
+      book_id: "00000000-0000-0000-0000-000000000002",
+      title: "Invisible Cities",
+      author: "Italo Calvino",
+      cover_url: null,
+      pages: 165,
+      finished_at: "2025-07-04T12:00:00Z",
+    }),
+    makeBook({
+      book_id: "00000000-0000-0000-0000-000000000003",
+      title: "The Rings of Saturn",
+      author: "W. G. Sebald",
+      cover_url: null,
+      pages: 296,
+      finished_at: undefined,
+    }),
+  ];
+
+  const currentlyReading: PortfolioBook[] = overrides.currently_reading ?? [
+    makeBook({
+      book_id: "00000000-0000-0000-0000-000000000010",
+      title: "Piranesi",
+      author: "Susanna Clarke",
+      pages: 272,
+      total_chapters: 100,
+      completed_chapters: 37,
+      percent: 37,
+      finished_at: undefined,
+      last_read_at: "2026-12-20T09:00:00Z",
+    }),
+  ];
+
+  return {
+    display_name: "Ada Lovelace",
+    avatar_url: null,
+    handle: "ada-lovelace",
+    bio: "Speculative fiction, essays, and natural history.",
+    portfolio_public: true,
+    stats: {
+      books_finished: finishedBooks.length,
+      currently_reading: currentlyReading.length,
+      chapters_read: 97,
+      pages_read: 773,
+    },
+    finished_books: finishedBooks,
+    currently_reading: currentlyReading,
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  cleanup();
+  clearAccessToken();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("PortfolioPage — self mode", () => {
+  it("renders masthead stats, milestone seal, year-grouped 3D covers, and currently reading strip", async () => {
+    authenticate();
+    const portfolio = makePortfolio({
+      stats: {
+        books_finished: 6,
+        currently_reading: 1,
+        chapters_read: 142,
+        pages_read: 2145,
+      },
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      expect(url).toMatch(/\/api\/v1\/me\/portfolio$/);
+      return Response.json(portfolio);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onBack = vi.fn();
+    const { container } = render(<PortfolioPage mode="self" onBack={onBack} />);
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Ada Lovelace" })).toBeInTheDocument();
+    expect(screen.getByText("@ada-lovelace")).toBeInTheDocument();
+    expect(screen.getByText("Dedicated Reader")).toBeInTheDocument();
+    expect(screen.getByText("Speculative fiction, essays, and natural history.")).toBeInTheDocument();
+
+    // Typographic editorial stats ledger
+    expect(screen.getByText("6")).toBeInTheDocument();
+    expect(screen.getByText("2,145")).toBeInTheDocument();
+    expect(screen.getByText("142")).toBeInTheDocument();
+    expect(screen.getByText("Books finished")).toBeInTheDocument();
+    expect(screen.getByText("Pages read")).toBeInTheDocument();
+    expect(screen.getByText("Chapters completed")).toBeInTheDocument();
+    expect(screen.getByText("1 in progress")).toBeInTheDocument();
+
+    // Year grouping headings in descending order, undated last under "Completed"
+    const yearHeadings = screen
+      .getAllByRole("heading", { level: 3 })
+      .map((node) => node.textContent?.replace(/\s+/g, " ").trim());
+    expect(yearHeadings.slice(0, 3)).toEqual([
+      "2026 · 1 book",
+      "2025 · 1 book",
+      "Completed · 1 book",
+    ]);
+
+    // 3D hardcover volumes rendered with completion metadata
+    expect(container.querySelectorAll(".book-stage-volume")).toHaveLength(3);
+    expect(screen.getByText("The Left Hand of Darkness")).toBeInTheDocument();
+    expect(screen.getByText("Dec 2026 · 312 pp")).toBeInTheDocument();
+    expect(screen.getByText("Jul 2025 · 165 pp")).toBeInTheDocument();
+
+    // Currently reading strip ("On the Nightstand")
+    expect(screen.getByRole("heading", { level: 2, name: "On the Nightstand" })).toBeInTheDocument();
+    expect(screen.getByText("Piranesi")).toBeInTheDocument();
+    expect(screen.getByText("37%")).toBeInTheDocument();
+    expect(screen.getByText("37/100 ch.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /back to shelf/i }));
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("switches between 3D Covers and Trophy Shelf view and inspects selected finished volumes", async () => {
+    authenticate();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(makePortfolio())));
+
+    const { container } = render(<PortfolioPage mode="self" />);
+    await screen.findByRole("heading", { level: 1, name: "Ada Lovelace" });
+
+    const coversButton = screen.getByRole("button", { name: /3d covers/i });
+    const shelfButton = screen.getByRole("button", { name: /trophy shelf/i });
+    expect(coversButton).toHaveAttribute("aria-pressed", "true");
+    expect(shelfButton).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(shelfButton);
+
+    expect(shelfButton).toHaveAttribute("aria-pressed", "true");
+    expect(coversButton).toHaveAttribute("aria-pressed", "false");
+    expect(container.querySelector(".shelf3d")).toBeInTheDocument();
+
+    const spineButton = screen.getByRole("button", {
+      name: "The Left Hand of Darkness, Ursula K. Le Guin",
+    });
+    fireEvent.click(spineButton);
+
+    const detail = screen.getByLabelText("Selected finished volume: The Left Hand of Darkness");
+    expect(within(detail).getByText("50th Anniversary Hardcover")).toBeInTheDocument();
+    expect(within(detail).getByText("312 pages")).toBeInTheDocument();
+    expect(within(detail).getByText(/finished dec 2026/i)).toBeInTheDocument();
+
+    fireEvent.click(within(detail).getByRole("button", { name: /close volume details/i }));
+    expect(
+      screen.queryByLabelText("Selected finished volume: The Left Hand of Darkness"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("toggles public visibility via PATCH /me/portfolio, reveals share link, copies link, and opens preview", async () => {
+    authenticate();
+    const privatePortfolio = makePortfolio({
+      handle: null,
+      portfolio_public: false,
+    });
+    const publicPortfolio = makePortfolio({
+      handle: "ada-lovelace",
+      portfolio_public: true,
+    });
+
+    const patchBodies: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const request = input instanceof Request ? input : new Request(input);
+        if (request.method === "PATCH") {
+          const body = (await request.json()) as { portfolio_public?: boolean };
+          patchBodies.push(body);
+          return Response.json(body.portfolio_public ? publicPortfolio : { ...publicPortfolio, portfolio_public: false });
+        }
+        return Response.json(privatePortfolio);
+      }),
+    );
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const onOpenPublicPortfolio = vi.fn();
+    render(
+      <PortfolioPage mode="self" onOpenPublicPortfolio={onOpenPublicPortfolio} />,
+    );
+
+    await screen.findByRole("heading", { level: 1, name: "Ada Lovelace" });
+    expect(screen.getByText("Private")).toBeInTheDocument();
+
+    const publicSwitch = screen.getByRole("switch", { name: /public link/i });
+    expect(publicSwitch).toHaveAttribute("aria-checked", "false");
+
+    fireEvent.click(publicSwitch);
+
+    await waitFor(() => {
+      expect(patchBodies).toEqual([{ portfolio_public: true }]);
+    });
+    expect(await screen.findByText("/u/ada-lovelace")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: /public link/i })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+
+    // Copy link shows "Copied!" for 2.5s
+    vi.useFakeTimers();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /copy link/i }));
+    });
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/u/ada-lovelace`);
+    expect(screen.getByRole("button", { name: /copied!/i })).toBeInTheDocument();
+
+    act(() => {
+      vi.advanceTimersByTime(2500);
+    });
+    expect(screen.getByRole("button", { name: /copy link/i })).toBeInTheDocument();
+    vi.useRealTimers();
+
+    // Preview navigates to public portfolio
+    fireEvent.click(screen.getByRole("button", { name: /preview/i }));
+    expect(onOpenPublicPortfolio).toHaveBeenCalledWith("ada-lovelace");
+
+    // Toggle back to private
+    fireEvent.click(screen.getByRole("switch", { name: /public link/i }));
+    await waitFor(() => {
+      expect(patchBodies).toEqual([
+        { portfolio_public: true },
+        { portfolio_public: false },
+      ]);
+    });
+    expect(await screen.findByText("Private")).toBeInTheDocument();
+  });
+
+  it("edits handle and bio in dialog, surfaces 409 handle_taken inline, and saves changes", async () => {
+    authenticate();
+    const initial = makePortfolio({
+      handle: "ada-lovelace",
+      bio: null,
+      portfolio_public: false,
+    });
+
+    const patchRequests: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const request = input instanceof Request ? input : new Request(input);
+        if (request.method === "PATCH") {
+          const body = (await request.json()) as {
+            handle?: string | null;
+            bio?: string | null;
+            portfolio_public?: boolean;
+          };
+          patchRequests.push(body);
+          if (body.handle === "taken-handle") {
+            return Response.json(
+              {
+                error: {
+                  code: "handle_taken",
+                  message: "That portfolio handle is already taken.",
+                  request_id: "req-409",
+                },
+              },
+              { status: 409 },
+            );
+          }
+          return Response.json(
+            makePortfolio({
+              handle: body.handle ?? null,
+              bio: body.bio ?? null,
+              portfolio_public: body.portfolio_public ?? false,
+            }),
+          );
+        }
+        return Response.json(initial);
+      }),
+    );
+
+    render(<PortfolioPage mode="self" />);
+    await screen.findByRole("heading", { level: 1, name: "Ada Lovelace" });
+
+    // Empty bio shows quiet editorial prompt that opens Edit profile
+    fireEvent.click(
+      screen.getByRole("button", { name: /add a short bio about what you love to read/i }),
+    );
+
+    const dialog = screen.getByRole("dialog", { name: /edit reading profile/i });
+    const handleInput = within(dialog).getByLabelText(/portfolio handle/i);
+    const bioInput = within(dialog).getByLabelText(/reader bio/i);
+
+    // Live lowercase preview & tabular bio counter
+    fireEvent.change(handleInput, { target: { value: "Taken-Handle" } });
+    expect(within(dialog).getByText("Link preview: /u/taken-handle")).toBeInTheDocument();
+
+    fireEvent.change(bioInput, { target: { value: "Essays and classic sci-fi." } });
+    expect(within(dialog).getByText("26 / 280")).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("switch", { name: /public portfolio/i }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /save changes/i }));
+
+    // 409 handle_taken stays open and displays inline error
+    expect(
+      await within(dialog).findByText("That portfolio handle is already taken."),
+    ).toBeInTheDocument();
+    expect(handleInput).toHaveAttribute("aria-invalid", "true");
+
+    // Change to available handle and save
+    fireEvent.change(handleInput, { target: { value: "ada-reads" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    expect(patchRequests).toEqual([
+      {
+        handle: "taken-handle",
+        bio: "Essays and classic sci-fi.",
+        portfolio_public: true,
+      },
+      {
+        handle: "ada-reads",
+        bio: "Essays and classic sci-fi.",
+        portfolio_public: true,
+      },
+    ]);
+    expect(screen.getByText("@ada-reads")).toBeInTheDocument();
+    expect(screen.getByText("Essays and classic sci-fi.")).toBeInTheDocument();
+    expect(screen.getByText("/u/ada-reads")).toBeInTheDocument();
+  });
+
+  it("renders inspiring empty state when no books are finished yet", async () => {
+    authenticate();
+    const empty = makePortfolio({
+      finished_books: [],
+      currently_reading: [],
+      stats: {
+        books_finished: 0,
+        currently_reading: 0,
+        chapters_read: 0,
+        pages_read: 0,
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(empty)));
+
+    const onBack = vi.fn();
+    render(<PortfolioPage mode="self" onBack={onBack} />);
+
+    expect(
+      await screen.findByRole("heading", {
+        level: 3,
+        name: "Your finished library begins with one final chapter.",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText(/reader milestone/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: /finished library view/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "On the Nightstand" })).not.toBeInTheDocument();
+
+    const backButtons = screen.getAllByRole("button", { name: /back to shelf/i });
+    fireEvent.click(backButtons[backButtons.length - 1]!);
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("PortfolioPage — public mode", () => {
+  it("loads unauthenticated /api/v1/portfolios/{handle} without edit controls and shows visitor CTA", async () => {
+    const portfolio = makePortfolio();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(typeof input).toBe("string");
+      expect(input).toBe("/api/v1/portfolios/ada-lovelace");
+      const headers = new Headers(init?.headers);
+      expect(headers.get("Accept")).toBe("application/json");
+      expect(headers.has("Authorization")).toBe(false);
+      return Response.json(portfolio);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onStartOwnShelf = vi.fn();
+    render(
+      <PortfolioPage
+        mode="public"
+        handle="ada-lovelace"
+        isAuthenticated={false}
+        onStartOwnShelf={onStartOwnShelf}
+      />,
+    );
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Ada Lovelace" })).toBeInTheDocument();
+    expect(screen.getByText("Reading Portfolio")).toBeInTheDocument();
+    expect(screen.getByText("The Left Hand of Darkness")).toBeInTheDocument();
+    expect(screen.getByText("First Edition")).toBeInTheDocument();
+
+    // No owner edit controls in public view
+    expect(screen.queryByRole("button", { name: /edit profile/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /publish & share/i })).not.toBeInTheDocument();
+
+    const startButtons = screen.getAllByRole("button", { name: /start your own shelf/i });
+    fireEvent.click(startButtons[0]!);
+    expect(onStartOwnShelf).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows 'Back to my shelf' CTA for signed-in visitors viewing a public portfolio", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(makePortfolio())));
+    const onBack = vi.fn();
+
+    render(
+      <PortfolioPage
+        mode="public"
+        handle="ada-lovelace"
+        isAuthenticated
+        onBack={onBack}
+      />,
+    );
+
+    await screen.findByRole("heading", { level: 1, name: "Ada Lovelace" });
+    fireEvent.click(screen.getByRole("button", { name: /back to my shelf/i }));
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders calm archival 404 screen when public portfolio is private or missing without invalidating auth", async () => {
+    const invalidated = vi.fn();
+    const unsubscribe = onSessionInvalidated(invalidated);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          {
+            error: {
+              code: "not_found",
+              message: "This reading portfolio is unavailable.",
+              request_id: "req-404",
+            },
+          },
+          { status: 404 },
+        ),
+      ),
+    );
+
+    const onStartOwnShelf = vi.fn();
+    try {
+      render(
+        <PortfolioPage
+          mode="public"
+          handle="private-reader"
+          isAuthenticated={false}
+          onStartOwnShelf={onStartOwnShelf}
+        />,
+      );
+
+      expect(
+        await screen.findByRole("heading", {
+          level: 1,
+          name: "This reading portfolio isn't available.",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText("It may be set to private or the link may have changed."),
+      ).toBeInTheDocument();
+      expect(invalidated).not.toHaveBeenCalled();
+
+      const ctaButtons = screen.getAllByRole("button", { name: /start your own shelf/i });
+      fireEvent.click(ctaButtons[ctaButtons.length - 1]!);
+      expect(onStartOwnShelf).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("renders calm public empty state and Master Archivist milestone tier accurately", async () => {
+    const emptyPublic = makePortfolio({
+      finished_books: [],
+      currently_reading: [],
+      stats: {
+        books_finished: 0,
+        currently_reading: 0,
+        chapters_read: 0,
+        pages_read: 0,
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(emptyPublic)));
+
+    const { unmount } = render(
+      <PortfolioPage mode="public" handle="ada-lovelace" isAuthenticated={false} />,
+    );
+
+    expect(
+      await screen.findByRole("heading", { level: 3, name: "No finished books displayed yet." }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /back to shelf/i })).not.toBeInTheDocument();
+    unmount();
+
+    const archivist = makePortfolio({
+      stats: {
+        books_finished: 25,
+        currently_reading: 0,
+        chapters_read: 420,
+        pages_read: 8900,
+      },
+      currently_reading: [],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(archivist)));
+
+    render(<PortfolioPage mode="public" handle="ada-lovelace" isAuthenticated={false} />);
+    expect(await screen.findByText("Master Archivist")).toBeInTheDocument();
+    expect(screen.queryByText(/in progress/i)).not.toBeInTheDocument();
+  });
+});
