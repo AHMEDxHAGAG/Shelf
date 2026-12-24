@@ -68,10 +68,12 @@ func (v googleVolume) thumbnail() string {
 	return ""
 }
 
-func (c *Client) googleSearch(ctx context.Context, query string, offset, limit int) (googleSearch, bool, error) {
-	return get[googleSearch](ctx, c, googleBooks, "/books/v1/volumes",
-		url.Values{"q": {query}, "langRestrict": {"en"}, "startIndex": {strconv.Itoa(offset)}, "maxResults": {strconv.Itoa(limit)}},
-		searchTTL)
+func (c *Client) googleSearch(ctx context.Context, query, lang string, offset, limit int) (googleSearch, bool, error) {
+	params := url.Values{"q": {query}, "startIndex": {strconv.Itoa(offset)}, "maxResults": {strconv.Itoa(limit)}}
+	if lang != "" {
+		params.Set("langRestrict", lang)
+	}
+	return get[googleSearch](ctx, c, googleBooks, "/books/v1/volumes", params, searchTTL)
 }
 
 func (c *Client) rememberGoogleCovers(ctx context.Context, volumes []googleVolume) error {
@@ -158,7 +160,7 @@ func (c *Client) fillFromGoogle(ctx context.Context, prefill *Prefill) {
 		return
 	}
 
-	results, stale, err := c.googleSearch(ctx, query, 0, 5)
+	results, stale, err := c.googleSearch(ctx, query, "", 0, 5)
 	if err != nil {
 		if !errors.Is(err, errNotFound) {
 			prefill.Warnings = append(prefill.Warnings, "Google Books could not check for missing book details.")

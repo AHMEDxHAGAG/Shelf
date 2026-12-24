@@ -2,11 +2,15 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
+	"runtime/debug"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/books"
@@ -26,10 +30,35 @@ type verifyFunc func(context.Context, string) (string, error)
 
 func (f verifyFunc) Verify(ctx context.Context, raw string) (string, error) { return f(ctx, raw) }
 
+type RateLimitConfig struct {
+	Disabled       bool
+	AuthProxy      httpx.RateLimitRule
+	InvitePreview  httpx.RateLimitRule
+	InviteAccept   httpx.RateLimitRule
+	PublicRead     httpx.RateLimitRule
+	ChapterSuggest httpx.RateLimitRule
+	ProviderSearch httpx.RateLimitRule
+	HeavyMutation  httpx.RateLimitRule
+}
+
+func DefaultRateLimitConfig() RateLimitConfig {
+	return RateLimitConfig{
+		AuthProxy:      httpx.RateLimitRule{Name: "auth_proxy", Limit: 60, Window: time.Minute},
+		InvitePreview:  httpx.RateLimitRule{Name: "invite_preview", Limit: 30, Window: time.Minute},
+		InviteAccept:   httpx.RateLimitRule{Name: "invite_accept", Limit: 20, Window: time.Minute},
+		PublicRead:     httpx.RateLimitRule{Name: "public_read", Limit: 120, Window: time.Minute},
+		ChapterSuggest: httpx.RateLimitRule{Name: "chapter_suggest", Limit: 20, Window: time.Minute},
+		ProviderSearch: httpx.RateLimitRule{Name: "provider_search", Limit: 60, Window: time.Minute},
+		HeavyMutation:  httpx.RateLimitRule{Name: "heavy_mutation", Limit: 60, Window: time.Minute},
+	}
+}
+
 type Handlers struct {
 	ProvidersHandler http.Handler
 	CoversHandler    http.Handler
 	PDFsHandler      http.Handler
+	RateLimits       *RateLimitConfig
+	RateLimiter      *httpx.RateLimiter
 }
 
 type verifierLoader struct {
@@ -108,11 +137,104 @@ func isCreateInviteRequest(r *http.Request) bool {
 		strings.Count(strings.TrimPrefix(r.URL.Path, "/api/v1/spaces/"), "/") == 1
 }
 
+type panicSafeWriter struct {
+	http.ResponseWriter
+	wroteHeader bool
+}
+
+func (w *panicSafeWriter) WriteHeader(code int) {
+	w.wroteHeader = true
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *panicSafeWriter) Write(p []byte) (int, error) {
+	w.wroteHeader = true
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *panicSafeWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+func recoverMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sw := &panicSafeWriter{ResponseWriter: w}
+		defer func() {
+			if rec := recover(); rec != nil {
+				if rec == http.ErrAbortHandler {
+					panic(rec)
+				}
+				slog.ErrorContext(r.Context(), "http handler panic",
+					"request_id", httpx.RequestIDFromContext(r.Context()),
+					"method", r.Method,
+					"path", r.URL.Path,
+					"panic", fmt.Sprint(rec),
+					"stack", string(debug.Stack()),
+				)
+				if !sw.wroteHeader {
+					httpx.WriteError(w, r, httpx.Internal)
+				}
+			}
+		}()
+		next.ServeHTTP(sw, r)
+	})
+}
+
+func matchRateLimitRule(cfg RateLimitConfig, r *http.Request) (httpx.RateLimitRule, bool) {
+	if cfg.Disabled {
+		return httpx.RateLimitRule{}, false
+	}
+	p := r.URL.Path
+	m := r.Method
+	isRead := m == http.MethodGet || m == http.MethodHead
+	switch {
+	case p == "/api/auth" || strings.HasPrefix(p, "/api/auth/"):
+		return cfg.AuthProxy, true
+	case m == http.MethodPost && p == "/api/v1/invites/preview":
+		return cfg.InvitePreview, true
+	case m == http.MethodPost && p == "/api/v1/invites/accept":
+		return cfg.InviteAccept, true
+	case isRead && (strings.HasPrefix(p, "/api/v1/portfolios/") || strings.HasPrefix(p, "/api/v1/avatars/")):
+		return cfg.PublicRead, true
+	case isRead && strings.HasPrefix(p, "/api/v1/spaces/") && strings.HasSuffix(p, "/chapters/suggest"):
+		return cfg.ChapterSuggest, true
+	case isRead && strings.HasPrefix(p, "/api/v1/spaces/") && (strings.HasSuffix(p, "/search") || strings.Contains(p, "/providers/")):
+		return cfg.ProviderSearch, true
+	case isHeavyMutation(m, p):
+		return cfg.HeavyMutation, true
+	default:
+		return httpx.RateLimitRule{}, false
+	}
+}
+
+func isHeavyMutation(method, p string) bool {
+	if method == http.MethodDelete && (p == "/api/v1/me" || (strings.HasPrefix(p, "/api/v1/spaces/") && strings.Count(strings.TrimPrefix(p, "/api/v1/spaces/"), "/") == 0)) {
+		return true
+	}
+	if method != http.MethodPost || !strings.HasPrefix(p, "/api/v1/spaces/") {
+		return false
+	}
+	return strings.HasSuffix(p, "/covers/upload") ||
+		strings.HasSuffix(p, "/covers/copy") ||
+		strings.HasSuffix(p, "/books") ||
+		strings.HasSuffix(p, "/invites") ||
+		strings.HasSuffix(p, "/pdf/upload-intent") ||
+		strings.HasSuffix(p, "/pdf/complete")
+}
+
 func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerifier, handlers Handlers) http.Handler {
 	publicAPI := publicRoutes(database)
 	api := protectedRoutes(database, proxy, handlers)
 	protected := auth.Authenticate(verifier, api)
-	return httpx.RequestID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	rlConfig := DefaultRateLimitConfig()
+	if handlers.RateLimits != nil {
+		rlConfig = *handlers.RateLimits
+	}
+	limiter := handlers.RateLimiter
+	if limiter == nil {
+		limiter = httpx.NewRateLimiter()
+	}
+	return httpx.RequestID(recoverMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		isRead := r.Method == http.MethodGet || r.Method == http.MethodHead
@@ -126,42 +248,83 @@ func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerif
 			httpx.JSON(w, http.StatusOK, struct {
 				Status string `json:"status"`
 			}{"ok"})
-		case isRead && (strings.HasPrefix(r.URL.Path, "/api/v1/portfolios/") || strings.HasPrefix(r.URL.Path, "/api/v1/avatars/")):
-			if database == nil {
-				httpx.WriteError(w, r, httpx.Temporary)
+		case r.URL.Path == "/api/v1/ready" && isRead:
+			if database == nil || database.Pool == nil {
+				writeReadyStatus(w, r.Method, http.StatusServiceUnavailable, "unavailable")
 				return
 			}
-			if badAPIPath(r) {
-				httpx.WriteError(w, r, httpx.Unavailable)
+			pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			err := database.Ping(pingCtx)
+			cancel()
+			if err != nil {
+				slog.WarnContext(r.Context(), "readiness check failed",
+					"request_id", httpx.RequestIDFromContext(r.Context()),
+					"err", err,
+				)
+				writeReadyStatus(w, r.Method, http.StatusServiceUnavailable, "unavailable")
 				return
 			}
-			publicAPI.ServeHTTP(w, r)
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/invites/preview":
-			if database == nil {
-				httpx.WriteError(w, r, httpx.Temporary)
-				return
-			}
-			publicAPI.ServeHTTP(w, r)
-		case r.URL.Path == "/api/auth" || strings.HasPrefix(r.URL.Path, "/api/auth/"):
-			if proxy == nil {
-				httpx.WriteError(w, r, httpx.Temporary)
-				return
-			}
-			proxy.ServeHTTP(w, r)
-		case strings.HasPrefix(r.URL.Path, "/api/v1/"):
-			if database == nil || proxy == nil && (r.URL.Path == "/api/v1/me/sync" || isCreateInviteRequest(r)) {
-				httpx.WriteError(w, r, httpx.Temporary)
-				return
-			}
-			if badAPIPath(r) {
-				httpx.WriteError(w, r, httpx.Unavailable)
-				return
-			}
-			protected.ServeHTTP(w, r)
+			writeReadyStatus(w, r.Method, http.StatusOK, "ok")
 		default:
-			httpx.WriteError(w, r, httpx.Unavailable)
+			if rule, ok := matchRateLimitRule(rlConfig, r); ok {
+				if allowed, retryAfter := limiter.Allow(rule, httpx.ClientIP(r)); !allowed {
+					httpx.WriteRateLimited(w, r, retryAfter)
+					return
+				}
+			}
+			serveAppRoute(w, r, isRead, database, proxy, publicAPI, protected)
 		}
-	}))
+	})))
+}
+
+func writeReadyStatus(w http.ResponseWriter, method string, code int, status string) {
+	if method == http.MethodHead {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		return
+	}
+	httpx.JSON(w, code, struct {
+		Status string `json:"status"`
+	}{status})
+}
+
+func serveAppRoute(w http.ResponseWriter, r *http.Request, isRead bool, database *db.DB, proxy *auth.Proxy, publicAPI, protected http.Handler) {
+	switch {
+	case isRead && (strings.HasPrefix(r.URL.Path, "/api/v1/portfolios/") || strings.HasPrefix(r.URL.Path, "/api/v1/avatars/")):
+		if database == nil {
+			httpx.WriteError(w, r, httpx.Temporary)
+			return
+		}
+		if badAPIPath(r) {
+			httpx.WriteError(w, r, httpx.Unavailable)
+			return
+		}
+		publicAPI.ServeHTTP(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/invites/preview":
+		if database == nil {
+			httpx.WriteError(w, r, httpx.Temporary)
+			return
+		}
+		publicAPI.ServeHTTP(w, r)
+	case r.URL.Path == "/api/auth" || strings.HasPrefix(r.URL.Path, "/api/auth/"):
+		if proxy == nil {
+			httpx.WriteError(w, r, httpx.Temporary)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	case strings.HasPrefix(r.URL.Path, "/api/v1/"):
+		if database == nil || proxy == nil && (r.URL.Path == "/api/v1/me/sync" || isCreateInviteRequest(r)) {
+			httpx.WriteError(w, r, httpx.Temporary)
+			return
+		}
+		if badAPIPath(r) {
+			httpx.WriteError(w, r, httpx.Unavailable)
+			return
+		}
+		protected.ServeHTTP(w, r)
+	default:
+		httpx.WriteError(w, r, httpx.Unavailable)
+	}
 }
 
 func publicRoutes(database *db.DB) *http.ServeMux {
@@ -213,6 +376,7 @@ func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *htt
 		} else {
 			router.HandleFunc("POST /api/v1/spaces/{spaceId}/covers/upload", handlers.CoversHandler.ServeHTTP)
 			router.HandleFunc("POST /api/v1/spaces/{spaceId}/covers/copy", handlers.CoversHandler.ServeHTTP)
+			router.HandleFunc("DELETE /api/v1/spaces/{spaceId}/covers/{coverId}", handlers.CoversHandler.ServeHTTP)
 		}
 		if handlers.PDFsHandler == nil {
 			var pdfObjects pdfs.ObjectStore

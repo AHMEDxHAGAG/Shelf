@@ -1,0 +1,70 @@
+name: Maintenance
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run maintenance in dry-run mode (counts only, no deletes)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shelf-maintenance
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Scheduled Maintenance Cleanup
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check required secrets
+        id: secrets
+        env:
+          DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
+          BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          if [ -z "$DATABASE_URL_DIRECT" ]; then
+            echo "::notice::DATABASE_URL_DIRECT secret is not configured; skipping maintenance run."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$DRY_RUN" != "true" ] && [ -z "$BLOB_READ_WRITE_TOKEN" ]; then
+            echo "::notice::BLOB_READ_WRITE_TOKEN secret is not configured; skipping live maintenance run."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        if: steps.secrets.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        if: steps.secrets.outputs.enabled == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache: true
+
+      - name: Run maintenance cleanup
+        if: steps.secrets.outputs.enabled == 'true'
+        env:
+          DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
+          BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
+          BLOB_PUBLIC_HOST: ${{ secrets.BLOB_PUBLIC_HOST }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          TRASH_RETENTION_DAYS: ${{ vars.TRASH_RETENTION_DAYS || '0' }}
+          PROVIDER_CACHE_RETENTION_DAYS: ${{ vars.PROVIDER_CACHE_RETENTION_DAYS || '7' }}
+          INVITE_RETENTION_DAYS: ${{ vars.INVITE_RETENTION_DAYS || '0' }}
+          MAINTENANCE_DRY_RUN: ${{ inputs.dry_run || false }}
+        run: go run ./cmd/maintenance

@@ -25,6 +25,7 @@ type routeRule struct {
 // and creator checks are performed by their owning handlers.
 var routeRules = map[string]routeRule{
 	"GET /api/v1/health":                                  {"public", NoMembership},
+	"GET /api/v1/ready":                                   {"public", NoMembership},
 	"GET /api/v1/me":                                      {"U", NoMembership},
 	"DELETE /api/v1/me":                                   {"U", NoMembership},
 	"POST /api/v1/me/sync":                                {"U + matching session", NoMembership},
@@ -52,6 +53,7 @@ var routeRules = map[string]routeRule{
 	"GET " + space + "/chapters/suggest":                  {"A|E", AddOrEdit},
 	"POST " + space + "/covers/upload":                    {"A|E", AddOrEdit},
 	"POST " + space + "/covers/copy":                      {"A|E", AddOrEdit},
+	"DELETE " + space + "/covers/{coverId}":               {"A|E", AddOrEdit},
 	"GET " + space + "/shelf":                             {"M", Membership},
 	"GET " + space + "/books":                             {"M", Membership},
 	"POST " + space + "/books":                            {"A", AddBooks},

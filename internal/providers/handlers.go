@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +25,8 @@ const (
 	pageSize  = 40
 	maxOffset = 10000
 )
+
+var langPattern = regexp.MustCompile(`^[a-z]{2,3}$`)
 
 func Register(mux policy.Registrar, client *Client) {
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/search", client.HandleSearch)
@@ -69,15 +72,34 @@ func (c *Client) HandleSearch(w http.ResponseWriter, r *http.Request) {
 	if code != "" {
 		query = "isbn:" + code
 	}
+	lang := ""
+	if params.Has("lang") {
+		if len(params["lang"]) != 1 {
+			httpx.WriteError(w, r, httpx.Invalid("lang"))
+			return
+		}
+		candidate := strings.ToLower(strings.TrimSpace(params.Get("lang")))
+		if candidate != "" && candidate != "all" {
+			if !langPattern.MatchString(candidate) {
+				httpx.WriteError(w, r, httpx.Invalid("lang"))
+				return
+			}
+			lang = candidate
+		}
+	}
+	cursorQuery := query
+	if lang != "" {
+		cursorQuery += ":lang:" + lang
+	}
 	offset := 0
 	if params.Has("cursor") {
-		offset, valid = readCursor(spaceID, query, params.Get("cursor"))
+		offset, valid = readCursor(spaceID, cursorQuery, params.Get("cursor"))
 		if len(params["cursor"]) != 1 || !valid {
 			httpx.WriteError(w, r, httpx.Invalid("cursor"))
 			return
 		}
 	}
-	page, nextOffset, err := c.search(ctx, query, code, offset)
+	page, nextOffset, err := c.search(ctx, query, code, lang, offset)
 	if err != nil {
 		var upstream *upstreamError
 		if errors.As(err, &upstream) && upstream.reason != "" && !upstream.rateLimited {
@@ -89,7 +111,7 @@ func (c *Client) HandleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if nextOffset > 0 && nextOffset <= maxOffset {
-		value := encodeCursor(spaceID, query, nextOffset)
+		value := encodeCursor(spaceID, cursorQuery, nextOffset)
 		page.NextCursor = &value
 	}
 	httpx.JSON(w, http.StatusOK, page)
@@ -255,10 +277,13 @@ func cursorDigest(spaceID uuid.UUID, query string) [32]byte {
 	return sha256.Sum256([]byte("shelf-provider-search-v1:" + spaceID.String() + ":" + query))
 }
 
-func (c *Client) search(ctx context.Context, query, code string, offset int) (PageHit, int, error) {
+func (c *Client) search(ctx context.Context, query, code, lang string, offset int) (PageHit, int, error) {
 	olPage := func(offset int) (olSearch, error) {
-		params := url.Values{"fields": {olFields}, "lang": {"en"},
+		params := url.Values{"fields": {olFields},
 			"limit": {strconv.Itoa(pageSize)}, "offset": {strconv.Itoa(offset)}}
+		if lang != "" {
+			params.Set("lang", lang)
+		}
 		if code != "" {
 			params.Set("isbn", code)
 		} else {
@@ -296,7 +321,7 @@ func (c *Client) search(ctx context.Context, query, code string, offset int) (Pa
 		slog.WarnContext(ctx, "Open Library search failed; falling back to Google Books", "err", olErr)
 	}
 
-	google, stale, err := c.googleSearch(ctx, query, offset, pageSize)
+	google, stale, err := c.googleSearch(ctx, query, lang, offset, pageSize)
 	if errors.Is(err, errNotFound) {
 		if olErr != nil {
 			return PageHit{}, 0, olErr

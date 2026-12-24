@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 const olFields = "key,title,author_name,cover_i,cover_edition_key,isbn,number_of_pages_median"
@@ -201,18 +202,73 @@ func (e olEdition) draft() (EditionDraft, bool) {
 
 func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefill, error) {
 	workPath := "/works/" + workID
-	work, stale, err := get[olWork](ctx, c, openLibrary, workPath+".json", nil, detailTTL)
-	if err != nil {
-		return Prefill{}, err
+	type editionsResp struct {
+		Entries []olEdition `json:"entries"`
 	}
+
+	var (
+		work          olWork
+		workStale     bool
+		workErr       error
+		search        olSearch
+		searchStale   bool
+		searchErr     error
+		list          editionsResp
+		listStale     bool
+		listErr       error
+		reqEdition    olEdition
+		reqStale      bool
+		reqErr        error
+	)
+
+	// Fetch independent Open Library resources concurrently with bounded concurrency.
+	sem := make(chan struct{}, 3)
+	var wg sync.WaitGroup
+	run := func(fn func()) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+			fn()
+		}()
+	}
+
+	run(func() {
+		work, workStale, workErr = get[olWork](ctx, c, openLibrary, workPath+".json", nil, detailTTL)
+	})
+	run(func() {
+		search, searchStale, searchErr = get[olSearch](ctx, c, openLibrary, "/search.json",
+			url.Values{"q": {"key:" + workPath}, "fields": {olFields}, "limit": {"1"}}, detailTTL)
+	})
+	run(func() {
+		list, listStale, listErr = get[editionsResp](ctx, c, openLibrary,
+			workPath+"/editions.json", url.Values{"limit": {"100"}}, detailTTL)
+	})
+	if requested != "" {
+		run(func() {
+			reqEdition, reqStale, reqErr = get[olEdition](ctx, c, openLibrary, "/books/"+requested+".json", nil, detailTTL)
+		})
+	}
+	wg.Wait()
+
+	if ctx.Err() != nil {
+		return Prefill{}, ctx.Err()
+	}
+	if workErr != nil {
+		return Prefill{}, workErr
+	}
+
+	stale := workStale || searchStale || listStale || reqStale
 	prefill := Prefill{
 		Hit: Hit{Provider: openLibrary, ProviderID: workID, OLWorkID: &workID, Title: textValue(work.Title, 300),
 			CoverRef: coverID(work.Covers...)},
 		Description: description(work.Description), Editions: []EditionDraft{}, Warnings: []string{},
 	}
-	search, searchStale, searchErr := get[olSearch](ctx, c, openLibrary, "/search.json",
-		url.Values{"q": {"key:" + workPath}, "fields": {olFields}, "limit": {"1"}, "lang": {"en"}}, detailTTL)
-	stale = stale || searchStale
 	if searchErr != nil && !errors.Is(searchErr, errNotFound) {
 		prefill.Warnings = append(prefill.Warnings, "Some Open Library book metadata is temporarily unavailable.")
 	}
@@ -242,20 +298,14 @@ func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefi
 		err     error
 	}
 	var detailResults []editionResult
-	for _, id := range []string{requested, coverEdition} {
-		if id == "" || len(detailResults) > 0 && id == detailResults[0].id {
-			continue
-		}
-		edition, editionStale, err := get[olEdition](ctx, c, openLibrary, "/books/"+id+".json", nil, detailTTL)
-		stale = stale || editionStale
-		detailResults = append(detailResults, editionResult{id: id, edition: edition, err: err})
+	if requested != "" {
+		detailResults = append(detailResults, editionResult{id: requested, edition: reqEdition, err: reqErr})
 	}
-
-	list, listStale, listErr := get[struct {
-		Entries []olEdition `json:"entries"`
-	}](ctx, c, openLibrary,
-		workPath+"/editions.json", url.Values{"limit": {"100"}}, detailTTL)
-	stale = stale || listStale
+	if coverEdition != "" && coverEdition != requested {
+		edition, editionStale, err := get[olEdition](ctx, c, openLibrary, "/books/"+coverEdition+".json", nil, detailTTL)
+		stale = stale || editionStale
+		detailResults = append(detailResults, editionResult{id: coverEdition, edition: edition, err: err})
+	}
 	if listErr != nil {
 		prefill.Warnings = append(prefill.Warnings, "Some Open Library edition choices are temporarily unavailable.")
 	}

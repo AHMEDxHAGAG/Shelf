@@ -812,6 +812,7 @@ paths:
       x-shelf-permission: A|E
       parameters:
         - $ref: '#/components/parameters/SearchQuery'
+        - $ref: '#/components/parameters/SearchLang'
         - $ref: '#/components/parameters/Cursor'
       responses:
         '200':
@@ -943,7 +944,7 @@ paths:
       description: The server validates and re-encodes a static image before staging it for this space.
       requestBody:
         required: true
-        description: Raw JPEG or WebP body from 1 to 499999 bytes. Maximum input dimensions are 4096 pixels
+        description: Raw JPEG, WebP, or PNG body from 1 to 499999 bytes. Maximum input dimensions are 4096 pixels
           per side and 12 megapixels.
         content:
           image/jpeg:
@@ -951,6 +952,10 @@ paths:
               type: string
               format: binary
           image/webp:
+            schema:
+              type: string
+              format: binary
+          image/png:
             schema:
               type: string
               format: binary
@@ -1025,6 +1030,37 @@ paths:
           $ref: '#/components/responses/InternalError'
         '502':
           $ref: '#/components/responses/ProviderFailure'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/covers/{coverId}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/CoverId'
+    delete:
+      tags: [covers]
+      summary: Discard an unattached staged cover
+      operationId: discardCover
+      x-shelf-permission: A|E
+      description: Discards an unattached staged cover in the space. Covers referenced by active or trashed books are rejected with 409 cover_in_use.
+      responses:
+        '204':
+          description: The staged cover was discarded.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/CoverInUse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
@@ -2381,6 +2417,36 @@ paths:
         '429':
           $ref: '#/components/responses/RateLimited'
       security: []
+  /ready:
+    get:
+      tags: [auth]
+      summary: Check API readiness
+      operationId: getReady
+      x-shelf-permission: public
+      responses:
+        '200':
+          description: The API process can reach the database.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                status: ok
+        '503':
+          description: The database is unreachable or not configured.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: unavailable
+              example:
+                status: unavailable
+      security: []
 components:
   securitySchemes:
     bearerAuth:
@@ -2414,6 +2480,14 @@ components:
       in: path
       required: true
       description: Book UUID.
+      schema:
+        type: string
+        format: uuid
+    CoverId:
+      name: coverId
+      in: path
+      required: true
+      description: Staged cover UUID.
       schema:
         type: string
         format: uuid
@@ -2556,6 +2630,14 @@ components:
         minLength: 1
         maxLength: 200
         pattern: \S
+    SearchLang:
+      name: lang
+      in: query
+      required: false
+      description: Optional ISO 639 language code (2-3 letters) or "all" to filter search results. Defaults to unrestricted/all languages.
+      schema:
+        type: string
+        pattern: ^(all|[a-zA-Z]{2,3})$
     BookQuery:
       name: q
       in: query
@@ -2675,6 +2757,17 @@ components:
             properties:
               error:
                 $ref: '#/components/schemas/UnavailableError'
+    CoverInUse:
+      description: The cover is attached to a book and cannot be discarded.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                $ref: '#/components/schemas/CoverInUseError'
     NotFound:
       description: The requested reading portfolio was not found.
       content:
@@ -4375,6 +4468,21 @@ components:
         status:
           type: string
           const: ok
+    CoverInUseError:
+      type: object
+      description: The cover is attached to an active or trashed book and cannot be discarded.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: cover_in_use
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
     MalformedError:
       type: object
       description: The request could not be parsed.

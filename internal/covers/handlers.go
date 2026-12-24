@@ -3,17 +3,20 @@ package covers
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"mime"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 type ThumbnailCache interface {
@@ -44,6 +47,7 @@ func New(database *db.DB, blob *BlobClient, google ThumbnailCache, openLibraryCo
 func Register(mux policy.Registrar, handler *Handler) {
 	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/covers/upload", handler.HandleUpload)
 	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/covers/copy", handler.HandleCopy)
+	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/covers/{coverId}", handler.HandleDelete)
 }
 
 type Cover struct {
@@ -62,9 +66,8 @@ func (h *Handler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || mediaType != "image/jpeg" && mediaType != "image/webp" {
-		httpx.WriteError(w, r, &httpx.Error{Status: http.StatusUnsupportedMediaType, Code: "unsupported_media",
-			Message: "Upload a static JPEG or WebP image."})
+	if err != nil || mediaType != "image/jpeg" && mediaType != "image/webp" && mediaType != "image/png" {
+		httpx.WriteError(w, r, unsupportedUploadImage)
 		return
 	}
 	a, ok := h.startAttempt(w, r, spaceID, sub)
@@ -117,7 +120,7 @@ func (h *Handler) HandleCopy(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	var source string
+	var source, fallbackSource string
 	switch input.Provider {
 	case "ol":
 		id, err := strconv.ParseInt(input.CoverRef, 10, 64)
@@ -125,8 +128,9 @@ func (h *Handler) HandleCopy(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, r, httpx.Invalid("cover_ref"))
 			return
 		}
-		// Match the search preview size. Large covers can require an archive download.
-		source = "https://covers.openlibrary.org/b/id/" + input.CoverRef + "-M.jpg?default=false"
+		// Prefer large covers for sharpness and fall back to medium when large is absent.
+		source = "https://covers.openlibrary.org/b/id/" + input.CoverRef + "-L.jpg?default=false"
+		fallbackSource = "https://covers.openlibrary.org/b/id/" + input.CoverRef + "-M.jpg?default=false"
 	case "google":
 		if !googleCoverID.MatchString(input.CoverRef) {
 			httpx.WriteError(w, r, httpx.Invalid("cover_ref"))
@@ -148,6 +152,9 @@ func (h *Handler) HandleCopy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jpeg, err := h.downloadImage(ctx, source, input.Provider == "ol")
+	if errors.Is(err, httpx.Unavailable) && fallbackSource != "" {
+		jpeg, err = h.downloadImage(ctx, fallbackSource, true)
+	}
 	if err != nil {
 		var rl *upstreamRateLimitError
 		if errors.As(err, &rl) {
@@ -228,4 +235,87 @@ func (h *Handler) stage(w http.ResponseWriter, r *http.Request, a attempt, jpeg 
 		return
 	}
 	httpx.JSON(w, http.StatusCreated, Cover{ID: a.id, PublicURL: object.URL})
+}
+
+var coverInUse = &httpx.Error{
+	Status:  http.StatusConflict,
+	Code:    "cover_in_use",
+	Message: "The cover is attached to a book and cannot be discarded.",
+}
+
+// HandleDelete discards an unattached staged cover in spaceId.
+// Covers referenced by active or trashed books are rejected with 409 cover_in_use.
+func (h *Handler) HandleDelete(w http.ResponseWriter, r *http.Request) {
+	spaceID, sub, err := h.actor(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	coverID, err := httpx.PathUUID(r, "coverId")
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+
+	var publicURL string
+	err = h.database.WithSpaceLock(r.Context(), spaceID, func(ctx context.Context, tx pgx.Tx, _ int64) error {
+		if err := requireCoverAccess(ctx, tx, spaceID, sub); err != nil {
+			return err
+		}
+		err := tx.QueryRow(ctx, `SELECT public_url FROM shelf.covers
+			WHERE space_id=$1 AND id=$2 FOR UPDATE`, spaceID, coverID).Scan(&publicURL)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return httpx.Unavailable
+		}
+		if err != nil {
+			return err
+		}
+		var referenced bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM shelf.books WHERE space_id=$1 AND cover_id=$2)`, spaceID, coverID).Scan(&referenced); err != nil {
+			return err
+		}
+		if referenced {
+			return coverInUse
+		}
+		_, err = tx.Exec(ctx, `UPDATE shelf.covers
+			SET retiring_at=coalesce(retiring_at, clock_timestamp())
+			WHERE space_id=$1 AND id=$2`, spaceID, coverID)
+		return err
+	})
+	if err != nil {
+		httpx.WriteError(w, r, policy.Missing(err))
+		return
+	}
+
+	// Best-effort immediate blob cleanup. If deletion fails or blob storage is
+	// unconfigured, the row stays marked retiring_at so maintenance retries it.
+	if h.blob.Ready() {
+		deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 6*time.Second)
+		deleteErr := h.blob.Delete(deleteCtx, publicURL)
+		cancel()
+		if deleteErr != nil {
+			slog.WarnContext(r.Context(), "staged cover blob delete deferred to maintenance",
+				"request_id", httpx.RequestIDFromContext(r.Context()),
+				"space_id", spaceID.String(),
+				"cover_id", coverID.String(),
+				"err", deleteErr,
+			)
+		} else {
+			cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(r.Context()), db.Timeout)
+			_ = h.database.Transaction(cleanupCtx, pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
+				var referenced bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS (
+					SELECT 1 FROM shelf.books WHERE space_id=$1 AND cover_id=$2)`, spaceID, coverID).Scan(&referenced); err != nil || referenced {
+					return err
+				}
+				_, err := tx.Exec(ctx, `DELETE FROM shelf.covers
+					WHERE space_id=$1 AND id=$2 AND retiring_at IS NOT NULL`, spaceID, coverID)
+				return err
+			})
+			cleanupCancel()
+		}
+	}
+
+	w.WriteHeader(http.StatusNoContent)
 }

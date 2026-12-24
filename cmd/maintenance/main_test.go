@@ -414,3 +414,160 @@ func TestMaintenanceTrashRetentionOptInAndCleanup(t *testing.T) {
 		}
 	}
 }
+
+func TestMaintenanceParseOptionsAndEnvDefaults(t *testing.T) {
+	t.Setenv("TRASH_RETENTION_DAYS", "")
+	t.Setenv("PROVIDER_CACHE_RETENTION_DAYS", "")
+	t.Setenv("INVITE_RETENTION_DAYS", "")
+	t.Setenv("MAINTENANCE_DRY_RUN", "")
+
+	opts, err := parseOptions(nil)
+	if err != nil {
+		t.Fatalf("default parseOptions failed: %v", err)
+	}
+	if opts.trashRetention != 0 || opts.inviteRetention != 0 || opts.providerCacheRetention != 7*24*time.Hour || opts.dryRun {
+		t.Fatalf("unexpected defaults: %+v", opts)
+	}
+
+	opts, err = parseOptions([]string{"-trash-retention-days=14", "-provider-cache-retention-days=0", "-invite-retention-days=30", "-dry-run"})
+	if err != nil {
+		t.Fatalf("flag parseOptions failed: %v", err)
+	}
+	if opts.trashRetention != 14*24*time.Hour || opts.providerCacheRetention != 0 || opts.inviteRetention != 30*24*time.Hour || !opts.dryRun {
+		t.Fatalf("unexpected flag options: %+v", opts)
+	}
+
+	t.Setenv("PROVIDER_CACHE_RETENTION_DAYS", "3")
+	t.Setenv("INVITE_RETENTION_DAYS", "60")
+	t.Setenv("MAINTENANCE_DRY_RUN", "true")
+	opts, err = parseOptions(nil)
+	if err != nil {
+		t.Fatalf("env parseOptions failed: %v", err)
+	}
+	if opts.providerCacheRetention != 3*24*time.Hour || opts.inviteRetention != 60*24*time.Hour || !opts.dryRun {
+		t.Fatalf("unexpected env options: %+v", opts)
+	}
+
+	for _, bad := range []string{"-1", "abc", "36501"} {
+		t.Setenv("INVITE_RETENTION_DAYS", bad)
+		if _, err := parseOptions(nil); err == nil {
+			t.Errorf("expected error for INVITE_RETENTION_DAYS=%q", bad)
+		}
+		t.Setenv("INVITE_RETENTION_DAYS", "")
+		t.Setenv("PROVIDER_CACHE_RETENTION_DAYS", bad)
+		if _, err := parseOptions(nil); err == nil {
+			t.Errorf("expected error for PROVIDER_CACHE_RETENTION_DAYS=%q", bad)
+		}
+		t.Setenv("PROVIDER_CACHE_RETENTION_DAYS", "")
+	}
+	t.Setenv("MAINTENANCE_DRY_RUN", "notabool")
+	if _, err := parseOptions(nil); err == nil {
+		t.Error("expected error for invalid MAINTENANCE_DRY_RUN")
+	}
+}
+
+func TestMaintenancePrunesProviderCacheAndAgedInvites(t *testing.T) {
+	database, space := maintenanceDatabase(t)
+	ctx := t.Context()
+
+	// Seed provider_cache rows covering every retention case.
+	for _, row := range []struct {
+		key     string
+		status  int
+		fetched string
+		expires string
+	}{
+		{"fresh-200", 200, "now() - interval '1 hour'", "now() + interval '5 hours'"},
+		{"stale-200-keep", 200, "now() - interval '4 days'", "now() - interval '3 days'"},
+		{"stale-200-prune", 200, "now() - interval '10 days'", "now() - interval '8 days'"},
+		{"fresh-404", 404, "now() - interval '10 minutes'", "now() + interval '50 minutes'"},
+		{"expired-404-prune", 404, "now() - interval '2 hours'", "now() - interval '1 hour'"},
+	} {
+		if _, err := database.Exec(ctx, `INSERT INTO shelf.provider_cache (provider, cache_key, status, payload, fetched_at, expires_at)
+			VALUES ('ol', $1, $2, '{}'::jsonb, `+row.fetched+`, `+row.expires+`)`, row.key, row.status); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Dry-run count matches exact rows that will be pruned (2: stale-200-prune + expired-404-prune).
+	staleWindow := 7 * 24 * time.Hour
+	cacheCount, err := countExpiredProviderCache(ctx, database, staleWindow)
+	if err != nil || cacheCount != 2 {
+		t.Fatalf("countExpiredProviderCache = %d, %v; want 2", cacheCount, err)
+	}
+	if count, err := pruneProviderCache(ctx, database, 0); err != nil || count != 0 {
+		t.Fatalf("disabled pruneProviderCache = %d, %v", count, err)
+	}
+	prunedCache, err := pruneProviderCache(ctx, database, staleWindow)
+	if err != nil || prunedCache != 2 {
+		t.Fatalf("pruneProviderCache = %d, %v; want 2", prunedCache, err)
+	}
+	for _, tc := range []struct {
+		key  string
+		want bool
+	}{
+		{"fresh-200", true},
+		{"stale-200-keep", true},
+		{"stale-200-prune", false},
+		{"fresh-404", true},
+		{"expired-404-prune", false},
+	} {
+		var exists bool
+		if err := database.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM shelf.provider_cache WHERE provider='ol' AND cache_key=$1)`, tc.key).Scan(&exists); err != nil || exists != tc.want {
+			t.Errorf("provider_cache %q exists=%v, want %v (err=%v)", tc.key, exists, tc.want, err)
+		}
+	}
+
+	// Seed shelf.invites covering active, recently expired, aged expired, recently revoked, aged revoked.
+	insertInvite := func(tag byte, created, expires string, revoked *string) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		hash := make([]byte, 32)
+		hash[0] = tag
+		revExpr := "NULL"
+		if revoked != nil {
+			revExpr = *revoked
+		}
+		if _, err := database.Exec(ctx, `INSERT INTO shelf.invites (id, space_id, creator, token_hash, created_at, expires_at, revoked_at, max_uses)
+			VALUES ($1, $2, 'owner', $3, `+created+`, `+expires+`, `+revExpr+`, 10)`, id, space, hash); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	recentRev := "now() - interval '5 days'"
+	agedRev := "now() - interval '40 days'"
+	activeInv := insertInvite(1, "now() - interval '1 hour'", "now() + interval '5 days'", nil)
+	recentExpInv := insertInvite(2, "now() - interval '20 days'", "now() - interval '5 days'", nil)
+	agedExpInv := insertInvite(3, "now() - interval '60 days'", "now() - interval '40 days'", nil)
+	recentRevInv := insertInvite(4, "now() - interval '10 days'", "now() + interval '5 days'", &recentRev)
+	agedRevInv := insertInvite(5, "now() - interval '45 days'", "now() - interval '20 days'", &agedRev)
+
+	inviteWindow := 30 * 24 * time.Hour
+	invCount, err := countAgedInvites(ctx, database, inviteWindow)
+	if err != nil || invCount != 2 {
+		t.Fatalf("countAgedInvites = %d, %v; want 2", invCount, err)
+	}
+	if count, err := pruneAgedInvites(ctx, database, 0); err != nil || count != 0 {
+		t.Fatalf("disabled pruneAgedInvites = %d, %v", count, err)
+	}
+	prunedInv, err := pruneAgedInvites(ctx, database, inviteWindow)
+	if err != nil || prunedInv != 2 {
+		t.Fatalf("pruneAgedInvites = %d, %v; want 2", prunedInv, err)
+	}
+	for _, tc := range []struct {
+		name string
+		id   uuid.UUID
+		want bool
+	}{
+		{"active", activeInv, true},
+		{"recentExp", recentExpInv, true},
+		{"agedExp", agedExpInv, false},
+		{"recentRev", recentRevInv, true},
+		{"agedRev", agedRevInv, false},
+	} {
+		var exists bool
+		if err := database.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM shelf.invites WHERE id=$1)`, tc.id).Scan(&exists); err != nil || exists != tc.want {
+			t.Errorf("invite %s exists=%v, want %v (err=%v)", tc.name, exists, tc.want, err)
+		}
+	}
+}
