@@ -676,7 +676,11 @@ export interface paths {
         /** Select my tracking edition */
         put: operations["selectTrackingEdition"];
         post?: never;
-        delete?: never;
+        /**
+         * Stop tracking a book
+         * @description Deletes the actor's tracking row, chapter checks, and page bookmark for the book and removes them from its Reading Circle. Idempotent when the actor is not currently tracking the book.
+         */
+        delete: operations["stopTrackingBook"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1178,10 +1182,16 @@ export interface components {
             page_count: number;
             printed_page_offset: number;
         };
+        /**
+         * @description Per-reader explicit reading status for a tracked book.
+         * @enum {string}
+         */
+        ReadingStatus: "want_to_read" | "reading" | "paused" | "finished" | "dnf";
         Reader: {
             user_id: string;
             /** Format: uuid */
             edition_id: string;
+            status?: components["schemas"]["ReadingStatus"];
             done: number;
             total: number;
             /** @description Floor of 100 times done divided by total. Null when total is zero. */
@@ -1202,6 +1212,7 @@ export interface components {
             user_id: string;
             /** Format: uuid */
             edition_id: string;
+            status?: components["schemas"]["ReadingStatus"];
             done: number;
             total: number;
             /** @description Floor of 100 times done divided by total. Null when total is zero. */
@@ -1393,6 +1404,7 @@ export interface components {
             edition_id: string;
             /** @description Decimal bigint string. Use "0" to start tracking when no personal tracking row exists. */
             version: string;
+            status?: components["schemas"]["ReadingStatus"];
         };
         SetChapterCheck: {
             checked: boolean;
@@ -3564,6 +3576,37 @@ export interface operations {
             413: components["responses"]["TooLarge"];
             415: components["responses"]["UnsupportedMedia"];
             422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    stopTrackingBook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stopped tracking the book. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];

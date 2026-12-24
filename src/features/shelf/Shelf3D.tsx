@@ -7,6 +7,7 @@ import {
   getCachedSpinePalette,
   type SpinePalette,
 } from "./bookColor";
+import { formatReaderStatusLabel } from "./readingStatus";
 import type { Card, Member, Reader, Shelf3DProps } from "./types";
 import "./shelf3d.css";
 
@@ -117,11 +118,7 @@ function ReaderBadge({
     <span
       className="shelf3d-reader"
       style={{ "--shelf-reader-progress": `${reader.percent ?? 0}%` } as CSSProperties}
-      title={
-        reader.percent === null
-          ? `${name}: no chapters yet`
-          : `${name}: ${reader.percent}% read`
-      }
+      title={`${name}: ${formatReaderStatusLabel(reader)}`}
     >
       {avatar && !imageFailed ? (
         <img
@@ -172,9 +169,7 @@ function ReaderBadges({
 function readerSummary(readers: Reader[], membersById?: Readonly<Record<string, Member>>) {
   const details = readers.slice(0, 3).map((reader) => {
     const name = membersById?.[reader.user_id]?.profile?.display_name ?? "Reader";
-    return reader.percent === null
-      ? `${name}: no chapters yet`
-      : `${name}: ${reader.percent}% read`;
+    return `${name}: ${formatReaderStatusLabel(reader)}`;
   });
   if (readers.length > 3) details.push(`and ${readers.length - 3} more readers`);
   return details.join(". ");

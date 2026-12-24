@@ -13,6 +13,7 @@ type Member = components["schemas"]["Member"];
 type Mine = components["schemas"]["Mine"];
 type Progress = components["schemas"]["Progress"];
 type Reader = components["schemas"]["Reader"];
+type ReadingStatus = components["schemas"]["ReadingStatus"];
 type Detail = { book: Book; progress: Progress; edition: Edition | null };
 type ChapterChange = { id: string; checked: boolean };
 
@@ -44,6 +45,7 @@ function withMine(progress: Progress, mine: Mine): Progress {
   const {
     user_id,
     edition_id,
+    status,
     done,
     total,
     percent,
@@ -55,6 +57,7 @@ function withMine(progress: Progress, mine: Mine): Progress {
   const reader: Reader = {
     user_id,
     edition_id,
+    ...(status !== undefined ? { status } : {}),
     done,
     total,
     percent,
@@ -261,6 +264,57 @@ export function SelectedBook({
       }).then(({ data }) => data));
   }
 
+  function setStatus(status: ReadingStatus): Promise<boolean> {
+    if (!mine) return Promise.resolve(false);
+    return saveProgress((signal) =>
+      api.PUT("/spaces/{spaceId}/books/{bookId}/progress/me", {
+        params: { path: { spaceId, bookId } },
+        body: { edition_id: mine.edition_id, version: mine.version, status },
+        signal,
+      }).then(({ data }) => data));
+  }
+
+  async function stopTracking(): Promise<boolean> {
+    if (!canTrackProgress || !detail || writeInProgress.current || loading) return false;
+    read.current?.abort();
+    read.current = null;
+    writeInProgress.current = true;
+    setWriting(true);
+    setError(undefined);
+    const signal = AbortSignal.timeout(20_000);
+    try {
+      await api.DELETE("/spaces/{spaceId}/books/{bookId}/progress/me", {
+        params: { path: { spaceId, bookId } },
+        signal,
+      });
+      onChanged();
+      if (mounted.current) {
+        setDetail((prev) =>
+          prev
+            ? {
+                ...prev,
+                progress: {
+                  mine: null,
+                  readers: prev.progress.readers.filter((item) => item.user_id !== userId),
+                },
+              }
+            : prev,
+        );
+      }
+      return true;
+    } catch (cause) {
+      if (mounted.current) {
+        setError(cause instanceof ApiError ? cause.message : "Could not stop tracking this book.");
+      }
+      return false;
+    } finally {
+      writeInProgress.current = false;
+      if (mounted.current) {
+        setWriting(false);
+      }
+    }
+  }
+
   async function toggleChapter(chapterId: string, checked: boolean) {
     const edition = detail?.edition;
     if (!mine || !edition || edition.id !== mine.edition_id) return;
@@ -386,6 +440,8 @@ export function SelectedBook({
         error={error}
         onRetry={() => void load()}
         onTrackProgress={trackEdition}
+        onSetStatus={setStatus}
+        onStopTracking={stopTracking}
         onSelectEdition={browseEdition}
         onToggleChapter={toggleChapter}
         onSetPosition={setChapterPosition}
