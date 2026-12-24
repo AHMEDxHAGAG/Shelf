@@ -14,6 +14,7 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  Download,
   ExternalLink,
   Eye,
   EyeOff,
@@ -39,6 +40,7 @@ import { ShelfBrand } from "@/features/spaces/ShelfBookplate";
 import { resizeCover } from "@/lib/images";
 import { Avatar, BookCover, Button, ErrorBanner, LoadingState, ThemeSwitcher, cx } from "@/ui";
 import { AccountSettingsDialog } from "./AccountSettingsDialog";
+import { downloadReadingHistoryCsv } from "./readingHistoryCsv";
 
 type Cover = components["schemas"]["Cover"];
 type Portfolio = components["schemas"]["Portfolio"];
@@ -1157,12 +1159,14 @@ export function PortfolioPage({
   const [isMutating, setIsMutating] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [csvDownloaded, setCsvDownloaded] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [editFocusField, setEditFocusField] = useState<"handle" | "bio">("handle");
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const csvTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const editTriggerRef = useRef<HTMLElement | null>(null);
   const settingsTriggerRef = useRef<HTMLButtonElement | null>(null);
 
@@ -1171,6 +1175,7 @@ export function PortfolioPage({
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (csvTimerRef.current) clearTimeout(csvTimerRef.current);
     };
   }, []);
 
@@ -1423,6 +1428,18 @@ export function PortfolioPage({
   }, []);
 
   const finishedBooks = portfolio?.finished_books ?? [];
+  const handleDownloadCsv = useCallback(() => {
+    if (mode !== "self" || !portfolio || portfolio.finished_books.length === 0) return;
+    try {
+      downloadReadingHistoryCsv(portfolio.finished_books);
+      setActionError(null);
+      setCsvDownloaded(true);
+      if (csvTimerRef.current) clearTimeout(csvTimerRef.current);
+      csvTimerRef.current = setTimeout(() => setCsvDownloaded(false), COPY_RESET_MS);
+    } catch {
+      setActionError("Could not download your reading history CSV. Please try again.");
+    }
+  }, [mode, portfolio]);
   const currentlyReading = portfolio?.currently_reading ?? [];
   const spaces: PortfolioSpace[] = portfolio?.spaces ?? [];
   const hiddenSpaceIdSet = useMemo(
@@ -1621,6 +1638,22 @@ export function PortfolioPage({
                   <Button
                     variant="secondary"
                     size="sm"
+                    disabled={finishedBooks.length === 0}
+                    title={
+                      finishedBooks.length === 0
+                        ? "No finished books to export yet"
+                        : "Download your finished books as CSV"
+                    }
+                    onClick={handleDownloadCsv}
+                    className="min-h-9 shrink-0 px-3 text-xs"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Download CSV</span>
+                  </Button>
+
+                  <Button
+                    variant="secondary"
+                    size="sm"
                     onClick={(event) => openEditDialog(event.currentTarget)}
                     className="min-h-9 shrink-0 px-3 text-xs"
                   >
@@ -1748,7 +1781,11 @@ export function PortfolioPage({
         ) : null}
 
         <span className="sr-only" role="status" aria-live="polite">
-          {copied ? "Portfolio link copied to clipboard." : ""}
+          {copied
+            ? "Portfolio link copied to clipboard."
+            : csvDownloaded
+              ? "Reading history CSV downloaded."
+              : ""}
         </span>
 
         {actionError ? (

@@ -4,6 +4,8 @@ import type { components } from "@/api/generated/schema";
 import { EditBookDialog } from "@/features/bookForm";
 import { EditChaptersDialog } from "@/features/chapters";
 import { CoverPicker } from "@/features/search";
+import { clearLastRead, recordLastRead } from "@/features/shelf/continueReading";
+import { resolveReadingStatus } from "@/features/shelf/readingStatus";
 import type { OpenLibraryTocEntry } from "@/lib/toc";
 import { useToast } from "@/ui";
 import { BookDetailDialog } from "./BookDetailDialog";
@@ -39,6 +41,8 @@ interface SelectedBookProps {
   onClose: (deleted?: boolean) => void;
   onChanged: () => void;
   onOpenPortfolio?: (handle: string) => void;
+  initialChapterId?: string | null;
+  openToChapters?: boolean;
 }
 
 function fetchEdition(spaceId: string, bookId: string, editionId: string, signal: AbortSignal) {
@@ -122,6 +126,8 @@ export function SelectedBook({
   onClose,
   onChanged,
   onOpenPortfolio,
+  initialChapterId = null,
+  openToChapters = false,
 }: SelectedBookProps) {
   const { showToast } = useToast();
   const initialCached = bookDetailCache?.get(spaceId, bookId);
@@ -336,6 +342,12 @@ export function SelectedBook({
       const mine = await action(signal);
       if (!mine) throw new Error("Could not save your progress.");
       latestMineRef.current = mine;
+      const nextStatus = resolveReadingStatus(mine);
+      if (nextStatus === "finished" || nextStatus === "dnf") {
+        clearLastRead(userId, spaceId, bookId);
+      } else if (nextStatus === "reading" || nextStatus === "paused") {
+        recordLastRead(userId, spaceId, bookId);
+      }
       bookDetailCache?.invalidateBook(spaceId, bookId);
       onChanged();
       if (!mounted.current) return true;
@@ -412,6 +424,12 @@ export function SelectedBook({
           if (!updatedMine) throw new Error("Could not save your progress.");
           hadSuccess = true;
           latestMineRef.current = updatedMine;
+          const nextStatus = resolveReadingStatus(updatedMine);
+          if (nextStatus === "finished" || nextStatus === "dnf") {
+            clearLastRead(userId, spaceId, bookId);
+          } else if (nextStatus === "reading" || nextStatus === "paused") {
+            recordLastRead(userId, spaceId, bookId);
+          }
           if (!mounted.current) return;
 
           updateDetailAndCache((prev) =>
@@ -459,7 +477,7 @@ export function SelectedBook({
         onChangedRef.current();
       }
     }
-  }, [bookDetailCache, bookId, load, spaceId, updateDetailAndCache]);
+  }, [bookDetailCache, bookId, load, spaceId, updateDetailAndCache, userId]);
 
   const enqueueChapterChecks = useCallback(
     (changes: readonly { chapterId: string; checked: boolean }[]) => {
@@ -556,6 +574,7 @@ export function SelectedBook({
         signal,
       });
       latestMineRef.current = null;
+      clearLastRead(userId, spaceId, bookId);
       bookDetailCache?.invalidateBook(spaceId, bookId);
       onChanged();
       if (mounted.current) {
@@ -741,6 +760,8 @@ export function SelectedBook({
         currentUserId={userId}
         spaceId={spaceId}
         onOpenPortfolio={onOpenPortfolio}
+        initialChapterId={initialChapterId}
+        openToChapters={openToChapters}
         canTrackProgress={canTrackProgress}
         canAddBooks={canAddBooks}
         canEditBooks={canEditBooks}
