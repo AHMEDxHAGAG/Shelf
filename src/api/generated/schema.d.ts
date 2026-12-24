@@ -662,6 +662,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get private edition PDF metadata
+         * @description Returns metadata for the private PDF attached to an active book edition. Never exposed on public portfolios.
+         */
+        get: operations["getEditionPdf"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete private edition PDF
+         * @description Immediately retires the attached private PDF and queues asynchronous object deletion. Allowed for the uploader, editors, deleters, or space owners.
+         */
+        delete: operations["deleteEditionPdf"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/upload-intent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a presigned private PDF upload intent
+         * @description Validates legal-rights attestation, file size, filename, SHA-256, and quotas, records a durable attempt, and returns a 5-minute presigned PUT request.
+         */
+        post: operations["createEditionPdfUploadIntent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify and attach an uploaded private PDF
+         * @description Verifies the uploaded object via HEAD metadata and 5-byte %PDF- magic outside any DB transaction, then commits the attachment atomically.
+         */
+        post: operations["completeEditionPdfUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Stream an authenticated byte range of a private edition PDF
+         * @description Rechecks active space membership on every request for immediate revocation and bounds each Range response to 2 MiB to stay below serverless response limits.
+         */
+        get: operations["getEditionPdfContent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/sign-in/social": {
         parameters: {
             query?: never;
@@ -941,6 +1053,50 @@ export interface components {
             version: components["schemas"]["Version"];
             total: number;
             chapters: components["schemas"]["Chapter"][];
+        };
+        EditionPDF: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            edition_id: string;
+            original_filename: string;
+            byte_size: number;
+            page_count: number;
+            printed_page_offset: number;
+            sha256: string;
+            uploaded_by: string;
+            /** Format: date-time */
+            created_at: string;
+            max_chunk_bytes: number;
+        };
+        PDFUploadIntentInput: {
+            original_filename: string;
+            byte_size: number;
+            sha256: string;
+            /** @constant */
+            legal_attestation: true;
+        };
+        PDFSignedRequest: {
+            /** Format: uri */
+            url: string;
+            required_headers: {
+                [key: string]: string[];
+            };
+            /** Format: date-time */
+            expires_at: string;
+        };
+        PDFUploadIntent: {
+            /** Format: uuid */
+            attempt_id: string;
+            /** Format: date-time */
+            expires_at: string;
+            upload: components["schemas"]["PDFSignedRequest"];
+        };
+        PDFCompleteInput: {
+            /** Format: uuid */
+            attempt_id: string;
+            page_count: number;
+            printed_page_offset: number;
         };
         Reader: {
             user_id: string;
@@ -3193,6 +3349,212 @@ export interface operations {
             415: components["responses"]["UnsupportedMedia"];
             422: components["responses"]["InvalidInput"];
             429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getEditionPdf: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Private PDF metadata for this edition. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditionPDF"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteEditionPdf: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The private PDF was retired and queued for storage deletion. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createEditionPdfUploadIntent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PDFUploadIntentInput"];
+            };
+        };
+        responses: {
+            /** @description Presigned upload intent created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PDFUploadIntent"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    completeEditionPdfUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PDFCompleteInput"];
+            };
+        };
+        responses: {
+            /** @description Verified and attached private PDF metadata. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditionPDF"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getEditionPdfContent: {
+        parameters: {
+            query?: {
+                /** @description Expected EditionPDF UUID; returns 409 stale_version if the edition's live PDF was replaced mid-read. */
+                pdf_id?: string;
+            };
+            header?: {
+                Range?: string;
+            };
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Full private PDF bytes (when total size is within the chunk ceiling). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            /** @description Bounded partial byte range of the private PDF. */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            /** @description Requested byte range is not satisfiable. */
+            416: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
             default: components["responses"]["Error"];
