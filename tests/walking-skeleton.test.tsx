@@ -199,7 +199,7 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
   expect(bookButton).toHaveAccessibleDescription("Ada: 0% read");
 
   fireEvent.click(
-    await screen.findByRole("button", { name: "Bookmark chapter 1: The Pond" }),
+    await screen.findByRole("button", { name: "Mark chapter 1 complete: The Pond" }),
   );
   await waitFor(() => expect(bookButton).toHaveAccessibleDescription("Ada: 100% read"));
 
@@ -217,7 +217,7 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
   expect(shelfConditions.at(-1)).toBeNull();
   fireEvent.click(reloadedBook);
   const pondBookmark = await screen.findByRole("button", {
-    name: "Remove bookmark from chapter 1: The Pond",
+    name: "Mark chapter 1 incomplete: The Pond",
   });
   expect(pondBookmark).toHaveAttribute("aria-pressed", "true");
 
