@@ -63,6 +63,7 @@ var routeRules = map[string]routeRule{
 	"POST " + book + "/editions":                          {"A|E", AddOrEdit},
 	"GET " + edition:                                      {"M", Membership},
 	"PATCH " + edition:                                    {"E", EditBooks},
+	"DELETE " + edition:                                   {"E", EditBooks},
 	"PUT " + edition + "/chapters":                        {"E", EditBooks},
 	"GET " + book + "/progress":                           {"M", Membership},
 	"PUT " + book + "/progress/me":                        {"T", TrackProgress},

@@ -24,6 +24,7 @@ const shelfErrorCodes = {
   restore_conflict: true,
   confirmation_required: true,
   last_owner: true,
+  last_edition: true,
   stale_version: true,
   handle_taken: true,
   too_large: true,
