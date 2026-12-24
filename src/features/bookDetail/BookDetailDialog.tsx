@@ -85,6 +85,9 @@ export interface BookDetailDialogProps {
   onRetry?: () => void;
   onTrackProgress?: (editionId: string) => Promise<void> | void;
   onToggleChapter?: (chapterId: string, checked: boolean) => Promise<void> | void;
+  onToggleChaptersBatch?: (
+    changes: readonly { chapterId: string; checked: boolean }[],
+  ) => Promise<void> | void;
   onSetPosition?: (
     mode: ChapterPositionMode,
     chapterId?: string | null,
@@ -104,6 +107,7 @@ export interface BookDetailDialogProps {
   isTrackingPending?: boolean;
   progressBusy?: boolean;
   optimisticCheck?: { id: string; checked: boolean };
+  optimisticChecks?: Readonly<Record<string, boolean>>;
 }
 
 type ReaderTone = {
@@ -697,6 +701,7 @@ export function BookDetailDialog({
   onRetry,
   onTrackProgress,
   onToggleChapter,
+  onToggleChaptersBatch,
   onSetPosition,
   onSetStatus,
   onStopTracking,
@@ -713,6 +718,7 @@ export function BookDetailDialog({
   isTrackingPending = false,
   progressBusy = false,
   optimisticCheck,
+  optimisticChecks,
 }: BookDetailDialogProps) {
   const sectionRef = useRef<HTMLElement>(null);
   const manageDetailsRef = useRef<HTMLDetailsElement>(null);
@@ -726,6 +732,11 @@ export function BookDetailDialog({
   const pendingScrollChapterRef = useRef<string | null>(null);
   const autoAnchorKeyRef = useRef<string | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
+  const lastToggledChapterIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    lastToggledChapterIdRef.current = null;
+  }, [book?.id, edition?.id]);
 
   const titleId = useId();
   const authorId = useId();
@@ -928,14 +939,24 @@ export function BookDetailDialog({
     [mine?.checked_chapter_ids],
   );
 
+  const hasOptimisticChecks = Boolean(
+    optimisticCheck || (optimisticChecks && Object.keys(optimisticChecks).length > 0),
+  );
+
   const effectiveCheckedSet = useMemo(() => {
     const next = new Set(checkedSet);
+    if (optimisticChecks) {
+      for (const [id, checked] of Object.entries(optimisticChecks)) {
+        if (checked) next.add(id);
+        else next.delete(id);
+      }
+    }
     if (optimisticCheck) {
       if (optimisticCheck.checked) next.add(optimisticCheck.id);
       else next.delete(optimisticCheck.id);
     }
     return next;
-  }, [checkedSet, optimisticCheck]);
+  }, [checkedSet, optimisticCheck, optimisticChecks]);
 
   const sortedChapters = useMemo(() => {
     if (!edition) return [];
@@ -961,7 +982,7 @@ export function BookDetailDialog({
     if (!trackingViewedEdition || !edition || sortedChapters.length === 0 || myFinished) {
       return null;
     }
-    if (!optimisticCheck && mine?.current_chapter_id) {
+    if (!hasOptimisticChecks && mine?.current_chapter_id) {
       const explicit = sortedChapters.find((ch) => ch.id === mine.current_chapter_id);
       if (explicit) return explicit;
     }
@@ -972,9 +993,9 @@ export function BookDetailDialog({
   }, [
     edition,
     effectiveCheckedSet,
+    hasOptimisticChecks,
     mine?.current_chapter_id,
     myFinished,
-    optimisticCheck,
     sortedChapters,
     trackingViewedEdition,
   ]);
@@ -1000,7 +1021,7 @@ export function BookDetailDialog({
       const isYou = currentUserId !== null && rawReader.user_id === currentUserId;
       const applyOptimistic =
         isYou &&
-        Boolean(optimisticCheck) &&
+        hasOptimisticChecks &&
         Boolean(edition && mine && mine.edition_id === edition.id) &&
         sortedChapters.length > 0;
       const reader = applyOptimistic
@@ -1017,6 +1038,9 @@ export function BookDetailDialog({
         : rawReader;
       const hasChapters = reader.percent !== null && (reader.total > 0 || reader.status === "finished" || reader.current_page !== undefined);
       const tone = getReaderTone(reader.user_id, isYou);
+      const effectiveOptimisticFlag = hasOptimisticChecks
+        ? optimisticCheck ?? { id: "", checked: false }
+        : undefined;
       const chapterStatus = resolveReaderChapter(
         reader,
         isYou,
@@ -1024,7 +1048,7 @@ export function BookDetailDialog({
         edition,
         sortedChapters,
         effectiveCheckedSet,
-        optimisticCheck,
+        effectiveOptimisticFlag,
       );
 
       return {
@@ -1055,6 +1079,7 @@ export function BookDetailDialog({
     edition,
     editionLabelsById,
     effectiveCheckedSet,
+    hasOptimisticChecks,
     membersById,
     mine,
     optimisticCheck,
@@ -3140,10 +3165,18 @@ export function BookDetailDialog({
 
                       <ul aria-label="Chapters" className="divide-y divide-line/65 pb-4">
                         {visibleChapterItems.map(({ chapter, index, number }) => {
-                          const updating = optimisticCheck?.id === chapter.id;
+                          const hasSingleOptimistic = optimisticCheck?.id === chapter.id;
+                          const hasMapOptimistic = Boolean(
+                            optimisticChecks && Object.hasOwn(optimisticChecks, chapter.id),
+                          );
+                          const updating = hasSingleOptimistic || hasMapOptimistic;
                           const isChecked =
                             trackingViewedEdition &&
-                            (updating ? optimisticCheck.checked : checkedSet.has(chapter.id));
+                            (hasSingleOptimistic
+                              ? optimisticCheck.checked
+                              : hasMapOptimistic
+                                ? Boolean(optimisticChecks?.[chapter.id])
+                                : checkedSet.has(chapter.id));
                           const isPending = updating || pendingSet.has(chapter.id);
                           const interactive = trackingViewedEdition && canTrackProgress;
                           const isMyCurrent =
@@ -3206,10 +3239,47 @@ export function BookDetailDialog({
                                     aria-disabled={
                                       !interactive || isPending || progressBusy || !onToggleChapter
                                     }
-                                    onClick={() => {
-                                      if (interactive && !isPending && !progressBusy) {
-                                        void onToggleChapter?.(chapter.id, !isChecked);
+                                    onMouseDown={(event) => {
+                                      if (event.shiftKey) event.preventDefault();
+                                    }}
+                                    onClick={(event) => {
+                                      if (!interactive || isPending || progressBusy || !onToggleChapter) {
+                                        return;
                                       }
+                                      const nextChecked = !isChecked;
+                                      const anchorId = lastToggledChapterIdRef.current;
+                                      lastToggledChapterIdRef.current = chapter.id;
+                                      if (event.shiftKey && anchorId && anchorId !== chapter.id) {
+                                        const anchorIdx = sortedChapters.findIndex((ch) => ch.id === anchorId);
+                                        const currentIdx = sortedChapters.findIndex((ch) => ch.id === chapter.id);
+                                        if (anchorIdx >= 0 && currentIdx >= 0) {
+                                          const start = Math.min(anchorIdx, currentIdx);
+                                          const end = Math.max(anchorIdx, currentIdx);
+                                          const rangeChanges: { chapterId: string; checked: boolean }[] = [];
+                                          for (let i = start; i <= end; i += 1) {
+                                            const item = sortedChapters[i]!;
+                                            const itemPending =
+                                              pendingSet.has(item.id) ||
+                                              optimisticCheck?.id === item.id ||
+                                              Boolean(optimisticChecks && Object.hasOwn(optimisticChecks, item.id));
+                                            if (itemPending) continue;
+                                            if (effectiveCheckedSet.has(item.id) !== nextChecked) {
+                                              rangeChanges.push({ chapterId: item.id, checked: nextChecked });
+                                            }
+                                          }
+                                          if (rangeChanges.length > 0) {
+                                            if (onToggleChaptersBatch) {
+                                              void onToggleChaptersBatch(rangeChanges);
+                                            } else {
+                                              for (const change of rangeChanges) {
+                                                void onToggleChapter(change.chapterId, change.checked);
+                                              }
+                                            }
+                                            return;
+                                          }
+                                        }
+                                      }
+                                      void onToggleChapter(chapter.id, nextChecked);
                                     }}
                                     className={cx(
                                       "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent reduce-motion",
