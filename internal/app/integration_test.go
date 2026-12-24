@@ -70,6 +70,13 @@ func integrationDB(t *testing.T) *db.DB {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		for _, version := range []string{"0008_pdf_annotations", "0007_edition_pdfs"} {
+			if downScript, readErr := migrations.Migrations.ReadFile("migrations/" + version + ".down.sql"); readErr == nil {
+				if _, execErr := database.Exec(ctx, string(downScript)); execErr != nil {
+					t.Error(execErr)
+				}
+			}
+		}
 		if _, err := database.Exec(ctx, string(down)); err != nil {
 			t.Error(err)
 		}
