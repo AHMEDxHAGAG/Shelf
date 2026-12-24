@@ -41,7 +41,12 @@ type Profile = components["schemas"]["Profile"];
 type Invite = components["schemas"]["Invite"];
 type Card = components["schemas"]["Card"];
 type Panel = "members" | "invites" | "trash" | "rename" | "delete-space";
+type ShelfView = "shelf" | "index";
 type Navigation = ReturnType<typeof useShelfRoute>["navigate"];
+
+function parseShelfView(value: string | null): ShelfView {
+  return value === "index" || value === "list" ? "index" : "shelf";
+}
 
 const workspaceLayout = "mx-auto w-full max-w-[1760px] px-5 py-4 sm:px-8 sm:py-5 xl:px-12";
 const readingDeskLayout = "mx-auto w-full max-w-[1760px] px-5 py-0 sm:px-8 lg:py-0 xl:px-12";
@@ -227,6 +232,7 @@ function AuthenticatedShelf({
   const [spaces, setSpaces] = useState<Space[] | undefined>(() => joinedSpace ? [joinedSpace] : undefined);
   const [error, setError] = useState<string>();
   const [panelResetTick, setPanelResetTick] = useState(0);
+  const [shelfView, setShelfView] = useState<ShelfView>(() => parseShelfView(readPreference("shelf.view")));
   const [sound, setSound] = useState(() => readPreference("shelf.sound") === "on");
   const [reducedMotion, setReducedMotion] = useState(prefersReducedMotion);
   const audio = useRef<BookSounds>(null);
@@ -394,6 +400,11 @@ function AuthenticatedShelf({
               navigate(space.id, undefined, true);
             }
           }}
+          indexView={shelfView === "index"}
+          onViewChange={(next) => {
+            setShelfView(next);
+            writePreference("shelf.view", next);
+          }}
           sound={sound && !reducedMotion}
           reducedMotion={reducedMotion}
           onToggleSound={() => {
@@ -439,6 +450,8 @@ interface SpaceWorkspaceProps {
   panelResetTick: number;
   selectedBookId: string | null;
   onSelectBook: (id: string | null, fromShelf?: boolean) => void;
+  indexView: boolean;
+  onViewChange: (next: ShelfView) => void;
   sound: boolean;
   reducedMotion: boolean;
   onToggleSound: () => void;
@@ -455,6 +468,7 @@ interface SpaceWorkspaceProps {
 
 function SpaceWorkspace({
   space, profile, cache, panelResetTick, selectedBookId, onSelectBook,
+  indexView, onViewChange,
   sound, reducedMotion, onToggleSound, onBookOpenSound, onBookCloseSound,
   onSpaceSaved, onRefreshSpaces, onMembershipChanged, onOpenPortfolio, onDeleted, onLeft, onUnavailable,
 }: SpaceWorkspaceProps) {
@@ -488,7 +502,6 @@ function SpaceWorkspace({
   const trashCount = useTrashCount(space.id, flags.can_delete_books);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<ReadingStatusFilter>("all");
-  const [indexView, setIndexView] = useState(false);
   const [settings, setSettings] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [panel, setPanel] = useState<Panel>();
@@ -707,10 +720,10 @@ function SpaceWorkspace({
             </p>
           </div>
           <div role="group" aria-label="Collection view" className="view-switch" data-index={indexView}>
-            <button aria-label="Shelf view" aria-pressed={!indexView} onClick={() => setIndexView(false)}>
+            <button aria-label="Shelf view" aria-pressed={!indexView} onClick={() => onViewChange("shelf")}>
               <Library size={17} aria-hidden="true" /><span className="hidden sm:inline">Shelf</span>
             </button>
-            <button aria-label="Index view" aria-pressed={indexView} onClick={() => setIndexView(true)}>
+            <button aria-label="Index view" aria-pressed={indexView} onClick={() => onViewChange("index")}>
               <List size={17} aria-hidden="true" /><span className="hidden sm:inline">Index</span>
             </button>
           </div>
@@ -984,7 +997,13 @@ function SpaceWorkspace({
       <div hidden={!browsing}>
         {books ? books.length ? (
           indexView ? (
-            <BookIndex books={books} userId={profile.id} onSelect={selectBook} />
+            <BookIndex
+              books={books}
+              userId={profile.id}
+              membersById={membersById}
+              onSelect={selectBook}
+              onBookSound={onBookOpenSound}
+            />
           ) : <Shelf3D books={books} membersById={membersById} selectedBookId={selectedBookId}
             onSelectBook={selectBook} onBookSound={onBookOpenSound} />
         ) : (
