@@ -168,7 +168,7 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
     );
   const app = mount();
   fireEvent.click(await screen.findByRole("button", { name: /create space/i }));
-  const spaceForm = screen.getByLabelText("Space name").closest("form")!;
+  const spaceForm = (await screen.findByLabelText("Space name")).closest("form")!;
   fireEvent.change(within(spaceForm).getByLabelText("Space name"), { target: { value: space.name } });
   fireEvent.click(within(spaceForm).getByRole("button", { name: "Create space" }));
   await screen.findByText("This shelf is empty");
