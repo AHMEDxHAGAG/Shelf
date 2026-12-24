@@ -235,6 +235,18 @@ describe("BookDetailDialog", () => {
     ).toBeInTheDocument();
 
     expect(screen.getByText("1/2")).toBeInTheDocument();
+    // Solo readers still get an always-visible progress summary in the book column.
+    expect(screen.getByText("Your progress")).toBeInTheDocument();
+    expect(screen.getByText("50%")).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: "Your reading progress" })).toHaveAttribute(
+      "aria-valuenow",
+      "50",
+    );
+    expect(screen.getByText(/1\/2 chapters · Ch\. 2 of 2/)).toBeInTheDocument();
+    // Narrow-column regression: titles wrap by word, not character-by-character,
+    // and the hover-only Set bookmark button reserves no layout width.
+    expect(screen.getByText("A Warrior in the Mist")).not.toHaveClass("wrap-anywhere");
+    expect(screen.getByText("A Warrior in the Mist")).toHaveClass("break-words");
     const ch1 = screen.getByRole("button", {
       name: "Remove bookmark from chapter 1: A Warrior in the Mist",
     });

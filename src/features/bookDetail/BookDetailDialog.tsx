@@ -1662,6 +1662,44 @@ export function BookDetailDialog({
                   </details>
                 </div>
               ) : null}
+
+              {/* Solo progress — keeps reading progress always visible when
+                  there is no Reading Circle column to pin. */}
+              {!hasReadingCircle && trackingViewedEdition && sortedChapters.length > 0 ? (
+                <section aria-label="Your reading progress" className="mt-5 border-t border-line/70 pt-4">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <h3 className="text-[10px] font-semibold tracking-[0.14em] text-muted uppercase">
+                      Your progress
+                    </h3>
+                    <span className="text-xs font-semibold text-accent tabular-nums">
+                      {Math.round((effectiveDoneCount / sortedChapters.length) * 100)}%
+                    </span>
+                  </div>
+                  <div
+                    role="progressbar"
+                    aria-label="Your reading progress"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round((effectiveDoneCount / sortedChapters.length) * 100)}
+                    className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-line/80"
+                  >
+                    <div
+                      className="h-full rounded-full bg-accent transition-[width] duration-300 reduce-motion"
+                      style={{
+                        width: `${Math.round((effectiveDoneCount / sortedChapters.length) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                  <p className="mt-2 text-xs text-muted tabular-nums">
+                    {effectiveDoneCount}/{sortedChapters.length} chapters
+                    {myFinished
+                      ? " · Finished"
+                      : myCurrentChapter
+                        ? ` · Ch. ${myCurrentChapter.position + 1} of ${sortedChapters.length}`
+                        : " · Not started"}
+                  </p>
+                </section>
+              ) : null}
             </aside>
 
             {/* Mobile (<1024px) Pinned Bookmark Bar + Segmented Reading Circle | Chapters Switch */}
@@ -2072,8 +2110,9 @@ export function BookDetailDialog({
                 />
               </div>
 
-              {/* Pinned Top Control Header (Never Scrolls Away on Desktop) */}
-              <div className="shrink-0 border-b border-line/85 pb-3">
+              {/* Pinned Top Control Header (Never Scrolls Away on Desktop;
+                  sticky in page-scroll/mobile contexts so progress stays visible) */}
+              <div className="shrink-0 border-b border-line/85 pb-3 max-lg:sticky max-lg:top-0 max-lg:z-10 max-lg:bg-canvas">
                 {!hasReadingCircle ? (
                   <p className="mb-2.5 text-xs text-muted">
                     Reading solo — invite friends from Space settings to follow each other&apos;s
@@ -2591,7 +2630,7 @@ export function BookDetailDialog({
                                   <span
                                     dir="auto"
                                     className={cx(
-                                      "min-w-0 flex-1 text-sm leading-snug wrap-anywhere",
+                                      "min-w-0 flex-1 text-sm leading-snug break-words",
                                       isChecked
                                         ? "text-muted line-through decoration-muted/35"
                                         : isMyCurrent
@@ -2605,7 +2644,7 @@ export function BookDetailDialog({
                               ) : (
                                 <span
                                   dir="auto"
-                                  className="min-w-0 flex-1 text-sm leading-snug text-ink wrap-anywhere"
+                                  className="min-w-0 flex-1 text-sm leading-snug text-ink break-words"
                                 >
                                   {chapter.title}
                                 </span>
@@ -2673,7 +2712,7 @@ export function BookDetailDialog({
                                     disabled={progressBusy || isPending}
                                     aria-label={`Set ${chapter.title} as current chapter`}
                                     onClick={() => handleRequestSetChapter(chapter, index)}
-                                    className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-accent opacity-0 transition-opacity hover:bg-accent/10 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40"
+                                    className="absolute top-1/2 right-1 z-10 inline-flex min-h-7 -translate-y-1/2 items-center gap-1 rounded-md bg-surface/95 px-2 py-1 text-[11px] font-medium whitespace-nowrap text-accent opacity-0 shadow-sm ring-1 ring-line/70 transition-opacity hover:bg-accent/10 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40"
                                   >
                                     <Bookmark className="h-3 w-3 shrink-0" aria-hidden="true" />
                                     <span>Set bookmark</span>
