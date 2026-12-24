@@ -228,6 +228,17 @@ func (r routes) get(w http.ResponseWriter, req *http.Request) {
 	httpx.JSON(w, http.StatusOK, result)
 }
 
+func staleVersion(resource string, current int64) *httpx.Error {
+	err := httpx.Stale(current)
+	switch resource {
+	case "edition_version":
+		err.Message = "The edition changed since it was read (edition_version)."
+	case "tracking_version":
+		err.Message = "Your reading progress changed since it was read (tracking_version)."
+	}
+	return err
+}
+
 func (r routes) selectEdition(w http.ResponseWriter, req *http.Request) {
 	spaceID, bookID, err := BookPath(req)
 	if err != nil {
@@ -273,7 +284,7 @@ func (r routes) selectEdition(w http.ResponseWriter, req *http.Request) {
 			return false, err
 		}
 		if currentVersion != version {
-			return false, httpx.Stale(currentVersion)
+			return false, staleVersion("tracking_version", currentVersion)
 		}
 		if currentEdition == editionID {
 			return false, nil
@@ -344,10 +355,10 @@ func (r routes) check(w http.ResponseWriter, req *http.Request) {
 			return false, err
 		}
 		if currentVersion != version || selected != editionID {
-			return false, httpx.Stale(currentVersion)
+			return false, staleVersion("tracking_version", currentVersion)
 		}
 		if currentEditionVersion != editionVersion {
-			return false, httpx.Stale(currentEditionVersion)
+			return false, staleVersion("edition_version", currentEditionVersion)
 		}
 		query := `DELETE FROM shelf.chapter_checks
 			WHERE space_id = $1 AND book_id = $2 AND user_id = $3 AND edition_id = $4 AND chapter_id = $5`
@@ -359,10 +370,26 @@ func (r routes) check(w http.ResponseWriter, req *http.Request) {
 		if err != nil || tag.RowsAffected() == 0 {
 			return false, err
 		}
-		_, err = tx.Exec(ctx, `UPDATE shelf.tracking SET version = version + 1, updated_at = now(),
-			page_chapter_id = CASE WHEN $5 AND page_chapter_id = $4 THEN NULL ELSE page_chapter_id END,
-			current_page = CASE WHEN $5 AND page_chapter_id = $4 THEN NULL ELSE current_page END
-			WHERE space_id = $1 AND book_id = $2 AND user_id = $3`, spaceID, bookID, sub, chapterID, *input.Checked)
+		_, err = tx.Exec(ctx, `WITH cur AS (
+				SELECT ch.id
+				FROM shelf.chapters ch
+				WHERE ch.edition_id = $4
+					AND ch.retired_at IS NULL
+					AND NOT EXISTS (
+						SELECT 1 FROM shelf.chapter_checks ck
+						WHERE ck.space_id = $1
+							AND ck.user_id = $3
+							AND ck.book_id = $2
+							AND ck.edition_id = $4
+							AND ck.chapter_id = ch.id
+					)
+				ORDER BY ch.position ASC
+				LIMIT 1
+			)
+			UPDATE shelf.tracking t SET version = t.version + 1, updated_at = now(),
+				page_chapter_id = CASE WHEN t.page_chapter_id IS DISTINCT FROM (SELECT id FROM cur) THEN NULL ELSE t.page_chapter_id END,
+				current_page = CASE WHEN t.page_chapter_id IS DISTINCT FROM (SELECT id FROM cur) THEN NULL ELSE t.current_page END
+			WHERE t.space_id = $1 AND t.book_id = $2 AND t.user_id = $3`, spaceID, bookID, sub, editionID)
 		return true, err
 	})
 }
@@ -472,7 +499,7 @@ func (r routes) setPosition(w http.ResponseWriter, req *http.Request) {
 			return false, err
 		}
 		if currentEditionVersion != parsed.editionVersion {
-			return false, httpx.Stale(currentEditionVersion)
+			return false, staleVersion("edition_version", currentEditionVersion)
 		}
 
 		var selected uuid.UUID
@@ -486,7 +513,7 @@ func (r routes) setPosition(w http.ResponseWriter, req *http.Request) {
 		} else if err != nil {
 			return false, err
 		} else if currentVersion != parsed.version || selected != editionID {
-			return false, httpx.Stale(currentVersion)
+			return false, staleVersion("tracking_version", currentVersion)
 		}
 
 		if parsed.mode == positionPage {
@@ -498,7 +525,10 @@ func (r routes) setPosition(w http.ResponseWriter, req *http.Request) {
 				return false, err
 			}
 			if mine.CurrentChapterID == nil || *mine.CurrentChapterID != parsed.chapterID {
-				return false, httpx.Stale(currentVersion)
+				return false, staleVersion("tracking_version", currentVersion)
+			}
+			if input.Page == nil && mine.CurrentPage == nil {
+				return false, nil
 			}
 			tag, err := tx.Exec(ctx, `UPDATE shelf.tracking SET version = version + 1, updated_at = now(),
 				page_chapter_id = CASE WHEN $5::integer IS NULL THEN NULL ELSE $4::uuid END,

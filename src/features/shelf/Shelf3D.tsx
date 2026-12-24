@@ -204,11 +204,11 @@ interface ShelfSlot {
 function arrangeBooks(
   books: Card[],
   width: number,
+  compact: boolean,
   coverRatios: Readonly<Record<string, number>>,
   palettes: Readonly<Record<string, SpinePalette>>,
 ) {
   const rows: ShelfSlot[][] = [];
-  const compact = width < compactWidth;
   const inset = compact ? 14 : 24;
   const usableWidth = Math.max(160, width - inset * 2);
   const bookHeight = compact ? 162 : 200;
@@ -287,7 +287,7 @@ export function Shelf3D({
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const restoreFocus = useRef<string | null>(null);
   const touch = useRef<{ x: number; y: number; moved: boolean }>(null);
-  const [width, setWidth] = useState(0);
+  const [size, setSize] = useState({ outerWidth: 0, innerWidth: 0 });
   const [coverRatios, setCoverRatios] = useState<Record<string, number>>({});
   const [palettesByUrl, setPalettesByUrl] = useState<Record<string, SpinePalette>>({});
   const [loadedCovers, setLoadedCovers] = useState<Record<string, CoverCorsMode>>({});
@@ -339,30 +339,35 @@ export function Shelf3D({
     return map;
   }, [books, palettesByUrl]);
 
-  const effectiveWidth = width || defaultDesktopWidth;
+  const isCompact = size.outerWidth > 0 && size.outerWidth < compactWidth;
+  const effectiveWidth = size.innerWidth || defaultDesktopWidth;
   const rows = useMemo(
-    () => arrangeBooks(books, effectiveWidth, coverRatios, palettes),
-    [books, effectiveWidth, coverRatios, palettes],
+    () => arrangeBooks(books, effectiveWidth, isCompact, coverRatios, palettes),
+    [books, effectiveWidth, isCompact, coverRatios, palettes],
   );
   const hasBooks = rows.length > 0;
   const tabBook = books.find((book) => book.id === activeBook)?.id ?? books[0]?.id;
 
   useLayoutEffect(() => {
     const element = shelf.current;
-    let lastWidth = 0;
+    let lastOuterWidth = 0;
+    let lastInnerWidth = 0;
 
     const measureWidth = () => {
       if (!element) return;
+      const outerWidth = Math.floor(element.clientWidth);
       const { paddingLeft, paddingRight } = getComputedStyle(element);
       const padding = (parseFloat(paddingLeft) || 0) + (parseFloat(paddingRight) || 0);
-      const nextWidth = Math.floor(element.clientWidth - padding);
-      if (nextWidth <= 0 || nextWidth === lastWidth) return;
-      lastWidth = nextWidth;
+      const innerWidth = Math.floor(element.clientWidth - padding);
+      if (outerWidth <= 0 || innerWidth <= 0) return;
+      if (outerWidth === lastOuterWidth && innerWidth === lastInnerWidth) return;
+      lastOuterWidth = outerWidth;
+      lastInnerWidth = innerWidth;
       if (element.contains(document.activeElement)) {
         restoreFocus.current =
           (document.activeElement as HTMLElement).dataset.bookTrigger ?? null;
       }
-      setWidth(nextWidth);
+      setSize({ outerWidth, innerWidth });
     };
 
     measureWidth();
@@ -386,7 +391,11 @@ export function Shelf3D({
     if (bookId && document.activeElement === document.body) {
       buttons.current.get(bookId)?.focus({ preventScroll: true });
     }
-  }, [width]);
+  }, [size]);
+
+  useEffect(() => {
+    setHoveredBook(null);
+  }, [selectedBookId]);
 
   useEffect(() => {
     if (!shelf.current || typeof IntersectionObserver === "undefined") return;
@@ -420,6 +429,10 @@ export function Shelf3D({
     row: number,
     slot: ShelfSlot,
   ) {
+    if (event.altKey || event.ctrlKey || event.metaKey) {
+      return;
+    }
+
     if (event.key === "Escape") {
       setRestingBook(slot.book.id);
       return;
@@ -465,7 +478,7 @@ export function Shelf3D({
       className="shelf3d"
       aria-label="Bookshelf"
       dir="ltr"
-      data-compact={width > 0 && width < compactWidth ? true : undefined}
+      data-compact={isCompact ? true : undefined}
       style={{ "--shelf-gap": `${bookGap}px` } as CSSProperties}
     >
       {rows.map((slots, row) => {
@@ -613,6 +626,7 @@ export function Shelf3D({
                         const dragged = event.detail > 0 && touch.current?.moved;
                         touch.current = null;
                         if (dragged) return;
+                        setHoveredBook(null);
                         setRestingBook(null);
                         onBookSound?.();
                         const anchor =

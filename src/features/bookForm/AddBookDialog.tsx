@@ -3,6 +3,7 @@ import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import {
   ChapterEditor,
+  MAX_CHAPTERS,
   MAX_CHAPTER_TITLE_LENGTH,
   createChapterRow,
   rowsToChapterInputs,
@@ -10,6 +11,7 @@ import {
 } from "@/features/chapters";
 import type { OpenLibraryTocEntry } from "@/lib/toc";
 import { Button, Dialog, ErrorBanner } from "@/ui";
+import { parseOptionalIsbn13 } from "./isbn";
 
 type Book = components["schemas"]["Book"];
 type BookDraft = components["schemas"]["BookDraft"];
@@ -156,9 +158,7 @@ export function AddBookDialog({
   const olEditionIdId = useId();
   const pagesId = useId();
 
-  useEffect(() => {
-    if (!open) return;
-    setMode(defaultMode);
+  function resetDraftFields() {
     setTitle("");
     setAuthor("");
     setDescription("");
@@ -172,15 +172,34 @@ export function AddBookDialog({
     setChapterRows(createInitialRows());
     setTocSource("manual");
     setOlTocEntries(undefined);
-    setSubmitting(false);
     setError(null);
     setConflict(null);
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    setMode(defaultMode);
+    resetDraftFields();
+    setSubmitting(false);
     setPendingEditionBookId(null);
   }, [open, defaultMode]);
 
   useEffect(() => {
-    if (open && mode === "manual") titleInputRef.current?.focus();
+    if (!open) return;
+    if (mode === "manual") {
+      titleInputRef.current?.focus();
+    } else if (mode === "search") {
+      const searchInput = document.getElementById("book-search-input");
+      if (searchInput instanceof HTMLElement) {
+        searchInput.focus({ preventScroll: true });
+      }
+    }
   }, [open, mode]);
+
+  function clearFieldFeedback() {
+    if (error) setError(null);
+    if (conflict) setConflict(null);
+  }
 
   function handleSelectPrefill(prefill: AddBookPrefill) {
     setTitle(prefill.title);
@@ -191,8 +210,13 @@ export function AddBookDialog({
     setOlWorkId(prefill.ol_work_id ?? "");
     const firstEdition = prefill.editions[0];
     const tocEdition = prefill.editions.find((ed) => ed.chapters.length > 0) ?? firstEdition;
+    const resolvedIsbn =
+      firstEdition?.isbn13 ??
+      prefill.editions.find((ed) => ed.isbn13)?.isbn13 ??
+      prefill.isbn13 ??
+      "";
     setEditionLabel(firstEdition?.label ?? DEFAULT_EDITION_LABEL);
-    setIsbn13(firstEdition?.isbn13 ?? prefill.isbn13 ?? "");
+    setIsbn13(resolvedIsbn);
     setOlEditionId(firstEdition?.ol_edition_id ?? "");
     setPages(
       firstEdition?.pages != null
@@ -234,14 +258,20 @@ export function AddBookDialog({
       parsedPages = numericPages;
     }
 
+    const parsedIsbn = parseOptionalIsbn13(isbn13);
+    if (!parsedIsbn.ok) return parsedIsbn.error;
+
     const chapters = rowsToChapterInputs(chapterRows).map(({ title: chTitle }) => ({ title: chTitle }));
+    if (chapters.length > MAX_CHAPTERS) {
+      return `An edition can have at most ${MAX_CHAPTERS.toLocaleString()} chapters.`;
+    }
     if (chapters.some((ch) => Array.from(ch.title).length > MAX_CHAPTER_TITLE_LENGTH)) {
       return `Each chapter title must be ${MAX_CHAPTER_TITLE_LENGTH} characters or fewer.`;
     }
 
     return {
       label: trimmedLabel,
-      isbn13: isbn13.trim() || null,
+      isbn13: parsedIsbn.value,
       ol_edition_id: olEditionId.trim() || null,
       pages: parsedPages,
       toc_source: tocSource,
@@ -392,7 +422,7 @@ export function AddBookDialog({
       onClose={mode === "manual" && renderSearchStep && !conflict ? () => setMode("search") : onClose}
       title="Add a book"
       size="xl"
-      initialFocusRef={titleInputRef}
+      initialFocusRef={mode === "manual" ? titleInputRef : undefined}
       dismissible={!submitting && !pendingEditionBookId}
     >
       <div className="space-y-5">
@@ -563,7 +593,10 @@ export function AddBookDialog({
           <div>
             {renderSearchStep({
               onSelectPrefill: handleSelectPrefill,
-              onSwitchToManual: () => setMode("manual"),
+              onSwitchToManual: () => {
+                resetDraftFields();
+                setMode("manual");
+              },
             })}
           </div>
         ) : (
@@ -581,7 +614,7 @@ export function AddBookDialog({
                   value={title}
                   onChange={(event) => {
                     setTitle(event.target.value);
-                    if (error) setError(null);
+                    clearFieldFeedback();
                   }}
                   placeholder="e.g. The Left Hand of Darkness"
                   className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-base text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
@@ -599,12 +632,30 @@ export function AddBookDialog({
                   value={author}
                   onChange={(event) => {
                     setAuthor(event.target.value);
-                    if (error) setError(null);
+                    clearFieldFeedback();
                   }}
                   placeholder="e.g. Ursula K. Le Guin"
                   className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-base text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
                 />
               </div>
+            </div>
+
+            <div>
+              <label htmlFor={isbnId} className="block text-sm font-medium text-ink">
+                ISBN-10 or ISBN-13 <span className="font-normal text-muted">(optional)</span>
+              </label>
+              <input
+                id={isbnId}
+                type="text"
+                inputMode="text"
+                value={isbn13}
+                onChange={(event) => {
+                  setIsbn13(event.target.value);
+                  clearFieldFeedback();
+                }}
+                placeholder="e.g. 9780441478125"
+                className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent sm:max-w-xs"
+              />
             </div>
 
               {renderCoverPicker ? (
@@ -651,7 +702,7 @@ export function AddBookDialog({
                   value={olWorkId}
                   onChange={(event) => {
                     setOlWorkId(event.target.value);
-                    if (error) setError(null);
+                    clearFieldFeedback();
                   }}
                   placeholder="e.g. OL45804W"
                   className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
@@ -698,40 +749,21 @@ export function AddBookDialog({
                 </div>
               </div>
 
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label htmlFor={isbnId} className="block text-sm font-medium text-ink">
-                    ISBN-10 or ISBN-13 <span className="font-normal text-muted">(optional)</span>
-                  </label>
-                  <input
-                    id={isbnId}
-                    type="text"
-                    value={isbn13}
-                    onChange={(event) => {
-                      setIsbn13(event.target.value);
-                      if (error) setError(null);
-                    }}
-                    placeholder="e.g. 9780441478125"
-                    className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor={olEditionIdId} className="block text-sm font-medium text-ink">
-                    Open Library edition ID <span className="font-normal text-muted">(optional)</span>
-                  </label>
-                  <input
-                    id={olEditionIdId}
-                    type="text"
-                    value={olEditionId}
-                    onChange={(event) => {
-                      setOlEditionId(event.target.value);
-                      if (error) setError(null);
-                    }}
-                    placeholder="e.g. OL7353617M"
-                    className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-                  />
-                </div>
+              <div>
+                <label htmlFor={olEditionIdId} className="block text-sm font-medium text-ink">
+                  Open Library edition ID <span className="font-normal text-muted">(optional)</span>
+                </label>
+                <input
+                  id={olEditionIdId}
+                  type="text"
+                  value={olEditionId}
+                  onChange={(event) => {
+                    setOlEditionId(event.target.value);
+                    clearFieldFeedback();
+                  }}
+                  placeholder="e.g. OL7353617M"
+                  className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                />
               </div>
             </details>
 

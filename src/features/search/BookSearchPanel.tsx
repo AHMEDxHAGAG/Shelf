@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { BookOpen, ChevronRight, Loader2, PenLine, Search } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
@@ -17,7 +17,11 @@ export interface BookSearchPanelProps {
 }
 
 const MAX_QUERY_LENGTH = 200;
-const MIN_SEARCH_LENGTH = 4;
+const MIN_SEARCH_LENGTH = 3;
+
+function codePointLength(value: string): number {
+  return Array.from(value).length;
+}
 
 function providerLabel(provider: Hit["provider"]): string {
   return provider === "ol" ? "Open Library" : "Google Books";
@@ -84,7 +88,7 @@ export function BookSearchPanel({
   const runSearch = useCallback(
     async (rawQuery: string, cursor?: string) => {
       const q = rawQuery.trim();
-      if (q.length < MIN_SEARCH_LENGTH) {
+      if (codePointLength(q) < MIN_SEARCH_LENGTH) {
         setSearchError(
           `Type at least ${MIN_SEARCH_LENGTH} characters to search — try a longer title, author, or ISBN.`,
         );
@@ -173,7 +177,11 @@ export function BookSearchPanel({
         if (!data) {
           throw new Error("Missing book details from provider.");
         }
-        onSelectPrefill(data);
+        onSelectPrefill(
+          data.isbn13 == null && hit.isbn13 != null
+            ? { ...data, isbn13: hit.isbn13 }
+            : data,
+        );
       } catch (error) {
         if (controller.signal.aborted || isAbortError(error)) return;
         setPrefillError({
@@ -196,12 +204,18 @@ export function BookSearchPanel({
   const showEmptyResults =
     activeQuery !== null && !isSearching && !searchError && hits.length === 0;
 
-  const trimmedQueryLength = queryInput.trim().length;
+  const trimmedQueryLength = codePointLength(queryInput.trim());
   const showShortQueryHint = trimmedQueryLength > 0 && trimmedQueryLength < MIN_SEARCH_LENGTH;
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (isSearching) return;
+    void runSearch(queryInput);
+  };
 
   return (
     <section aria-label="Search for a book" className={cx("space-y-5", className)}>
-      <div className="flex items-start gap-2">
+      <form onSubmit={handleSubmit} className="flex items-start gap-2">
         <div className="relative min-w-0 flex-1">
           <label htmlFor="book-search-input" className="sr-only">
             Search by title, author, or ISBN
@@ -214,7 +228,13 @@ export function BookSearchPanel({
             id="book-search-input"
             type="search"
             value={queryInput}
-            onChange={(event) => setQueryInput(event.target.value)}
+            onChange={(event) => {
+              setQueryInput(event.target.value);
+              if (searchError) {
+                setSearchError(null);
+                setActiveQuery(null);
+              }
+            }}
             placeholder="Search by title, author, or ISBN"
             maxLength={MAX_QUERY_LENGTH}
             autoComplete="off"
@@ -224,14 +244,13 @@ export function BookSearchPanel({
           />
         </div>
         <Button
-          type="button"
+          type="submit"
           className="min-h-11 shrink-0"
           disabled={trimmedQueryLength < MIN_SEARCH_LENGTH || isSearching}
-          onClick={() => void runSearch(queryInput)}
         >
           Search
         </Button>
-      </div>
+      </form>
 
       {showShortQueryHint ? (
         <p id="book-search-hint" className="-mt-3 text-xs text-muted">

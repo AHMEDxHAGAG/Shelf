@@ -191,7 +191,79 @@ describe("resizeCover", () => {
     ]);
   });
 
-  it("throws output_too_large when even lowest quality exceeds 480,000 bytes", async () => {
+  it("accepts image/jpg and infers MIME from file extension when file.type is empty", async () => {
+    installImageBitmapMock(600, 900);
+    installCanvasMock({
+      toBlobImpl: (mime) => makeSizedBlob(mime, 50_000),
+    });
+
+    const jpgMime = new File([new Uint8Array(1024)], "cover.jpg", { type: "image/jpg" });
+    await expect(resizeCover(jpgMime)).resolves.toMatchObject({ mime: "image/webp", width: 600 });
+
+    for (const filename of ["cover.jpg", "cover.JPEG", "cover.png", "cover.webp"]) {
+      const noMime = new File([new Uint8Array(1024)], filename, { type: "" });
+      await expect(resizeCover(noMime)).resolves.toMatchObject({ mime: "image/webp" });
+    }
+
+    const unknownExt = new File([new Uint8Array(1024)], "notes.txt", { type: "" });
+    await expect(resizeCover(unknownExt)).rejects.toMatchObject<Partial<CoverImageError>>({
+      code: "not_image",
+    });
+
+    const spoofedExt = new File([new Uint8Array(1024)], "fake.jpg", { type: "text/plain" });
+    await expect(resizeCover(spoofedExt)).rejects.toMatchObject<Partial<CoverImageError>>({
+      code: "not_image",
+    });
+  });
+
+  it("falls through from WebP to JPEG when WebP stays oversized at all qualities", async () => {
+    installImageBitmapMock(1000, 1500);
+    const { toBlobCalls } = installCanvasMock({
+      toBlobImpl: (mime, quality) => {
+        if (mime === "image/webp") return makeSizedBlob(mime, 520_000);
+        if (quality <= 0.72) return makeSizedBlob(mime, 320_000);
+        return makeSizedBlob(mime, 510_000);
+      },
+    });
+
+    const input = new File([new Uint8Array(2048)], "cover.jpg", { type: "image/jpeg" });
+    const result = await resizeCover(input);
+
+    expect(result.mime).toBe("image/jpeg");
+    expect(result.width).toBe(800);
+    expect(result.height).toBe(1200);
+    expect(result.bytes).toBe(320_000);
+    expect(toBlobCalls).toEqual([
+      ...QUALITY_STEPS.map((quality) => ({ mime: "image/webp", quality })),
+      { mime: "image/jpeg", quality: 0.85 },
+      { mime: "image/jpeg", quality: 0.72 },
+    ]);
+  });
+
+  it("iteratively scales dimensions down when initial size exceeds maxOutputBytes", async () => {
+    installImageBitmapMock(1200, 1200);
+    const { canvasSizes, toBlobCalls } = installCanvasMock({
+      toBlobImpl: (mime) => {
+        const latest = canvasSizes[canvasSizes.length - 1];
+        if (latest && Math.max(latest.width, latest.height) <= 960) {
+          return makeSizedBlob(mime, 280_000);
+        }
+        return makeSizedBlob(mime, 500_000);
+      },
+    });
+
+    const input = new File([new Uint8Array(4096)], "busy.png", { type: "image/png" });
+    const result = await resizeCover(input);
+
+    expect(result.mime).toBe("image/webp");
+    expect(result.width).toBe(960);
+    expect(result.height).toBe(960);
+    expect(result.bytes).toBe(280_000);
+    // Tried all WebP + JPEG quality steps at 1200 before scaling down to 960.
+    expect(toBlobCalls).toHaveLength(QUALITY_STEPS.length * 2 + 1);
+  });
+
+  it("throws output_too_large after exhausting formats, qualities, and downscaled sizes", async () => {
     installImageBitmapMock(1200, 1200);
     const { toBlobCalls } = installCanvasMock({
       toBlobImpl: (mime) => makeSizedBlob(mime, 480_000),
@@ -201,7 +273,9 @@ describe("resizeCover", () => {
     await expect(resizeCover(input)).rejects.toMatchObject<Partial<CoverImageError>>({
       code: "output_too_large",
     });
-    expect(toBlobCalls).toHaveLength(QUALITY_STEPS.length);
+    expect(toBlobCalls.some((c) => c.mime === "image/webp")).toBe(true);
+    expect(toBlobCalls.some((c) => c.mime === "image/jpeg")).toBe(true);
+    expect(toBlobCalls.length).toBeGreaterThan(QUALITY_STEPS.length * 2);
   });
 
   it("falls back to HTMLImageElement when createImageBitmap is unavailable", async () => {

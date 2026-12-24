@@ -64,9 +64,9 @@ func pdfIntegrationDB(t *testing.T) pdfTestFixture {
 	}
 
 	execSQL("0001_shelf.up.sql")
-	execSQL("0006_edition_pdfs.up.sql")
+	execSQL("0007_edition_pdfs.up.sql")
 	t.Cleanup(func() {
-		downPDF, err := migrations.Migrations.ReadFile("migrations/0006_edition_pdfs.down.sql")
+		downPDF, err := migrations.Migrations.ReadFile("migrations/0007_edition_pdfs.down.sql")
 		if err == nil {
 			_, _ = database.Exec(context.Background(), string(downPDF))
 		}
@@ -76,9 +76,9 @@ func pdfIntegrationDB(t *testing.T) pdfTestFixture {
 		}
 	})
 
-	// Rehearse 0006 down -> up on the live database before seeding rows.
-	execSQL("0006_edition_pdfs.down.sql")
-	execSQL("0006_edition_pdfs.up.sql")
+	// Rehearse 0007 down -> up on the live database before seeding rows.
+	execSQL("0007_edition_pdfs.down.sql")
+	execSQL("0007_edition_pdfs.up.sql")
 
 	spaceID := uuid.New()
 	bookID := uuid.New()

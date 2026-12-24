@@ -184,7 +184,14 @@ func (c *Client) requireAccess(ctx context.Context, r *http.Request) (uuid.UUID,
 	if err != nil {
 		return uuid.Nil, err
 	}
-	member, err := policy.Require(ctx, c.database, spaceID, auth.Subject(ctx), policy.Membership)
+	sub := auth.Subject(ctx)
+	if member, ok := policy.MemberFromContext(ctx, spaceID); ok && member.Profile.ID == sub {
+		if !member.Flags.Add && !member.Flags.Edit {
+			return uuid.Nil, httpx.Forbidden
+		}
+		return spaceID, nil
+	}
+	member, err := policy.Require(ctx, c.database, spaceID, sub, policy.Membership)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -277,38 +284,33 @@ func (c *Client) search(ctx context.Context, query, code string, offset int) (Pa
 		return items
 	}
 
-	// Check the first OL page before going to Google on a later page of an empty OL search.
-	olOffset := offset
-	if c.googleKey != "" {
-		olOffset = 0
-	}
-	ol, err := olPage(olOffset)
-	if err != nil {
-		return PageHit{}, 0, err
-	}
+	ol, olErr := olPage(offset)
 	items := toHits(ol.Docs)
-	if len(items) > 0 || c.googleKey == "" {
-		if olOffset != offset {
-			ol, err = olPage(offset)
-			if err != nil {
-				return PageHit{}, 0, err
-			}
-			items = toHits(ol.Docs)
+	if olErr == nil {
+		if len(items) > 0 || c.googleKey == "" || (offset > 0 && ol.total() > 0) {
+			return PageHit{Items: items}, nextOffset(offset, len(ol.Docs), ol.total()), nil
 		}
-		return PageHit{Items: items}, nextOffset(offset, len(ol.Docs), ol.total()), nil
+	} else if c.googleKey == "" || ctx.Err() != nil {
+		return PageHit{}, 0, olErr
+	} else {
+		slog.WarnContext(ctx, "Open Library search failed; falling back to Google Books", "err", olErr)
 	}
 
 	google, stale, err := c.googleSearch(ctx, query, offset, pageSize)
 	if errors.Is(err, errNotFound) {
+		if olErr != nil {
+			return PageHit{}, 0, olErr
+		}
 		return PageHit{Items: items}, 0, nil
 	}
 	if err != nil {
+		if olErr != nil {
+			return PageHit{}, 0, olErr
+		}
 		return PageHit{}, 0, err
 	}
-	if !stale {
-		if err := c.rememberGoogleCovers(ctx, google.Items); err != nil {
-			return PageHit{}, 0, err
-		}
+	if err := c.rememberGoogleCovers(ctx, google.Items); err != nil {
+		slog.WarnContext(ctx, "failed to cache Google Books thumbnails", "stale", stale, "err", err)
 	}
 	for _, volume := range google.Items {
 		hit := volume.hit()

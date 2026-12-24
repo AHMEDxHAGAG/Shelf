@@ -2,14 +2,18 @@ package books
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
+	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
+	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
 	"github.com/AHMEDxHAGAG/Shelf/internal/progress"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func checkEditionIDs(ctx context.Context, tx pgx.Tx, spaceID, excludedEdition uuid.UUID, member policy.Member, work, isbn, olID *string) error {
@@ -108,45 +112,100 @@ func (r routes) updateEdition(w http.ResponseWriter, req *http.Request) {
 		httpx.WriteError(w, req, err)
 		return
 	}
+	var invalidFields []string
 	version, ok := httpx.ParseVersion(input.Version, false)
-	if !ok || input.Label.present && (input.Label.value == nil || !httpx.ValidText(*input.Label.value, 200)) ||
-		!canonicalISBN(input.ISBN.value) || !canonicalOL(input.OLEdition.value, "/books/", editionPattern) ||
-		input.Pages.value != nil && (*input.Pages.value < 1 || *input.Pages.value > 100000) {
-		httpx.WriteError(w, req, httpx.Invalid("version", "label", "isbn13", "ol_edition_id", "pages"))
+	if !ok {
+		invalidFields = append(invalidFields, "version")
+	}
+	hasField := input.Label.present || input.Pages.present || input.ISBN.present || input.OLEdition.present
+	if !hasField {
+		invalidFields = append(invalidFields, "label", "isbn13", "ol_edition_id", "pages")
+	}
+	if input.Label.present && (input.Label.value == nil || !httpx.ValidText(*input.Label.value, 200)) {
+		invalidFields = append(invalidFields, "label")
+	}
+	if !canonicalISBN(input.ISBN.value) {
+		invalidFields = append(invalidFields, "isbn13")
+	}
+	if !canonicalOL(input.OLEdition.value, "/books/", editionPattern) {
+		invalidFields = append(invalidFields, "ol_edition_id")
+	}
+	if input.Pages.value != nil && (*input.Pages.value < 1 || *input.Pages.value > 100000) {
+		invalidFields = append(invalidFields, "pages")
+	}
+	if len(invalidFields) > 0 {
+		httpx.WriteError(w, req, httpx.Invalid(invalidFields...))
 		return
 	}
+	sameInt := func(a, b *int) bool {
+		return a == b || (a != nil && b != nil && *a == *b)
+	}
 	var edition Edition
-	err = r.write(req, spaceID, func(ctx context.Context, tx pgx.Tx, member policy.Member) error {
-		draft, work, err := lockEdition(ctx, tx, spaceID, bookID, editionID, version)
-		if err != nil {
+	run := func() error {
+		return r.database.WithSpaceLock(req.Context(), spaceID, func(ctx context.Context, tx pgx.Tx, _ int64) error {
+			member, err := policy.RequireRoute(ctx, tx, spaceID, auth.Subject(ctx), req)
+			if err != nil {
+				return err
+			}
+			prev, work, err := lockEdition(ctx, tx, spaceID, bookID, editionID, version)
+			if err != nil {
+				return err
+			}
+			draft := prev
+			if input.Label.present {
+				draft.Label = strings.TrimSpace(*input.Label.value)
+			}
+			if input.Pages.present {
+				draft.Pages = input.Pages
+			}
+			if input.ISBN.present {
+				draft.ISBN = input.ISBN
+			}
+			if input.OLEdition.present {
+				draft.OLEditionID = input.OLEdition
+			}
+			changed := draft.Label != prev.Label ||
+				!sameInt(draft.Pages.value, prev.Pages.value) ||
+				!sameID(draft.ISBN.value, prev.ISBN.value) ||
+				!sameID(draft.OLEditionID.value, prev.OLEditionID.value)
+			if !changed {
+				edition, err = loadEdition(ctx, tx, spaceID, bookID, editionID)
+				return err
+			}
+			if err := checkEditionIDs(ctx, tx, spaceID, editionID, member, work, draft.ISBN.value, draft.OLEditionID.value); err != nil {
+				return err
+			}
+			_, err = tx.Exec(ctx, `UPDATE shelf.editions SET label=$2, pages=$3, isbn13=$4, ol_edition_id=$5, version=version+1
+				WHERE id=$1`, editionID, draft.Label, draft.Pages.value, draft.ISBN.value, draft.OLEditionID.value)
+			if err != nil {
+				return err
+			}
+			if draft.Pages.value != nil && (prev.Pages.value == nil || *draft.Pages.value < *prev.Pages.value) {
+				if _, err := tx.Exec(ctx, `UPDATE shelf.tracking
+					SET page_chapter_id = NULL, current_page = NULL, version = version + 1, updated_at = now()
+					WHERE space_id = $1 AND book_id = $2 AND edition_id = $3 AND current_page > $4`,
+					spaceID, bookID, editionID, *draft.Pages.value); err != nil {
+					return err
+				}
+			}
+			if err := bumpBook(ctx, tx, spaceID, bookID); err != nil {
+				return err
+			}
+			if err := db.BumpRevision(ctx, tx, spaceID); err != nil {
+				return err
+			}
+			edition, err = loadEdition(ctx, tx, spaceID, bookID, editionID)
 			return err
+		})
+	}
+	err = run()
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		switch pgErr.ConstraintName {
+		case "live_work", "live_isbn", "live_edition", "live_name":
+			err = run()
 		}
-		if input.Label.present {
-			draft.Label = strings.TrimSpace(*input.Label.value)
-		}
-		if input.Pages.present {
-			draft.Pages = input.Pages
-		}
-		if input.ISBN.present {
-			draft.ISBN = input.ISBN
-		}
-		if input.OLEdition.present {
-			draft.OLEditionID = input.OLEdition
-		}
-		if err := checkEditionIDs(ctx, tx, spaceID, editionID, member, work, draft.ISBN.value, draft.OLEditionID.value); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `UPDATE shelf.editions SET label=$2, pages=$3, isbn13=$4, ol_edition_id=$5, version=version+1
-			WHERE id=$1`, editionID, draft.Label, draft.Pages.value, draft.ISBN.value, draft.OLEditionID.value)
-		if err != nil {
-			return err
-		}
-		if err := bumpBook(ctx, tx, spaceID, bookID); err != nil {
-			return err
-		}
-		edition, err = loadEdition(ctx, tx, spaceID, bookID, editionID)
-		return err
-	})
+	}
 	if err != nil {
 		httpx.WriteError(w, req, policy.Missing(err))
 		return

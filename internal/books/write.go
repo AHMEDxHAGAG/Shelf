@@ -160,9 +160,18 @@ func (r routes) update(w http.ResponseWriter, req *http.Request) {
 			if !pairChanged {
 				id.Title, id.Author = "", ""
 			}
-			distinct, err := checkMatches(ctx, tx, spaceID, member, id, bookID, draft.Decision, true, false)
+			distinct, err := checkMatches(ctx, tx, spaceID, member, id, bookID, draft.Decision, false, false)
 			if err != nil {
 				return err
+			}
+			// Only check trash against identity values newly introduced by this edit;
+			// unchanged ol_work_id, isbn13, and ol_edition_id must not trigger spurious deleted_match.
+			if !distinct {
+				if trashID, checkTrash := updateTrashIdentity(id, pairChanged, workChanged); checkTrash {
+					if err := checkTrashMatches(ctx, tx, spaceID, member, trashID, bookID, draft.Decision); err != nil {
+						return err
+					}
+				}
 			}
 			if pairChanged {
 				slot = uuid.Nil
@@ -186,6 +195,17 @@ func (r routes) update(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, book)
+}
+
+func updateTrashIdentity(id identity, pairChanged, workChanged bool) (identity, bool) {
+	trash := identity{TargetVersion: id.TargetVersion}
+	if pairChanged {
+		trash.Title, trash.Author = id.Title, id.Author
+	}
+	if workChanged && id.Work != nil {
+		trash.Work = id.Work
+	}
+	return trash, pairChanged || trash.Work != nil
 }
 
 func sameID(a, b *string) bool {

@@ -19,11 +19,18 @@ export interface MembersPanelProps {
   members: readonly Member[];
   currentUserId: string;
   canManage: boolean;
+  hideHeading?: boolean;
   onMemberUpdated?: (member: Member) => void;
   onMemberRemoved?: (userId: string) => void;
   onLeftSpace?: () => void;
   onRefresh?: () => Promise<void> | void;
   className?: string;
+}
+
+interface PendingDemotion {
+  member: Member;
+  nextFlags: Flags;
+  label: string;
 }
 
 const LAST_OWNER_MESSAGE = "Promote another owner before leaving or demoting yourself.";
@@ -34,13 +41,13 @@ function badgeClass(preset: MemberPresetLabel): string {
     case "Owner":
       return "border-accent/40 bg-accent/15 text-accent";
     case "Editor":
-      return "border-[#3d5a4c]/40 bg-[#3d5a4c]/15 text-[#294035] dark:border-[#8ec0a7]/40 dark:bg-[#8ec0a7]/15 dark:text-[#c2e0d0]";
+      return "border-[#3d5a4c]/40 bg-[#3d5a4c]/15 text-[#294035]";
     case "Reader":
-      return "border-[#47597a]/40 bg-[#47597a]/15 text-[#2d3b55] dark:border-[#9bb3db]/40 dark:bg-[#9bb3db]/15 dark:text-[#cddaf0]";
+      return "border-[#47597a]/40 bg-[#47597a]/15 text-[#2d3b55]";
     case "Viewer":
       return "border-line bg-canvas/70 text-muted";
     case "Custom":
-      return "border-[#7c5c2f]/40 bg-[#7c5c2f]/15 text-[#573f1c] dark:border-[#deb77c]/40 dark:bg-[#deb77c]/15 dark:text-[#f0d8b2]";
+      return "border-[#7c5c2f]/40 bg-[#7c5c2f]/15 text-[#573f1c]";
   }
 }
 
@@ -49,6 +56,7 @@ export function MembersPanel({
   members,
   currentUserId,
   canManage,
+  hideHeading = false,
   onMemberUpdated,
   onMemberRemoved,
   onLeftSpace,
@@ -59,7 +67,9 @@ export function MembersPanel({
   const [leaving, setLeaving] = useState(false);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const [pendingDemotion, setPendingDemotion] = useState<PendingDemotion | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const actionsDisabled = busyUserId !== null || leaving;
 
   async function updateMember(member: Member, nextIsOwner: boolean, nextFlags: Flags) {
     if (!canManage || busyUserId || leaving) return;
@@ -75,6 +85,7 @@ export function MembersPanel({
         },
       });
       if (!data) throw new Error("Could not update member permissions.");
+      setPendingDemotion(null);
       onMemberUpdated?.(data);
     } catch (cause) {
       if (cause instanceof ApiError && cause.code === "last_owner") {
@@ -91,16 +102,39 @@ export function MembersPanel({
   }
 
   function handlePreset(member: Member, preset: MemberPreset) {
+    if (actionsDisabled) return;
+    const currentPreset = derivePreset(member.is_owner, member.flags);
+    if (currentPreset === preset.name) return;
+    if (member.is_owner && !preset.is_owner) {
+      setError(null);
+      setPendingDemotion({
+        member,
+        nextFlags: { ...preset.flags },
+        label: `change role to ${preset.name}`,
+      });
+      return;
+    }
     void updateMember(member, preset.is_owner, { ...preset.flags });
   }
 
   function handleToggleFlag(member: Member, key: keyof Flags) {
+    if (actionsDisabled) return;
     const nextFlags: Flags = {
       ...member.flags,
       [key]: !member.flags[key],
     };
     // Toggling off any flag on an owner demotes them with explicit replacement flags.
     const nextIsOwner = member.is_owner && Object.values(nextFlags).every(Boolean);
+    if (member.is_owner && !nextIsOwner) {
+      const descriptor = FLAG_DESCRIPTORS.find((item) => item.key === key);
+      setError(null);
+      setPendingDemotion({
+        member,
+        nextFlags,
+        label: descriptor ? `remove "${descriptor.label}"` : "demote from Owner",
+      });
+      return;
+    }
     void updateMember(member, nextIsOwner, nextFlags);
   }
 
@@ -159,8 +193,8 @@ export function MembersPanel({
     <section aria-label="Space members" className={cx("space-y-5", className)}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-serif text-xl font-semibold text-ink">Members</h2>
-          <p className="mt-0.5 text-sm text-muted">
+          {!hideHeading ? <h2 className="font-serif text-xl font-semibold text-ink">Members</h2> : null}
+          <p className={cx("text-sm text-muted", !hideHeading && "mt-0.5")}>
             {members.length} {members.length === 1 ? "member" : "members"} in this space.
           </p>
         </div>
@@ -171,7 +205,7 @@ export function MembersPanel({
             <Button
               variant="danger"
               size="sm"
-              disabled={leaving}
+              disabled={actionsDisabled}
               onClick={() => void handleLeave()}
             >
               {leaving ? "Leaving..." : "Confirm leave"}
@@ -179,7 +213,7 @@ export function MembersPanel({
             <Button
               variant="secondary"
               size="sm"
-              disabled={leaving}
+              disabled={actionsDisabled}
               onClick={() => setConfirmLeave(false)}
             >
               Cancel
@@ -189,7 +223,7 @@ export function MembersPanel({
           <Button
             variant="secondary"
             size="sm"
-            disabled={leaving || busyUserId !== null}
+            disabled={actionsDisabled}
             onClick={() => {
               setError(null);
               setConfirmLeave(true);
@@ -203,6 +237,44 @@ export function MembersPanel({
 
       {error ? (
         <ErrorBanner message={error} onDismiss={() => setError(null)} />
+      ) : null}
+
+      {pendingDemotion ? (
+        <div
+          role="region"
+          aria-label="Confirm owner demotion"
+          className="space-y-3 rounded-xl border border-[#7c5c2f]/40 bg-[#7c5c2f]/10 p-4"
+        >
+          <p className="text-sm font-semibold text-ink">
+            Demote {pendingDemotion.member.profile.display_name} from Owner?
+          </p>
+          <p className="text-sm text-ink/90">
+            {pendingDemotion.member.profile.id === currentUserId
+              ? "You are about to remove your own owner role"
+              : `This will remove ${pendingDemotion.member.profile.display_name}'s owner role`}{" "}
+            ({pendingDemotion.label}). Make sure another owner remains if needed.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="danger"
+              size="sm"
+              disabled={actionsDisabled}
+              onClick={() =>
+                void updateMember(pendingDemotion.member, false, pendingDemotion.nextFlags)
+              }
+            >
+              {busyUserId === pendingDemotion.member.profile.id ? "Demoting..." : "Confirm demote"}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={actionsDisabled}
+              onClick={() => setPendingDemotion(null)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
       ) : null}
 
       <ul className="space-y-3">
@@ -251,7 +323,7 @@ export function MembersPanel({
                       <Button
                         variant="danger"
                         size="sm"
-                        disabled={isBusy}
+                        disabled={actionsDisabled}
                         onClick={() => void handleRemove(member)}
                       >
                         {isBusy ? "Removing..." : "Confirm remove"}
@@ -259,7 +331,7 @@ export function MembersPanel({
                       <Button
                         variant="secondary"
                         size="sm"
-                        disabled={isBusy}
+                        disabled={actionsDisabled}
                         onClick={() => setConfirmRemoveId(null)}
                       >
                         Cancel
@@ -269,7 +341,7 @@ export function MembersPanel({
                     <Button
                       variant="ghost"
                       size="sm"
-                      disabled={isBusy || leaving}
+                      disabled={actionsDisabled}
                       onClick={() => {
                         setError(null);
                         setConfirmRemoveId(userId);
@@ -303,7 +375,7 @@ export function MembersPanel({
                             size="sm"
                             variant={active ? "primary" : "secondary"}
                             aria-pressed={active}
-                            disabled={isBusy || leaving}
+                            disabled={actionsDisabled}
                             onClick={() => handlePreset(member, option)}
                             title={option.description}
                           >
@@ -328,7 +400,7 @@ export function MembersPanel({
                             role="switch"
                             aria-checked={checked}
                             aria-label={`${descriptor.label} for ${displayName}`}
-                            disabled={isBusy || leaving}
+                            disabled={actionsDisabled}
                             onClick={() => handleToggleFlag(member, descriptor.key)}
                             className={cx(
                               "flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left text-sm transition-colors reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-55",

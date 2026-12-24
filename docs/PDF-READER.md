@@ -5,7 +5,7 @@ Tracks [Shelf issue #54](https://github.com/AHMEDxHAGAG/Shelf/issues/54).
 ## Implemented scope
 
 - **Clean-room permissive stack:** Built directly on `three` (MIT) and `pdfjs-dist` v6.5.438 (Apache-2.0); no `proclus381/folio` source, shaders, textures, fonts, or assets are copied or vendored.
-- **Relational schema (`db/migrations/0006_edition_pdfs.{up,down}.sql`):**
+- **Relational schema (`db/migrations/0007_edition_pdfs.{up,down}.sql`):**
   - `shelf.pdf_upload_attempts` durable upload & cleanup ledger (outlives edition/book deletion so object keys remain available for retry).
   - `shelf.edition_pdfs` private attachment table with a composite foreign key to `shelf.pdf_upload_attempts(id, space_id, book_id, edition_id, uploaded_by, storage_key, sha256, byte_size, original_filename, legal_attested_at)` guaranteeing relational consistency between each attachment and its attempt scope/uploader.
   - `shelf.edition_pdf_cleanup` trigger queues retired or deleted attachments into `cleanup_needed` without performing storage HTTP calls inside DB transactions.
@@ -38,5 +38,5 @@ Use exact frontend origins in bucket CORS for browser direct PUT uploads: allow 
 ## Remaining work & operational prerequisites
 
 1. **Provision private S3/R2 bucket** and verify live provider compatibility for conditional PUT (`If-None-Match: *`), SHA-256 checksum on HEAD, and ETag-conditioned Range GET (`If-Match`).
-2. **Run `0006_edition_pdfs` up/down/up migration rehearsal** and Postgres integration tests against a real PostgreSQL instance (not executed locally because no local PostgreSQL server binary is installed in this environment).
+2. **PostgreSQL 18 CI verification:** `0007_edition_pdfs` up/down/up migration rehearsal and real `pgStore` + `CleanExpired` integration tests (`SHELF_TEST_PDFS_DATABASE_URL`) run in GitHub Actions PostgreSQL 18 CI (`go test -race -p 1 ./...`). Local PostgreSQL execution remains skipped when no local `postgres` binary is installed.
 3. **Interactive 3D page-turn physics & Phase 3 follow-ups** from issue #54: drag-from-margin page-turn physics/gestures, personal ink/highlight annotations (`shelf.pdf_annotations`), full-text in-book search, reading loupe, PDF outline → Shelf chapter import, and annotated PDF export via `pdf-lib`.

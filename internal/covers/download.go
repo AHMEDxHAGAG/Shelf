@@ -3,17 +3,64 @@ package covers
 import (
 	"context"
 	"errors"
+	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 )
+
+const maxCoverRetryAfter = 5 * time.Minute
+
+type upstreamRateLimitError struct {
+	retryAfter string
+}
+
+func (e *upstreamRateLimitError) Error() string { return "provider cover rate limited" }
+
+func parseCoverRetryAfter(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if seconds, err := strconv.ParseUint(raw, 10, 64); err == nil {
+		if seconds == 0 {
+			return ""
+		}
+		if seconds > uint64(maxCoverRetryAfter/time.Second) {
+			seconds = uint64(maxCoverRetryAfter / time.Second)
+		}
+		return strconv.FormatUint(seconds, 10)
+	}
+	if date, err := http.ParseTime(raw); err == nil {
+		wait := time.Until(date)
+		if wait <= 0 {
+			return ""
+		}
+		if wait > maxCoverRetryAfter {
+			wait = maxCoverRetryAfter
+		}
+		secs := int64((wait + time.Second - 1) / time.Second)
+		return strconv.FormatInt(secs, 10)
+	}
+	return ""
+}
+
+func isTimeoutError(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
 
 var (
 	coverDownloadFailure = &httpx.Error{Status: http.StatusBadGateway, Code: "provider_failure",
@@ -165,17 +212,70 @@ func (h *Handler) downloadImage(ctx context.Context, rawURL string, ol bool) ([]
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if isTimeoutError(err) {
+			return nil, httpx.Temporary
+		}
 		return nil, coverDownloadFailure
 	}
 	defer res.Body.Close()
-	if res.StatusCode == http.StatusNotFound {
-		return nil, httpx.Unavailable
-	}
 	if res.StatusCode != http.StatusOK {
-		return nil, coverDownloadFailure
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 16<<10))
+		switch res.StatusCode {
+		case http.StatusNotFound:
+			return nil, httpx.Unavailable
+		case http.StatusTooManyRequests:
+			return nil, &upstreamRateLimitError{retryAfter: parseCoverRetryAfter(res.Header.Get("Retry-After"))}
+		case http.StatusServiceUnavailable:
+			return nil, httpx.Temporary
+		default:
+			return nil, coverDownloadFailure
+		}
 	}
 	if res.ContentLength > maxDownloadBytes {
 		return nil, imageTooLarge(maxDownloadBytes)
 	}
-	return processImage(res.Body, res.Header.Get("Content-Type"), maxDownloadBytes)
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxDownloadBytes+1))
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if isTimeoutError(err) {
+			return nil, httpx.Temporary
+		}
+		return nil, coverDownloadFailure
+	}
+	if len(body) > maxDownloadBytes {
+		return nil, imageTooLarge(maxDownloadBytes)
+	}
+	sniffed := http.DetectContentType(body)
+	rawCT := strings.TrimSpace(res.Header.Get("Content-Type"))
+	mediaType := ""
+	if rawCT != "" {
+		parsed, _, parseErr := mime.ParseMediaType(rawCT)
+		if parseErr != nil {
+			return nil, coverDownloadFailure
+		}
+		mediaType = parsed
+	}
+	if mediaType == "image/jpg" {
+		mediaType = "image/jpeg"
+	}
+	switch mediaType {
+	case "", "application/octet-stream", "binary/octet-stream":
+		if sniffed != "image/jpeg" && sniffed != "image/webp" && sniffed != "image/png" {
+			return nil, coverDownloadFailure
+		}
+		mediaType = sniffed
+	case "image/jpeg", "image/webp", "image/png":
+		if sniffed != mediaType {
+			return nil, coverDownloadFailure
+		}
+	default:
+		return nil, coverDownloadFailure
+	}
+	jpegBytes, err := processImageBytes(body, mediaType)
+	if err != nil {
+		return nil, coverDownloadFailure
+	}
+	return jpegBytes, nil
 }

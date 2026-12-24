@@ -12,6 +12,10 @@ import {
 export const CHAPTERS_PANEL_STORAGE_KEY = "shelf:book-detail:chapters-width";
 /** Minimum chapters-column width in px. */
 export const CHAPTERS_PANEL_MIN_WIDTH = 280;
+/** Minimum width reserved for the middle Reading Circle column at xl. */
+export const READING_CIRCLE_MIN_WIDTH = 320;
+/** Fixed width reserved for the right book dossier column at xl. */
+export const DOSSIER_WIDTH = 280;
 /** Maximum chapters-column width as a fraction of the grid container width. */
 export const CHAPTERS_PANEL_MAX_WIDTH_FRACTION = 0.55;
 /** Keyboard resize step in px (ArrowLeft / ArrowRight). */
@@ -24,9 +28,11 @@ export function getMaxChaptersPanelWidth(containerWidth: number): number {
   if (!Number.isFinite(containerWidth) || containerWidth <= 0) {
     return CHAPTERS_PANEL_MIN_WIDTH;
   }
+  const byFraction = containerWidth * CHAPTERS_PANEL_MAX_WIDTH_FRACTION;
+  const byRemainingSpace = containerWidth - READING_CIRCLE_MIN_WIDTH - DOSSIER_WIDTH;
   return Math.max(
     CHAPTERS_PANEL_MIN_WIDTH,
-    Math.floor(containerWidth * CHAPTERS_PANEL_MAX_WIDTH_FRACTION),
+    Math.floor(Math.min(byFraction, byRemainingSpace)),
   );
 }
 
@@ -137,6 +143,7 @@ export function useResizableChaptersPanel(
   const [isDragging, setIsDragging] = useState(false);
   const [isXlViewport, setIsXlViewport] = useState(false);
   const [containerWidth, setContainerWidth] = useState(0);
+  const [measuredPanelWidth, setMeasuredPanelWidth] = useState(0);
   const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null);
 
   const panelRef = useRef<HTMLElement>(null);
@@ -175,14 +182,20 @@ export function useResizableChaptersPanel(
     return () => mediaQuery.removeListener?.(update);
   }, []);
 
-  // Track container width (ResizeObserver with resize fallback).
+  // Track container width and live panel width (ResizeObserver with resize fallback).
   useEffect(() => {
     if (!containerEl) return;
-    const update = () => setContainerWidth(containerEl.getBoundingClientRect().width);
+    const panelEl = panelRef.current;
+    const update = () => {
+      setContainerWidth(containerEl.getBoundingClientRect().width);
+      const nextPanelWidth = panelEl?.getBoundingClientRect().width ?? 0;
+      if (nextPanelWidth > 0) setMeasuredPanelWidth(Math.round(nextPanelWidth));
+    };
     update();
     if (typeof ResizeObserver !== "undefined") {
       const observer = new ResizeObserver(update);
       observer.observe(containerEl);
+      if (panelEl) observer.observe(panelEl);
       return () => observer.disconnect();
     }
     window.addEventListener("resize", update);
@@ -342,7 +355,8 @@ export function useResizableChaptersPanel(
     isXlViewport,
     containerWidth,
     maxWidth,
-    ariaValueNow: effectiveWidth ?? CHAPTERS_PANEL_MIN_WIDTH,
+    ariaValueNow:
+      effectiveWidth ?? (measuredPanelWidth > 0 ? measuredPanelWidth : CHAPTERS_PANEL_MIN_WIDTH),
     gridTemplateColumns,
     containerRef,
     panelRef,

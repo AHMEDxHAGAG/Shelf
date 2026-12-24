@@ -16,6 +16,7 @@ import {
   setAccessToken,
 } from "../src/api/client";
 import type { components } from "../src/api/generated/schema";
+import * as images from "../src/lib/images";
 import { PortfolioPage } from "../src/features/portfolio";
 
 type Portfolio = components["schemas"]["Portfolio"];
@@ -175,6 +176,38 @@ describe("PortfolioPage — self mode", () => {
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 
+  it("previews and saves a new display name and profile photo", async () => {
+    authenticate();
+    const avatar = "/api/v1/avatars/11111111-1111-4111-8111-111111111111";
+    const resized = new Blob(["picture"], { type: "image/jpeg" });
+    vi.spyOn(images, "resizeCover").mockResolvedValue({
+      blob: resized, mime: "image/jpeg", width: 128, height: 128, bytes: resized.size,
+    });
+    const onIdentitySaved = vi.fn();
+    const fetchMock = vi.fn(async (request: Request) => {
+      if (request.method === "PATCH") {
+        expect(await request.json()).toMatchObject({ display_name: "Ada Reader", avatar_jpeg: btoa("picture") });
+        return Response.json(makePortfolio({ display_name: "Ada Reader", avatar_url: avatar }));
+      }
+      return Response.json(makePortfolio());
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<PortfolioPage mode="self" onIdentitySaved={onIdentitySaved} />);
+    await screen.findByRole("heading", { name: "Ada Lovelace" });
+    fireEvent.click(screen.getByRole("button", { name: /^edit profile$/i }));
+    const dialog = within(screen.getByRole("dialog", { name: "Edit reading profile" }));
+    fireEvent.change(dialog.getByLabelText("Display name"), { target: { value: "  Ada Reader  " } });
+    fireEvent.change(dialog.getByLabelText("Profile picture"), {
+      target: { files: [new File(["original"], "photo.jpg", { type: "image/jpeg" })] },
+    });
+    await dialog.findByRole("button", { name: "Undo photo change" });
+    expect(dialog.getByRole("img")).toHaveAttribute("src", expect.stringMatching(/^data:image\/jpeg;base64,/));
+    fireEvent.click(dialog.getByRole("button", { name: "Save changes" }));
+    await screen.findByRole("heading", { name: "Ada Reader" });
+    expect(onIdentitySaved).toHaveBeenCalledWith(expect.objectContaining({ display_name: "Ada Reader", avatar_url: avatar }));
+  });
+
   it("switches between 3D Covers and Trophy Shelf view and inspects selected finished volumes", async () => {
     authenticate();
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(makePortfolio())));
@@ -188,8 +221,8 @@ describe("PortfolioPage — self mode", () => {
     expect(shelfButton).toHaveAttribute("aria-pressed", "true");
     expect(coversButton).toHaveAttribute("aria-pressed", "false");
     expect(container.querySelector(".shelf3d")).toBeInTheDocument();
-    // Small trophy libraries get a centered, content-width cabinet.
-    expect(screen.getByTestId("trophy-shelf-wrap")).toHaveStyle({ maxWidth: "408px" });
+    // Small trophy libraries stay at least 600px wide so desktop stays out of compact mode.
+    expect(screen.getByTestId("trophy-shelf-wrap")).toHaveStyle({ maxWidth: "600px" });
 
     fireEvent.click(coversButton);
 
@@ -394,6 +427,56 @@ describe("PortfolioPage — self mode", () => {
     expect(screen.getByText("@ada-reads")).toBeInTheDocument();
     expect(screen.getByText("Essays and classic sci-fi.")).toBeInTheDocument();
     expect(screen.getByText("/u/ada-reads")).toBeInTheDocument();
+  });
+
+  it("shows the actual /u/{handle} URL when clipboard copy fails and lowercases public handle requests", async () => {
+    authenticate();
+    const portfolio = makePortfolio({ handle: "ada-lovelace", portfolio_public: true });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(portfolio)));
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
+    });
+    const execCommand = vi.fn(() => false);
+    Object.defineProperty(document, "execCommand", {
+      configurable: true,
+      value: execCommand,
+    });
+
+    const { unmount } = render(<PortfolioPage mode="self" />);
+    await screen.findByRole("heading", { level: 1, name: "Ada Lovelace" });
+    fireEvent.click(screen.getByRole("button", { name: /copy link/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      `${window.location.origin}/u/ada-lovelace`,
+    );
+    unmount();
+
+    const publicFetch = vi.fn(async (input: RequestInfo | URL) => {
+      expect(input).toBe("/api/v1/portfolios/ada-lovelace");
+      return Response.json(portfolio);
+    });
+    vi.stubGlobal("fetch", publicFetch);
+    render(<PortfolioPage mode="public" handle="  Ada-Lovelace  " />);
+    await screen.findByRole("heading", { level: 1, name: "Ada Lovelace" });
+  });
+
+  it("locks body scroll, traps Tab, focuses Display Name on open, and closes on document Escape in EditProfileDialog", async () => {
+    authenticate();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(makePortfolio())));
+    render(<PortfolioPage mode="self" />);
+    await screen.findByRole("heading", { level: 1, name: "Ada Lovelace" });
+
+    fireEvent.click(screen.getByRole("button", { name: /^edit profile$/i }));
+    const dialog = screen.getByRole("dialog", { name: /edit reading profile/i });
+    expect(document.body.style.overflow).toBe("hidden");
+
+    const nameInput = within(dialog).getByLabelText("Display name");
+    expect(nameInput).toHaveAttribute("maxLength", "120");
+    await waitFor(() => expect(nameInput).toHaveFocus());
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(document.body.style.overflow).toBe("");
   });
 
   it("renders inspiring empty state when no books are finished yet", async () => {

@@ -163,10 +163,33 @@ function renderToCanvas(
   return canvas;
 }
 
+const ALLOWED_INPUT_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const SCALE_STEP = 0.8;
+const MIN_SCALE_DIMENSION = 200;
+
+function inferMimeFromExtension(file: File | Blob): string {
+  const maybeName = (file as { name?: unknown }).name;
+  if (typeof maybeName !== "string") {
+    return "";
+  }
+  const name = maybeName.toLowerCase();
+  if (name.endsWith(".jpg") || name.endsWith(".jpeg")) return "image/jpeg";
+  if (name.endsWith(".png")) return "image/png";
+  if (name.endsWith(".webp")) return "image/webp";
+  return "";
+}
+
+function resolveInputMime(file: File | Blob): string {
+  const raw = file.type.trim().toLowerCase();
+  if (raw === "image/jpg") return "image/jpeg";
+  if (raw !== "") return raw;
+  return inferMimeFromExtension(file);
+}
+
 /**
  * Validates, downscales, strips EXIF metadata via canvas redraw, and encodes a cover
- * image to WebP (with JPEG fallback when WebP encoding is unavailable), stepping quality
- * down until the result is strictly under `maxOutputBytes` (default 480,000 bytes).
+ * image to WebP (with JPEG fallback), stepping quality down and then iteratively
+ * scaling dimensions down until the result is strictly under `maxOutputBytes` (default 480,000 bytes).
  */
 export async function resizeCover(
   file: File | Blob,
@@ -177,7 +200,7 @@ export async function resizeCover(
   const qualitySteps = options.qualitySteps ?? QUALITY_STEPS;
   const preferredMime: CoverMime = options.preferredMime ?? "image/webp";
 
-  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+  if (!ALLOWED_INPUT_MIMES.has(resolveInputMime(file))) {
     throw new CoverImageError(
       "not_image",
       "Please select an image file (JPEG, PNG, or WebP).",
@@ -211,37 +234,61 @@ export async function resizeCover(
       preferredMime === "image/webp" ? ["image/webp", "image/jpeg"] : ["image/jpeg"];
 
     let lastOversizedBytes = 0;
+    let currentWidth = width;
+    let currentHeight = height;
+    const minLongestSide = Math.min(MIN_SCALE_DIMENSION, Math.max(width, height));
+    const unsupportedMimes = new Set<CoverMime>();
 
-    for (const targetMime of mimeCandidates) {
-      const canvas = renderToCanvas(decoded, width, height, targetMime === "image/jpeg");
-      let encodedWithTargetMime = false;
+    for (;;) {
+      for (const targetMime of mimeCandidates) {
+        if (unsupportedMimes.has(targetMime)) {
+          continue;
+        }
+        const canvas = renderToCanvas(
+          decoded,
+          currentWidth,
+          currentHeight,
+          targetMime === "image/jpeg",
+        );
 
-      for (const quality of qualitySteps) {
-        const blob = await canvasToBlob(canvas, targetMime, quality);
-        if (!blob) {
-          break;
+        for (const quality of qualitySteps) {
+          const blob = await canvasToBlob(canvas, targetMime, quality);
+          if (!blob) {
+            unsupportedMimes.add(targetMime);
+            break;
+          }
+          // Older browsers ignore unsupported MIME types (e.g. image/webp) and return image/png.
+          if (blob.type !== targetMime) {
+            unsupportedMimes.add(targetMime);
+            break;
+          }
+          if (blob.size > 0 && blob.size < maxOutputBytes) {
+            return {
+              blob,
+              mime: targetMime,
+              width: currentWidth,
+              height: currentHeight,
+              bytes: blob.size,
+            };
+          }
+          lastOversizedBytes = blob.size;
         }
-        // Older browsers ignore unsupported MIME types (e.g. image/webp) and return image/png.
-        if (blob.type !== targetMime) {
-          break;
-        }
-        encodedWithTargetMime = true;
-        if (blob.size > 0 && blob.size < maxOutputBytes) {
-          return {
-            blob,
-            mime: targetMime,
-            width,
-            height,
-            bytes: blob.size,
-          };
-        }
-        lastOversizedBytes = blob.size;
       }
 
-      if (encodedWithTargetMime) {
-        // The browser supported this format; every quality step stayed at or above the cap.
+      if (unsupportedMimes.size === mimeCandidates.length) {
         break;
       }
+      const nextWidth = Math.max(1, Math.round(currentWidth * SCALE_STEP));
+      const nextHeight = Math.max(1, Math.round(currentHeight * SCALE_STEP));
+      const nextLongest = Math.max(nextWidth, nextHeight);
+      if (
+        nextLongest < minLongestSide ||
+        (nextWidth === currentWidth && nextHeight === currentHeight)
+      ) {
+        break;
+      }
+      currentWidth = nextWidth;
+      currentHeight = nextHeight;
     }
 
     if (lastOversizedBytes > 0) {

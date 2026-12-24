@@ -11,6 +11,7 @@ type ErrorPayload =
 
 const shelfErrorCodes = {
   malformed: true,
+  query_too_short: true,
   unauthenticated: true,
   forbidden: true,
   not_found: true,

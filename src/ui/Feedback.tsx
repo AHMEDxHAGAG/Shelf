@@ -22,14 +22,14 @@ export function ErrorBanner({
     <div
       role="alert"
       className={cx(
-        "flex flex-wrap items-start gap-3 rounded-lg border border-accent/40 bg-accent/10 px-4 py-3 text-sm text-ink",
+        "flex flex-wrap items-start gap-3 rounded-lg border border-[#a23225]/35 bg-[#a23225]/8 px-4 py-3 text-sm text-[#7d2218]",
         className,
       )}
     >
-      <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-accent" aria-hidden="true" />
+      <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#a23225]" aria-hidden="true" />
       <div className="min-w-0 flex-1">
-        {title ? <p className="font-semibold text-ink">{title}</p> : null}
-        <p className={cx("text-ink/90", title && "mt-0.5")}>{message}</p>
+        {title ? <p className="font-semibold text-[#7d2218]">{title}</p> : null}
+        <p className={cx("text-[#7d2218]", title && "mt-0.5")}>{message}</p>
       </div>
       <div className="flex shrink-0 items-center gap-1">
         {onRetry ? (
@@ -43,7 +43,7 @@ export function ErrorBanner({
             size="sm"
             onClick={onDismiss}
             aria-label="Dismiss error"
-            className="h-11 w-11 p-0 sm:h-9 sm:w-9"
+            className="h-11 w-11 min-h-0 min-w-0 p-0 text-[#7d2218] hover:bg-[#a23225]/10 sm:h-9 sm:w-9"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </Button>

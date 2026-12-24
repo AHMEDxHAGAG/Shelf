@@ -35,6 +35,7 @@ export function CreateSpaceDialog({
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submitting = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const inputId = useId();
   const titleId = useId();
@@ -48,6 +49,48 @@ export function CreateSpaceDialog({
       requestAnimationFrame(() => inputRef.current?.focus());
     }
   }, [open]);
+
+  useEffect(() => {
+    if (!open || variant !== "modal") return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    function handleKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape" && !submitting.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+        return;
+      }
+      if (event.key === "Tab" && formRef.current) {
+        const focusable = Array.from(
+          formRef.current.querySelectorAll<HTMLElement>(
+            'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter((el) => getComputedStyle(el).display !== "none" && !el.hidden);
+        if (focusable.length === 0) return;
+        const first = focusable[0]!;
+        const last = focusable[focusable.length - 1]!;
+        const active = document.activeElement;
+        if (!formRef.current.contains(active)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        } else if (event.shiftKey && active === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && active === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    }
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [open, variant, onClose]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -99,11 +142,12 @@ export function CreateSpaceDialog({
 
   const formCard = (
     <form
+      ref={formRef}
       aria-labelledby={titleId}
       aria-describedby={descId}
       onSubmit={(event) => void handleSubmit(event)}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !submitting.current) {
+        if (variant !== "modal" && event.key === "Escape" && !submitting.current) {
           event.preventDefault();
           onClose();
         }
@@ -139,7 +183,7 @@ export function CreateSpaceDialog({
             onClick={onClose}
             disabled={isSubmitting}
             aria-label="Close"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-ink/8 hover:text-ink disabled:opacity-50"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-ink/8 hover:text-ink disabled:opacity-50 sm:h-9 sm:w-9"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>

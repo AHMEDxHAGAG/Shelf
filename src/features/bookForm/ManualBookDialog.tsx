@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import type { components } from "@/api/generated/schema";
 import { Button, Dialog, ErrorBanner } from "@/ui";
+import { parseOptionalIsbn13 } from "./isbn";
 
 type BookDraft = components["schemas"]["BookDraft"];
 
@@ -52,6 +53,7 @@ export function ManualBookDialog({
   const [author, setAuthor] = useState("");
   const [description, setDescription] = useState("");
   const [editionLabel, setEditionLabel] = useState(DEFAULT_EDITION_LABEL);
+  const [isbn13, setIsbn13] = useState("");
   const [pages, setPages] = useState("");
   const [chapterRows, setChapterRows] = useState<ChapterRow[]>(createInitialRows);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -67,6 +69,7 @@ export function ManualBookDialog({
   const authorId = useId();
   const descriptionId = useId();
   const editionLabelId = useId();
+  const isbnId = useId();
   const pagesId = useId();
   const chaptersHintId = useId();
 
@@ -76,6 +79,7 @@ export function ManualBookDialog({
       setAuthor("");
       setDescription("");
       setEditionLabel(DEFAULT_EDITION_LABEL);
+      setIsbn13("");
       setPages("");
       setChapterRows(createInitialRows());
       setLocalError(null);
@@ -193,6 +197,12 @@ export function ManualBookDialog({
       parsedPages = numericPages;
     }
 
+    const parsedIsbn = parseOptionalIsbn13(isbn13);
+    if (!parsedIsbn.ok) {
+      setLocalError(parsedIsbn.error);
+      return;
+    }
+
     const chapters = chapterRows
       .map((row) => row.title.trim())
       .filter((chapterTitle) => chapterTitle.length > 0);
@@ -210,7 +220,7 @@ export function ManualBookDialog({
       cover_id: null,
       edition: {
         label: trimmedEditionLabel,
-        isbn13: null,
+        isbn13: parsedIsbn.value,
         ol_edition_id: null,
         pages: parsedPages,
         toc_source: "manual",
@@ -325,6 +335,23 @@ export function ManualBookDialog({
               className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-base text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
             />
           </div>
+        </div>
+
+        <div>
+          <label htmlFor={isbnId} className="block text-sm font-medium text-ink">
+            ISBN-10 or ISBN-13 <span className="font-normal text-muted">(optional)</span>
+          </label>
+          <input
+            id={isbnId}
+            type="text"
+            value={isbn13}
+            onChange={(event) => {
+              setIsbn13(event.target.value);
+              if (localError) setLocalError(null);
+            }}
+            placeholder="e.g. 9780441478125"
+            className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent sm:max-w-xs"
+          />
         </div>
 
         <div>

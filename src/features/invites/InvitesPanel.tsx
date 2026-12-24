@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { Check, Copy, Link2, Trash2 } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
@@ -12,6 +12,7 @@ export interface InvitesPanelProps {
   spaceId: string;
   invites: readonly Invite[];
   canInvite?: boolean;
+  hideHeading?: boolean;
   onInviteCreated?: (created: CreatedInvite) => void;
   onInviteRevoked?: (inviteId: string) => void;
   className?: string;
@@ -30,11 +31,11 @@ function getInviteStatus(invite: Invite, now = Date.now()): InviteStatus {
 function statusBadgeClass(status: InviteStatus): string {
   switch (status) {
     case "Active":
-      return "border-[#3d5a4c]/40 bg-[#3d5a4c]/15 text-[#294035] dark:border-[#8ec0a7]/40 dark:bg-[#8ec0a7]/15 dark:text-[#c2e0d0]";
+      return "border-[#3d5a4c]/40 bg-[#3d5a4c]/15 text-[#294035]";
     case "Expired":
       return "border-line bg-canvas/70 text-muted";
     case "Exhausted":
-      return "border-[#7c5c2f]/40 bg-[#7c5c2f]/15 text-[#573f1c] dark:border-[#deb77c]/40 dark:bg-[#deb77c]/15 dark:text-[#f0d8b2]";
+      return "border-[#7c5c2f]/40 bg-[#7c5c2f]/15 text-[#573f1c]";
     case "Revoked":
       return "border-accent/40 bg-accent/15 text-accent";
   }
@@ -49,6 +50,20 @@ function formatExpiry(iso: string): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+function formatInviteTimestamp(invite: Invite, status: InviteStatus): string {
+  if (status === "Revoked") {
+    return invite.revoked_at ? `Revoked ${formatExpiry(invite.revoked_at)}` : "Revoked";
+  }
+  if (status === "Expired") {
+    return `Expired ${formatExpiry(invite.expires_at)}`;
+  }
+  const expiresAtMs = Date.parse(invite.expires_at);
+  if (Number.isFinite(expiresAtMs) && expiresAtMs <= Date.now()) {
+    return `Expired ${formatExpiry(invite.expires_at)}`;
+  }
+  return `Expires ${formatExpiry(invite.expires_at)}`;
 }
 
 function resolveJoinUrl(joinUrl: string): string {
@@ -71,6 +86,7 @@ export function InvitesPanel({
   spaceId,
   invites,
   canInvite = true,
+  hideHeading = false,
   onInviteCreated,
   onInviteRevoked,
   className,
@@ -81,9 +97,29 @@ export function InvitesPanel({
   const [hours, setHours] = useState(String(DEFAULT_HOURS));
   const [creating, setCreating] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
-  const [createdUrl, setCreatedUrl] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [createdInvite, setCreatedInvite] = useState<{
+    id: string;
+    url: string;
+  } | null>(null);
+  const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const createdInviteEntry = createdInvite
+    ? invites.find((invite) => invite.id === createdInvite.id)
+    : undefined;
+  const isCreatedInviteInactive = Boolean(
+    createdInviteEntry && getInviteStatus(createdInviteEntry) !== "Active",
+  );
+  const activeCreatedInvite =
+    createdInvite && !isCreatedInviteInactive ? createdInvite : null;
+  const copied =
+    activeCreatedInvite !== null && copiedInviteId === activeCreatedInvite.id;
+
+  useEffect(() => {
+    if (!isCreatedInviteInactive) return;
+    setCreatedInvite(null);
+    setCopiedInviteId(null);
+  }, [isCreatedInviteInactive]);
 
   async function handleCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -103,14 +139,17 @@ export function InvitesPanel({
 
     setError(null);
     setCreating(true);
-    setCopied(false);
+    setCopiedInviteId(null);
     try {
       const { data } = await api.POST("/spaces/{spaceId}/invites", {
         params: { path: { spaceId } },
         body: { max_uses: parsedUses, hours: parsedHours },
       });
       if (!data) throw new Error("Could not create invite link.");
-      setCreatedUrl(resolveJoinUrl(data.join_url));
+      setCreatedInvite({
+        id: data.invite.id,
+        url: resolveJoinUrl(data.join_url),
+      });
       onInviteCreated?.(data);
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : "Could not create invite link.");
@@ -120,10 +159,10 @@ export function InvitesPanel({
   }
 
   async function handleCopy() {
-    if (!createdUrl) return;
+    if (!activeCreatedInvite) return;
     try {
-      await navigator.clipboard.writeText(createdUrl);
-      setCopied(true);
+      await navigator.clipboard.writeText(activeCreatedInvite.url);
+      setCopiedInviteId(activeCreatedInvite.id);
     } catch {
       setError("Could not copy automatically. Select and copy the link manually.");
     }
@@ -137,6 +176,8 @@ export function InvitesPanel({
       await api.DELETE("/spaces/{spaceId}/invites/{inviteId}", {
         params: { path: { spaceId, inviteId } },
       });
+      setCreatedInvite((current) => (current?.id === inviteId ? null : current));
+      setCopiedInviteId((current) => (current === inviteId ? null : current));
       onInviteRevoked?.(inviteId);
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : "Could not revoke invite.");
@@ -148,8 +189,8 @@ export function InvitesPanel({
   return (
     <section aria-label="Space invites" className={cx("space-y-6", className)}>
       <div>
-        <h2 className="font-serif text-xl font-semibold text-ink">Invites</h2>
-        <p className="mt-0.5 text-sm text-muted">
+        {!hideHeading ? <h2 className="font-serif text-xl font-semibold text-ink">Invites</h2> : null}
+        <p className={cx("text-sm text-muted", !hideHeading && "mt-0.5")}>
           Invited friends always join as Readers. You can change their permissions afterwards.
         </p>
       </div>
@@ -213,7 +254,7 @@ export function InvitesPanel({
         </Button>
       </form>}
 
-      {createdUrl ? (
+      {activeCreatedInvite ? (
         <div
           role="region"
           aria-label="New invite link"
@@ -227,7 +268,7 @@ export function InvitesPanel({
               type="text"
               readOnly
               aria-label="Invite join URL"
-              value={createdUrl}
+              value={activeCreatedInvite.url}
               onFocus={(event) => event.currentTarget.select()}
               className="min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 py-2 font-mono text-xs text-ink"
             />
@@ -248,8 +289,8 @@ export function InvitesPanel({
               variant="ghost"
               size="sm"
               onClick={() => {
-                setCreatedUrl(null);
-                setCopied(false);
+                setCreatedInvite(null);
+                setCopiedInviteId(null);
               }}
             >
               Dismiss
@@ -291,7 +332,7 @@ export function InvitesPanel({
                       </span>
                     </div>
                     <p className="text-xs text-muted">
-                      Expires {formatExpiry(invite.expires_at)}
+                      {formatInviteTimestamp(invite, status)}
                     </p>
                   </div>
 
@@ -299,7 +340,7 @@ export function InvitesPanel({
                     <Button
                       variant="ghost"
                       size="sm"
-                      disabled={isRevoking}
+                      disabled={revokingId !== null}
                       onClick={() => void handleRevoke(invite.id)}
                       aria-label={`Revoke invite (${invite.uses}/${invite.max_uses} uses)`}
                       className="text-muted hover:text-accent"

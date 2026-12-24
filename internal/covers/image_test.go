@@ -137,3 +137,205 @@ func TestCoverReencodeDownscalesAndFlattens(t *testing.T) {
 		t.Fatalf("large JPEG result = %d bytes, err=%v", len(result), err)
 	}
 }
+
+func insertJPEGSegment(t *testing.T, base []byte, marker byte, payload []byte) []byte {
+	t.Helper()
+	if len(base) < 2 || base[0] != 0xff || base[1] != 0xd8 {
+		t.Fatal("invalid base JPEG")
+	}
+	segLen := len(payload) + 2
+	out := make([]byte, 0, len(base)+4+len(payload))
+	out = append(out, base[:2]...)
+	out = append(out, 0xff, marker, byte(segLen>>8), byte(segLen))
+	out = append(out, payload...)
+	out = append(out, base[2:]...)
+	return out
+}
+
+func makeMPFPayload(order binary.ByteOrder, numImages uint32, includeEntry bool, entryType uint32) []byte {
+	var buf bytes.Buffer
+	buf.WriteString("MPF\x00")
+	if order == binary.LittleEndian {
+		buf.Write([]byte{'I', 'I', 0x2a, 0x00})
+	} else {
+		buf.Write([]byte{'M', 'M', 0x00, 0x2a})
+	}
+	_ = binary.Write(&buf, order, uint32(8))
+	numEntries := uint16(1)
+	if includeEntry {
+		numEntries = 2
+	}
+	_ = binary.Write(&buf, order, numEntries)
+	// Tag 0xB001: NumberOfImages (LONG, count 1)
+	_ = binary.Write(&buf, order, uint16(0xb001))
+	_ = binary.Write(&buf, order, uint16(4))
+	_ = binary.Write(&buf, order, uint32(1))
+	_ = binary.Write(&buf, order, numImages)
+	if includeEntry {
+		entryOffset := uint32(8 + 2 + int(numEntries)*12)
+		_ = binary.Write(&buf, order, uint16(0xb002))
+		_ = binary.Write(&buf, order, uint16(7))
+		_ = binary.Write(&buf, order, uint32(16*numImages))
+		_ = binary.Write(&buf, order, entryOffset)
+		for range numImages {
+			_ = binary.Write(&buf, order, entryType)
+			_ = binary.Write(&buf, order, uint32(0))
+			_ = binary.Write(&buf, order, uint32(0))
+			_ = binary.Write(&buf, order, uint16(0))
+			_ = binary.Write(&buf, order, uint16(0))
+		}
+	}
+	return buf.Bytes()
+}
+
+func makeEXIFOrientationPayload(order binary.ByteOrder, orientation uint16) []byte {
+	var buf bytes.Buffer
+	buf.WriteString("Exif\x00\x00")
+	if order == binary.LittleEndian {
+		buf.Write([]byte{'I', 'I', 0x2a, 0x00})
+	} else {
+		buf.Write([]byte{'M', 'M', 0x00, 0x2a})
+	}
+	_ = binary.Write(&buf, order, uint32(8))
+	_ = binary.Write(&buf, order, uint16(1))
+	_ = binary.Write(&buf, order, uint16(0x0112))
+	_ = binary.Write(&buf, order, uint16(3))
+	_ = binary.Write(&buf, order, uint32(1))
+	_ = binary.Write(&buf, order, orientation)
+	_ = binary.Write(&buf, order, uint16(0))
+	return buf.Bytes()
+}
+
+func TestJPEGTrailingPaddingAndSingleImageMPF(t *testing.T) {
+	var frame bytes.Buffer
+	if err := jpeg.Encode(&frame, image.NewRGBA(image.Rect(0, 0, 4, 4)), nil); err != nil {
+		t.Fatal(err)
+	}
+	base := frame.Bytes()
+
+	// Trailing zero and whitespace padding after EOI should be tolerated.
+	padded := append(bytes.Clone(base), 0x00, 0x00, ' ', '\t', '\r', '\n', 0x00)
+	if _, err := processImage(bytes.NewReader(padded), "image/jpeg", maxUploadBytes); err != nil {
+		t.Fatalf("padded JPEG rejected: %v", err)
+	}
+	// Non-padding trailing payload after EOI should still be rejected.
+	trailingGarbage := append(bytes.Clone(base), 0x00, 0x42)
+	_, err := processImage(bytes.NewReader(trailingGarbage), "image/jpeg", maxUploadBytes)
+	requireImageStatus(t, err, http.StatusUnsupportedMediaType)
+
+	// Single-image MPF (little-endian and big-endian, primary and gain-map types) should be tolerated.
+	for _, tc := range []struct {
+		name    string
+		payload []byte
+	}{
+		{"single-LE-primary", makeMPFPayload(binary.LittleEndian, 1, true, 0x030000)},
+		{"single-BE-gainmap", makeMPFPayload(binary.BigEndian, 1, true, 0x000000)},
+		{"single-LE-no-entry", makeMPFPayload(binary.LittleEndian, 1, false, 0)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withMPF := insertJPEGSegment(t, base, 0xe2, tc.payload)
+			if _, err := processImage(bytes.NewReader(withMPF), "image/jpeg", maxUploadBytes); err != nil {
+				t.Fatalf("%s rejected: %v", tc.name, err)
+			}
+		})
+	}
+
+	// Multi-image, zero-image, multi-frame, and malformed MPF must be rejected.
+	for _, tc := range []struct {
+		name    string
+		payload []byte
+	}{
+		{"two-images", makeMPFPayload(binary.LittleEndian, 2, true, 0x030000)},
+		{"zero-images", makeMPFPayload(binary.LittleEndian, 0, false, 0)},
+		{"multiframe-panorama", makeMPFPayload(binary.BigEndian, 1, true, 0x020001)},
+		{"truncated", []byte("MPF\x00II\x2a\x00")},
+		{"bad-endian", []byte("MPF\x00XX\x2a\x00\x08\x00\x00\x00\x00\x00")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withMPF := insertJPEGSegment(t, base, 0xe2, tc.payload)
+			_, err := processImage(bytes.NewReader(withMPF), "image/jpeg", maxUploadBytes)
+			requireImageStatus(t, err, http.StatusUnsupportedMediaType)
+		})
+	}
+}
+
+func TestJPEGEXIFOrientationApplied(t *testing.T) {
+	// Create a 16x8 image with four distinct colored corners (8x4 quadrants so JPEG blocks stay clean).
+	src := image.NewRGBA(image.Rect(0, 0, 16, 8))
+	red := color.RGBA{R: 255, G: 0, B: 0, A: 255}
+	green := color.RGBA{R: 0, G: 255, B: 0, A: 255}
+	blue := color.RGBA{R: 0, G: 0, B: 255, A: 255}
+	yellow := color.RGBA{R: 255, G: 255, B: 0, A: 255}
+	for y := range 8 {
+		for x := range 16 {
+			switch {
+			case x < 8 && y < 4:
+				src.Set(x, y, red)
+			case x >= 8 && y < 4:
+				src.Set(x, y, green)
+			case x < 8 && y >= 4:
+				src.Set(x, y, blue)
+			default:
+				src.Set(x, y, yellow)
+			}
+		}
+	}
+	var baseBuf bytes.Buffer
+	if err := jpeg.Encode(&baseBuf, src, &jpeg.Options{Quality: 95}); err != nil {
+		t.Fatal(err)
+	}
+	base := baseBuf.Bytes()
+
+	dominant := func(img image.Image, x, y int) string {
+		r, g, b, _ := img.At(x, y).RGBA()
+		r8, g8, b8 := r>>8, g>>8, b>>8
+		switch {
+		case r8 > 180 && g8 < 100 && b8 < 100:
+			return "red"
+		case r8 < 100 && g8 > 180 && b8 < 100:
+			return "green"
+		case r8 < 100 && g8 < 100 && b8 > 180:
+			return "blue"
+		case r8 > 180 && g8 > 180 && b8 < 100:
+			return "yellow"
+		default:
+			return "other"
+		}
+	}
+
+	cases := []struct {
+		orient uint16
+		order  binary.ByteOrder
+		w, h   int
+		tl, tr string
+	}{
+		{2, binary.LittleEndian, 16, 8, "green", "red"},
+		{3, binary.BigEndian, 16, 8, "yellow", "blue"},
+		{4, binary.LittleEndian, 16, 8, "blue", "yellow"},
+		{5, binary.BigEndian, 8, 16, "red", "blue"},
+		{6, binary.LittleEndian, 8, 16, "blue", "red"},
+		{7, binary.BigEndian, 8, 16, "yellow", "green"},
+		{8, binary.LittleEndian, 8, 16, "green", "yellow"},
+	}
+
+	for _, tc := range cases {
+		withEXIF := insertJPEGSegment(t, base, 0xe1, makeEXIFOrientationPayload(tc.order, tc.orient))
+		out, err := processImage(bytes.NewReader(withEXIF), "image/jpeg", maxUploadBytes)
+		if err != nil {
+			t.Fatalf("orientation %d failed: %v", tc.orient, err)
+		}
+		decoded, err := jpeg.Decode(bytes.NewReader(out))
+		if err != nil {
+			t.Fatalf("orientation %d decode failed: %v", tc.orient, err)
+		}
+		if sz := decoded.Bounds().Size(); sz.X != tc.w || sz.Y != tc.h {
+			t.Fatalf("orientation %d size = %v, want %dx%d", tc.orient, sz, tc.w, tc.h)
+		}
+		if got := dominant(decoded, 1, 1); got != tc.tl {
+			t.Fatalf("orientation %d top-left = %s, want %s", tc.orient, got, tc.tl)
+		}
+		if got := dominant(decoded, tc.w-2, 1); got != tc.tr {
+			t.Fatalf("orientation %d top-right = %s, want %s", tc.orient, got, tc.tr)
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const MaxBodyBytes = 3 << 20
@@ -71,7 +73,8 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	var apiErr *Error
 	if !errors.As(err, &apiErr) {
 		apiErr = Internal
-		if errors.Is(err, context.DeadlineExceeded) {
+		var pgErr *pgconn.PgError
+		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &pgErr) && pgErr.Code == "57014") {
 			apiErr = Temporary
 		}
 	}
@@ -105,18 +108,34 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 	return DecodeJSONLimit(w, r, dst, MaxBodyBytes)
 }
 
+func tooLargeError(limit int64) *Error {
+	if limit == MaxBodyBytes {
+		return TooLarge
+	}
+	var message string
+	switch {
+	case limit >= 1<<20 && limit%(1<<20) == 0:
+		message = fmt.Sprintf("The request exceeds %d MiB.", limit/(1<<20))
+	case limit >= 1<<10 && limit%(1<<10) == 0:
+		message = fmt.Sprintf("The request exceeds %d KiB.", limit/(1<<10))
+	default:
+		message = fmt.Sprintf("The request exceeds %d bytes.", limit)
+	}
+	return &Error{Status: http.StatusRequestEntityTooLarge, Code: "too_large", Message: message}
+}
+
 func DecodeJSONLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) error {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
 		return Unsupported
 	}
 	if r.ContentLength > limit {
-		return TooLarge
+		return tooLargeError(limit)
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	var limitErr *http.MaxBytesError
 	if errors.As(err, &limitErr) {
-		return TooLarge
+		return tooLargeError(limit)
 	}
 	body = bytes.TrimSpace(body)
 	if err != nil || len(body) == 0 || body[0] != '{' || !utf8.Valid(body) {
@@ -131,7 +150,7 @@ func DecodeJSONLimit(w http.ResponseWriter, r *http.Request, dst any, limit int6
 }
 
 func ValidText(value string, maxRunes int) bool {
-	return strings.TrimSpace(value) != "" && !strings.ContainsRune(value, 0) && utf8.RuneCountInString(value) <= maxRunes
+	return utf8.ValidString(value) && strings.TrimSpace(value) != "" && !strings.ContainsRune(value, 0) && utf8.RuneCountInString(value) <= maxRunes
 }
 
 func ParseUUID(value string) (uuid.UUID, bool) {

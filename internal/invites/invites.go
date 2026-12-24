@@ -212,7 +212,7 @@ func (r routes) accept(w http.ResponseWriter, req *http.Request) {
 				return err
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO shelf.members (space_id,user_id,can_track_progress)
-				VALUES ($1,$2,true) ON CONFLICT (space_id,user_id) DO UPDATE SET left_at=NULL,
+				VALUES ($1,$2,true) ON CONFLICT (space_id,user_id) DO UPDATE SET left_at=NULL, joined_at=now(),
 				is_owner=false, can_add_books=false, can_edit_books=false, can_delete_books=false,
 				can_invite=false, can_track_progress=true, version=shelf.members.version+1`, id, sub); err != nil {
 				return err

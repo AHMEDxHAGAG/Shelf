@@ -62,6 +62,64 @@ function normalizeOlLabel(entry: OpenLibraryTocEntry): string {
   return title || label;
 }
 
+function normalizeChapterTitleForMatch(title: string): string {
+  return title.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+export function buildReplacedChapterRows(
+  existingRows: readonly ChapterEditorRow[],
+  incomingTitles: readonly string[],
+): {
+  rows: ChapterEditorRow[];
+  preservedCount: number;
+  removedIdCount: number;
+  truncatedCount: number;
+} {
+  const availableByTitle = new Map<string, ChapterEditorRow[]>();
+  let totalExistingIds = 0;
+  for (const row of existingRows) {
+    if (!row.id) continue;
+    totalExistingIds += 1;
+    const key = normalizeChapterTitleForMatch(row.title);
+    if (!key) continue;
+    const bucket = availableByTitle.get(key);
+    if (bucket) bucket.push(row);
+    else availableByTitle.set(key, [row]);
+  }
+
+  const truncatedCount = Math.max(0, incomingTitles.length - MAX_CHAPTERS);
+  const capped = incomingTitles.slice(0, MAX_CHAPTERS);
+  let preservedCount = 0;
+  const rows = capped.map((rawTitle) => {
+    const trimmed = rawTitle.trim();
+    const key = normalizeChapterTitleForMatch(trimmed);
+    const bucket = key ? availableByTitle.get(key) : undefined;
+    const matched = bucket?.shift();
+    if (matched?.id) {
+      preservedCount += 1;
+      return createChapterRow(trimmed, matched.id);
+    }
+    return createChapterRow(trimmed);
+  });
+
+  return {
+    rows,
+    preservedCount,
+    removedIdCount: Math.max(0, totalExistingIds - preservedCount),
+    truncatedCount,
+  };
+}
+
+interface PendingReplaceState {
+  source: TocSource;
+  sourceLabel: string;
+  rows: ChapterEditorRow[];
+  preservedCount: number;
+  removedIdCount: number;
+  truncatedCount: number;
+  statusMessage: string | null;
+}
+
 export function ChapterEditor({
   rows,
   tocSource,
@@ -77,12 +135,21 @@ export function ChapterEditor({
   const [pasteText, setPasteText] = useState("");
   const [showAllOlSubheadings, setShowAllOlSubheadings] = useState(false);
   const [isFetchingChapters, setIsFetchingChapters] = useState(false);
-  const [fetchStatus, setFetchStatus] = useState<string | null>(null);
+  const [fetchStatus, setFetchStatus] = useState<{ message: string; isWarning: boolean } | null>(null);
+  const [pendingReplace, setPendingReplace] = useState<PendingReplaceState | null>(null);
 
   const chapterInputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const hintsId = useId();
   const pasteId = useId();
+
+  useEffect(() => {
+    if (activeTab === "ol" && !hasOlEntries) {
+      setActiveTab("manual");
+    }
+  }, [activeTab, hasOlEntries]);
+
+  const effectiveTab: EditorTab = activeTab === "ol" && !hasOlEntries ? "manual" : activeTab;
 
   const parsedPaste = useMemo(() => parseToc(pasteText), [pasteText]);
 
@@ -116,12 +183,14 @@ export function ChapterEditor({
 
   function handleAddRow() {
     if (rows.length >= MAX_CHAPTERS) return;
+    setPendingReplace(null);
     const nextRow = createChapterRow();
     onChange([...rows, nextRow], tocSource);
     focusKey(nextRow.key);
   }
 
   function handleRenameRow(key: string, nextTitle: string) {
+    setPendingReplace(null);
     onChange(
       rows.map((row) => (row.key === key ? { ...row, title: nextTitle } : row)),
       tocSource,
@@ -135,6 +204,7 @@ export function ChapterEditor({
     const current = next[index];
     const target = next[targetIndex];
     if (!current || !target) return;
+    setPendingReplace(null);
     next[index] = target;
     next[targetIndex] = current;
     onChange(next, tocSource);
@@ -145,6 +215,7 @@ export function ChapterEditor({
     const index = rows.findIndex((row) => row.key === key);
     const nextFocus = rows[index + 1]?.key ?? rows[index - 1]?.key ?? null;
     chapterInputRefs.current.delete(key);
+    setPendingReplace(null);
     onChange(
       rows.filter((row) => row.key !== key),
       tocSource,
@@ -153,38 +224,115 @@ export function ChapterEditor({
     else addButtonRef.current?.focus();
   }
 
+  function formatStatusMessage(
+    baseMessage: string | null,
+    preservedCount: number,
+    truncatedCount: number,
+  ): { message: string; isWarning: boolean } | null {
+    const parts: string[] = [];
+    if (baseMessage) parts.push(baseMessage);
+    if (preservedCount > 0) {
+      parts.push(
+        `Preserved ${preservedCount} existing saved chapter ${preservedCount === 1 ? "ID" : "IDs"}.`,
+      );
+    }
+    if (truncatedCount > 0) {
+      parts.push(
+        `Only the first ${MAX_CHAPTERS.toLocaleString()} chapters were kept (${truncatedCount.toLocaleString()} over the limit omitted).`,
+      );
+    }
+    if (parts.length === 0) return null;
+    return { message: parts.join(" "), isWarning: truncatedCount > 0 };
+  }
+
+  function applyIncomingChapters(
+    incomingTitles: readonly string[],
+    nextSource: TocSource,
+    sourceLabel: string,
+    baseStatus: string | null,
+  ) {
+    const replaced = buildReplacedChapterRows(rows, incomingTitles);
+    if (replaced.removedIdCount > 0) {
+      setPendingReplace({
+        source: nextSource,
+        sourceLabel,
+        rows: replaced.rows,
+        preservedCount: replaced.preservedCount,
+        removedIdCount: replaced.removedIdCount,
+        truncatedCount: replaced.truncatedCount,
+        statusMessage: baseStatus,
+      });
+      return;
+    }
+    setPendingReplace(null);
+    onChange(replaced.rows, nextSource);
+    setActiveTab("manual");
+    setFetchStatus(formatStatusMessage(baseStatus, replaced.preservedCount, replaced.truncatedCount));
+  }
+
+  function confirmPendingReplace() {
+    if (!pendingReplace || disabled) return;
+    const pending = pendingReplace;
+    setPendingReplace(null);
+    onChange(pending.rows, pending.source);
+    setActiveTab("manual");
+    setFetchStatus(
+      formatStatusMessage(pending.statusMessage, pending.preservedCount, pending.truncatedCount),
+    );
+  }
+
   function handleApplyPaste() {
     if (parsedPaste.chapters.length === 0) return;
-    const nextRows = parsedPaste.chapters.map((chapter) => createChapterRow(chapter.title));
-    onChange(nextRows, "paste");
-    setActiveTab("manual");
+    applyIncomingChapters(
+      parsedPaste.chapters.map((chapter) => chapter.title),
+      "paste",
+      "Paste TOC",
+      null,
+    );
   }
 
   function handleApplyOl() {
     if (visibleOlEntries.length === 0) return;
-    const nextRows = visibleOlEntries.map((entry) => createChapterRow(entry.display));
-    onChange(nextRows, "ol");
-    setActiveTab("manual");
+    applyIncomingChapters(
+      visibleOlEntries.map((entry) => entry.display),
+      "ol",
+      "Open Library chapters",
+      null,
+    );
   }
 
   async function handleFetchChapters() {
     if (!onFetchChapters || isFetchingChapters || disabled) return;
     setIsFetchingChapters(true);
     setFetchStatus(null);
+    setPendingReplace(null);
     try {
       const result = await onFetchChapters();
       if (result.chapters.length > 0) {
-        const nextRows = result.chapters.map((chapter) => createChapterRow(chapter.title));
-        onChange(nextRows, "ol");
-        setActiveTab("manual");
-        setFetchStatus(
-          `Found ${nextRows.length} ${nextRows.length === 1 ? "chapter" : "chapters"}. Review or edit below.`,
+        const isCatalog = result.source === "catalog";
+        const nextSource: TocSource = result.source === "ol" ? "ol" : "manual";
+        const sourceLabel = isCatalog ? "audiobook catalog suggestions" : "Open Library chapters";
+        const cappedCount = Math.min(result.chapters.length, MAX_CHAPTERS);
+        const baseStatus = isCatalog
+          ? "Suggested from audiobook catalog — review before saving."
+          : `Found ${cappedCount} ${cappedCount === 1 ? "chapter" : "chapters"}. Review or edit below.`;
+        applyIncomingChapters(
+          result.chapters.map((chapter) => chapter.title),
+          nextSource,
+          sourceLabel,
+          baseStatus,
         );
       } else {
-        setFetchStatus("No chapter list found in catalogs. Paste a table of contents or add chapters manually.");
+        setFetchStatus({
+          message: "No chapter list found in catalogs. Paste a table of contents or add chapters manually.",
+          isWarning: false,
+        });
       }
     } catch {
-      setFetchStatus("Could not fetch chapters right now. Paste a table of contents or add them manually.");
+      setFetchStatus({
+        message: "Could not fetch chapters right now. Paste a table of contents or add them manually.",
+        isWarning: true,
+      });
     } finally {
       setIsFetchingChapters(false);
     }
@@ -232,7 +380,7 @@ export function ChapterEditor({
 
           <div role="tablist" onKeyDown={handleTabKeys} aria-label="Chapter input source" className="flex flex-wrap gap-1">
             {tabs.map((tab) => {
-              const selected = activeTab === tab.id;
+              const selected = effectiveTab === tab.id;
               return (
                 <Button
                   key={tab.id}
@@ -253,12 +401,64 @@ export function ChapterEditor({
       </div>
 
       {fetchStatus ? (
-        <p role="status" className="rounded-lg border border-line bg-canvas/70 px-3 py-2 text-xs text-muted">
-          {fetchStatus}
+        <p
+          role={fetchStatus.isWarning ? "alert" : "status"}
+          className={cx(
+            "rounded-lg border px-3 py-2 text-xs",
+            fetchStatus.isWarning
+              ? "border-[#8a4b14]/40 bg-[#8a4b14]/10 text-[#8a4b14]"
+              : "border-line bg-canvas/70 text-muted",
+          )}
+        >
+          {fetchStatus.message}
         </p>
       ) : null}
 
-      {activeTab === "ol" && hasOlEntries ? (
+      {pendingReplace ? (
+        <div
+          role="alert"
+          aria-label="Confirm replacing chapters"
+          className="space-y-2.5 rounded-lg border border-accent/40 bg-accent/10 p-3.5 text-sm text-ink"
+        >
+          <p>
+            Applying {pendingReplace.sourceLabel} will replace your current chapter list and remove{" "}
+            <strong className="font-semibold tabular-nums">{pendingReplace.removedIdCount}</strong>{" "}
+            existing tracked {pendingReplace.removedIdCount === 1 ? "chapter" : "chapters"}
+            {pendingReplace.preservedCount > 0
+              ? ` (${pendingReplace.preservedCount} matching ${pendingReplace.preservedCount === 1 ? "chapter" : "chapters"} will keep ${pendingReplace.preservedCount === 1 ? "its" : "their"} saved ID and progress).`
+              : "."}
+          </p>
+          {pendingReplace.statusMessage ? (
+            <p className="text-xs text-muted">{pendingReplace.statusMessage}</p>
+          ) : null}
+          {pendingReplace.truncatedCount > 0 ? (
+            <p className="text-xs font-medium text-[#8a4b14]">
+              Only the first {MAX_CHAPTERS.toLocaleString()} chapters were kept (
+              {pendingReplace.truncatedCount.toLocaleString()} over the limit omitted).
+            </p>
+          ) : null}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={disabled}
+              onClick={confirmPendingReplace}
+            >
+              Replace chapters
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={disabled}
+              onClick={() => setPendingReplace(null)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {effectiveTab === "ol" && hasOlEntries ? (
         <div role="tabpanel" aria-label="Open Library TOC preview" className="space-y-3 rounded-lg border border-line bg-canvas/40 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-muted">
@@ -306,7 +506,7 @@ export function ChapterEditor({
         </div>
       ) : null}
 
-      {activeTab === "paste" ? (
+      {effectiveTab === "paste" ? (
         <div role="tabpanel" aria-label="Paste table of contents" className="space-y-3 rounded-lg border border-line bg-canvas/40 p-4">
           <div>
             <label htmlFor={pasteId} className="block text-sm font-medium text-ink">
@@ -338,7 +538,7 @@ export function ChapterEditor({
             <ul className="space-y-1.5 rounded-lg border border-[#7c5c2f]/40 bg-[#7c5c2f]/10 px-3 py-2.5 text-xs text-ink">
               {parsedPaste.warnings.map((warning) => (
                 <li key={warning} className="flex items-start gap-2">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#7c5c2f] dark:text-[#deb77c]" aria-hidden="true" />
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8a4b14]" aria-hidden="true" />
                   <span>{warning}</span>
                 </li>
               ))}
@@ -379,7 +579,7 @@ export function ChapterEditor({
         </div>
       ) : null}
 
-      {activeTab === "manual" ? (
+      {effectiveTab === "manual" ? (
         <div role="tabpanel" aria-label="Manual chapter list" className="space-y-3">
           <div className="flex justify-end">
             <Button
@@ -493,17 +693,32 @@ export function EditChaptersDialog({
   const [error, setError] = useState<string | null>(null);
   const [confirmState, setConfirmState] = useState<{ affectedCount: number; digest: string } | null>(null);
 
+  const wasOpenRef = useRef(false);
+  const initializedEditionIdRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (!open) return;
-    setRows(chaptersToRows([...edition.chapters].sort((a, b) => a.position - b.position)));
-    setTocSource(edition.toc_source);
-    setSaving(false);
-    setError(null);
-    setConfirmState(null);
+    if (!open) {
+      wasOpenRef.current = false;
+      initializedEditionIdRef.current = null;
+      return;
+    }
+    if (!wasOpenRef.current || initializedEditionIdRef.current !== edition.id) {
+      wasOpenRef.current = true;
+      initializedEditionIdRef.current = edition.id;
+      setRows(chaptersToRows([...edition.chapters].sort((a, b) => a.position - b.position)));
+      setTocSource(edition.toc_source);
+      setSaving(false);
+      setError(null);
+      setConfirmState(null);
+    }
   }, [open, edition]);
 
   async function submitChapters(confirmRemovalDigest?: string) {
     const chapters = rowsToChapterInputs(rows);
+    if (chapters.length > MAX_CHAPTERS) {
+      setError(`An edition can have at most ${MAX_CHAPTERS.toLocaleString()} chapters.`);
+      return;
+    }
     if (chapters.some((chapter) => Array.from(chapter.title).length > MAX_CHAPTER_TITLE_LENGTH)) {
       setError(`Each chapter title must be ${MAX_CHAPTER_TITLE_LENGTH} characters or fewer.`);
       return;

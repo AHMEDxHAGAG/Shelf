@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -19,13 +20,15 @@ import (
 )
 
 const (
-	openLibrary = "ol"
-	googleBooks = "google"
-	searchTTL   = 6 * time.Hour
-	detailTTL   = 7 * 24 * time.Hour
-	missTTL     = time.Hour
-	staleTTL    = 7 * 24 * time.Hour
-	maxJSON     = 4 << 20
+	openLibrary   = "ol"
+	googleBooks   = "google"
+	searchTTL     = 6 * time.Hour
+	detailTTL     = 7 * 24 * time.Hour
+	missTTL       = time.Hour
+	staleTTL      = 7 * 24 * time.Hour
+	maxJSON       = 4 << 20
+	maxRetryAfter = 5 * time.Minute
+	maxOLHops     = 3
 )
 
 type Config struct {
@@ -46,20 +49,53 @@ type Client struct {
 	nextPrune  atomic.Int64
 }
 
+func buildUserAgent(contact string) string {
+	contact = strings.TrimSpace(contact)
+	if contact == "" {
+		return "Shelf/1.0"
+	}
+	return "Shelf/1.0 (" + contact + ")"
+}
+
+func (c *Client) checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) == 0 || len(via) > maxOLHops {
+		return http.ErrUseLastResponse
+	}
+	if req.URL.User != nil || req.URL.Opaque != "" {
+		return http.ErrUseLastResponse
+	}
+	olBase, err := url.Parse(c.olURL)
+	if err != nil {
+		return http.ErrUseLastResponse
+	}
+	orig := via[0].URL
+	if orig.Scheme != olBase.Scheme || !strings.EqualFold(orig.Host, olBase.Host) {
+		return http.ErrUseLastResponse
+	}
+	if req.URL.Scheme != olBase.Scheme || !strings.EqualFold(req.URL.Host, olBase.Host) {
+		return http.ErrUseLastResponse
+	}
+	req.Header.Del("Authorization")
+	req.Header.Del("Cookie")
+	req.Header.Del("Referer")
+	return nil
+}
+
 func New(database *db.DB, config Config) *Client {
-	return &Client{
+	c := &Client{
 		database:   database,
 		olURL:      "https://openlibrary.org",
 		googleURL:  "https://www.googleapis.com",
 		audibleURL: defaultAudibleURL,
 		audnexURL:  defaultAudnexURL,
-		userAgent:  "Shelf/1.0 (" + strings.TrimSpace(config.OpenLibraryContact) + ")",
+		userAgent:  buildUserAgent(config.OpenLibraryContact),
 		googleKey:  strings.TrimSpace(config.GoogleBooksAPIKey),
 		http: &http.Client{
-			Timeout:       8 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			Timeout: 8 * time.Second,
 		},
 	}
+	c.http.CheckRedirect = c.checkRedirect
+	return c
 }
 
 type cachedResponse struct {
@@ -164,15 +200,15 @@ func (c *Client) load(ctx context.Context, provider, key, path string, params ur
 	if response.status == http.StatusNotFound {
 		ttl = missTTL
 	}
-	_, err = c.database.Exec(ctx, `INSERT INTO shelf.provider_cache (provider, cache_key, status, payload, fetched_at, expires_at)
+	if _, err := c.database.Exec(ctx, `INSERT INTO shelf.provider_cache (provider, cache_key, status, payload, fetched_at, expires_at)
 		VALUES ($1,$2,$3,$4,now(),now()+$5::interval)
 		ON CONFLICT (provider, cache_key) DO UPDATE
 		SET status=EXCLUDED.status, payload=EXCLUDED.payload, fetched_at=EXCLUDED.fetched_at, expires_at=EXCLUDED.expires_at`,
-		provider, key, response.status, response.body, ttl)
-	if err != nil {
-		return cachedResponse{}, err
+		provider, key, response.status, response.body, ttl); err == nil {
+		c.prune(ctx)
+	} else {
+		slog.WarnContext(ctx, "failed to write provider cache", "provider", provider, "err", err)
 	}
-	c.prune(ctx)
 	return response, nil
 }
 
@@ -226,17 +262,21 @@ func (c *Client) fetch(ctx context.Context, provider, path string, params url.Va
 	}
 	defer res.Body.Close()
 
-	retry := parseRetryAfter(res.Header.Get("Retry-After"))
-	if res.StatusCode == http.StatusTooManyRequests && retry == 0 {
-		retry = time.Second
-	}
-	if provider == openLibrary && retry > 0 {
-		if err := c.pauseOpenLibrary(ctx, retry); err != nil {
-			return cachedResponse{}, err
+	var retry time.Duration
+	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusServiceUnavailable {
+		retry = parseRetryAfter(res.Header.Get("Retry-After"))
+		if res.StatusCode == http.StatusTooManyRequests && retry == 0 {
+			retry = time.Second
+		}
+		if provider == openLibrary && retry > 0 {
+			if err := c.pauseOpenLibrary(ctx, retry); err != nil {
+				return cachedResponse{}, err
+			}
 		}
 	}
 	switch res.StatusCode {
 	case http.StatusNotFound:
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 16<<10))
 		return cachedResponse{status: http.StatusNotFound, body: json.RawMessage("null")}, nil
 	case http.StatusOK:
 		body, err := io.ReadAll(io.LimitReader(res.Body, maxJSON+1))
@@ -246,6 +286,7 @@ func (c *Client) fetch(ctx context.Context, provider, path string, params url.Va
 		}
 		return cachedResponse{status: http.StatusOK, body: body}, nil
 	default:
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 16<<10))
 		return cachedResponse{}, &upstreamError{
 			provider:    provider,
 			reason:      "http_error",
@@ -259,11 +300,14 @@ func (c *Client) fetch(ctx context.Context, provider, path string, params url.Va
 
 func parseRetryAfter(raw string) time.Duration {
 	raw = strings.TrimSpace(raw)
-	if seconds, err := strconv.ParseUint(raw, 10, 32); err == nil {
+	if seconds, err := strconv.ParseUint(raw, 10, 64); err == nil {
+		if seconds > uint64(maxRetryAfter/time.Second) {
+			return maxRetryAfter
+		}
 		return time.Duration(seconds) * time.Second
 	}
 	if date, err := http.ParseTime(raw); err == nil {
-		return max(0, time.Until(date))
+		return min(max(0, time.Until(date)), maxRetryAfter)
 	}
 	return 0
 }

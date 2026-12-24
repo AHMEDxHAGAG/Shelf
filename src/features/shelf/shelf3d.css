@@ -543,6 +543,13 @@
   transform: translate(0, 6px);
 }
 
+/* On narrow/compact shelves a book can be near both edges; pin to the left edge
+   so the tooltip never clips off the left side of the viewport. */
+.shelf3d-slot[data-near-left][data-near-edge] .shelf3d-tooltip {
+  left: 0;
+  right: auto;
+}
+
 /* Row 1 tooltip drops neatly over the walnut plank lip below Row 1, never colliding with the toolbar above */
 .shelf3d-slot[data-first-row] .shelf3d-tooltip {
   top: calc(100% + 10px);
@@ -678,6 +685,10 @@
   --shelf-spine-author-size: 8.5px;
 }
 
+.shelf3d[data-compact] .shelf3d-tooltip {
+  max-width: min(230px, calc(100vw - 48px));
+}
+
 .shelf3d[data-compact] .shelf3d-spine {
   padding: 10px 5px 10px;
   gap: 4px;
@@ -738,6 +749,11 @@
   justify-content: center;
   align-items: center;
   pointer-events: none;
+}
+
+.shelf3d-slot[data-has-emblem] .shelf3d-readers {
+  top: 6px;
+  bottom: auto;
 }
 
 .shelf3d-reader,

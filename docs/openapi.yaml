@@ -199,6 +199,42 @@ paths:
         default:
           $ref: '#/components/responses/Error'
       security: []
+  /avatars/{avatarId}:
+    get:
+      tags: [portfolio]
+      summary: Get a Shelf profile photo
+      operationId: getAvatar
+      x-shelf-permission: public
+      security: []
+      parameters:
+        - name: avatarId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Profile photo.
+          headers:
+            Cache-Control:
+              description: Public cache lifetime for immutable avatar IDs.
+              schema:
+                type: string
+                const: public, max-age=3600
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /spaces:
     get:
       tags: [spaces]
@@ -248,6 +284,8 @@ paths:
           $ref: '#/components/responses/Malformed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
         '413':
           $ref: '#/components/responses/TooLarge'
         '415':
@@ -629,7 +667,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PageHit'
         '400':
-          $ref: '#/components/responses/Malformed'
+          $ref: '#/components/responses/SearchBadRequest'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -714,7 +752,7 @@ paths:
           required: false
           schema:
             type: string
-            pattern: ^(?:/works/)?[Oo][Ll][0-9]+[Ww]$
+            pattern: ^(?:/works/)?[Oo][Ll][0-9]{1,20}[Ww]$
       responses:
         '200':
           description: Suggested chapter titles from Open Library or book catalogs.
@@ -799,6 +837,7 @@ paths:
       summary: Copy a provider cover
       operationId: copyProviderCover
       x-shelf-permission: A|E
+      description: JSON request body is limited to 4 KiB.
       requestBody:
         required: true
         content:
@@ -1756,11 +1795,6 @@ paths:
               $ref: '#/components/headers/AuthCacheControl'
             Set-Cookie:
               $ref: '#/components/headers/AuthSetCookie'
-            Location:
-              description: Validated authorization URL.
-              schema:
-                type: string
-                format: uri
           content:
             application/json:
               schema:
@@ -1782,6 +1816,8 @@ paths:
           $ref: '#/components/responses/AuthError'
         '403':
           $ref: '#/components/responses/AuthError'
+        '405':
+          $ref: '#/components/responses/AuthMethodNotAllowed'
         '413':
           $ref: '#/components/responses/AuthError'
         '415':
@@ -1829,6 +1865,8 @@ paths:
           $ref: '#/components/responses/AuthError'
         '403':
           $ref: '#/components/responses/AuthError'
+        '405':
+          $ref: '#/components/responses/AuthMethodNotAllowed'
         '429':
           $ref: '#/components/responses/AuthRateLimited'
         '500':
@@ -1866,6 +1904,8 @@ paths:
           $ref: '#/components/responses/AuthError'
         '403':
           $ref: '#/components/responses/AuthError'
+        '405':
+          $ref: '#/components/responses/AuthMethodNotAllowed'
         '429':
           $ref: '#/components/responses/AuthRateLimited'
         '500':
@@ -1905,6 +1945,8 @@ paths:
           $ref: '#/components/responses/AuthError'
         '403':
           $ref: '#/components/responses/AuthError'
+        '405':
+          $ref: '#/components/responses/AuthMethodNotAllowed'
         '429':
           $ref: '#/components/responses/AuthRateLimited'
         '500':
@@ -2000,9 +2042,9 @@ components:
       description: Public reader portfolio handle.
       schema:
         type: string
-        minLength: 1
+        minLength: 3
         maxLength: 40
-        pattern: ^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])?$
+        pattern: ^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$
     Provider:
       name: provider
       in: path
@@ -2027,7 +2069,7 @@ components:
       description: Preferred Open Library edition ID.
       schema:
         type: string
-        pattern: ^OL[0-9]+M$
+        pattern: ^OL[0-9]{1,20}M$
     Version:
       name: version
       in: query
@@ -2137,6 +2179,19 @@ components:
             properties:
               error:
                 $ref: '#/components/schemas/MalformedError'
+    SearchBadRequest:
+      description: The request could not be parsed or the search query is too short.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                oneOf:
+                  - $ref: '#/components/schemas/MalformedError'
+                  - $ref: '#/components/schemas/QueryTooShortError'
     Unauthenticated:
       description: Authentication is missing or invalid.
       content:
@@ -2450,6 +2505,19 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/AuthErrorResponse'
+    AuthMethodNotAllowed:
+      description: The request method is not allowed for this auth proxy endpoint.
+      headers:
+        Allow:
+          description: The allowed HTTP method for this route.
+          schema:
+            type: string
+        Cache-Control:
+          $ref: '#/components/headers/AuthCacheControl'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AuthErrorResponse'
     AuthRateLimited:
       description: The proxy or upstream rate limited the request.
       headers:
@@ -2550,8 +2618,8 @@ components:
           pattern: \S
         avatar_url:
           type: [string, 'null']
-          format: uri
-          pattern: ^https://
+          format: uri-reference
+          pattern: '^(https://|/api/v1/avatars/)'
     PortfolioBook:
       type: object
       additionalProperties: false
@@ -2649,13 +2717,13 @@ components:
           pattern: \S
         avatar_url:
           type: [string, 'null']
-          format: uri
-          pattern: ^https://
+          format: uri-reference
+          pattern: '^(https://|/api/v1/avatars/)'
         handle:
           type: [string, 'null']
-          minLength: 1
+          minLength: 3
           maxLength: 40
-          pattern: ^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])?$
+          pattern: ^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$
         bio:
           type: [string, 'null']
           maxLength: 280
@@ -2676,6 +2744,15 @@ components:
       description: Partial update for personal reading portfolio settings.
       additionalProperties: false
       properties:
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Display name to use in Shelf.
+        avatar_jpeg:
+          type: string
+          maxLength: 128000
+          description: Base64-encoded JPEG at most 384 pixels per side and 96 KB before encoding.
         handle:
           type: [string, 'null']
           maxLength: 40
@@ -2797,7 +2874,7 @@ components:
           maxLength: 10000
         ol_work_id:
           type: [string, 'null']
-          pattern: ^(?:/works/)?[Oo][Ll][0-9]+[Ww]$
+          pattern: ^(?:/works/)?[Oo][Ll][0-9]{1,20}[Ww]$
           description: Open Library work ID or work path. The server canonicalizes it to a bare uppercase
             ID.
         cover_id:
@@ -3313,7 +3390,7 @@ components:
           maxLength: 10000
         ol_work_id:
           type: [string, 'null']
-          pattern: ^OL[0-9]+W$
+          pattern: ^OL[0-9]{1,20}W$
         editions:
           type: array
           items:
@@ -3354,7 +3431,7 @@ components:
           pattern: \S
         ol_work_id:
           type: [string, 'null']
-          pattern: ^OL[0-9]+W$
+          pattern: ^OL[0-9]{1,20}W$
         isbn13:
           type: [string, 'null']
           pattern: ^97[89][0-9]{10}$
@@ -3392,7 +3469,7 @@ components:
           pattern: \S
         ol_work_id:
           type: [string, 'null']
-          pattern: ^OL[0-9]+W$
+          pattern: ^OL[0-9]{1,20}W$
         isbn13:
           type: [string, 'null']
           pattern: ^97[89][0-9]{10}$
@@ -3691,6 +3768,21 @@ components:
         code:
           type: string
           const: malformed
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+    QueryTooShortError:
+      type: object
+      description: The search query is shorter than 3 characters and is not an ISBN.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: query_too_short
         message:
           type: string
           minLength: 1
@@ -4148,6 +4240,7 @@ components:
         error:
           oneOf:
             - $ref: '#/components/schemas/MalformedError'
+            - $ref: '#/components/schemas/QueryTooShortError'
             - $ref: '#/components/schemas/UnauthenticatedError'
             - $ref: '#/components/schemas/ForbiddenError'
             - $ref: '#/components/schemas/UnavailableError'

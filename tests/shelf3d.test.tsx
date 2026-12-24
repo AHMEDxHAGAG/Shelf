@@ -1,7 +1,10 @@
 import "./setup-jest-dom";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as bookColor from "../src/features/shelf/bookColor";
+import { BookLaunchOverlay } from "../src/features/shelf/BookLaunchOverlay";
 import { Shelf3D } from "../src/features/shelf/Shelf3D";
 import type { BookLaunchOrigin, Card } from "../src/features/shelf/types";
 
@@ -187,6 +190,100 @@ describe("Shelf3D vertical scrolling and fluid layout", () => {
     expect(screen.getByText("Shelf 01 · 7 books")).toBeInTheDocument();
     expect(screen.getByText("Shelf 09 · 4 books")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /Book Title/ })).toHaveLength(60);
+  });
+
+  it("does not oscillate data-compact between 620px and 627px when compact padding shifts (#16)", () => {
+    const resizeObserver = stubResizeObserver();
+    const realGetComputedStyle = window.getComputedStyle.bind(window);
+
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+      const style = realGetComputedStyle(el, pseudo);
+      if (el instanceof HTMLElement && el.classList.contains("shelf3d")) {
+        const frame = el.hasAttribute("data-compact") ? "10px" : "14px";
+        return new Proxy(style, {
+          get(target, prop) {
+            if (prop === "paddingLeft" || prop === "paddingRight") return frame;
+            const value = Reflect.get(target, prop, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+      }
+      return style;
+    });
+
+    const books = makeBooks(20);
+    const { container } = render(<Shelf3D books={books} onSelectBook={vi.fn()} />);
+    const shelfEl = container.querySelector<HTMLElement>(".shelf3d")!;
+
+    const contentBoxWidth = () => {
+      const { paddingLeft, paddingRight } = getComputedStyle(shelfEl);
+      return shelfEl.clientWidth - (parseFloat(paddingLeft) + parseFloat(paddingRight));
+    };
+
+    const resizeAndSettle = (nextClientWidth: number) => {
+      const maxIterations = 10;
+      let transitions = 0;
+      let lastCompact = shelfEl.hasAttribute("data-compact");
+      let lastContentWidth = contentBoxWidth();
+
+      setShelfClientWidth(shelfEl, nextClientWidth);
+      act(() => resizeObserver.trigger());
+
+      let iterations = 1;
+      while (iterations < maxIterations) {
+        const currentCompact = shelfEl.hasAttribute("data-compact");
+        if (currentCompact !== lastCompact) {
+          transitions += 1;
+          lastCompact = currentCompact;
+        }
+        const currentContentWidth = contentBoxWidth();
+        if (currentContentWidth === lastContentWidth) break;
+        lastContentWidth = currentContentWidth;
+        act(() => resizeObserver.trigger());
+        iterations += 1;
+      }
+
+      return { iterations, transitions, contentWidth: contentBoxWidth() };
+    };
+
+    // Every width in the former 620-627px oscillation band stays stably non-compact
+    // and packs books using desktop metrics (usable 544-551px -> 9 spines/row).
+    for (const width of [620, 621, 622, 623, 624, 625, 626, 627]) {
+      const result = resizeAndSettle(width);
+      expect(result.iterations).toBeLessThan(10);
+      expect(result.transitions).toBe(0);
+      expect(result.contentWidth).toBe(width - 28);
+      expect(shelfEl).not.toHaveAttribute("data-compact");
+      expect(screen.getByText("Shelf 01 · 9 books")).toBeInTheDocument();
+      expect(screen.getByText("Shelf 02 · 9 books")).toBeInTheDocument();
+      expect(screen.getByText("Shelf 03 · 2 books")).toBeInTheDocument();
+    }
+
+    // Crossing down into compact mode (599px) settles once padding drops 14px -> 10px
+    // (content 579px, inset 14px, usable 551px -> 11 spines/row).
+    const enteredCompact = resizeAndSettle(599);
+    expect(enteredCompact.iterations).toBeLessThan(10);
+    expect(enteredCompact.transitions).toBe(1);
+    expect(enteredCompact.contentWidth).toBe(579);
+    expect(shelfEl).toHaveAttribute("data-compact", "true");
+    expect(screen.getByText("Shelf 01 · 11 books")).toBeInTheDocument();
+    expect(screen.getByText("Shelf 02 · 9 books")).toBeInTheDocument();
+
+    // Crossing back up to the former oscillation band (624px) settles stably non-compact.
+    const returnedToBand = resizeAndSettle(624);
+    expect(returnedToBand.iterations).toBeLessThan(10);
+    expect(returnedToBand.transitions).toBe(1);
+    expect(returnedToBand.contentWidth).toBe(596);
+    expect(shelfEl).not.toHaveAttribute("data-compact");
+    expect(screen.getByText("Shelf 01 · 9 books")).toBeInTheDocument();
+
+    // Right at the 600px boundary (non-compact, content 572px, usable 524px -> 9 spines/row).
+    const atBoundary = resizeAndSettle(600);
+    expect(atBoundary.iterations).toBeLessThan(10);
+    expect(atBoundary.transitions).toBe(0);
+    expect(atBoundary.contentWidth).toBe(572);
+    expect(shelfEl).not.toHaveAttribute("data-compact");
+    expect(screen.getByText("Shelf 01 · 9 books")).toBeInTheDocument();
   });
 
   it("marks only the first shelf row (row 0) and its slots with data-first-row", () => {
@@ -446,5 +543,149 @@ describe("Shelf3D cover-derived spines and mini cover emblem", () => {
     fireEvent.error(brokenRetry);
     expect(brokenSlot.querySelector(".shelf3d-cover > img")).toBeNull();
     expect(brokenSlot.querySelector(".shelf3d-spine-emblem")).toBeNull();
+  });
+});
+
+describe("Shelf3D hover, touch badges, emblem clearance, and compact tooltip (#17)", () => {
+  it("clears hoveredBook when a book is selected and when selectedBookId changes", () => {
+    const books = makeBooks(3);
+    const onSelectBook = vi.fn();
+    const { container, rerender } = render(
+      <Shelf3D books={books} selectedBookId={undefined} onSelectBook={onSelectBook} />,
+    );
+
+    const firstSlot = container.querySelector<HTMLElement>(".shelf3d-slot")!;
+    const firstBtn = screen.getByRole("button", { name: "Book Title 1, Author 1" });
+
+    fireEvent.pointerEnter(firstBtn, { pointerType: "mouse" });
+    expect(firstSlot).toHaveAttribute("data-hovered", "true");
+
+    // Selecting clears hover immediately
+    fireEvent.click(firstBtn);
+    expect(onSelectBook).toHaveBeenCalledTimes(1);
+    expect(firstSlot).not.toHaveAttribute("data-hovered");
+
+    // Hovering again and changing selectedBookId externally also clears hover
+    fireEvent.pointerEnter(firstBtn, { pointerType: "mouse" });
+    expect(firstSlot).toHaveAttribute("data-hovered", "true");
+    rerender(<Shelf3D books={books} selectedBookId="book-2" onSelectBook={onSelectBook} />);
+    expect(firstSlot).not.toHaveAttribute("data-hovered");
+  });
+
+  it("sets both data-near-left and data-near-edge on compact ~320px shelves and guards CSS rules", () => {
+    const resizeObserver = stubResizeObserver();
+    const books = makeBooks(3);
+    const { container } = render(<Shelf3D books={books} onSelectBook={vi.fn()} />);
+
+    const shelfEl = container.querySelector<HTMLElement>(".shelf3d")!;
+    // Width 240px (usable 212px): slot index 1 sits at left=48 (<56) with remaining space 120 (<142),
+    // triggering both data-near-left and data-near-edge simultaneously.
+    setShelfClientWidth(shelfEl, 240);
+    act(() => resizeObserver.trigger());
+
+    const secondSlot = container.querySelectorAll<HTMLElement>(".shelf3d-slot")[1]!;
+    expect(secondSlot).toHaveAttribute("data-near-left", "true");
+    expect(secondSlot).toHaveAttribute("data-near-edge", "true");
+
+    const shelfCss = readFileSync(resolve("src/features/shelf/shelf3d.css"), "utf8");
+    expect(shelfCss).toMatch(
+      /\.shelf3d-slot\[data-near-left\]\[data-near-edge\]\s+\.shelf3d-tooltip\s*\{[^}]*left:\s*0;[^}]*right:\s*auto;/s,
+    );
+    expect(shelfCss).toMatch(
+      /\.shelf3d-slot\[data-has-emblem\]\s+\.shelf3d-readers\s*\{[^}]*top:\s*6px;[^}]*bottom:\s*auto;/s,
+    );
+
+    const globalCss = readFileSync(resolve("src/styles.css"), "utf8");
+    expect(globalCss).toMatch(
+      /@media\s*\(hover:\s*none\)\s*\{[^}]*\.shelf3d-slot\s+\.shelf3d-readers\s*\{[^}]*visibility:\s*visible;/s,
+    );
+    expect(globalCss).toMatch(
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*\.book-stage-volume/,
+    );
+  });
+});
+
+describe("BookLaunchOverlay FLIP target waiting and responsive fallbacks (#18)", () => {
+  function makeOrigin(): BookLaunchOrigin {
+    return {
+      book: makeBook(1),
+      rect: { left: 40, top: 120, width: 52, height: 180 },
+      cloth: "#1d3557",
+      ink: "#f7efe0",
+    };
+  }
+
+  it("waits briefly for [data-book-stage-target] to mount before measuring", async () => {
+    vi.useFakeTimers();
+    try {
+      const origin = makeOrigin();
+      const { container } = render(
+        <BookLaunchOverlay origin={origin} reducedMotion={false} onDone={vi.fn()} />,
+      );
+
+      // Initially waiting — does not flash at a fallback rect yet
+      expect(container.querySelector("[style*='transform-origin']")).toBeNull();
+
+      const target = document.createElement("div");
+      target.setAttribute("data-book-stage-target", "");
+      target.getBoundingClientRect = () => ({
+        left: 912,
+        top: 146,
+        width: 146,
+        height: 208,
+        right: 1058,
+        bottom: 354,
+        x: 912,
+        y: 146,
+        toJSON: () => ({}),
+      });
+      act(() => {
+        document.body.appendChild(target);
+      });
+
+      await act(async () => {
+        vi.advanceTimersByTime(32);
+      });
+
+      const flyer = container.querySelector<HTMLElement>("[style*='transform-origin']");
+      expect(flyer).not.toBeNull();
+      expect(flyer!.style.width).toBe("146px");
+      expect(flyer!.style.height).toBe("208px");
+      target.remove();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("falls back to responsive .book-stage-volume sizes when no target mounts within cap", async () => {
+    const cases = [
+      { viewport: 375, width: "67px", height: "96px" },
+      { viewport: 900, width: "78px", height: "112px" },
+      { viewport: 1440, width: "146px", height: "208px" },
+    ];
+
+    for (const c of cases) {
+      vi.useFakeTimers();
+      try {
+        Object.defineProperty(window, "innerWidth", {
+          configurable: true,
+          writable: true,
+          value: c.viewport,
+        });
+        const { container, unmount } = render(
+          <BookLaunchOverlay origin={makeOrigin()} reducedMotion={false} onDone={vi.fn()} />,
+        );
+        await act(async () => {
+          vi.advanceTimersByTime(160);
+        });
+        const flyer = container.querySelector<HTMLElement>("[style*='transform-origin']");
+        expect(flyer).not.toBeNull();
+        expect(flyer!.style.width).toBe(c.width);
+        expect(flyer!.style.height).toBe(c.height);
+        unmount();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
   });
 });

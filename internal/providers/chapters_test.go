@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestSelectAudibleMatch(t *testing.T) {
@@ -115,5 +118,100 @@ func TestFetchAudibleChaptersFallback(t *testing.T) {
 	chapters := client.fetchAudibleChapters(t.Context(), "Designing Data-Intensive Applications", "Martin Kleppmann")
 	if len(chapters) != 2 || chapters[0].Title != "1. Reliable, Scalable, and Maintainable Applications" || chapters[1].Title != "2. Data Models and Query Languages" {
 		t.Fatalf("unexpected fetched chapters: %+v", chapters)
+	}
+}
+
+func TestAuthorLastNameAndAudiblePrecision(t *testing.T) {
+	cases := map[string]string{
+		"Frank Herbert":                     "herbert",
+		"Herbert, Frank":                    "herbert",
+		"Tolkien, J. R. R.":                 "tolkien",
+		"Martin Kleppmann; Chris Riccomini": "kleppmann",
+		"Neil Gaiman and Terry Pratchett":   "gaiman",
+		"Neil Gaiman & Terry Pratchett":     "gaiman",
+		"Author, First & Second, Other":     "author",
+		"Plato":                             "plato",
+		"  ":                                "",
+	}
+	for input, want := range cases {
+		if got := authorLastName(input); got != want {
+			t.Errorf("authorLastName(%q) = %q, want %q", input, got, want)
+		}
+	}
+
+	// Sequels and spin-offs must not match short titles.
+	sequels := []audibleProduct{
+		{
+			ASIN:    "B0MESSIAH1",
+			Title:   "Dune Messiah",
+			Authors: []struct{ Name string `json:"name"` }{{Name: "Frank Herbert"}},
+		},
+		{
+			ASIN:    "B0CHILDRN1",
+			Title:   "Children of Dune",
+			Authors: []struct{ Name string `json:"name"` }{{Name: "Frank Herbert"}},
+		},
+	}
+	if got := selectAudibleMatch(sequels, "Dune", "Frank Herbert"); got != "" {
+		t.Fatalf("Dune matched sequel %q", got)
+	}
+
+	// Empty product.Authors must not match when an author is requested.
+	noAuthor := []audibleProduct{
+		{ASIN: "B0NOAUTH01", Title: "Dune"},
+	}
+	if got := selectAudibleMatch(noAuthor, "Dune", "Frank Herbert"); got != "" {
+		t.Fatalf("empty author matched %q when author was specified", got)
+	}
+
+	// "Last, First" author input matches normal "First Last" candidate.
+	exact := []audibleProduct{
+		{
+			ASIN:       "B0DUNE0001",
+			Title:      "Dune",
+			Authors:    []struct{ Name string `json:"name"` }{{Name: "Frank Herbert"}},
+			FormatType: "unabridged",
+		},
+	}
+	if got := selectAudibleMatch(exact, "Dune", "Herbert, Frank"); got != "B0DUNE0001" {
+		t.Fatalf("Last, First author failed to match: got %q", got)
+	}
+}
+
+func TestFetchAudibleChaptersDeduplicatesAndCoalesces(t *testing.T) {
+	var audibleCalls, audnexCalls atomic.Int32
+	audible := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		audibleCalls.Add(1)
+		time.Sleep(20 * time.Millisecond)
+		fmt.Fprint(w, `{"products":[]}`)
+	}))
+	defer audible.Close()
+
+	audnex := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		audnexCalls.Add(1)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer audnex.Close()
+
+	client := New(nil, Config{})
+	client.audibleURL = audible.URL
+	client.audnexURL = audnex.URL
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if got := client.fetchAudibleChapters(t.Context(), "Dune", ""); len(got) != 0 {
+				t.Errorf("unexpected chapters: %+v", got)
+			}
+		})
+	}
+	wg.Wait()
+
+	// Concurrent callers coalesce into 1 flight, and empty author + primary == title skips duplicate request.
+	if got := audibleCalls.Load(); got != 1 {
+		t.Fatalf("audibleCalls = %d, want 1", got)
+	}
+	if got := audnexCalls.Load(); got != 0 {
+		t.Fatalf("audnexCalls = %d, want 0", got)
 	}
 }

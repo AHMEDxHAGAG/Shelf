@@ -51,9 +51,9 @@ export function useShelfPolling(spaceId: string, cache: ShelfCache) {
         if (status === 401 || status === 403 || status === 404) {
           cache.delete(spaceId);
           setResultState({ spaceId, snapshot: undefined });
+          disposed = true;
         }
         if (status === 401) {
-          disposed = true;
           return;
         }
         failures += 1;

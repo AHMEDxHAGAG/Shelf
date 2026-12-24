@@ -202,7 +202,7 @@ describe("BookSearchPanel", () => {
 
     const input = screen.getByLabelText(/search by title, author, or isbn/i);
     fireEvent.change(input, { target: { value: "Du" } });
-    expect(await screen.findByText(/keep typing — search needs at least 4 characters/i)).toBeInTheDocument();
+    expect(await screen.findByText(/keep typing — search needs at least 3 characters/i)).toBeInTheDocument();
     expect(screen.queryByText(/search failed/i)).not.toBeInTheDocument();
 
     const searchButton = screen.getByRole("button", { name: /^search$/i });
@@ -307,6 +307,148 @@ describe("BookSearchPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: /^search$/i }));
     expect(await screen.findByText(/no books found/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /enter book manually/i })).toBeInTheDocument();
+  });
+
+  it("preserves the Open Library search hit ISBN when prefill omits isbn13", async () => {
+    const onSelectPrefill = vi.fn();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const request = input instanceof Request ? input : new Request(String(input));
+      const url = new URL(request.url);
+      if (url.pathname === `/api/v1/spaces/${spaceId}/search`) {
+        return jsonResponse({
+          items: [
+            {
+              provider: "ol",
+              provider_id: "OL893415W",
+              title: "Dune",
+              author: "Frank Herbert",
+              ol_work_id: "OL893415W",
+              isbn13: "9780441172719",
+              cover_ref: "12345",
+              pages: 658,
+            },
+          ],
+          next_cursor: null,
+        });
+      }
+      if (url.pathname === `/api/v1/spaces/${spaceId}/providers/ol/OL893415W`) {
+        return jsonResponse({
+          provider: "ol",
+          provider_id: "OL893415W",
+          title: "Dune",
+          author: "Frank Herbert",
+          ol_work_id: "OL893415W",
+          isbn13: null,
+          cover_ref: "12345",
+          pages: 658,
+          description: null,
+          editions: [
+            {
+              label: "Paperback",
+              isbn13: null,
+              ol_edition_id: "OL123M",
+              pages: 658,
+              toc_source: "manual",
+              chapters: [],
+            },
+          ],
+          warnings: [],
+        });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    render(
+      <BookSearchPanel
+        spaceId={spaceId}
+        onSelectPrefill={onSelectPrefill}
+        onManualEntry={() => {}}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText(/search by title, author, or isbn/i), {
+      target: { value: "Dune" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^search$/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /dune\s+open library/i }));
+
+    await waitFor(() =>
+      expect(onSelectPrefill).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ol_work_id: "OL893415W",
+          isbn13: "9780441172719",
+        }),
+      ),
+    );
+  });
+
+  it("submits search on Enter, allows 3-character titles, counts code points, and clears searchError on edit", async () => {
+    const queries: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const request = input instanceof Request ? input : new Request(String(input));
+      const url = new URL(request.url);
+      if (url.pathname === `/api/v1/spaces/${spaceId}/search`) {
+        const q = url.searchParams.get("q") ?? "";
+        queries.push(q);
+        if (q === "Vox") {
+          return errorResponse("provider_failure", "Upstream error.", 502);
+        }
+        return jsonResponse({
+          items: [
+            {
+              provider: "ol",
+              provider_id: "OL2W",
+              title: q,
+              author: "Rudyard Kipling",
+              ol_work_id: "OL2W",
+              isbn13: null,
+              cover_ref: null,
+              pages: 240,
+            },
+          ],
+          next_cursor: null,
+        });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    render(
+      <BookSearchPanel spaceId={spaceId} onSelectPrefill={() => {}} onManualEntry={() => {}} />,
+    );
+
+    const input = screen.getByLabelText(/search by title, author, or isbn/i);
+    const searchButton = screen.getByRole("button", { name: /^search$/i });
+
+    // Surrogate-pair emoji + ASCII letter = 3 UTF-16 code units but only 2 Unicode code points.
+    fireEvent.change(input, { target: { value: "📚a" } });
+    expect(searchButton).toBeDisabled();
+    expect(screen.getByText(/keep typing — search needs at least 3 characters/i)).toBeInTheDocument();
+
+    // Submitting a short query via form/Enter shows an error without calling the API.
+    const form = input.closest("form");
+    expect(form).not.toBeNull();
+    fireEvent.submit(form!);
+    expect(await screen.findByText(/type at least 3 characters to search/i)).toBeInTheDocument();
+    expect(queries).toHaveLength(0);
+
+    // Editing the query clears the searchError immediately.
+    fireEvent.change(input, { target: { value: "Kim" } });
+    expect(screen.queryByText(/type at least 3 characters to search/i)).not.toBeInTheDocument();
+    expect(searchButton).toBeEnabled();
+
+    // Form submit (Enter) searches the 3-character title "Kim".
+    fireEvent.submit(form!);
+    expect(await screen.findByText("Kim")).toBeInTheDocument();
+    expect(queries).toEqual(["Kim"]);
+
+    // After a failed search, editing clears the error without flashing "No books found".
+    fireEvent.change(input, { target: { value: "Vox" } });
+    fireEvent.submit(form!);
+    expect(await screen.findByText(/upstream error/i)).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "Out" } });
+    expect(screen.queryByText(/upstream error/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/no books found/i)).not.toBeInTheDocument();
   });
 });
 
@@ -418,6 +560,8 @@ describe("CoverPicker", () => {
     );
 
     const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(fileInput).toHaveAttribute("tabindex", "-1");
+    expect(fileInput).toHaveAttribute("aria-hidden", "true");
     const file = new File([new Uint8Array(2048)], "my-cover.png", { type: "image/png" });
     fireEvent.change(fileInput, { target: { files: [file] } });
 

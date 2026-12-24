@@ -43,7 +43,7 @@ var (
 		Message: "This reading portfolio is unavailable.",
 	}
 
-	handlePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])?$`)
+	handlePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$`)
 
 	reservedHandles = map[string]struct{}{
 		"api":       {},
@@ -103,12 +103,16 @@ func (o *optional[T]) UnmarshalJSON(data []byte) error {
 }
 
 type patchInput struct {
+	DisplayName     optional[string] `json:"display_name"`
+	AvatarJPEG      optional[string] `json:"avatar_jpeg"`
 	Handle          optional[string] `json:"handle"`
 	Bio             optional[string] `json:"bio"`
 	PortfolioPublic optional[bool]   `json:"portfolio_public"`
 }
 
 type parsedPatch struct {
+	displayName        *string
+	avatar             []byte
 	handlePresent      bool
 	handleCleared      bool
 	userSuppliedHandle bool
@@ -141,6 +145,7 @@ type trackedBookRow struct {
 	TotalChapters     int
 	CompletedChapters int
 	LastReadAt        *time.Time
+	CurrentPage       *int
 }
 
 type routes struct {
@@ -157,6 +162,7 @@ func Register(mux policy.Registrar, database *db.DB) {
 func RegisterPublic(mux *http.ServeMux, database *db.DB) {
 	r := routes{database: database}
 	mux.HandleFunc("GET /api/v1/portfolios/{handle}", r.getPublic)
+	mux.HandleFunc("GET "+avatarPath+"{avatarId}", r.getAvatar)
 }
 
 func isReservedHandle(handle string) bool {
@@ -196,9 +202,30 @@ func normalizeBio(raw string) (*string, bool) {
 	return &trimmed, true
 }
 
-func parsePatchInput(input patchInput) (parsedPatch, []string) {
+func parsePatchInput(input patchInput) (parsedPatch, []string, bool) {
 	var parsed parsedPatch
 	var invalid []string
+	hasAny := input.DisplayName.present || input.AvatarJPEG.present || input.Handle.present ||
+		input.Bio.present || input.PortfolioPublic.present
+
+	if input.DisplayName.present {
+		if input.DisplayName.value == nil || !httpx.ValidText(strings.TrimSpace(*input.DisplayName.value), 120) ||
+			strings.ContainsAny(*input.DisplayName.value, "\r\n") {
+			invalid = append(invalid, "display_name")
+		} else {
+			name := strings.TrimSpace(*input.DisplayName.value)
+			parsed.displayName = &name
+		}
+	}
+	if input.AvatarJPEG.present {
+		if input.AvatarJPEG.value == nil {
+			invalid = append(invalid, "avatar_jpeg")
+		} else if avatar, ok := normalizeAvatar(*input.AvatarJPEG.value); ok {
+			parsed.avatar = avatar
+		} else {
+			invalid = append(invalid, "avatar_jpeg")
+		}
+	}
 
 	if input.Handle.present {
 		parsed.handlePresent = true
@@ -238,7 +265,7 @@ func parsePatchInput(input patchInput) (parsedPatch, []string) {
 		}
 	}
 
-	return parsed, invalid
+	return parsed, invalid, hasAny
 }
 
 func slugifyDisplayName(name string) string {
@@ -346,7 +373,7 @@ func assignAutoHandle(ctx context.Context, tx pgx.Tx, userID, displayName string
 func loadTrackedBooks(ctx context.Context, q db.Queryer, userID string) ([]trackedBookRow, error) {
 	rows, err := q.Query(ctx, `
 		WITH active_tracking AS (
-			SELECT t.space_id, t.book_id, t.user_id, t.edition_id,
+			SELECT t.space_id, t.book_id, t.user_id, t.edition_id, t.current_page, t.updated_at,
 				b.title, b.author, b.norm_title, b.norm_author,
 				cv.public_url AS cover_url,
 				e.label AS edition_label, e.pages
@@ -378,7 +405,8 @@ func loadTrackedBooks(ctx context.Context, q db.Queryer, userID string) ([]track
 			t.cover_url, t.edition_label, t.pages,
 			coalesce(tot.total_chapters, 0),
 			coalesce(chk.completed_chapters, 0),
-			chk.last_read_at
+			coalesce(chk.last_read_at, CASE WHEN t.current_page > 0 THEN t.updated_at END),
+			t.current_page
 		FROM active_tracking t
 		LEFT JOIN totals tot USING (edition_id)
 		LEFT JOIN checked chk USING (space_id, book_id)`, userID)
@@ -402,6 +430,7 @@ func loadTrackedBooks(ctx context.Context, q db.Queryer, userID string) ([]track
 			&row.TotalChapters,
 			&row.CompletedChapters,
 			&row.LastReadAt,
+			&row.CurrentPage,
 		); err != nil {
 			return nil, err
 		}
@@ -475,7 +504,8 @@ func buildPortfolio(profile profileRow, rows []trackedBookRow) Portfolio {
 
 	for _, row := range rows {
 		chaptersRead += row.CompletedChapters
-		if row.TotalChapters <= 0 || row.CompletedChapters <= 0 {
+		hasPageProgress := row.CurrentPage != nil && *row.CurrentPage > 0
+		if row.TotalChapters <= 0 || (row.CompletedChapters <= 0 && !hasPageProgress) {
 			continue
 		}
 
@@ -543,6 +573,10 @@ func buildPortfolio(profile profileRow, rows []trackedBookRow) Portfolio {
 		return finished[i].BookID.String() < finished[j].BookID.String()
 	})
 
+	for key := range finishedByKey {
+		delete(readingByKey, key)
+	}
+
 	reading := make([]PortfolioBook, 0, len(readingByKey))
 	for _, book := range readingByKey {
 		reading = append(reading, book)
@@ -556,6 +590,7 @@ func buildPortfolio(profile profileRow, rows []trackedBookRow) Portfolio {
 		}
 		return reading[i].BookID.String() < reading[j].BookID.String()
 	})
+	currentlyReadingCount := len(reading)
 	if len(reading) > maxCurrentlyReading {
 		reading = reading[:maxCurrentlyReading]
 	}
@@ -575,7 +610,7 @@ func buildPortfolio(profile profileRow, rows []trackedBookRow) Portfolio {
 		PortfolioPublic: profile.PortfolioPublic,
 		Stats: PortfolioStats{
 			BooksFinished:    len(finished),
-			CurrentlyReading: len(reading),
+			CurrentlyReading: currentlyReadingCount,
 			ChaptersRead:     chaptersRead,
 			PagesRead:        pagesRead,
 		},
@@ -623,9 +658,13 @@ func (r routes) patchMine(w http.ResponseWriter, req *http.Request) {
 		httpx.WriteError(w, req, err)
 		return
 	}
-	parsed, invalidFields := parsePatchInput(input)
+	parsed, invalidFields, hasAny := parsePatchInput(input)
 	if len(invalidFields) > 0 {
 		httpx.WriteError(w, req, httpx.Invalid(invalidFields...))
+		return
+	}
+	if !hasAny {
+		httpx.WriteError(w, req, httpx.Invalid("display_name", "avatar_jpeg", "handle", "bio", "portfolio_public"))
 		return
 	}
 	sub := auth.Subject(req.Context())
@@ -646,6 +685,23 @@ func (r routes) patchMine(w http.ResponseWriter, req *http.Request) {
 			Scan(&profile.DisplayName, &profile.AvatarURL, &profile.Handle, &profile.Bio, &profile.PortfolioPublic)
 		if err != nil {
 			return err
+		}
+
+		if parsed.displayName != nil && *parsed.displayName != profile.DisplayName {
+			if _, err := tx.Exec(ctx, `UPDATE shelf.profiles SET display_name = $2, custom_display_name = true
+				WHERE id = $1`, sub, *parsed.displayName); err != nil {
+				return err
+			}
+			profile.DisplayName = *parsed.displayName
+		}
+		if parsed.avatar != nil {
+			avatarID := uuid.New()
+			url := avatarPath + avatarID.String()
+			if _, err := tx.Exec(ctx, `UPDATE shelf.profiles SET avatar_url = $2, avatar_id = $3, avatar_image = $4
+				WHERE id = $1`, sub, url, avatarID, parsed.avatar); err != nil {
+				return err
+			}
+			profile.AvatarURL = &url
 		}
 
 		nextPublic := profile.PortfolioPublic
@@ -671,7 +727,7 @@ func (r routes) patchMine(w http.ResponseWriter, req *http.Request) {
 				return err
 			}
 			nextHandle = &generated
-		} else {
+		} else if !equalStringPtr(nextHandle, profile.Handle) || !equalStringPtr(nextBio, profile.Bio) || nextPublic != profile.PortfolioPublic {
 			if _, err := tx.Exec(ctx, `UPDATE shelf.profiles
 				SET handle = $2, bio = $3, portfolio_public = $4
 				WHERE id = $1`, sub, nextHandle, nextBio, nextPublic); err != nil {
@@ -698,6 +754,13 @@ func (r routes) patchMine(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, result)
+}
+
+func equalStringPtr(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 func (r routes) getPublic(w http.ResponseWriter, req *http.Request) {

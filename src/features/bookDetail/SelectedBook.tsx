@@ -72,6 +72,28 @@ function withMine(progress: Progress, mine: Mine): Progress {
   };
 }
 
+function applyEdition(prev: Detail, nextEdition: Edition): Detail {
+  const summary: Book["editions"][number] = {
+    id: nextEdition.id,
+    label: nextEdition.label,
+    isbn13: nextEdition.isbn13,
+    ol_edition_id: nextEdition.ol_edition_id,
+    pages: nextEdition.pages,
+    toc_source: nextEdition.toc_source,
+    version: nextEdition.version,
+    total: nextEdition.total,
+  };
+  const exists = prev.book.editions.some((item) => item.id === nextEdition.id);
+  const editions = exists
+    ? prev.book.editions.map((item) => (item.id === nextEdition.id ? summary : item))
+    : [...prev.book.editions, summary];
+  return {
+    ...prev,
+    book: { ...prev.book, editions },
+    edition: nextEdition,
+  };
+}
+
 export function SelectedBook({
   bookId, spaceId, userId, membersById, canTrackProgress,
   canAddBooks, canEditBooks, canDeleteBooks, shelfRevision, onClose, onChanged,
@@ -174,22 +196,34 @@ export function SelectedBook({
   ): Promise<boolean> {
     if (!canTrackProgress || !detail || writeInProgress.current || loading) return false;
     read.current?.abort();
+    read.current = null;
     writeInProgress.current = true;
     setWriting(true);
     setPendingCheck(chapterChange);
     setError(undefined);
+    const currentEditionId = detail.edition?.id;
     const signal = AbortSignal.timeout(20_000);
     try {
       const mine = await action(signal);
       if (!mine) throw new Error("Could not save your progress.");
       onChanged();
       if (!mounted.current) return true;
-      const progress = withMine(detail.progress, mine);
-      const edition = detail.edition?.id === mine.edition_id ? detail.edition : null;
-      setDetail({ ...detail, progress, edition });
-      if (!edition) {
-        const loadedEdition = await fetchEdition(spaceId, bookId, mine.edition_id, signal);
-        if (mounted.current) setDetail({ ...detail, progress, edition: loadedEdition });
+      setDetail((prev) => (prev ? { ...prev, progress: withMine(prev.progress, mine) } : prev));
+      if (currentEditionId !== mine.edition_id) {
+        try {
+          const loadedEdition = await fetchEdition(spaceId, bookId, mine.edition_id, signal);
+          if (mounted.current) {
+            setDetail((prev) => (prev ? applyEdition(prev, loadedEdition) : prev));
+          }
+        } catch (editionErr) {
+          if (mounted.current) {
+            setError(
+              editionErr instanceof ApiError
+                ? editionErr.message
+                : "Progress saved, but could not load the edition details.",
+            );
+          }
+        }
       }
       return true;
     } catch (cause) {
@@ -246,6 +280,7 @@ export function SelectedBook({
     if (!edition) return Promise.resolve(false);
     if (mode === "current" && !chapterId) return Promise.resolve(false);
     viewedEdition.current = edition.id;
+    let pausedForConfirm = false;
     return saveProgress(async (signal) => {
       let version = mine?.version ?? "0";
       if (mine && mine.edition_id !== edition.id) {
@@ -260,6 +295,26 @@ export function SelectedBook({
           setDetail((prev) =>
             prev ? { ...prev, progress: withMine(prev.progress, switched) } : prev,
           );
+        }
+        const switchedChecked = new Set(switched.checked_chapter_ids);
+        if (mode === "current" && chapterId) {
+          const target = edition.chapters.find((ch) => ch.id === chapterId);
+          const uncheckCount = target
+            ? edition.chapters.filter((ch) => ch.position >= target.position && switchedChecked.has(ch.id)).length
+            : 0;
+          if (uncheckCount > 0) {
+            pausedForConfirm = true;
+            if (mounted.current) {
+              setError("Switched to this edition. Confirm moving your bookmark back to uncheck completed chapters.");
+            }
+            return switched;
+          }
+        } else if (mode === "reset" && switchedChecked.size > 0) {
+          pausedForConfirm = true;
+          if (mounted.current) {
+            setError("Switched to this edition. Open Bookmark actions and choose Reset progress to clear completed chapters.");
+          }
+          return switched;
         }
         version = switched.version;
       }
@@ -277,7 +332,7 @@ export function SelectedBook({
         },
       );
       return data;
-    });
+    }).then((ok) => ok && !pausedForConfirm);
   }
 
   function setPageBookmark(chapterId: string, page: number | null): Promise<boolean> {
@@ -295,6 +350,15 @@ export function SelectedBook({
         },
         signal,
       }).then(({ data }) => data));
+  }
+
+  function openEditor(kind: "metadata" | "chapters") {
+    if (read.current) {
+      read.current.abort();
+      read.current = null;
+      setLoading(false);
+    }
+    setEditor(kind);
   }
 
   function changed() {
@@ -326,10 +390,11 @@ export function SelectedBook({
         onToggleChapter={toggleChapter}
         onSetPosition={setChapterPosition}
         onSetPageBookmark={setPageBookmark}
-        onEditMetadata={() => setEditor("metadata")}
-        onEditChapters={() => setEditor("chapters")}
-        onEditionCreated={(edition) => {
-          viewedEdition.current = edition.id;
+        onEditMetadata={() => openEditor("metadata")}
+        onEditChapters={() => openEditor("chapters")}
+        onEditionCreated={(createdEdition) => {
+          viewedEdition.current = createdEdition.id;
+          setDetail((prev) => (prev ? applyEdition(prev, createdEdition) : prev));
           changed();
         }}
         onDeleted={() => {
@@ -345,7 +410,7 @@ export function SelectedBook({
           open spaceId={spaceId} book={detail.book}
           onClose={() => setEditor(undefined)}
           onSaved={(book) => {
-            setDetail({ ...detail, book });
+            setDetail((prev) => (prev ? { ...prev, book } : prev));
             changed();
           }}
           renderCoverPicker={({ cover, title, onChange, onBusyChange, disabled }) => (
@@ -365,7 +430,10 @@ export function SelectedBook({
           olWorkId={detail.book.ol_work_id}
           olEntries={olToc}
           onClose={() => setEditor(undefined)}
-          onSaved={changed}
+          onSaved={(savedEdition) => {
+            setDetail((prev) => (prev ? applyEdition(prev, savedEdition) : prev));
+            changed();
+          }}
         />
       )}
     </>

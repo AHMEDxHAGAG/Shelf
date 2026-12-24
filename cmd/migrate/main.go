@@ -33,8 +33,10 @@ func migrate(ctx context.Context, direction, target string) error {
 		return fmt.Errorf("invalid migration direction %q, use up or down", direction)
 	}
 	databaseURL := os.Getenv("DATABASE_URL_DIRECT")
+	usedFallback := false
 	if databaseURL == "" {
 		databaseURL = os.Getenv("DATABASE_URL")
+		usedFallback = true
 	}
 	if databaseURL == "" {
 		return fmt.Errorf("set DATABASE_URL_DIRECT or DATABASE_URL")
@@ -42,6 +44,9 @@ func migrate(ctx context.Context, direction, target string) error {
 	config, err := pgx.ParseConfig(databaseURL)
 	if err != nil {
 		return fmt.Errorf("invalid PostgreSQL connection URL")
+	}
+	if usedFallback {
+		config.DefaultQueryExecMode = pgx.QueryExecModeExec
 	}
 	conn, err := pgx.ConnectConfig(ctx, config)
 	if err != nil {

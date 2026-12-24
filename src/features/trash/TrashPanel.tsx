@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { RotateCcw, Trash2 } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
@@ -12,6 +12,7 @@ type DeletedCard = components["schemas"]["DeletedCard"];
 export interface TrashPanelProps {
   spaceId: string;
   canDeleteBooks: boolean;
+  hideHeading?: boolean;
   candidate?: Restorable;
   onRestored?: (book: Book) => void;
   onSelectExisting?: (bookId: string) => void;
@@ -56,6 +57,7 @@ function describeConflictField(field: RestoreConflictState["matchedBy"]): string
 export function TrashPanel({
   spaceId,
   canDeleteBooks,
+  hideHeading = false,
   candidate,
   onRestored,
   onSelectExisting,
@@ -67,34 +69,51 @@ export function TrashPanel({
   const [loadingMore, setLoadingMore] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [failedCursor, setFailedCursor] = useState<string | null | undefined>(undefined);
   const [pendingConfirm, setPendingConfirm] = useState<PendingRestoreConfirmation | null>(null);
   const [conflict, setConflict] = useState<RestoreConflictState | null>(null);
+  const loadControllerRef = useRef<AbortController | null>(null);
 
   const loadTrash = useCallback(async (cursor?: string | null) => {
     if (!canDeleteBooks) return;
+    loadControllerRef.current?.abort();
+    const controller = new AbortController();
+    loadControllerRef.current = controller;
+
     if (cursor) setLoadingMore(true);
     else setLoading(true);
     setError(null);
+    setFailedCursor(undefined);
     try {
       const { data } = await api.GET("/spaces/{spaceId}/trash", {
         params: {
           path: { spaceId },
           query: cursor ? { cursor } : undefined,
         },
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
       if (!data) throw new Error("Could not load trash.");
       setItems((current) => (cursor ? [...current, ...data.items] : data.items));
       setNextCursor(data.next_cursor);
     } catch (cause) {
+      if (controller.signal.aborted) return;
+      if (cause instanceof DOMException && cause.name === "AbortError") return;
+      setFailedCursor(cursor ?? null);
       setError(cause instanceof ApiError ? cause.message : "Could not load trash.");
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (loadControllerRef.current === controller) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   }, [spaceId, canDeleteBooks]);
 
   useEffect(() => {
     void loadTrash();
+    return () => {
+      loadControllerRef.current?.abort();
+    };
   }, [loadTrash]);
 
   async function handleRestore(book: Restorable, confirmDistinctDigest?: string) {
@@ -150,7 +169,7 @@ export function TrashPanel({
   if (!canDeleteBooks) {
     return (
       <section aria-label="Trash" className={cx("space-y-4", className)}>
-        <h2 className="font-serif text-xl font-semibold text-ink">Trash</h2>
+        {!hideHeading ? <h2 className="font-serif text-xl font-semibold text-ink">Trash</h2> : null}
         <p className="rounded-lg border border-dashed border-line px-4 py-6 text-sm text-muted">
           Only members with delete permission can view and restore deleted books.
         </p>
@@ -161,14 +180,21 @@ export function TrashPanel({
   return (
     <section aria-label="Trash" className={cx("space-y-5", className)}>
       <div>
-        <h2 className="font-serif text-xl font-semibold text-ink">Trash</h2>
-        <p className="mt-0.5 text-sm text-muted">
+        {!hideHeading ? <h2 className="font-serif text-xl font-semibold text-ink">Trash</h2> : null}
+        <p className={cx("text-sm text-muted", !hideHeading && "mt-0.5")}>
           Deleted books stay here with their editions and reading history. Restoring never merges books automatically.
         </p>
       </div>
 
       {error ? (
-        <ErrorBanner message={error} onRetry={() => void loadTrash()} onDismiss={() => setError(null)} />
+        <ErrorBanner
+          message={error}
+          onRetry={failedCursor !== undefined ? () => void loadTrash(failedCursor) : undefined}
+          onDismiss={() => {
+            setError(null);
+            setFailedCursor(undefined);
+          }}
+        />
       ) : null}
 
       {featured && (
@@ -280,7 +306,7 @@ export function TrashPanel({
 
       {loading ? (
         <LoadingState label="Loading trash..." />
-      ) : remaining.length === 0 && !nextCursor ? (
+      ) : remaining.length === 0 && !featured && !nextCursor ? (
         <EmptyState
           icon={<Trash2 className="h-7 w-7" />}
           title="Trash is empty"

@@ -1,6 +1,6 @@
 # Shelf — Engineering Plan (Phase 2)
 
-> **Status:** Phase 5 security remediation is implemented. Migration `0002_cover_attempts` has been rehearsed on Neon `preview-dev`.
+> **Status:** Phase 5 security remediation is implemented. Migrations `0001_shelf` through `0006_indexes_and_handle_fix` cover core schema, cover admission/cleanup ledger (`0002`), reader portfolios (`0003`), chapter page bookmarking (`0004`), custom display names and 96 KB DB-stored profile avatars (`0005`), and missing indexes plus the 3–40 char handle constraint (`0006`).
 >
 > **Companion docs:** [DECISIONS.md](./DECISIONS.md) (ADR-001 to ADR-013) · `docs/openapi.yaml` (OpenAPI 3.1.0 contract, created by Sol).
 
@@ -416,6 +416,10 @@ Live Phase 1 discovery probed 20 English books across 6 categories on Open Libra
 /cmd/{migrate,maintenance,dev}/main.go
 /db/migrations/0001_shelf.{up,down}.sql
 /db/migrations/0002_cover_attempts.{up,down}.sql
+/db/migrations/0003_reader_portfolio.{up,down}.sql
+/db/migrations/0004_reading_page.{up,down}.sql
+/db/migrations/0005_profile_identity.{up,down}.sql
+/db/migrations/0006_indexes_and_handle_fix.{up,down}.sql
 /docs/{PLAN.md,DECISIONS.md,openapi.yaml}
 /src/main.tsx  /src/App.tsx  /src/styles.css
 /src/api/{generated/,client.ts}

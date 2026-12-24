@@ -10,6 +10,7 @@ export interface DialogProps {
   description?: string;
   size?: "sm" | "md" | "lg" | "xl";
   initialFocusRef?: RefObject<HTMLElement | null>;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   dismissible?: boolean;
   className?: string;
   children: ReactNode;
@@ -29,6 +30,7 @@ export function Dialog({
   description,
   size = "md",
   initialFocusRef,
+  returnFocusRef,
   dismissible = true,
   className,
   children,
@@ -38,24 +40,41 @@ export function Dialog({
   const descriptionId = useId();
 
   useEffect(() => {
+    if (!open || !dismissible) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [open, dismissible, onClose]);
+
+  useEffect(() => {
     if (!open) return;
     const previous = document.activeElement;
+    const fallback = returnFocusRef;
     const scrollTop = window.scrollY;
     (initialFocusRef?.current ?? closeButtonRef.current)?.focus({ preventScroll: true });
     closeButtonRef.current?.scrollIntoView?.({ block: "nearest" });
     return () => {
       requestAnimationFrame(() => {
-        if (
-          previous instanceof HTMLElement &&
-          previous.isConnected &&
-          document.activeElement === document.body
-        ) {
-          previous.focus({ preventScroll: true });
+        if (document.activeElement !== document.body) return;
+        const target =
+          previous instanceof HTMLElement && previous.isConnected
+            ? previous
+            : fallback?.current?.isConnected
+              ? fallback.current
+              : null;
+        if (target) {
+          target.focus({ preventScroll: true });
           if (window.scrollY !== scrollTop) window.scrollTo(0, scrollTop);
         }
       });
     };
-  }, [open, initialFocusRef]);
+  }, [open, initialFocusRef, returnFocusRef]);
 
   if (!open) return null;
 
@@ -63,12 +82,6 @@ export function Dialog({
     <section
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && dismissible && !event.defaultPrevented) {
-          event.stopPropagation();
-          onClose();
-        }
-      }}
       className={cx("reading-page mx-auto w-full pb-12", sizeClasses[size], className)}
     >
       <Button

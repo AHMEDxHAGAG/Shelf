@@ -79,6 +79,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/avatars/{avatarId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a Shelf profile photo */
+        get: operations["getAvatar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spaces": {
         parameters: {
             query?: never;
@@ -346,7 +363,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Copy a provider cover */
+        /**
+         * Copy a provider cover
+         * @description JSON request body is limited to 4 KiB.
+         */
         post: operations["copyProviderCover"];
         delete?: never;
         options?: never;
@@ -881,7 +901,7 @@ export interface components {
         Profile: {
             id: string;
             display_name: string;
-            /** Format: uri */
+            /** Format: uri-reference */
             avatar_url: string | null;
         };
         PortfolioBook: {
@@ -909,7 +929,7 @@ export interface components {
         };
         Portfolio: {
             display_name: string;
-            /** Format: uri */
+            /** Format: uri-reference */
             avatar_url: string | null;
             handle: string | null;
             bio: string | null;
@@ -920,6 +940,10 @@ export interface components {
         };
         /** @description Partial update for personal reading portfolio settings. */
         UpdatePortfolio: {
+            /** @description Display name to use in Shelf. */
+            display_name?: string;
+            /** @description Base64-encoded JPEG at most 384 pixels per side and 96 KB before encoding. */
+            avatar_jpeg?: string;
             /** @description Custom public handle slug, or empty/null to clear when private or auto-generate when public. */
             handle?: string | null;
             /** @description Short reader bio up to 280 characters. Empty or null clears the bio. */
@@ -1330,6 +1354,13 @@ export interface components {
             message: string;
             request_id: string;
         };
+        /** @description The search query is shorter than 3 characters and is not an ISBN. */
+        QueryTooShortError: {
+            /** @constant */
+            code: "query_too_short";
+            message: string;
+            request_id: string;
+        };
         /** @description Authentication is missing or invalid. */
         UnauthenticatedError: {
             /** @constant */
@@ -1522,7 +1553,7 @@ export interface components {
             request_id: string;
         };
         ErrorResponse: {
-            error: components["schemas"]["MalformedError"] | components["schemas"]["UnauthenticatedError"] | components["schemas"]["ForbiddenError"] | components["schemas"]["UnavailableError"] | components["schemas"]["NotFoundError"] | components["schemas"]["HandleTakenError"] | components["schemas"]["InviteUnavailableError"] | components["schemas"]["DuplicateBookError"] | components["schemas"]["PossibleDuplicateError"] | components["schemas"]["IdentityConflictError"] | components["schemas"]["DeletedMatchError"] | components["schemas"]["RestoreConflictError"] | components["schemas"]["ConfirmationRequiredError"] | components["schemas"]["LastOwnerError"] | components["schemas"]["StaleVersionError"] | components["schemas"]["TooLargeError"] | components["schemas"]["UnsupportedMediaError"] | components["schemas"]["InvalidInputError"] | components["schemas"]["RateLimitedError"] | components["schemas"]["ProviderFailureError"] | components["schemas"]["TemporarilyUnavailableError"] | components["schemas"]["InternalErrorError"];
+            error: components["schemas"]["MalformedError"] | components["schemas"]["QueryTooShortError"] | components["schemas"]["UnauthenticatedError"] | components["schemas"]["ForbiddenError"] | components["schemas"]["UnavailableError"] | components["schemas"]["NotFoundError"] | components["schemas"]["HandleTakenError"] | components["schemas"]["InviteUnavailableError"] | components["schemas"]["DuplicateBookError"] | components["schemas"]["PossibleDuplicateError"] | components["schemas"]["IdentityConflictError"] | components["schemas"]["DeletedMatchError"] | components["schemas"]["RestoreConflictError"] | components["schemas"]["ConfirmationRequiredError"] | components["schemas"]["LastOwnerError"] | components["schemas"]["StaleVersionError"] | components["schemas"]["TooLargeError"] | components["schemas"]["UnsupportedMediaError"] | components["schemas"]["InvalidInputError"] | components["schemas"]["RateLimitedError"] | components["schemas"]["ProviderFailureError"] | components["schemas"]["TemporarilyUnavailableError"] | components["schemas"]["InternalErrorError"];
         };
         SocialSignIn: {
             /** @constant */
@@ -1597,6 +1628,17 @@ export interface components {
             content: {
                 "application/json": {
                     error: components["schemas"]["MalformedError"];
+                };
+            };
+        };
+        /** @description The request could not be parsed or the search query is too short. */
+        SearchBadRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    error: components["schemas"]["MalformedError"] | components["schemas"]["QueryTooShortError"];
                 };
             };
         };
@@ -1873,6 +1915,18 @@ export interface components {
                 "application/json": components["schemas"]["AuthErrorResponse"];
             };
         };
+        /** @description The request method is not allowed for this auth proxy endpoint. */
+        AuthMethodNotAllowed: {
+            headers: {
+                /** @description The allowed HTTP method for this route. */
+                Allow?: string;
+                "Cache-Control": components["headers"]["AuthCacheControl"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["AuthErrorResponse"];
+            };
+        };
         /** @description The proxy or upstream rate limited the request. */
         AuthRateLimited: {
             headers: {
@@ -2088,6 +2142,34 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getAvatar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                avatarId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Profile photo. */
+            200: {
+                headers: {
+                    /** @description Public cache lifetime for immutable avatar IDs. */
+                    "Cache-Control"?: "public, max-age=3600";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            404: components["responses"]["Unavailable"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
     listSpaces: {
         parameters: {
             query?: never;
@@ -2142,6 +2224,7 @@ export interface operations {
             };
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
             413: components["responses"]["TooLarge"];
             415: components["responses"]["UnsupportedMedia"];
             422: components["responses"]["InvalidInput"];
@@ -2516,7 +2599,7 @@ export interface operations {
                     "application/json": components["schemas"]["PageHit"];
                 };
             };
-            400: components["responses"]["Malformed"];
+            400: components["responses"]["SearchBadRequest"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["Unavailable"];
@@ -3588,8 +3671,6 @@ export interface operations {
                 headers: {
                     "Cache-Control": components["headers"]["AuthCacheControl"];
                     "Set-Cookie": components["headers"]["AuthSetCookie"];
-                    /** @description Validated authorization URL. */
-                    Location?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -3609,6 +3690,7 @@ export interface operations {
             };
             400: components["responses"]["AuthError"];
             403: components["responses"]["AuthError"];
+            405: components["responses"]["AuthMethodNotAllowed"];
             413: components["responses"]["AuthError"];
             415: components["responses"]["AuthError"];
             422: components["responses"]["AuthError"];
@@ -3643,6 +3725,7 @@ export interface operations {
             };
             400: components["responses"]["AuthError"];
             403: components["responses"]["AuthError"];
+            405: components["responses"]["AuthMethodNotAllowed"];
             429: components["responses"]["AuthRateLimited"];
             500: components["responses"]["AuthError"];
             502: components["responses"]["AuthError"];
@@ -3672,6 +3755,7 @@ export interface operations {
             400: components["responses"]["AuthError"];
             401: components["responses"]["AuthError"];
             403: components["responses"]["AuthError"];
+            405: components["responses"]["AuthMethodNotAllowed"];
             429: components["responses"]["AuthRateLimited"];
             500: components["responses"]["AuthError"];
             502: components["responses"]["AuthError"];
@@ -3704,6 +3788,7 @@ export interface operations {
             400: components["responses"]["AuthError"];
             401: components["responses"]["AuthError"];
             403: components["responses"]["AuthError"];
+            405: components["responses"]["AuthMethodNotAllowed"];
             429: components["responses"]["AuthRateLimited"];
             500: components["responses"]["AuthError"];
             502: components["responses"]["AuthError"];

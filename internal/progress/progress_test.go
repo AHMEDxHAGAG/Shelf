@@ -826,15 +826,24 @@ func TestSetPositionAndCurrentChapterIntegration(t *testing.T) {
 		t.Fatalf("no-op bumped version/revision: mine=%+v rev=%d want=%d", mine, spaceRev(), revBefore)
 	}
 
-	// Stale tracking version (0 or 99) -> 409 stale_version.
-	call("PUT", posURL, "alice", fmt.Sprintf(`{"mode":"current","chapter_id":%q,"version":"0","edition_version":"1"}`, ch1), 409)
+	// Stale tracking version (0 or 99) -> 409 stale_version with tracking_version discriminator.
+	w = call("PUT", posURL, "alice", fmt.Sprintf(`{"mode":"current","chapter_id":%q,"version":"0","edition_version":"1"}`, ch1), 409)
+	if !strings.Contains(w.Body.String(), "tracking_version") || !strings.Contains(w.Body.String(), `"current_version":"1"`) {
+		t.Fatalf("expected tracking_version discriminator and current_version on stale tracking version, got %s", w.Body.String())
+	}
 	call("PUT", posURL, "alice", fmt.Sprintf(`{"mode":"current","chapter_id":%q,"version":"99","edition_version":"1"}`, ch1), 409)
 
-	// Stale edition_version -> 409 stale_version.
-	call("PUT", posURL, "alice", fmt.Sprintf(`{"mode":"current","chapter_id":%q,"version":"1","edition_version":"9"}`, ch1), 409)
+	// Stale edition_version -> 409 stale_version with edition_version discriminator.
+	w = call("PUT", posURL, "alice", fmt.Sprintf(`{"mode":"current","chapter_id":%q,"version":"1","edition_version":"9"}`, ch1), 409)
+	if !strings.Contains(w.Body.String(), "edition_version") || !strings.Contains(w.Body.String(), `"current_version":"1"`) {
+		t.Fatalf("expected edition_version discriminator and current_version on stale edition version, got %s", w.Body.String())
+	}
 
-	// Wrong edition (user tracks edID, sends request for emptyEdID) -> 409 stale_version.
-	call("PUT", emptyPosURL, "alice", `{"mode":"finished","version":"1","edition_version":"1"}`, 409)
+	// Wrong edition (user tracks edID, sends request for emptyEdID) -> 409 stale_version with tracking_version discriminator.
+	w = call("PUT", emptyPosURL, "alice", `{"mode":"finished","version":"1","edition_version":"1"}`, 409)
+	if !strings.Contains(w.Body.String(), "tracking_version") {
+		t.Fatalf("expected tracking_version discriminator on wrong edition, got %s", w.Body.String())
+	}
 
 	// Seed a historical check on retiredCh to verify reset/current never delete retired chapter checks.
 	if _, err := database.Exec(ctx, `INSERT INTO shelf.chapter_checks (space_id, book_id, user_id, edition_id, chapter_id)
@@ -952,4 +961,58 @@ func TestSetPositionAndCurrentChapterIntegration(t *testing.T) {
 		t.Fatalf("reopening the chapter recovered an old page: %+v", mine)
 	}
 
+	// Clearing an already-null visible page bookmark (even if DB has a hidden stale bookmark) is an idempotent no-op.
+	if _, err := database.Exec(ctx, `UPDATE shelf.tracking SET page_chapter_id = $1, current_page = 12
+		WHERE space_id = $2 AND book_id = $3 AND user_id = 'alice'`, ch3, spaceID, bookID); err != nil {
+		t.Fatal(err)
+	}
+	revBefore = spaceRev()
+	mine = decodeMine(setPage(ch2, "null", "9", 200))
+	if mine.Version != "9" || mine.CurrentPage != nil || spaceRev() != revBefore {
+		t.Fatalf("clearing already-null visible bookmark bumped versions: mine=%+v rev=%d want=%d", mine, spaceRev(), revBefore)
+	}
+
+	// Unchecking an earlier chapter (ch1) while on ch2 with a page bookmark clears (page_chapter_id, current_page).
+	mine = decodeMine(setPage(ch2, "55", "9", 200))
+	if mine.Version != "10" || mine.CurrentPage == nil || *mine.CurrentPage != 55 {
+		t.Fatalf("unexpected page save before unchecking earlier chapter: %+v", mine)
+	}
+	ch1CheckURL := fmt.Sprintf("/api/v1/spaces/%s/books/%s/editions/%s/chapters/%s/check", spaceID, bookID, edID, ch1)
+	w = call("PUT", ch1CheckURL, "alice", `{"checked":false,"version":"10","edition_version":"1"}`, 200)
+	mine = decodeMine(w)
+	if mine.Version != "11" || mine.CurrentChapterID == nil || *mine.CurrentChapterID != ch1 || mine.CurrentPage != nil {
+		t.Fatalf("unexpected state after unchecking ch1: %+v", mine)
+	}
+	w = call("PUT", ch1CheckURL, "alice", `{"checked":true,"version":"11","edition_version":"1"}`, 200)
+	mine = decodeMine(w)
+	if mine.Version != "12" || mine.CurrentChapterID == nil || *mine.CurrentChapterID != ch2 || mine.CurrentPage != nil {
+		t.Fatalf("re-checking ch1 resurrected stale page on ch2: %+v", mine)
+	}
+
+}
+
+func TestStaleVersionDiscriminator(t *testing.T) {
+	edErr := staleVersion("edition_version", 7)
+	if edErr.Status != http.StatusConflict || edErr.Code != "stale_version" || !strings.Contains(edErr.Message, "edition_version") {
+		t.Fatalf("unexpected edition stale error: %+v", edErr)
+	}
+	trErr := staleVersion("tracking_version", 3)
+	if trErr.Status != http.StatusConflict || trErr.Code != "stale_version" || !strings.Contains(trErr.Message, "tracking_version") {
+		t.Fatalf("unexpected tracking stale error: %+v", trErr)
+	}
+	raw, err := json.Marshal(edErr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Details struct {
+			CurrentVersion string `json:"current_version"`
+		} `json:"details"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Details.CurrentVersion != "7" {
+		t.Fatalf("expected details.current_version=7, got %s", raw)
+	}
 }

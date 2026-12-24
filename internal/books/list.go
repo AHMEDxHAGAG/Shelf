@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
@@ -54,7 +55,7 @@ func readPageParams(raw string, spaceID uuid.UUID, trash bool) (limit int, query
 		// Preserve punctuation-only searches without treating an empty
 		// normalized key as an unfiltered query.
 		if query == "" {
-			query = values.Get("q")
+			query = strings.TrimSpace(values.Get("q"))
 		}
 	}
 	after.Scope = digest("page", spaceID, trash, query)

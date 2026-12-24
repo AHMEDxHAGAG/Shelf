@@ -7,16 +7,46 @@ interface PageBookmarkProps {
   maxPage: number;
   disabled: boolean;
   onSave?: (page: number | null) => Promise<boolean>;
+  editing?: boolean;
+  onEditingChange?: (editing: boolean) => void;
+  draft?: string;
+  onDraftChange?: (draft: string) => void;
+  error?: string;
+  onErrorChange?: (error: string) => void;
+  announcement?: string;
+  onAnnouncementChange?: (announcement: string) => void;
 }
 
-export function PageBookmark({ page, maxPage, disabled, onSave }: PageBookmarkProps) {
+export function PageBookmark({
+  page,
+  maxPage,
+  disabled,
+  onSave,
+  editing: controlledEditing,
+  onEditingChange,
+  draft: controlledDraft,
+  onDraftChange,
+  error: controlledError,
+  onErrorChange,
+  announcement: controlledAnnouncement,
+  onAnnouncementChange,
+}: PageBookmarkProps) {
   const inputId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState("");
+  const [localEditing, setLocalEditing] = useState(false);
+  const [localDraft, setLocalDraft] = useState("");
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const [announcement, setAnnouncement] = useState("");
+  const [localError, setLocalError] = useState("");
+  const [localAnnouncement, setLocalAnnouncement] = useState("");
+
+  const editing = controlledEditing ?? localEditing;
+  const setEditing = onEditingChange ?? setLocalEditing;
+  const draft = controlledDraft ?? localDraft;
+  const setDraft = onDraftChange ?? setLocalDraft;
+  const error = controlledError ?? localError;
+  const setError = onErrorChange ?? setLocalError;
+  const announcement = controlledAnnouncement ?? localAnnouncement;
+  const setAnnouncement = onAnnouncementChange ?? setLocalAnnouncement;
 
   function closeEditor() {
     setEditing(false);
@@ -41,8 +71,9 @@ export function PageBookmark({ page, maxPage, disabled, onSave }: PageBookmarkPr
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const value = Number(draft);
-    if (!/^\d+$/.test(draft) || !Number.isInteger(value) || value < 1 || value > maxPage) {
+    const trimmed = draft.trim();
+    const value = Number(trimmed);
+    if (!/^\d+$/.test(trimmed) || !Number.isInteger(value) || value < 1 || value > maxPage) {
       setError(`Enter a whole page number from 1 to ${maxPage.toLocaleString()}.`);
       return;
     }

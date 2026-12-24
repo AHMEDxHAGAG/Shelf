@@ -6,6 +6,8 @@ import { BookDetailDialog } from "../src/features/bookDetail";
 import {
   CHAPTERS_PANEL_MIN_WIDTH,
   CHAPTERS_PANEL_STORAGE_KEY,
+  DOSSIER_WIDTH,
+  READING_CIRCLE_MIN_WIDTH,
   clampChaptersPanelWidth,
   getMaxChaptersPanelWidth,
   parseStoredChaptersPanelWidth,
@@ -98,10 +100,26 @@ describe("clampChaptersPanelWidth", () => {
     expect(clampChaptersPanelWidth(280, 1000)).toBe(280);
   });
 
-  it("clamps to 55% of the container width", () => {
-    expect(getMaxChaptersPanelWidth(1000)).toBe(550);
-    expect(clampChaptersPanelWidth(900, 1000)).toBe(550);
-    expect(clampChaptersPanelWidth(500, 1000)).toBe(500);
+  it("clamps to 55% of the container width when remaining space allows", () => {
+    expect(getMaxChaptersPanelWidth(1400)).toBe(770);
+    expect(clampChaptersPanelWidth(900, 1400)).toBe(770);
+    expect(clampChaptersPanelWidth(500, 1400)).toBe(500);
+  });
+
+  it("caps max width so the 3 xl columns never overflow at 1280-1429px viewports (#19)", () => {
+    // At 1000px container: 1000 - 320 - 280 = 400 (< 550)
+    expect(getMaxChaptersPanelWidth(1000)).toBe(400);
+    expect(clampChaptersPanelWidth(900, 1000)).toBe(400);
+
+    // At 1280px viewport (1184px inner container with 96px xl padding)
+    const max1280 = getMaxChaptersPanelWidth(1184);
+    expect(max1280).toBe(1184 - READING_CIRCLE_MIN_WIDTH - DOSSIER_WIDTH);
+    expect(max1280 + READING_CIRCLE_MIN_WIDTH + DOSSIER_WIDTH).toBeLessThanOrEqual(1184);
+
+    // At 1400px viewport (1304px inner container with 96px xl padding)
+    const max1400 = getMaxChaptersPanelWidth(1304);
+    expect(max1400).toBe(1304 - READING_CIRCLE_MIN_WIDTH - DOSSIER_WIDTH);
+    expect(max1400 + READING_CIRCLE_MIN_WIDTH + DOSSIER_WIDTH).toBeLessThanOrEqual(1304);
   });
 
   it("keeps the minimum when 55% of a small container is below it", () => {
@@ -115,9 +133,9 @@ describe("clampChaptersPanelWidth", () => {
   });
 
   it("falls back to the minimum for non-finite requests and rounds", () => {
-    expect(clampChaptersPanelWidth(Number.NaN, 1000)).toBe(280);
-    expect(clampChaptersPanelWidth(Number.POSITIVE_INFINITY, 1000)).toBe(280);
-    expect(clampChaptersPanelWidth(400.6, 1000)).toBe(401);
+    expect(clampChaptersPanelWidth(Number.NaN, 1400)).toBe(280);
+    expect(clampChaptersPanelWidth(Number.POSITIVE_INFINITY, 1400)).toBe(280);
+    expect(clampChaptersPanelWidth(400.6, 1400)).toBe(401);
   });
 });
 
@@ -142,7 +160,8 @@ describe("parseStoredChaptersPanelWidth", () => {
   });
 
   it("clamps against the container when known", () => {
-    expect(parseStoredChaptersPanelWidth("900", 1000)).toBe(550);
+    expect(parseStoredChaptersPanelWidth("900", 1400)).toBe(770);
+    expect(parseStoredChaptersPanelWidth("900", 1000)).toBe(400);
     expect(parseStoredChaptersPanelWidth("900", 0)).toBe(900);
   });
 });
@@ -169,7 +188,7 @@ describe("useResizableChaptersPanel hook", () => {
   it("adjusts by 16px with arrow keys and persists to localStorage", () => {
     render(<Harness />);
     mockElementWidth(screen.getByTestId("panel"), 400);
-    mockElementWidth(screen.getByTestId("grid"), 1000);
+    mockElementWidth(screen.getByTestId("grid"), 1400);
     const handle = screen.getByTestId("handle");
 
     fireEvent.keyDown(handle, { key: "ArrowRight" });
@@ -185,7 +204,7 @@ describe("useResizableChaptersPanel hook", () => {
     window.localStorage.setItem(CHAPTERS_PANEL_STORAGE_KEY, "520");
     render(<Harness />);
     mockElementWidth(screen.getByTestId("panel"), 400);
-    mockElementWidth(screen.getByTestId("grid"), 1000);
+    mockElementWidth(screen.getByTestId("grid"), 1400);
     const handle = screen.getByTestId("handle");
 
     fireEvent.keyDown(handle, { key: "Home" });
@@ -193,18 +212,18 @@ describe("useResizableChaptersPanel hook", () => {
     expect(window.localStorage.getItem(CHAPTERS_PANEL_STORAGE_KEY)).toBe("280");
 
     fireEvent.keyDown(handle, { key: "End" });
-    expect(screen.getByTestId("width")).toHaveTextContent("550");
-    expect(window.localStorage.getItem(CHAPTERS_PANEL_STORAGE_KEY)).toBe("550");
+    expect(screen.getByTestId("width")).toHaveTextContent("770");
+    expect(window.localStorage.getItem(CHAPTERS_PANEL_STORAGE_KEY)).toBe("770");
 
     // Already at max: ArrowRight stays clamped.
     fireEvent.keyDown(handle, { key: "ArrowRight" });
-    expect(screen.getByTestId("width")).toHaveTextContent("550");
+    expect(screen.getByTestId("width")).toHaveTextContent("770");
   });
 
   it("drags with pointer events, sets body styles while dragging, and persists", () => {
     render(<Harness />);
     mockElementWidth(screen.getByTestId("panel"), 400);
-    mockElementWidth(screen.getByTestId("grid"), 1000);
+    mockElementWidth(screen.getByTestId("grid"), 1400);
     const handle = screen.getByTestId("handle");
 
     fireEvent.pointerDown(handle, { button: 0, clientX: 400, pointerId: 1 });
@@ -359,7 +378,31 @@ describe("BookDetailDialog resize handle + sticky Reading Circle", () => {
     expect(handle).toHaveAttribute("aria-valuenow", "416");
   });
 
-  it("makes the Reading Circle sticky at lg", () => {
+  it("exposes live measured panel width in ariaValueNow when auto-sized (#19)", () => {
+    const origGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.dataset?.testid === "panel") return rect(468);
+      if (this.dataset?.testid === "grid") return rect(1280);
+      return origGetBoundingClientRect.call(this);
+    });
+    render(<Harness />);
+    expect(screen.getByTestId("handle")).toHaveAttribute("aria-valuenow", "468");
+  });
+
+  it("resets custom width on double-click of the dialog resize handle (#19)", () => {
+    window.localStorage.setItem(CHAPTERS_PANEL_STORAGE_KEY, "520");
+    renderDialog();
+    const handle = screen.getByTestId("chapters-resize-handle");
+    expect(handle).toHaveAttribute("aria-valuenow", "520");
+
+    fireEvent.doubleClick(handle);
+    expect(window.localStorage.getItem(CHAPTERS_PANEL_STORAGE_KEY)).toBeNull();
+    expect(handle).toHaveAttribute("aria-valuenow", "280");
+  });
+
+  it("makes the Reading Circle sticky below the 52px navbar at lg (#20)", () => {
     renderDialog();
     const heading = screen.getByRole("heading", { name: "Reading Circle" });
     expect(heading).toBeInTheDocument();
@@ -367,10 +410,25 @@ describe("BookDetailDialog resize handle + sticky Reading Circle", () => {
     const section = heading.closest("section");
     expect(section).not.toBeNull();
     expect(section!.className).toContain("lg:sticky");
-    expect(section!.className).toContain("lg:top-0");
+    expect(section!.className).toContain("lg:top-13");
     expect(section!.className).toContain("lg:self-start");
     // Independent-pane scrolling is preserved.
     expect(section!.className).toContain("lg:overflow-y-auto");
+  });
+
+  it("constrains Zone 1 dossier height at lg and offsets mobile sticky chapters header (#19, #20)", () => {
+    renderDialog();
+    const aside = screen.getByRole("heading", { name: "Earthsea" }).closest("aside");
+    expect(aside).not.toBeNull();
+    expect(aside!.className).toContain("lg:max-h-[42dvh]");
+    expect(aside!.className).toContain("lg:overflow-y-auto");
+    expect(aside!.className).toContain("xl:max-h-none");
+
+    const chaptersHeading = screen.getByRole("heading", { name: "Your bookmark" });
+    const stickyHeader = chaptersHeading.closest("div.shrink-0");
+    expect(stickyHeader).not.toBeNull();
+    expect(stickyHeader!.className).toContain("max-lg:sticky");
+    expect(stickyHeader!.className).toContain("max-lg:top-13");
   });
 
   it("keeps the default grid classes (no inline template) at non-xl widths", () => {

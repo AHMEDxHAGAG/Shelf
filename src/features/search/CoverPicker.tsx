@@ -316,6 +316,8 @@ export function CoverPicker({
             id={inputId}
             type="file"
             accept="image/jpeg,image/png,image/webp"
+            tabIndex={-1}
+            aria-hidden="true"
             disabled={disabled || isUploading}
             onChange={handleFileChange}
             className="sr-only"

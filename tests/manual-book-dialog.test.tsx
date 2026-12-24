@@ -101,4 +101,25 @@ describe("ManualBookDialog", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/author is required/i);
     expect(onSubmit).not.toHaveBeenCalled();
   });
+
+  it("accepts an optional ISBN-10 or ISBN-13 and rejects invalid ISBN values", async () => {
+    const onSubmit = vi.fn<(draft: BookDraft) => Promise<void>>().mockResolvedValue(undefined);
+    render(<ManualBookDialog open onClose={() => {}} onSubmit={onSubmit} />);
+
+    fireEvent.change(screen.getByLabelText(/^title/i), { target: { value: "Dune" } });
+    fireEvent.change(screen.getByLabelText(/^author/i), { target: { value: "Frank Herbert" } });
+    fireEvent.change(screen.getByLabelText(/isbn-10 or isbn-13/i), { target: { value: "12345" } });
+    fireEvent.click(screen.getByRole("button", { name: /^add book$/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/valid isbn-10 or isbn-13/i);
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText(/isbn-10 or isbn-13/i), {
+      target: { value: "0-306-40615-2" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^add book$/i }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0]?.[0].edition.isbn13).toBe("9780306406157");
+  });
 });

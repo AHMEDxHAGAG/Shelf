@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"io"
 	"net"
 	"net/http"
@@ -15,6 +17,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 type coverTransport func(*http.Request) (*http.Response, error)
@@ -191,4 +194,138 @@ func TestVercelBlobPutAndDelete(t *testing.T) {
 			t.Errorf("Blob DELETE accepted invalid response URL %s", target)
 		}
 	}
+}
+
+type failingReadCloser struct {
+	err error
+}
+
+func (f failingReadCloser) Read([]byte) (int, error) { return 0, f.err }
+func (f failingReadCloser) Close() error             { return nil }
+
+func TestDownloadImageErrorClassificationAndSniffing(t *testing.T) {
+	var validJPEG bytes.Buffer
+	if err := jpeg.Encode(&validJPEG, image.NewRGBA(image.Rect(0, 0, 8, 8)), nil); err != nil {
+		t.Fatal(err)
+	}
+	jpegData := validJPEG.Bytes()
+	pngData := pngBytes(t, image.NewRGBA(image.Rect(0, 0, 8, 8)))
+
+	makeHandler := func(fn coverTransport) *Handler {
+		dl := newCoverDownloader()
+		dl.Transport = fn
+		return &Handler{download: dl, userAgent: buildUserAgent("")}
+	}
+	if ua := buildUserAgent(""); ua != "Shelf/1.0" {
+		t.Fatalf("empty contact User-Agent = %q, want Shelf/1.0", ua)
+	}
+	if ua := buildUserAgent("me@example.test"); ua != "Shelf/1.0 (me@example.test)" {
+		t.Fatalf("contact User-Agent = %q", ua)
+	}
+	if strings.Contains(strings.ToLower(unsupportedUploadImage.Message), "png") {
+		t.Fatalf("upload unsupported message contradicts upload filter: %q", unsupportedUploadImage.Message)
+	}
+
+	const coverURL = "https://covers.openlibrary.org/b/id/42-M.jpg?default=false"
+
+	// image/jpg and application/octet-stream with valid magic bytes succeed.
+	for _, tc := range []struct {
+		name string
+		ct   string
+		body []byte
+	}{
+		{"image-jpg", "image/jpg", jpegData},
+		{"octet-stream-jpeg", "application/octet-stream", jpegData},
+		{"octet-stream-png", "application/octet-stream", pngData},
+		{"empty-ct-png", "", pngData},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := makeHandler(func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {tc.ct}},
+					Body:       io.NopCloser(bytes.NewReader(tc.body)),
+				}, nil
+			})
+			out, err := h.downloadImage(t.Context(), coverURL, true)
+			if err != nil || http.DetectContentType(out) != "image/jpeg" {
+				t.Fatalf("%s failed: err=%v, ct=%s", tc.name, err, http.DetectContentType(out))
+			}
+		})
+	}
+
+	// HTML error pages, mismatched MIME, corrupt bodies, and I/O errors return 502 provider_failure.
+	for _, tc := range []struct {
+		name string
+		resp *http.Response
+		err  error
+		want int
+	}{
+		{"html-error-page", &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"text/html; charset=utf-8"}},
+			Body:       io.NopCloser(strings.NewReader("<html>503</html>")),
+		}, nil, http.StatusBadGateway},
+		{"octet-stream-html", &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/octet-stream"}},
+			Body:       io.NopCloser(strings.NewReader("<html>not an image</html>")),
+		}, nil, http.StatusBadGateway},
+		{"corrupt-jpeg", &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"image/jpeg"}},
+			Body:       io.NopCloser(bytes.NewReader([]byte{0xff, 0xd8, 0xff, 0x00})),
+		}, nil, http.StatusBadGateway},
+		{"body-io-error", &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"image/jpeg"}},
+			Body:       failingReadCloser{err: io.ErrUnexpectedEOF},
+		}, nil, http.StatusBadGateway},
+		{"body-timeout", &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"image/jpeg"}},
+			Body:       failingReadCloser{err: context.DeadlineExceeded},
+		}, nil, http.StatusServiceUnavailable},
+		{"upstream-503", &http.Response{
+			StatusCode: http.StatusServiceUnavailable,
+			Header:     http.Header{},
+			Body:       io.NopCloser(strings.NewReader("busy")),
+		}, nil, http.StatusServiceUnavailable},
+		{"transport-timeout", nil, &net.DNSError{IsTimeout: true}, http.StatusServiceUnavailable},
+		{"transport-error", nil, errors.New("connection reset"), http.StatusBadGateway},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := makeHandler(func(*http.Request) (*http.Response, error) {
+				return tc.resp, tc.err
+			})
+			_, err := h.downloadImage(t.Context(), coverURL, true)
+			requireImageStatus(t, err, tc.want)
+		})
+	}
+
+	// Upstream 429 propagates Retry-After (clamped).
+	h429 := makeHandler(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusTooManyRequests,
+			Header:     http.Header{"Retry-After": {"42"}},
+			Body:       io.NopCloser(strings.NewReader("slow down")),
+		}, nil
+	})
+	_, err := h429.downloadImage(t.Context(), coverURL, true)
+	var rl *upstreamRateLimitError
+	if !errors.As(err, &rl) || rl.retryAfter != "42" {
+		t.Fatalf("429 error = %v, want retryAfter=42", err)
+	}
+	if got := parseCoverRetryAfter("999999"); got != "300" {
+		t.Fatalf("clamped Retry-After = %q, want 300", got)
+	}
+	if got := parseCoverRetryAfter(time.Now().Add(10 * time.Minute).UTC().Format(http.TimeFormat)); got != "300" {
+		t.Fatalf("clamped HTTP-date Retry-After = %q, want 300", got)
+	}
+
+	// MaxBytesReader overshoot maps cleanly to 413 too_large (chunked upload protection).
+	w := httptest.NewRecorder()
+	oversized := bytes.NewReader(bytes.Repeat([]byte{0xff}, maxUploadBytes+10))
+	_, err = processImage(http.MaxBytesReader(w, io.NopCloser(oversized), maxUploadBytes), "image/jpeg", maxUploadBytes)
+	requireImageStatus(t, err, http.StatusRequestEntityTooLarge)
 }

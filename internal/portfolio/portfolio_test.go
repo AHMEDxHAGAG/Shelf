@@ -1,9 +1,15 @@
 package portfolio
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -91,7 +97,6 @@ func TestNormalizeHandle(t *testing.T) {
 		{"   ", nil},
 		{"ada-reader", strPtr("ada-reader")},
 		{"  Ada-Reader  ", strPtr("ada-reader")},
-		{"a", strPtr("a")},
 		{"abc", strPtr("abc")},
 		{"reader-123", strPtr("reader-123")},
 		{strings.Repeat("a", 40), strPtr(strings.Repeat("a", 40))},
@@ -107,6 +112,7 @@ func TestNormalizeHandle(t *testing.T) {
 	}
 
 	invalidCases := []string{
+		"a",
 		"ab",
 		"-abc",
 		"abc-",
@@ -253,8 +259,9 @@ func TestBuildPortfolioDeduplicationSortingCappingAndPrivacy(t *testing.T) {
 	if p.Stats.BooksFinished != 3 {
 		t.Fatalf("BooksFinished = %d, want 3", p.Stats.BooksFinished)
 	}
-	if p.Stats.CurrentlyReading != 12 {
-		t.Fatalf("CurrentlyReading = %d, want 12 (capped)", p.Stats.CurrentlyReading)
+	// Total unique currently reading is 14 (Hyperion + 13 Reading XX), even though list is capped at 12.
+	if p.Stats.CurrentlyReading != 14 {
+		t.Fatalf("CurrentlyReading = %d, want 14 (uncapped total)", p.Stats.CurrentlyReading)
 	}
 	// ChaptersRead = 10 + 12 + 5 + 4 + 2 + 4 + 13*1 = 50
 	if p.Stats.ChaptersRead != 50 {
@@ -290,6 +297,38 @@ func TestBuildPortfolioDeduplicationSortingCappingAndPrivacy(t *testing.T) {
 	dedupOnly := buildPortfolio(profileRow{DisplayName: "Ada"}, rows[:8])
 	if len(dedupOnly.CurrentlyReading) != 1 || dedupOnly.CurrentlyReading[0].BookID != readingHighID || dedupOnly.CurrentlyReading[0].Percent != 66 {
 		t.Fatalf("expected Hyperion dedup to keep 66%% entry, got %+v", dedupOnly.CurrentlyReading)
+	}
+
+	// Finished book key in another space must be excluded from currently_reading.
+	// Book with current_page > 0 and 0 completed chapters must appear in currently_reading.
+	pageOnlyID := uuid.New()
+	pageOnlyTime := t3.Add(2 * time.Hour)
+	dedupCross := buildPortfolio(profileRow{DisplayName: "Ada"}, []trackedBookRow{
+		{
+			BookID: uuid.New(), Title: "Dune", Author: "Frank Herbert",
+			NormTitle: "dune", NormAuthor: "frank herbert",
+			EditionLabel: "Hardcover", Pages: intPtr(600),
+			TotalChapters: 10, CompletedChapters: 10, LastReadAt: timePtr(t2),
+		},
+		{
+			BookID: uuid.New(), Title: "Dune", Author: "Frank Herbert",
+			NormTitle: "dune", NormAuthor: "frank herbert",
+			EditionLabel: "Audiobook", Pages: intPtr(600),
+			TotalChapters: 10, CompletedChapters: 4, LastReadAt: timePtr(t3),
+		},
+		{
+			BookID: pageOnlyID, Title: "In Progress By Page", Author: "Writer",
+			NormTitle: "in progress by page", NormAuthor: "writer",
+			EditionLabel: "Paperback", Pages: intPtr(240),
+			TotalChapters: 8, CompletedChapters: 0, LastReadAt: timePtr(pageOnlyTime),
+			CurrentPage: intPtr(15),
+		},
+	})
+	if dedupCross.Stats.BooksFinished != 1 || dedupCross.Stats.CurrentlyReading != 1 {
+		t.Fatalf("cross-space dedup/page stats = %+v, want finished=1 reading=1", dedupCross.Stats)
+	}
+	if len(dedupCross.CurrentlyReading) != 1 || dedupCross.CurrentlyReading[0].BookID != pageOnlyID || dedupCross.CurrentlyReading[0].Percent != 0 {
+		t.Fatalf("expected page-only book in currently_reading, got %+v", dedupCross.CurrentlyReading)
 	}
 
 	// Verify empty arrays serialize as [] and JSON never contains private fields.
@@ -348,6 +387,16 @@ func TestPortfolioHTTPValidation(t *testing.T) {
 		mux.ServeHTTP(w, req)
 		return w
 	}
+
+	t.Run("PATCH empty object returns 422", func(t *testing.T) {
+		w := patch("application/json", `{}`)
+		if w.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422: %s", w.Code, w.Body)
+		}
+		if decodeErr(t, w).Error.Code != "invalid_input" {
+			t.Fatalf("unexpected error %s", w.Body)
+		}
+	})
 
 	t.Run("PATCH unsupported media type", func(t *testing.T) {
 		w := patch("text/plain", `{"bio":"hi"}`)
@@ -507,6 +556,7 @@ func TestLoadTrackedBooksQuery(t *testing.T) {
 					*(dest[8].(*int)) = 10
 					*(dest[9].(*int)) = 10
 					*(dest[10].(**time.Time)) = &now
+					*(dest[11].(**int)) = intPtr(12)
 					return nil
 				},
 			},
@@ -517,7 +567,7 @@ func TestLoadTrackedBooksQuery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadTrackedBooks error: %v", err)
 	}
-	for _, snippet := range []string{"m.left_at IS NULL", "b.active", "c.retired_at IS NULL", "shelf.covers", "max(ck.checked_at)"} {
+	for _, snippet := range []string{"m.left_at IS NULL", "b.active", "c.retired_at IS NULL", "shelf.covers", "max(ck.checked_at)", "current_page"} {
 		if !strings.Contains(q.sql, snippet) {
 			t.Fatalf("expected SQL to contain %q, got:\n%s", snippet, q.sql)
 		}
@@ -566,6 +616,8 @@ func testIntegrationDB(t *testing.T) *db.DB {
 		"migrations/0001_shelf.up.sql",
 		"migrations/0002_cover_attempts.up.sql",
 		"migrations/0003_reader_portfolio.up.sql",
+		"migrations/0004_reading_page.up.sql",
+		"migrations/0005_profile_identity.up.sql",
 	}
 	for _, file := range migrationFiles {
 		script, err := migrations.Migrations.ReadFile(file)
@@ -580,6 +632,8 @@ func testIntegrationDB(t *testing.T) *db.DB {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		for _, file := range []string{
+			"migrations/0005_profile_identity.down.sql",
+			"migrations/0004_reading_page.down.sql",
 			"migrations/0003_reader_portfolio.down.sql",
 			"migrations/0002_cover_attempts.down.sql",
 			"migrations/0001_shelf.down.sql",
@@ -595,6 +649,64 @@ func testIntegrationDB(t *testing.T) *db.DB {
 		}
 	})
 	return database
+}
+
+func TestNormalizeAvatarQualityStepDown(t *testing.T) {
+	rng := rand.New(rand.NewSource(42))
+	img := image.NewRGBA(image.Rect(0, 0, 384, 384))
+	for y := 0; y < 384; y += 2 {
+		for x := 0; x < 384; x += 2 {
+			c := color.RGBA{
+				R: uint8(rng.Intn(256)),
+				G: uint8(rng.Intn(256)),
+				B: uint8(rng.Intn(256)),
+				A: 255,
+			}
+			img.SetRGBA(x, y, c)
+			img.SetRGBA(x+1, y, c)
+			img.SetRGBA(x, y+1, c)
+			img.SetRGBA(x+1, y+1, c)
+		}
+	}
+
+	var q80 bytes.Buffer
+	if err := jpeg.Encode(&q80, img, &jpeg.Options{Quality: 80}); err != nil {
+		t.Fatal(err)
+	}
+	var src bytes.Buffer
+	// Pick a client-compressed JPEG under 96KB that would exceed 96KB if blindly re-encoded at quality 80.
+	found := false
+	for _, q := range []int{70, 65, 60, 55, 50, 45} {
+		src.Reset()
+		if err := jpeg.Encode(&src, img, &jpeg.Options{Quality: q}); err != nil {
+			t.Fatal(err)
+		}
+		if src.Len() <= maxAvatarBytes {
+			decoded, err := jpeg.Decode(bytes.NewReader(src.Bytes()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var re80 bytes.Buffer
+			if err := jpeg.Encode(&re80, decoded, &jpeg.Options{Quality: 80}); err != nil {
+				t.Fatal(err)
+			}
+			if re80.Len() > maxAvatarBytes {
+				found = true
+				break
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("failed to construct test image where q80 > %d bytes (raw q80=%d)", maxAvatarBytes, q80.Len())
+	}
+
+	out, ok := normalizeAvatar(base64.StdEncoding.EncodeToString(src.Bytes()))
+	if !ok {
+		t.Fatalf("normalizeAvatar rejected valid %d-byte JPEG that required quality step-down", src.Len())
+	}
+	if len(out) == 0 || len(out) > maxAvatarBytes {
+		t.Fatalf("normalized avatar size = %d, want 1..%d", len(out), maxAvatarBytes)
+	}
 }
 
 func TestPortfolioIntegration(t *testing.T) {

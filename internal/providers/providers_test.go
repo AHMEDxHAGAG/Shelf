@@ -537,3 +537,134 @@ func TestOpenLibraryRetryAfterStopsAnAlreadyReservedRequest(t *testing.T) {
 		t.Fatal("queued request failed to exit during the cooldown")
 	}
 }
+
+func TestOpenLibraryPrefillResolvesISBNFallbacks(t *testing.T) {
+	database := providerDatabase(t)
+	ol := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/works/OL100W.json":
+			fmt.Fprint(w, `{"title":"No Cover ISBN Book"}`)
+		case "/search.json":
+			switch r.URL.Query().Get("q") {
+			case "key:/works/OL100W":
+				fmt.Fprint(w, `{"numFound":1,"docs":[{"key":"/works/OL100W","title":"No Cover ISBN Book","author_name":["Author One"],"cover_edition_key":"OL101M"}]}`)
+			case "key:/works/OL200W":
+				fmt.Fprint(w, `{"numFound":1,"docs":[{"key":"/works/OL200W","title":"Search ISBN Only","author_name":["Author Two"],"isbn":["0-306-40615-2"]}]}`)
+			default:
+				fmt.Fprint(w, `{"numFound":0,"docs":[]}`)
+			}
+		case "/books/OL101M.json":
+			fmt.Fprint(w, `{"key":"/books/OL101M","title":"First edition without ISBN","works":[{"key":"/works/OL100W"}]}`)
+		case "/works/OL100W/editions.json":
+			fmt.Fprint(w, `{"entries":[{"key":"/books/OL101M","title":"First edition without ISBN"},{"key":"/books/OL102M","title":"Second edition with ISBN","isbn_13":["9780441172719"]}]}`)
+		case "/works/OL200W.json":
+			fmt.Fprint(w, `{"title":"Search ISBN Only"}`)
+		case "/works/OL200W/editions.json":
+			fmt.Fprint(w, `{"entries":[{"key":"/books/OL201M","title":"Edition lacking ISBN"}]}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ol.Close()
+
+	client := New(database, Config{OpenLibraryContact: "books@example.test"})
+	client.olURL = ol.URL
+	client.audibleURL, client.audnexURL = "", ""
+
+	prefill, err := client.olPrefill(t.Context(), "OL100W", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prefill.ISBN13 == nil || *prefill.ISBN13 != "9780441172719" {
+		t.Fatalf("secondary edition ISBN fallback = %v, want 9780441172719", prefill.ISBN13)
+	}
+
+	prefill2, err := client.olPrefill(t.Context(), "OL200W", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prefill2.ISBN13 == nil || *prefill2.ISBN13 != "9780306406157" {
+		t.Fatalf("search doc ISBN fallback = %v, want 9780306406157", prefill2.ISBN13)
+	}
+}
+
+func TestProviderRetryAfterUserAgentAndRedirects(t *testing.T) {
+	if got := buildUserAgent(""); got != "Shelf/1.0" {
+		t.Fatalf("empty contact User-Agent = %q, want Shelf/1.0", got)
+	}
+	if got := buildUserAgent("books@example.test"); got != "Shelf/1.0 (books@example.test)" {
+		t.Fatalf("contact User-Agent = %q", got)
+	}
+	if got := parseRetryAfter("15"); got != 15*time.Second {
+		t.Fatalf("parseRetryAfter(15) = %v", got)
+	}
+	if got := parseRetryAfter("999999999999"); got != maxRetryAfter {
+		t.Fatalf("parseRetryAfter(huge) = %v, want %v", got, maxRetryAfter)
+	}
+	if got := parseRetryAfter(time.Now().Add(30 * time.Minute).UTC().Format(http.TimeFormat)); got != maxRetryAfter {
+		t.Fatalf("parseRetryAfter(far future date) = %v, want %v", got, maxRetryAfter)
+	}
+	if got := parseRetryAfter("invalid"); got != 0 {
+		t.Fatalf("parseRetryAfter(invalid) = %v, want 0", got)
+	}
+
+	client := New(nil, Config{})
+	origOL := httptest.NewRequest(http.MethodGet, "https://openlibrary.org/works/OL1W.json", nil)
+	sameHost := httptest.NewRequest(http.MethodGet, "https://openlibrary.org/works/OL2W.json", nil)
+	sameHost.Header.Set("Authorization", "secret")
+	sameHost.Header.Set("Cookie", "sid=1")
+	sameHost.Header.Set("Referer", origOL.URL.String())
+	if err := client.checkRedirect(sameHost, []*http.Request{origOL, origOL, origOL}); err != nil {
+		t.Fatalf("same-host OL redirect rejected: %v", err)
+	}
+	if sameHost.Header.Get("Authorization") != "" || sameHost.Header.Get("Cookie") != "" || sameHost.Header.Get("Referer") != "" {
+		t.Fatal("redirect retained sensitive headers")
+	}
+	if err := client.checkRedirect(sameHost, []*http.Request{origOL, origOL, origOL, origOL}); !errors.Is(err, http.ErrUseLastResponse) {
+		t.Fatalf("4th redirect hop allowed: %v", err)
+	}
+	for _, target := range []string{
+		"http://openlibrary.org/works/OL2W.json",
+		"https://evil.example/works/OL2W.json",
+		"https://openlibrary.org:8443/works/OL2W.json",
+		"https://user:pass@openlibrary.org/works/OL2W.json",
+	} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		if err := client.checkRedirect(req, []*http.Request{origOL}); !errors.Is(err, http.ErrUseLastResponse) {
+			t.Errorf("unsafe redirect %s allowed: %v", target, err)
+		}
+	}
+	googleOrig := httptest.NewRequest(http.MethodGet, "https://www.googleapis.com/books/v1/volumes", nil)
+	googleTarget := httptest.NewRequest(http.MethodGet, "https://www.googleapis.com/other", nil)
+	if err := client.checkRedirect(googleTarget, []*http.Request{googleOrig}); !errors.Is(err, http.ErrUseLastResponse) {
+		t.Fatalf("Google redirect unexpectedly allowed: %v", err)
+	}
+
+	// Verify HTTP client actually follows a 2-hop same-host redirect against a test server.
+	var hops atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/works/OL1W.json":
+			hops.Add(1)
+			http.Redirect(w, r, "/works/OL2W.json", http.StatusFound)
+		case "/works/OL2W.json":
+			hops.Add(1)
+			http.Redirect(w, r, "/works/OL3W.json", http.StatusMovedPermanently)
+		case "/works/OL3W.json":
+			hops.Add(1)
+			fmt.Fprint(w, `{"title":"Merged Work"}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+	client.olURL = ts.URL
+	res, err := client.http.Get(ts.URL + "/works/OL1W.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || hops.Load() != 3 {
+		t.Fatalf("redirect follow status=%d, hops=%d", res.StatusCode, hops.Load())
+	}
+}

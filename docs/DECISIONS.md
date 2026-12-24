@@ -38,6 +38,7 @@
   - *JS `@vercel/blob/client` token exchange:* Requires a separate Node/TS serverless function duplicating Neon Auth JWT verification, async webhooks (needing ngrok locally), and a second upload codepath for provider covers.
   - *Storing images in Postgres:* Quickly exhausts Neon's 1 GB storage and 5 GB egress limits.
 - **Consequences:** Single language, single unified upload/validation path, synchronous DB consistency, and zero extra functions. Because `x-api-version: 13` is Vercel's internal SDK protocol (not a public OpenAPI contract), isolate it behind `internal/covers` and smoke-test live `PUT`/`DELETE` in Phase 3. Store access mode (`public`) is immutable at creation; confirm with owner before provisioning.
+- **Update (Migration `0005_profile_identity`):** Small user-uploaded profile avatars (capped at `<=384×384px`, `<=96 KB` re-encoded JPEG in `shelf.profiles.avatar_image`) are stored directly in PostgreSQL and served publicly at `GET /api/v1/avatars/{avatarId}` with `Cache-Control: public, max-age=3600` to avoid consuming Vercel Blob Hobby write operations. Book covers remain exclusively on Vercel Blob.
 
 ---
 
@@ -170,4 +171,4 @@
 
 - **Status:** Accepted for the initial implementation of issue #54; delivery remains pending.
 - **Decision:** Build the reader using the permissively licensed Three.js, PDF.js and pdf-lib libraries directly. Do not copy Folio code or assets without a separate license grant. Store PDFs in dedicated private object storage using the AWS SDK for signing. Bind uploads to a size and SHA-256, prohibit overwrites, and pin reads to the verified object ETag. Retain a durable cleanup ledger beyond attachment deletion.
-- **Consequences:** The first slice supplies validation, storage operations and migration `0006_edition_pdfs` without exposing any HTTP routes. Bucket setup, policy/quota enforcement, cleanup execution and reader UI follow as described in [the implementation tracker](./PDF-READER.md). Immediate revocation requires a delivery design beyond issuing signed URLs alone.
+- **Consequences:** The first slice supplies validation, storage operations and migration `0007_edition_pdfs` without exposing any HTTP routes. Bucket setup, policy/quota enforcement, cleanup execution and reader UI follow as described in [the implementation tracker](./PDF-READER.md). Immediate revocation requires a delivery design beyond issuing signed URLs alone.

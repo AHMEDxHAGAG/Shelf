@@ -16,11 +16,11 @@ const sizeClasses: Record<NonNullable<AvatarProps["size"]>, string> = {
 };
 
 const tonePalette = [
-  "bg-[#8c3c29]/15 text-[#6b2b1c] dark:bg-[#f3a286]/20 dark:text-[#f7c5b2]",
-  "bg-[#3d5a4c]/15 text-[#294035] dark:bg-[#8ec0a7]/20 dark:text-[#c2e0d0]",
-  "bg-[#47597a]/15 text-[#2d3b55] dark:bg-[#9bb3db]/20 dark:text-[#cddaf0]",
-  "bg-[#7c5c2f]/15 text-[#573f1c] dark:bg-[#deb77c]/20 dark:text-[#f0d8b2]",
-  "bg-[#694863]/15 text-[#492e45] dark:bg-[#cca1c4]/20 dark:text-[#e5cde0]",
+  "bg-[#8c3c29]/15 text-[#6b2b1c]",
+  "bg-[#3d5a4c]/15 text-[#294035]",
+  "bg-[#47597a]/15 text-[#2d3b55]",
+  "bg-[#7c5c2f]/15 text-[#573f1c]",
+  "bg-[#694863]/15 text-[#492e45]",
 ] as const;
 
 function hashString(value: string): number {

@@ -32,6 +32,26 @@ type Handlers struct {
 	PDFsHandler      http.Handler
 }
 
+type verifierLoader struct {
+	mu       sync.Mutex
+	verifier auth.TokenVerifier
+	init     func() (auth.TokenVerifier, error)
+}
+
+func (l *verifierLoader) get() (auth.TokenVerifier, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.verifier != nil {
+		return l.verifier, nil
+	}
+	v, err := l.init()
+	if err != nil || v == nil {
+		return nil, err
+	}
+	l.verifier = v
+	return v, nil
+}
+
 func NewHandler() http.Handler {
 	return NewHandlerWith(Handlers{})
 }
@@ -48,14 +68,16 @@ func NewHandlerWith(handlers Handlers) http.Handler {
 			log.Print(err)
 		}
 	}
-	getVerifier := sync.OnceValues(func() (*auth.Verifier, error) {
-		if baseErr != nil {
-			return nil, baseErr
-		}
-		return auth.NewVerifier(ctx, base, client)
-	})
+	loader := &verifierLoader{
+		init: func() (auth.TokenVerifier, error) {
+			if baseErr != nil {
+				return nil, baseErr
+			}
+			return auth.NewVerifier(ctx, base, client)
+		},
+	}
 	verifier := verifyFunc(func(reqCtx context.Context, raw string) (string, error) {
-		v, err := getVerifier()
+		v, err := loader.get()
 		if err != nil {
 			return "", httpx.Temporary
 		}
@@ -72,6 +94,20 @@ func newHandler(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerifier)
 	return newHandlerWith(database, proxy, verifier, Handlers{})
 }
 
+func badAPIPath(r *http.Request) bool {
+	p := r.URL.Path
+	return r.URL.RawPath != "" || r.URL.IsAbs() || strings.Contains(p, "//") ||
+		strings.Contains(p, "/./") || strings.Contains(p, "/../") ||
+		strings.HasSuffix(p, "/.") || strings.HasSuffix(p, "/..")
+}
+
+func isCreateInviteRequest(r *http.Request) bool {
+	return r.Method == http.MethodPost &&
+		strings.HasPrefix(r.URL.Path, "/api/v1/spaces/") &&
+		strings.HasSuffix(r.URL.Path, "/invites") &&
+		strings.Count(strings.TrimPrefix(r.URL.Path, "/api/v1/spaces/"), "/") == 1
+}
+
 func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerifier, handlers Handlers) http.Handler {
 	publicAPI := publicRoutes(database)
 	api := protectedRoutes(database, proxy, handlers)
@@ -79,18 +115,23 @@ func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerif
 	return httpx.RequestID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		isRead := r.Method == http.MethodGet || r.Method == http.MethodHead
 		switch {
-		case r.URL.Path == "/api/v1/health" && r.Method == http.MethodGet:
+		case r.URL.Path == "/api/v1/health" && isRead:
+			if r.Method == http.MethodHead {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				return
+			}
 			httpx.JSON(w, http.StatusOK, struct {
 				Status string `json:"status"`
 			}{"ok"})
-		case strings.HasPrefix(r.URL.Path, "/api/v1/portfolios/") && r.Method == http.MethodGet:
+		case isRead && (strings.HasPrefix(r.URL.Path, "/api/v1/portfolios/") || strings.HasPrefix(r.URL.Path, "/api/v1/avatars/")):
 			if database == nil {
 				httpx.WriteError(w, r, httpx.Temporary)
 				return
 			}
-			if r.URL.RawPath != "" || r.URL.IsAbs() || strings.Contains(r.URL.Path, "//") ||
-				strings.Contains(r.URL.Path, "/./") || strings.Contains(r.URL.Path, "/../") {
+			if badAPIPath(r) {
 				httpx.WriteError(w, r, httpx.Unavailable)
 				return
 			}
@@ -102,12 +143,11 @@ func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerif
 			}
 			proxy.ServeHTTP(w, r)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/"):
-			if database == nil || proxy == nil && (r.URL.Path == "/api/v1/me" || r.URL.Path == "/api/v1/me/sync") {
+			if database == nil || proxy == nil && (r.URL.Path == "/api/v1/me/sync" || isCreateInviteRequest(r)) {
 				httpx.WriteError(w, r, httpx.Temporary)
 				return
 			}
-			if r.URL.RawPath != "" || r.URL.IsAbs() || strings.Contains(r.URL.Path, "//") ||
-				strings.Contains(r.URL.Path, "/./") || strings.Contains(r.URL.Path, "/../") {
+			if badAPIPath(r) {
 				httpx.WriteError(w, r, httpx.Unavailable)
 				return
 			}
@@ -144,9 +184,7 @@ func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *htt
 			return proxy.Origin(r)
 		}
 		invites.Register(router, database, origin)
-		if proxy != nil {
-			auth.RegisterProfiles(router, database, proxy)
-		}
+		auth.RegisterProfiles(router, database, proxy)
 		contact := os.Getenv("OPENLIBRARY_CONTACT_EMAIL")
 		if strings.TrimSpace(contact) == "" {
 			contact = os.Getenv("OPEN_LIBRARY_CONTACT")
@@ -160,6 +198,7 @@ func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *htt
 		} else {
 			router.HandleFunc("GET /api/v1/spaces/{spaceId}/search", handlers.ProvidersHandler.ServeHTTP)
 			router.HandleFunc("GET /api/v1/spaces/{spaceId}/providers/{provider}/{providerId}", handlers.ProvidersHandler.ServeHTTP)
+			router.HandleFunc("GET /api/v1/spaces/{spaceId}/chapters/suggest", handlers.ProvidersHandler.ServeHTTP)
 		}
 		if handlers.CoversHandler == nil {
 			blob := covers.NewBlobClient(os.Getenv("BLOB_READ_WRITE_TOKEN"), os.Getenv("BLOB_PUBLIC_HOST"))
