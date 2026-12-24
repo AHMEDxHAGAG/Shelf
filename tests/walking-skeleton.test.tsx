@@ -283,7 +283,7 @@ it("refreshes invites on focus/online/visibilitychange and retries without re-po
 
   render(<AuthProvider><App /></AuthProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "Shelf settings" }));
-  fireEvent.click(screen.getByRole("button", { name: "Invites" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Invites" }));
   await screen.findByText("Active");
   expect(inviteFetches).toBe(1);
   const shelfBefore = shelfFetches;
@@ -390,7 +390,7 @@ it("avoids duplicate history entries on book close, preserves active space acros
 
   // Open RenameSpaceDialog and verify noValidate explicit error, dir=auto, and no-op skip
   fireEvent.click(screen.getByRole("button", { name: "Shelf settings" }));
-  fireEvent.click(screen.getByRole("button", { name: "Rename space" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Rename space" }));
   expect(await screen.findByRole("region", { name: "Rename space" })).toBeInTheDocument();
   const renameInput = screen.getByLabelText("Space name");
   expect(renameInput).toHaveAttribute("dir", "auto");
@@ -399,7 +399,7 @@ it("avoids duplicate history entries on book close, preserves active space acros
   expect(patchCalls).toBe(0);
 
   fireEvent.click(screen.getByRole("button", { name: "Shelf settings" }));
-  fireEvent.click(screen.getByRole("button", { name: "Rename space" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Rename space" }));
   const renameInput2 = await screen.findByLabelText("Space name");
   fireEvent.change(renameInput2, { target: { value: "   " } });
   fireEvent.click(screen.getByRole("button", { name: "Save name" }));
@@ -408,7 +408,7 @@ it("avoids duplicate history entries on book close, preserves active space acros
 
   // Selecting active space closes open panel
   fireEvent.click(screen.getByRole("button", { name: "Shelf settings" }));
-  fireEvent.click(screen.getByRole("button", { name: "Members" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Members" }));
   expect((await screen.findAllByRole("region", { name: "Space members" })).length).toBeGreaterThan(0);
   fireEvent.click(screen.getByRole("combobox", { name: /your spaces/i }));
   fireEvent.click(screen.getByRole("option", { name: /Second Space/ }));
