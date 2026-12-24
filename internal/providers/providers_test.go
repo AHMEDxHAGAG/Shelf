@@ -293,6 +293,36 @@ func TestProviderSearchPrefillAndDisabledGoogle(t *testing.T) {
 	}
 }
 
+func TestSearchRetriesTransientOpenLibraryFailure(t *testing.T) {
+	database := providerDatabase(t)
+	var attempts atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if r.URL.Query().Get("q") == "another book" {
+			w.Header().Set("Retry-After", "5")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		fmt.Fprint(w, `{"numFound":1,"docs":[{"key":"/works/OL9W","title":"Computer Systems"}]}`)
+	}))
+	defer upstream.Close()
+
+	client := New(database, Config{})
+	client.olURL = upstream.URL
+	page, _, err := client.search(t.Context(), "Computer Systems", "", 0)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Title != "Computer Systems" || attempts.Load() != 2 {
+		t.Fatalf("search after transient failure = %+v, err=%v, attempts=%d", page, err, attempts.Load())
+	}
+	_, _, err = client.search(t.Context(), "another book", "", 0)
+	var failure *upstreamError
+	if !errors.As(err, &failure) || !failure.rateLimited || attempts.Load() != 3 {
+		t.Fatalf("rate-limited search = %v, total attempts=%d", err, attempts.Load())
+	}
+}
+
 func TestGoogleFallbackAndCoverCache(t *testing.T) {
 	database := providerDatabase(t)
 	var googleCalls atomic.Int32

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -78,6 +79,12 @@ func (c *Client) HandleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	page, nextOffset, err := c.search(ctx, query, code, offset)
 	if err != nil {
+		var upstream *upstreamError
+		if errors.As(err, &upstream) && upstream.reason != "" && !upstream.rateLimited {
+			slog.WarnContext(ctx, "book catalog search failed",
+				"request_id", w.Header().Get("X-Request-ID"), "provider", upstream.provider,
+				"reason", upstream.reason, "upstream_status", upstream.status)
+		}
 		writeProviderError(w, r, err)
 		return
 	}

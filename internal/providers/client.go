@@ -69,6 +69,9 @@ type cachedResponse struct {
 }
 
 type upstreamError struct {
+	provider    string
+	reason      string
+	status      int
 	retryAfter  time.Duration
 	rateLimited bool
 	transient   bool
@@ -133,14 +136,27 @@ func (c *Client) load(ctx context.Context, provider, key, path string, params ur
 		return cachedResponse{}, err
 	}
 
-	response, err := c.fetch(ctx, provider, path, params)
-	if err == nil && response.status == http.StatusOK && !valid(response.body) {
-		err = &upstreamError{transient: true}
-	}
-	if err != nil {
+	var response cachedResponse
+	for attempt := 0; ; attempt++ {
+		response, err = c.fetch(ctx, provider, path, params)
+		if err == nil && response.status == http.StatusOK && !valid(response.body) {
+			err = &upstreamError{provider: provider, reason: "unexpected_response", status: response.status, transient: true}
+		}
+		if err == nil {
+			break
+		}
+
 		var upstream *upstreamError
-		if cached.stale && errors.As(err, &upstream) && upstream.transient {
-			return cached, nil
+		if errors.As(err, &upstream) && upstream.transient {
+			if cached.stale {
+				return cached, nil
+			}
+			// A catalog search without usable cached results gets one more attempt
+			// through the same rate gate and singleflight deadline.
+			if attempt == 0 && provider == openLibrary && path == "/search.json" && ttl == searchTTL &&
+				!upstream.rateLimited && upstream.retryAfter == 0 && ctx.Err() == nil {
+				continue
+			}
 		}
 		return cachedResponse{}, err
 	}
@@ -202,7 +218,11 @@ func (c *Client) fetch(ctx context.Context, provider, path string, params url.Va
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return cachedResponse{}, &upstreamError{transient: true}
+		reason := "network_error"
+		if errors.Is(err, context.DeadlineExceeded) {
+			reason = "timeout"
+		}
+		return cachedResponse{}, &upstreamError{provider: provider, reason: reason, transient: true}
 	}
 	defer res.Body.Close()
 
@@ -222,11 +242,14 @@ func (c *Client) fetch(ctx context.Context, provider, path string, params url.Va
 		body, err := io.ReadAll(io.LimitReader(res.Body, maxJSON+1))
 		body = bytes.TrimSpace(body)
 		if err != nil || len(body) == 0 || len(body) > maxJSON || body[0] != '{' || !json.Valid(body) {
-			return cachedResponse{}, &upstreamError{transient: true}
+			return cachedResponse{}, &upstreamError{provider: provider, reason: "invalid_json_response", status: res.StatusCode, transient: true}
 		}
 		return cachedResponse{status: http.StatusOK, body: body}, nil
 	default:
 		return cachedResponse{}, &upstreamError{
+			provider:    provider,
+			reason:      "http_error",
+			status:      res.StatusCode,
 			retryAfter:  retry,
 			rateLimited: res.StatusCode == http.StatusTooManyRequests,
 			transient:   res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusRequestTimeout || res.StatusCode >= 500,
