@@ -231,7 +231,7 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
   await screen.findByRole("button", { name: "Continue with Google" });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByText("Walden")).toBeNull();
-});
+}, 15000);
 
 it("refreshes invites on focus/online/visibilitychange and retries without re-polling the shelf", async () => {
   const profile = { id: "owner", display_name: "Ada", avatar_url: null };

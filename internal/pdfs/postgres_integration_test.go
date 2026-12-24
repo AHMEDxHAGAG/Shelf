@@ -64,11 +64,16 @@ func pdfIntegrationDB(t *testing.T) pdfTestFixture {
 	}
 
 	execSQL("0001_shelf.up.sql")
+	execSQL("0003_reader_portfolio.up.sql")
 	execSQL("0007_edition_pdfs.up.sql")
 	t.Cleanup(func() {
 		downPDF, err := migrations.Migrations.ReadFile("migrations/0007_edition_pdfs.down.sql")
 		if err == nil {
 			_, _ = database.Exec(context.Background(), string(downPDF))
+		}
+		downPort, err := migrations.Migrations.ReadFile("migrations/0003_reader_portfolio.down.sql")
+		if err == nil {
+			_, _ = database.Exec(context.Background(), string(downPort))
 		}
 		downBase, err := migrations.Migrations.ReadFile("migrations/0001_shelf.down.sql")
 		if err == nil {
