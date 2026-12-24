@@ -15,6 +15,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  SquarePen,
   Trash2,
   X,
 } from "lucide-react";
@@ -44,6 +45,7 @@ import {
 } from "@/ui";
 import { handleTabKeys } from "@/ui/tabKeys";
 
+import { DeleteEditionDialog, EditEditionModal } from "./EditionDialogs";
 import { PageBookmark } from "./PageBookmark";
 import { PrivatePdfPanel } from "@/features/pdfs";
 
@@ -85,6 +87,8 @@ export interface BookDetailDialogProps {
   onEditMetadata?: () => void;
   onEditChapters?: () => void;
   onEditionCreated?: (edition: Edition) => void;
+  onEditionUpdated?: (edition: Edition) => void;
+  onEditionDeleted?: (editionId: string, migratedToEditionId: string | null) => void;
   onDeleted?: (bookId: string) => void;
   pendingChapterIds?: ReadonlySet<string> | readonly string[];
   isTrackingPending?: boolean;
@@ -627,6 +631,8 @@ export function BookDetailDialog({
   onEditMetadata,
   onEditChapters,
   onEditionCreated,
+  onEditionUpdated,
+  onEditionDeleted,
   onDeleted,
   pendingChapterIds,
   isTrackingPending = false,
@@ -657,6 +663,8 @@ export function BookDetailDialog({
   const chaptersPanelId = useId();
 
   const [addEditionOpen, setAddEditionOpen] = useState(false);
+  const [editEditionOpen, setEditEditionOpen] = useState(false);
+  const [deleteEditionOpen, setDeleteEditionOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<{
@@ -718,6 +726,8 @@ export function BookDetailDialog({
   useEffect(() => {
     if (!open) {
       setAddEditionOpen(false);
+      setEditEditionOpen(false);
+      setDeleteEditionOpen(false);
       setDeleteOpen(false);
       setDeleteConfirm(null);
       setDeleteError(null);
@@ -744,6 +754,8 @@ export function BookDetailDialog({
   }, [book?.id]);
 
   useEffect(() => {
+    setEditEditionOpen(false);
+    setDeleteEditionOpen(false);
     setPendingBackwardJump(null);
     setChapterFilter("");
     setChapterPill("all");
@@ -857,7 +869,7 @@ export function BookDetailDialog({
   const showManagementActions =
     Boolean(book) &&
     (Boolean(spaceId && (canAddBooks || canEditBooks)) ||
-      (canEditBooks && (Boolean(onEditMetadata) || Boolean(onEditChapters))) ||
+      (canEditBooks && (Boolean(onEditMetadata) || Boolean(onEditChapters) || Boolean(edition))) ||
       (Boolean(spaceId) && canDeleteBooks));
 
   const myFinished = useMemo(() => {
@@ -1502,7 +1514,7 @@ export function BookDetailDialog({
   const hasActionsBeforeDelete = Boolean(
     (spaceId && (canAddBooks || canEditBooks)) ||
       (canEditBooks && onEditMetadata) ||
-      (canEditBooks && edition && onEditChapters),
+      (canEditBooks && edition && (onEditChapters || spaceId)),
   );
 
   return (
@@ -1540,7 +1552,7 @@ export function BookDetailDialog({
             setPreviewedReaderId(null);
             return;
           }
-          if (!addEditionOpen && !deleteOpen) {
+          if (!addEditionOpen && !editEditionOpen && !deleteEditionOpen && !deleteOpen) {
             event.stopPropagation();
             onClose();
           }
@@ -1856,6 +1868,20 @@ export function BookDetailDialog({
                           <span>Edit details</span>
                         </Button>
                       ) : null}
+                      {spaceId && canEditBooks && edition ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            setManageMenuOpen(false);
+                            setEditEditionOpen(true);
+                          }}
+                          className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
+                        >
+                          <SquarePen className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
+                          <span>Edit Edition</span>
+                        </Button>
+                      ) : null}
                       {canEditBooks && edition && onEditChapters ? (
                         <Button
                           size="sm"
@@ -1868,6 +1894,31 @@ export function BookDetailDialog({
                         >
                           <ListOrdered className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
                           <span>Edit Chapters</span>
+                        </Button>
+                      ) : null}
+                      {spaceId && canEditBooks && edition ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={book.editions.length <= 1}
+                          title={
+                            book.editions.length <= 1
+                              ? "A book must keep at least one edition."
+                              : undefined
+                          }
+                          onClick={() => {
+                            setManageMenuOpen(false);
+                            setDeleteEditionOpen(true);
+                          }}
+                          className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-muted hover:bg-[#a23225]/8 hover:text-[#8d2a1f] disabled:hover:bg-transparent disabled:hover:text-muted"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Delete Edition</span>
+                          {book.editions.length <= 1 ? (
+                            <span className="ml-auto text-[10px] font-normal text-muted">
+                              Only
+                            </span>
+                          ) : null}
                         </Button>
                       ) : null}
                       {spaceId && canDeleteBooks ? (
@@ -2998,6 +3049,34 @@ export function BookDetailDialog({
             onEditionCreated?.(created);
           }}
         />
+      ) : null}
+
+      {spaceId && book && edition && canEditBooks ? (
+        <>
+          <EditEditionModal
+            open={editEditionOpen}
+            onClose={() => setEditEditionOpen(false)}
+            spaceId={spaceId}
+            bookId={book.id}
+            edition={edition}
+            onUpdated={(updated) => {
+              setEditEditionOpen(false);
+              onEditionUpdated?.(updated);
+            }}
+          />
+          <DeleteEditionDialog
+            open={deleteEditionOpen}
+            onClose={() => setDeleteEditionOpen(false)}
+            spaceId={spaceId}
+            book={book}
+            edition={edition}
+            readers={readers}
+            onDeleted={(deletedId, migratedToId) => {
+              setDeleteEditionOpen(false);
+              onEditionDeleted?.(deletedId, migratedToId);
+            }}
+          />
+        </>
       ) : null}
 
       <Dialog
