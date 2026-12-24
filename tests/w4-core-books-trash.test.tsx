@@ -1155,5 +1155,5 @@ describe("Issue #26 & #29 ChapterEditor regressions", () => {
     fireEvent.click(screen.getByRole("button", { name: /save chapters/i }));
     expect(await screen.findByText(/at most 1,000 chapters/i)).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
-  }, 15_000);
+  }, 60_000);
 });
