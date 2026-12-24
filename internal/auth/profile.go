@@ -41,6 +41,7 @@ func RegisterProfiles(mux policy.Registrar, database *db.DB, proxy *Proxy) {
 		}
 		httpx.JSON(w, http.StatusOK, profile)
 	})
+	mux.HandleFunc("DELETE /api/v1/me", deleteAccountHandler(database, proxy))
 	mux.HandleFunc("POST /api/v1/me/sync", func(w http.ResponseWriter, r *http.Request) {
 		profile, err := proxy.sessionProfile(r)
 		if err == nil {

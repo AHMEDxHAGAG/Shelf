@@ -79,6 +79,46 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+    delete:
+      tags: [profile]
+      summary: Delete my account
+      operationId: deleteAccount
+      x-shelf-permission: U
+      description: >-
+        Permanently deletes the authenticated user's profile, custom avatar,
+        reading progress, and memberships. Rejects with 409 last_owner while the
+        user solely owns one or more spaces. When a session cookie is sent,
+        validates that it matches the bearer subject, revokes active upstream
+        sessions, and clears auth session cookies on 204. Shared-space records
+        created by the deleted user are retained with anonymized attribution.
+      responses:
+        '204':
+          description: Account deleted and auth session cookies cleared.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          description: The user solely owns one or more spaces that must be transferred or deleted first.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [error]
+                properties:
+                  error:
+                    $ref: '#/components/schemas/LastOwnerError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /me/sync:
     post:
       tags: [profile]
@@ -4386,6 +4426,24 @@ components:
         request_id:
           type: string
           minLength: 1
+        details:
+          type: object
+          additionalProperties: false
+          properties:
+            spaces:
+              type: array
+              description: Spaces solely owned by the user that block account deletion.
+              items:
+                type: object
+                additionalProperties: false
+                required: [id, name]
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  name:
+                    type: string
+                    minLength: 1
     LastEditionError:
       type: object
       description: A book must retain at least one edition.

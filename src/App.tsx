@@ -12,7 +12,7 @@ import { ChevronDown, Library, List, Mail, Pencil, Plus, Search, Settings2, Tras
 import { animate } from "motion";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
-import { SignInScreen, useAuth } from "@/auth";
+import { SignInScreen, useAuth, type AccountInfo } from "@/auth";
 import { SelectedBook } from "@/features/bookDetail/SelectedBook";
 import { AddBookDialog } from "@/features/bookForm";
 import { InvitesPanel, JoinSpacePage, clearInviteToken } from "@/features/invites";
@@ -71,7 +71,15 @@ function isRevisionNewer(candidate: string, baseline: string): boolean {
 }
 
 export default function App() {
-  const { status, profile, sessionGeneration, isSigningOut = false, signOut } = useAuth();
+  const {
+    status,
+    profile,
+    accountInfo,
+    isSigningOut = false,
+    sessionGeneration,
+    signOut,
+    completeAccountDeletion,
+  } = useAuth();
   const { route, navigate, navigateToProfile, navigateToPortfolio } = useShelfRoute();
   const [joinedSpace, setJoinedSpace] = useState<{ space: Space; generation: number }>();
   const [lastSpaceId, setLastSpaceId] = useState<{ generation: number; id: string }>();
@@ -152,6 +160,7 @@ export default function App() {
   return <AuthenticatedShelf
     key={sessionGeneration}
     profile={profile}
+    accountInfo={accountInfo}
     cache={cache}
     isSigningOut={isSigningOut}
     lastSpaceId={activeLastSpaceId}
@@ -161,6 +170,12 @@ export default function App() {
       clearInviteToken();
       navigate(undefined, undefined, true);
       return signOut();
+    }}
+    onAccountDeleted={() => {
+      setJoinedSpace(undefined);
+      clearInviteToken();
+      navigate(undefined, undefined, true);
+      completeAccountDeletion?.();
     }}
     joinedSpace={joinedSpace?.generation === sessionGeneration ? joinedSpace.space : undefined}
     route={route}
@@ -175,11 +190,13 @@ export default function App() {
 
 function AuthenticatedShelf({
   profile,
+  accountInfo,
   cache,
   isSigningOut,
   lastSpaceId,
   onSpaceRemoved,
   onSignOut,
+  onAccountDeleted,
   joinedSpace,
   route,
   navigate,
@@ -187,11 +204,13 @@ function AuthenticatedShelf({
   onOpenPublicPortfolio,
 }: {
   profile: Profile;
+  accountInfo?: AccountInfo | null;
   cache: ShelfCache;
   isSigningOut: boolean;
   lastSpaceId?: string;
   onSpaceRemoved: (id: string) => void;
   onSignOut: () => Promise<void>;
+  onAccountDeleted: () => void;
   joinedSpace?: Space;
   route: ReturnType<typeof useShelfRoute>["route"];
   navigate: Navigation;
@@ -346,6 +365,10 @@ function AuthenticatedShelf({
         <PortfolioPage
           mode="self"
           onIdentitySaved={updateProfileIdentity}
+          accountInfo={accountInfo}
+          onSignOut={onSignOut}
+          onAccountDeleted={onAccountDeleted}
+          onOpenSpace={(id) => navigate(id)}
           isAuthenticated
           onBack={() => navigate(space?.id)}
           onOpenPublicPortfolio={onOpenPublicPortfolio}
