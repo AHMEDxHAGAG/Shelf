@@ -54,6 +54,8 @@ go run ./cmd/migrate -dir up -version 0006_indexes_and_handle_fix
 
 `0001_shelf` creates the core schema. `0002_cover_attempts` adds the shared admission and cleanup ledger for both cover endpoints. `0003_reader_portfolio` adds reader portfolio columns and public handle lookup. `0004_reading_page` adds current chapter page bookmarking. `0005_profile_identity` adds custom display names and 96 KB DB-stored profile avatars served via `/api/v1/avatars/{avatarId}`. `0006_indexes_and_handle_fix` adds missing foreign-key/maintenance indexes, updates `trash_order` with `id DESC`, and tightens the handle `CHECK` constraint to 3–40 characters. Omitting `-version` from a down migration rolls back every applied version.
 
+If Google sign-in completes but `POST /api/v1/me/sync` returns `500`, check that the matching database branch has all pending migrations applied. Profile sync requires the `custom_display_name` and `avatar_id` columns introduced by `0005_profile_identity`. Apply pending migrations with the command above before deploying the API; repeat this for each environment's database branch. Applied versions are recorded in `public.shelf_schema_migrations`.
+
 ### 3. Start Local Dev Servers
 
 Run the Go API server and the Vite dev server in separate terminals. Vite proxies `/api` requests to `http://127.0.0.1:8080`.

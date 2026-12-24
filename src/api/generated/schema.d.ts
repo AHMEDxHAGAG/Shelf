@@ -139,6 +139,29 @@ export interface paths {
         patch: operations["updateSpace"];
         trace?: never;
     };
+    "/spaces/{spaceId}/transfer-ownership": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Transfer space ownership
+         * @description Atomically promotes an active recipient to owner, updates the active owner witness, bumps the space revision, and applies previous_owner_action to the actor.
+         */
+        post: operations["transferSpaceOwnership"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spaces/{spaceId}/members": {
         parameters: {
             query?: never;
@@ -1269,6 +1292,17 @@ export interface components {
             name: string;
             revision: components["schemas"]["Version"];
         };
+        TransferOwnership: {
+            revision: components["schemas"]["Version"];
+            target_user_id: string;
+            target_version: components["schemas"]["Version"];
+            /** @enum {string} */
+            previous_owner_action: "reader" | "leave" | "stay_owner";
+        };
+        TransferOwnershipResult: {
+            space: components["schemas"]["Space"] | null;
+            successor: components["schemas"]["Member"];
+        };
         /** @description An owner has all flags enabled. Demotion supplies explicit replacement flags. */
         UpdateMember: {
             version: components["schemas"]["Version"];
@@ -2327,6 +2361,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Space"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    transferSpaceOwnership: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferOwnership"];
+            };
+        };
+        responses: {
+            /** @description Ownership transferred. space is null when previous_owner_action is leave. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferOwnershipResult"];
                 };
             };
             400: components["responses"]["Malformed"];
