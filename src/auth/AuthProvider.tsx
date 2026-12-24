@@ -426,7 +426,7 @@ export interface SignInScreenProps {
 
 function GoogleMark() {
   return (
-    <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+    <svg className="h-6 w-6 shrink-0 rounded-full bg-white p-1" viewBox="0 0 24 24" aria-hidden="true">
       <path
         fill="#4285F4"
         d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.53 5.53 0 0 1-2.4 3.63v3h3.88c2.27-2.09 3.54-5.17 3.54-8.87Z"
@@ -451,18 +451,14 @@ export function SignInScreen({ callbackURL, className }: SignInScreenProps) {
   const { error, isSigningIn, signInWithGoogle, retryAuth, clearError } = useAuth();
 
   return (
-    <div className={cx("min-h-dvh bg-canvas text-ink", className)}>
-      <header className="border-b border-line">
-        <div className="mx-auto flex min-h-13 max-w-[1760px] items-center px-5 sm:px-8 xl:px-12">
+    <div className={cx("frontispiece", className)}>
+      <main className="book-spread">
+        <div className="title-page">
           <ShelfBrand />
-        </div>
-      </header>
-      <main className="mx-auto grid max-w-[1760px] items-center gap-9 px-5 py-12 sm:px-8 sm:py-16 md:grid-cols-[0.9fr_1fr] md:gap-14 lg:py-20 xl:px-12">
-        <div className="max-w-md">
-          <h1 className="font-serif text-[clamp(3rem,7vw,5.5rem)] leading-[0.98] tracking-[-0.05em] text-accent">
-            A shelf to <em className="font-normal">share.</em>
+          <h1 className="font-serif text-accent">
+            A shelf to <em className="block font-normal">share.</em>
           </h1>
-          <p className="mt-5 max-w-sm text-base leading-relaxed text-muted">
+          <p className="max-w-sm text-base leading-relaxed text-muted">
             Keep the books you read with friends in one place and follow each other’s progress, chapter by chapter.
           </p>
 
@@ -480,13 +476,13 @@ export function SignInScreen({ callbackURL, className }: SignInScreenProps) {
             size="lg"
             onClick={() => void signInWithGoogle(callbackURL)}
             disabled={isSigningIn}
-            className="mt-7 justify-center gap-3 rounded-sm border-[#a5ae98] bg-surface text-sm hover:border-accent hover:bg-[#eeefe4]"
+            className="mt-7 gap-3 rounded-md border-accent bg-accent text-sm text-surface hover:bg-[#153524]"
           >
             <GoogleMark />
             <span>{isSigningIn ? "Redirecting to Google…" : "Continue with Google"}</span>
           </Button>
         </div>
-        <ShelfBookplate className="w-full max-w-lg justify-self-center md:justify-self-end" />
+        <ShelfBookplate className="illustration-page" />
       </main>
     </div>
   );

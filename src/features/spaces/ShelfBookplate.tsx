@@ -4,8 +4,8 @@ import bookplate from "./shelf-bookplate.webp";
 
 export function ShelfBrand() {
   return (
-    <span className="inline-flex shrink-0 items-center gap-2 font-serif text-[1.35rem] leading-none tracking-tight text-accent">
-      <BookOpen className="h-[1.05rem] w-[1.05rem]" strokeWidth={1.5} aria-hidden="true" />
+    <span className="inline-flex shrink-0 items-center gap-2 font-serif text-[1.65rem] leading-none tracking-tight text-accent">
+      <BookOpen className="brand-ribbon h-9 w-7" strokeWidth={1.5} aria-hidden="true" />
       Shelf
     </span>
   );

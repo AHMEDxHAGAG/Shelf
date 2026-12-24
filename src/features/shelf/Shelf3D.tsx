@@ -246,6 +246,7 @@ function arrangeBooks(
       "--shelf-book-size": `${spine}px`,
       "--shelf-book-depth": `${cover}px`,
       "--shelf-book-scale": uniformBookScale,
+      "--arrival-delay": `${Math.min(index, 12) * 32}ms`,
       "--shelf-book-lean": "0deg",
       "--shelf-pull-x": `${pullX}px`,
     };

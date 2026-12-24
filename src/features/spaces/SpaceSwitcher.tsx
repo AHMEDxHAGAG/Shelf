@@ -139,7 +139,7 @@ export function SpaceSwitcher({
             <>
               <span
                 aria-hidden="true"
-                className="shrink-0 select-none text-sm font-light text-muted/45"
+                className="hidden shrink-0 select-none text-sm font-light text-muted/45 sm:block"
               >
                 /
               </span>
@@ -170,12 +170,13 @@ export function SpaceSwitcher({
                   )}
                 >
                   <Library
-                    className="h-3.5 w-3.5 shrink-0 text-accent/80"
+                    className="hidden h-3.5 w-3.5 shrink-0 text-accent/80 sm:block"
                     strokeWidth={1.8}
                     aria-hidden="true"
                   />
                   <span className="truncate" dir="auto">
-                    {currentSpace?.name ?? "Spaces"}
+                    <span className="sm:hidden">Spaces</span>
+                    <span className="hidden sm:inline">{currentSpace?.name ?? "Spaces"}</span>
                   </span>
                   <ChevronDown
                     className={cx(
@@ -188,7 +189,7 @@ export function SpaceSwitcher({
 
                 {menuOpen ? (
                   <div
-                    className="absolute top-full left-0 z-40 mt-2 w-64 origin-top-left overflow-hidden rounded-xl border border-line bg-surface shadow-[0_18px_40px_-14px_rgba(24,20,14,0.24)] ring-1 ring-ink/5"
+                    className="shelf-menu absolute top-full -left-20 z-40 mt-2 w-64 sm:left-0 origin-top-left overflow-hidden rounded-xl border border-line bg-surface shadow-[0_18px_40px_-14px_rgba(24,20,14,0.24)] ring-1 ring-ink/5"
                   >
                     <div className="px-3 pt-2.5 pb-1.5">
                       <p className="text-[10px] font-semibold tracking-[0.14em] text-muted uppercase">
