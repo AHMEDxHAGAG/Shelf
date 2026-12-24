@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   ArrowLeft,
   Bookmark,
@@ -22,6 +22,7 @@ import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import {
   ChapterEditor,
+  MAX_CHAPTERS,
   MAX_CHAPTER_TITLE_LENGTH,
   createChapterRow,
   rowsToChapterInputs,
@@ -41,6 +42,7 @@ import {
   cx,
   getInitials,
 } from "@/ui";
+import { handleTabKeys } from "@/ui/tabKeys";
 
 import { PageBookmark } from "./PageBookmark";
 
@@ -97,6 +99,35 @@ type ReaderTone = {
 
 const CHAPTER_RANGE_SIZE = 20;
 const COLLAPSED_READER_LIMIT = 6;
+const MAX_EDITION_LABEL_LENGTH = 200;
+
+function handleMenuKeyDown(
+  event: ReactKeyboardEvent<HTMLElement>,
+  itemSelector: string,
+  onCloseMenu: () => void,
+) {
+  if (event.key === "Tab") {
+    onCloseMenu();
+    return;
+  }
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+  const items = Array.from(
+    event.currentTarget.querySelectorAll<HTMLButtonElement>(itemSelector),
+  );
+  if (items.length === 0) return;
+  event.preventDefault();
+  const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+  let nextIndex = 0;
+  if (event.key === "Home") nextIndex = 0;
+  else if (event.key === "End") nextIndex = items.length - 1;
+  else if (event.key === "ArrowDown") {
+    nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length;
+  } else {
+    nextIndex =
+      currentIndex < 0 ? items.length - 1 : (currentIndex - 1 + items.length) % items.length;
+  }
+  items[nextIndex]?.focus();
+}
 
 const mobileTabByBookId = new Map<string, "circle" | "chapters">();
 
@@ -418,6 +449,10 @@ function AddEditionModal({ open, onClose, spaceId, bookId, onCreated }: AddEditi
       setError("Edition label is required.");
       return;
     }
+    if (Array.from(trimmedLabel).length > MAX_EDITION_LABEL_LENGTH) {
+      setError(`Edition label must be ${MAX_EDITION_LABEL_LENGTH} characters or fewer.`);
+      return;
+    }
 
     let parsedPages: number | null = null;
     const trimmedPages = pages.trim();
@@ -431,6 +466,10 @@ function AddEditionModal({ open, onClose, spaceId, bookId, onCreated }: AddEditi
     }
 
     const chapters = rowsToChapterInputs(rows).map((ch) => ({ title: ch.title }));
+    if (chapters.length > MAX_CHAPTERS) {
+      setError(`An edition can have at most ${MAX_CHAPTERS} chapters.`);
+      return;
+    }
     if (chapters.some((ch) => Array.from(ch.title).length > MAX_CHAPTER_TITLE_LENGTH)) {
       setError(`Each chapter title must be ${MAX_CHAPTER_TITLE_LENGTH} characters or fewer.`);
       return;
@@ -596,8 +635,10 @@ export function BookDetailDialog({
   const sectionRef = useRef<HTMLElement>(null);
   const manageDetailsRef = useRef<HTMLDetailsElement>(null);
   const manageSummaryRef = useRef<HTMLElement>(null);
+  const manageMenuPopupRef = useRef<HTMLDivElement>(null);
   const bookmarkMenuRef = useRef<HTMLDivElement>(null);
   const bookmarkMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const bookmarkMenuPopupRef = useRef<HTMLDivElement>(null);
   const chapterRowRefs = useRef<Map<string, HTMLLIElement>>(new Map());
   const chapterScrollRef = useRef<HTMLDivElement>(null);
   const pendingScrollChapterRef = useRef<string | null>(null);
@@ -633,6 +674,19 @@ export function BookDetailDialog({
   const [pendingBackwardJump, setPendingBackwardJump] =
     useState<BackwardJumpConfirmation | null>(null);
   const [bookmarkFeedback, setBookmarkFeedback] = useState<string | null>(null);
+  const [pageBookmarkState, setPageBookmarkState] = useState<{
+    key: string;
+    editing: boolean;
+    draft: string;
+    error: string;
+    announcement: string;
+  }>({ key: "", editing: false, draft: "", error: "", announcement: "" });
+  const [isDesktopLayout, setIsDesktopLayout] = useState(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return true;
+    }
+    return window.matchMedia("(min-width: 1024px)").matches;
+  });
   const [mobileTabOverride, setMobileTabOverride] = useState<{
     bookId: string;
     tab: "circle" | "chapters";
@@ -709,7 +763,21 @@ export function BookDetailDialog({
   }, []);
 
   useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const onChange = (event: MediaQueryListEvent) => setIsDesktopLayout(event.matches);
+    setIsDesktopLayout(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
     if (!manageMenuOpen) return;
+    const frame = requestAnimationFrame(() => {
+      manageMenuPopupRef.current
+        ?.querySelector<HTMLButtonElement>("button:not(:disabled)")
+        ?.focus();
+    });
     function onMouseDown(event: MouseEvent) {
       if (
         manageDetailsRef.current &&
@@ -719,11 +787,19 @@ export function BookDetailDialog({
       }
     }
     document.addEventListener("mousedown", onMouseDown);
-    return () => document.removeEventListener("mousedown", onMouseDown);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("mousedown", onMouseDown);
+    };
   }, [manageMenuOpen]);
 
   useEffect(() => {
     if (!bookmarkMenuOpen) return;
+    const frame = requestAnimationFrame(() => {
+      bookmarkMenuPopupRef.current
+        ?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')
+        ?.focus();
+    });
     function onMouseDown(event: MouseEvent) {
       if (
         bookmarkMenuRef.current &&
@@ -733,7 +809,10 @@ export function BookDetailDialog({
       }
     }
     document.addEventListener("mousedown", onMouseDown);
-    return () => document.removeEventListener("mousedown", onMouseDown);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("mousedown", onMouseDown);
+    };
   }, [bookmarkMenuOpen]);
 
   const editionLabelsById = useMemo(() => {
@@ -1371,12 +1450,38 @@ export function BookDetailDialog({
     ? mine.current_page
     : undefined;
 
+  const pageBookmarkKey = edition && myCurrentChapter ? `${edition.id}:${myCurrentChapter.id}` : "";
+  const activePageBookmark =
+    pageBookmarkState.key === pageBookmarkKey
+      ? pageBookmarkState
+      : { key: pageBookmarkKey, editing: false, draft: "", error: "", announcement: "" };
+
+  function updatePageBookmarkState(
+    patch: Partial<Omit<typeof pageBookmarkState, "key">>,
+  ) {
+    setPageBookmarkState((prev) => {
+      const base =
+        prev.key === pageBookmarkKey
+          ? prev
+          : { key: pageBookmarkKey, editing: false, draft: "", error: "", announcement: "" };
+      return { ...base, ...patch };
+    });
+  }
+
   const pageBookmark = edition && myCurrentChapter ? (
     <PageBookmark
-      key={`${edition.id}:${myCurrentChapter.id}`}
+      key={pageBookmarkKey}
       page={myPage}
       maxPage={edition.pages ?? 100000}
       disabled={progressBusy || isTrackingPending}
+      editing={activePageBookmark.editing}
+      onEditingChange={(editing) => updatePageBookmarkState({ editing })}
+      draft={activePageBookmark.draft}
+      onDraftChange={(draft) => updatePageBookmarkState({ draft })}
+      error={activePageBookmark.error}
+      onErrorChange={(nextError) => updatePageBookmarkState({ error: nextError })}
+      announcement={activePageBookmark.announcement}
+      onAnnouncementChange={(announcement) => updatePageBookmarkState({ announcement })}
       onSave={canTrackProgress && onSetPageBookmark
         ? (page) => onSetPageBookmark(myCurrentChapter.id, page)
         : undefined}
@@ -1420,6 +1525,18 @@ export function BookDetailDialog({
             event.stopPropagation();
             setBookmarkMenuOpen(false);
             bookmarkMenuButtonRef.current?.focus();
+            return;
+          }
+          if (pendingBackwardJump) {
+            event.preventDefault();
+            event.stopPropagation();
+            setPendingBackwardJump(null);
+            return;
+          }
+          if (previewedReaderId) {
+            event.preventDefault();
+            event.stopPropagation();
+            setPreviewedReaderId(null);
             return;
           }
           if (!addEditionOpen && !deleteOpen) {
@@ -1651,7 +1768,6 @@ export function BookDetailDialog({
                   >
                     <summary
                       ref={manageSummaryRef}
-                      aria-expanded={manageMenuOpen}
                       onClick={(event) => {
                         event.preventDefault();
                         setManageMenuOpen((prev) => !prev);
@@ -1669,6 +1785,12 @@ export function BookDetailDialog({
                     </summary>
 
                     <div
+                      ref={manageMenuPopupRef}
+                      onKeyDown={(event) =>
+                        handleMenuKeyDown(event, "button:not(:disabled)", () =>
+                          setManageMenuOpen(false),
+                        )
+                      }
                       className={cx(
                         "absolute left-0 top-full z-30 mt-1.5 w-48 rounded-xl border border-line bg-surface p-1.5 shadow-[0_14px_32px_-12px_rgba(24,20,14,0.22)]",
                         "lg:top-auto lg:bottom-full lg:mt-0 lg:mb-1.5",
@@ -1760,23 +1882,19 @@ export function BookDetailDialog({
                 ) : null}
               </div>
 
-              {pageBookmark}
+              {!isDesktopLayout ? pageBookmark : null}
 
               <div
                 role="tablist"
                 aria-label="Reading desk sections"
-                onKeyDown={(event) => {
-                  if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-                    event.preventDefault();
-                    selectMobileTab(effectiveMobileTab === "circle" ? "chapters" : "circle");
-                  }
-                }}
+                onKeyDown={handleTabKeys}
                 className="grid grid-cols-2 border-b border-line/85"
               >
                 <button
                   type="button"
                   role="tab"
                   id={circleTabId}
+                  tabIndex={effectiveMobileTab === "circle" ? 0 : -1}
                   aria-selected={effectiveMobileTab === "circle"}
                   aria-controls={circlePanelId}
                   onClick={() => selectMobileTab("circle")}
@@ -1793,6 +1911,7 @@ export function BookDetailDialog({
                   type="button"
                   role="tab"
                   id={chaptersTabId}
+                  tabIndex={effectiveMobileTab === "chapters" ? 0 : -1}
                   aria-selected={effectiveMobileTab === "chapters"}
                   aria-controls={chaptersPanelId}
                   onClick={() => selectMobileTab("chapters")}
@@ -1967,7 +2086,14 @@ export function BookDetailDialog({
                       placeholder="Filter readers..."
                       value={readerFilter}
                       onChange={(event) => setReaderFilter(event.target.value)}
-                      className="h-full min-w-0 flex-1 bg-transparent text-xs text-ink placeholder:text-muted/75 focus:outline-none"
+                      onKeyDown={(event) => {
+                        if (event.key !== "Escape") return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        if (readerFilter) setReaderFilter("");
+                        else event.currentTarget.blur();
+                      }}
+                      className="h-full min-w-0 flex-1 rounded-sm bg-transparent text-xs text-ink placeholder:text-muted/75 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
                     />
                     {readerFilter ? (
                       <button
@@ -2254,8 +2380,16 @@ export function BookDetailDialog({
 
                         {bookmarkMenuOpen ? (
                           <div
+                            ref={bookmarkMenuPopupRef}
                             role="menu"
                             aria-label="Bookmark actions"
+                            onKeyDown={(event) =>
+                              handleMenuKeyDown(
+                                event,
+                                '[role="menuitem"]:not(:disabled)',
+                                () => setBookmarkMenuOpen(false),
+                              )
+                            }
                             className="absolute right-0 top-full z-30 mt-1 w-44 rounded-xl border border-line bg-surface p-1.5 shadow-[0_14px_32px_-12px_rgba(24,20,14,0.22)]"
                           >
                             <button
@@ -2285,7 +2419,7 @@ export function BookDetailDialog({
                   </div>
                 </div>
 
-                {pageBookmark && (
+                {isDesktopLayout && pageBookmark && (
                   <div className={"hidden lg:block"}>
                     {pageBookmark}
                   </div>
@@ -2335,7 +2469,14 @@ export function BookDetailDialog({
                       placeholder="Filter chapters or jump to #..."
                       value={chapterFilter}
                       onChange={(event) => setChapterFilter(event.target.value)}
-                      className="h-full min-w-0 flex-1 bg-transparent text-xs text-ink placeholder:text-muted/75 focus:outline-none"
+                      onKeyDown={(event) => {
+                        if (event.key !== "Escape") return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        if (chapterFilter) setChapterFilter("");
+                        else event.currentTarget.blur();
+                      }}
+                      className="h-full min-w-0 flex-1 rounded-sm bg-transparent text-xs text-ink placeholder:text-muted/75 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
                     />
                     {chapterFilter ? (
                       <button

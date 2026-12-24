@@ -1130,4 +1130,300 @@ describe("BookDetailDialog", () => {
       postSpy.mockRestore();
     }
   });
+
+  it("trims whitespace in PageBookmark and preserves active edit across 1024px resize (#23)", async () => {
+    const listeners = new Set<(event: MediaQueryListEvent) => void>();
+    let matchesDesktop = false;
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        get matches() {
+          return query === "(min-width: 1024px)" ? matchesDesktop : false;
+        },
+        media: query,
+        addEventListener: (_: string, cb: (event: MediaQueryListEvent) => void) => listeners.add(cb),
+        removeEventListener: (_: string, cb: (event: MediaQueryListEvent) => void) => listeners.delete(cb),
+      })),
+    });
+
+    const onSetPageBookmark = vi.fn().mockResolvedValue(true);
+    const progress: Progress = {
+      readers: [{ user_id: "u1", edition_id: "e1", done: 1, total: 2, percent: 50 }],
+      mine: {
+        user_id: "u1",
+        edition_id: "e1",
+        done: 1,
+        total: 2,
+        percent: 50,
+        current_chapter_id: "c2",
+        current_chapter_title: "The Shadow",
+        current_chapter_position: 1,
+        version: "2",
+        checked_chapter_ids: ["c1"],
+      },
+    };
+
+    try {
+      render(
+        <BookDetailDialog
+          open
+          onClose={() => {}}
+          book={book}
+          progress={progress}
+          edition={edition}
+          membersById={membersById}
+          currentUserId="u1"
+          canTrackProgress
+          onSetPageBookmark={onSetPageBookmark}
+        />,
+      );
+
+      // Start editing on mobile (<1024px)
+      fireEvent.click(screen.getByRole("button", { name: "Add page" }));
+      const mobileInput = screen.getByRole("textbox", { name: "Current page" });
+      fireEvent.change(mobileInput, { target: { value: " 42 " } });
+
+      // Simulate crossing the 1024px breakpoint
+      matchesDesktop = true;
+      for (const listener of listeners) {
+        listener({ matches: true, media: "(min-width: 1024px)" } as MediaQueryListEvent);
+      }
+
+      // Active edit & draft survive resize and Save trims whitespace cleanly
+      const desktopInput = await screen.findByRole("textbox", { name: "Current page" });
+      expect(desktopInput).toHaveValue(" 42 ");
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(onSetPageBookmark).toHaveBeenCalledWith("c2", 42));
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
+
+  it("supports roving tabIndex and Home/End/Arrow keyboard navigation on mobile tabs (#29)", () => {
+    render(
+      <BookDetailDialog
+        open
+        onClose={() => {}}
+        book={book}
+        progress={{
+          readers: [{ user_id: "u2", edition_id: "e1", done: 1, total: 2, percent: 50 }],
+          mine: null,
+        }}
+        edition={edition}
+        membersById={membersById}
+        currentUserId="u1"
+        canTrackProgress
+      />,
+    );
+
+    const circleTab = screen.getByRole("tab", { name: /Reading Circle/ });
+    const chaptersTab = screen.getByRole("tab", { name: /Chapters/ });
+
+    expect(circleTab).toHaveAttribute("tabindex", "0");
+    expect(chaptersTab).toHaveAttribute("tabindex", "-1");
+
+    circleTab.focus();
+    fireEvent.keyDown(circleTab, { key: "ArrowRight" });
+    expect(chaptersTab).toHaveFocus();
+    expect(chaptersTab).toHaveAttribute("aria-selected", "true");
+    expect(chaptersTab).toHaveAttribute("tabindex", "0");
+    expect(circleTab).toHaveAttribute("tabindex", "-1");
+
+    fireEvent.keyDown(chaptersTab, { key: "Home" });
+    expect(circleTab).toHaveFocus();
+    expect(circleTab).toHaveAttribute("aria-selected", "true");
+
+    fireEvent.keyDown(circleTab, { key: "End" });
+    expect(chaptersTab).toHaveFocus();
+    expect(chaptersTab).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("manages focus, arrow navigation, and Tab close in Bookmark actions and Manage book menus (#29)", async () => {
+    const progress: Progress = {
+      readers: [{ user_id: "u1", edition_id: "e1", done: 1, total: 2, percent: 50 }],
+      mine: {
+        user_id: "u1",
+        edition_id: "e1",
+        done: 1,
+        total: 2,
+        percent: 50,
+        version: "2",
+        checked_chapter_ids: ["c1"],
+      },
+    };
+
+    render(
+      <BookDetailDialog
+        open
+        onClose={() => {}}
+        book={book}
+        progress={progress}
+        edition={edition}
+        membersById={membersById}
+        currentUserId="u1"
+        spaceId="s1"
+        canTrackProgress
+        canEditBooks
+        canDeleteBooks
+        onSetPosition={vi.fn()}
+        onEditMetadata={vi.fn()}
+        onEditChapters={vi.fn()}
+      />,
+    );
+
+    // Manage book summary must NOT carry redundant aria-expanded
+    const manageSummary = screen.getByText("Manage book").closest("summary")!;
+    expect(manageSummary).not.toHaveAttribute("aria-expanded");
+
+    fireEvent.click(manageSummary);
+    const manageDetails = manageSummary.closest("details")!;
+    const addEditionBtn = screen.getByRole("button", { name: "Add Edition" });
+    const editDetailsBtn = screen.getByRole("button", { name: "Edit details" });
+    const deleteBookBtn = screen.getByRole("button", { name: "Delete Book" });
+    await waitFor(() => expect(addEditionBtn).toHaveFocus());
+
+    fireEvent.keyDown(addEditionBtn, { key: "ArrowDown" });
+    expect(editDetailsBtn).toHaveFocus();
+    fireEvent.keyDown(editDetailsBtn, { key: "End" });
+    expect(deleteBookBtn).toHaveFocus();
+    fireEvent.keyDown(deleteBookBtn, { key: "Home" });
+    expect(addEditionBtn).toHaveFocus();
+    fireEvent.keyDown(addEditionBtn, { key: "ArrowUp" });
+    expect(deleteBookBtn).toHaveFocus();
+    fireEvent.keyDown(deleteBookBtn, { key: "Tab" });
+    expect(manageDetails).not.toHaveAttribute("open");
+
+    // Bookmark actions menu
+    const bookmarkBtn = screen.getByRole("button", { name: "Bookmark actions" });
+    fireEvent.click(bookmarkBtn);
+    const markFinished = screen.getByRole("menuitem", { name: "Mark finished" });
+    const resetProgress = screen.getByRole("menuitem", { name: "Reset progress" });
+    await waitFor(() => expect(markFinished).toHaveFocus());
+
+    fireEvent.keyDown(markFinished, { key: "ArrowDown" });
+    expect(resetProgress).toHaveFocus();
+    fireEvent.keyDown(resetProgress, { key: "Home" });
+    expect(markFinished).toHaveFocus();
+    fireEvent.keyDown(markFinished, { key: "End" });
+    expect(resetProgress).toHaveFocus();
+    fireEvent.keyDown(resetProgress, { key: "Tab" });
+    expect(screen.queryByRole("menu", { name: "Bookmark actions" })).toBeNull();
+  });
+
+  it("scopes Escape inside search inputs, backward-jump confirmation, and friend preview; keeps focus-visible outlines (#29)", () => {
+    const onClose = vi.fn();
+    const progress: Progress = {
+      readers: [
+        { user_id: "u1", edition_id: "e1", done: 1, total: 2, percent: 50 },
+        { user_id: "u2", edition_id: "e1", done: 1, total: 2, percent: 50 },
+        { user_id: "u3", edition_id: "e1", done: 0, total: 2, percent: 0 },
+        { user_id: "u4", edition_id: "e1", done: 0, total: 2, percent: 0 },
+        { user_id: "u5", edition_id: "e1", done: 0, total: 2, percent: 0 },
+        { user_id: "u6", edition_id: "e1", done: 0, total: 2, percent: 0 },
+        { user_id: "u7", edition_id: "e1", done: 0, total: 2, percent: 0 },
+      ],
+      mine: {
+        user_id: "u1",
+        edition_id: "e1",
+        done: 1,
+        total: 2,
+        percent: 50,
+        version: "2",
+        checked_chapter_ids: ["c1"],
+      },
+    };
+
+    render(
+      <BookDetailDialog
+        open
+        onClose={onClose}
+        book={book}
+        progress={progress}
+        edition={edition}
+        membersById={membersById}
+        currentUserId="u1"
+        canTrackProgress
+        onSetPosition={vi.fn()}
+      />,
+    );
+
+    const region = screen.getByRole("region", { name: "Earthsea" });
+
+    // Chapter filter input: no focus:outline-none, uses focus-visible outline
+    const chapterInput = screen.getByRole("textbox", { name: "Filter chapters" });
+    expect(chapterInput.className).not.toContain("focus:outline-none");
+    expect(chapterInput.className).toContain("focus-visible:outline-2");
+    fireEvent.change(chapterInput, { target: { value: "Shadow" } });
+    chapterInput.focus();
+    fireEvent.keyDown(chapterInput, { key: "Escape" });
+    expect(chapterInput).toHaveValue("");
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(chapterInput, { key: "Escape" });
+    expect(chapterInput).not.toHaveFocus();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Reader filter input: no focus:outline-none, uses focus-visible outline
+    fireEvent.click(screen.getByRole("button", { name: "View all 7 readers" }));
+    const readerInput = screen.getByRole("textbox", { name: "Filter readers" });
+    expect(readerInput.className).not.toContain("focus:outline-none");
+    expect(readerInput.className).toContain("focus-visible:outline-2");
+    fireEvent.change(readerInput, { target: { value: "Elena" } });
+    readerInput.focus();
+    fireEvent.keyDown(readerInput, { key: "Escape" });
+    expect(readerInput).toHaveValue("");
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(readerInput, { key: "Escape" });
+    expect(readerInput).not.toHaveFocus();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Escape cancels backward-jump confirmation before closing book
+    fireEvent.click(screen.getByRole("button", { name: "Set A Warrior in the Mist as current chapter" }));
+    expect(screen.getByText(/Move bookmark back to Ch\. 1\?/)).toBeInTheDocument();
+    fireEvent.keyDown(region, { key: "Escape" });
+    expect(screen.queryByText(/Move bookmark back to Ch\. 1\?/)).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Escape exits friend preview before closing book
+    const circleList = screen.getByRole("list", { name: "Reading circle members" });
+    fireEvent.click(within(circleList).getByText("Omar Farouk").closest("button")!);
+    expect(screen.getByText(/Omar Farouk's/)).toBeInTheDocument();
+    fireEvent.keyDown(region, { key: "Escape" });
+    expect(screen.queryByText(/Omar Farouk's/)).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Final Escape closes the book
+    fireEvent.keyDown(region, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("validates MAX_EDITION_LABEL_LENGTH (200) in AddEditionModal (#29)", async () => {
+    render(
+      <BookDetailDialog
+        open
+        onClose={() => {}}
+        book={book}
+        progress={{ readers: [], mine: null }}
+        edition={edition}
+        membersById={membersById}
+        currentUserId="u1"
+        spaceId="s1"
+        canTrackProgress
+        canAddBooks
+      />,
+    );
+
+    fireEvent.click(screen.getByText("Manage book").closest("summary")!);
+    fireEvent.click(screen.getByRole("button", { name: "Add Edition" }));
+
+    const labelInput = screen.getByLabelText(/Edition label/);
+    fireEvent.change(labelInput, { target: { value: "a".repeat(201) } });
+    fireEvent.click(screen.getByRole("button", { name: "Add edition" }));
+    expect(await screen.findByText("Edition label must be 200 characters or fewer.")).toBeInTheDocument();
+  });
 });

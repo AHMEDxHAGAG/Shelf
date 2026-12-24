@@ -101,6 +101,12 @@ func (r routes) replaceChapters(w http.ResponseWriter, req *http.Request) {
 				editionID, db.UUIDArray(omitted)); err != nil {
 				return err
 			}
+			if _, err := tx.Exec(ctx, `UPDATE shelf.tracking
+				SET page_chapter_id = NULL, current_page = NULL, version = version + 1, updated_at = now()
+				WHERE space_id = $1 AND book_id = $2 AND edition_id = $3 AND page_chapter_id = ANY($4::uuid[])`,
+				spaceID, bookID, editionID, db.UUIDArray(omitted)); err != nil {
+				return err
+			}
 		}
 		if len(survivors) > 0 {
 			offset := max(len(ids), maxPosition+1)
