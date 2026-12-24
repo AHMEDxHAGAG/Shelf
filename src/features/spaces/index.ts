@@ -4,4 +4,5 @@ export {
   SPACE_NAME_MIN_LENGTH,
   type CreateSpaceDialogProps,
 } from "./CreateSpaceDialog";
+export { DeleteSpaceDialog, type DeleteSpaceDialogProps } from "./DeleteSpaceDialog";
 export { SpaceSwitcher, type SpaceSwitcherProps } from "./SpaceSwitcher";

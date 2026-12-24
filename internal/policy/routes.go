@@ -35,6 +35,7 @@ var routeRules = map[string]routeRule{
 	"POST /api/v1/spaces":                                 {"U", NoMembership},
 	"GET " + space:                                        {"M", Membership},
 	"PATCH " + space:                                      {"O", Manage},
+	"DELETE " + space:                                     {"O", Manage},
 	"POST " + space + "/transfer-ownership":               {"O", Manage},
 	"GET " + space + "/members":                           {"M", Membership},
 	"PATCH " + space + "/members/{userId}":                {"O", Manage},

@@ -128,7 +128,11 @@ export interface paths {
         get: operations["getSpace"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a space
+         * @description Permanently deletes a space and its records (members, invites, books, editions, chapters, progress, and cover/PDF attachment rows). Cover and private PDF objects are queued in durable cleanup ledgers for asynchronous removal.
+         */
+        delete: operations["deleteSpace"];
         options?: never;
         head?: never;
         /** Rename a space */
@@ -1994,6 +1998,8 @@ export interface components {
         ProviderId: string;
         /** @description Preferred Open Library edition ID. */
         ProviderEditionId: string;
+        /** @description Current space revision. */
+        Revision: components["schemas"]["Version"];
         /** @description Current membership version. */
         Version: components["schemas"]["Version"];
         /** @description Cursor returned by the corresponding page. */
@@ -2292,6 +2298,40 @@ export interface operations {
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteSpace: {
+        parameters: {
+            query: {
+                /** @description Current space revision. */
+                revision: components["parameters"]["Revision"];
+            };
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The space was permanently deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            422: components["responses"]["InvalidInput"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];

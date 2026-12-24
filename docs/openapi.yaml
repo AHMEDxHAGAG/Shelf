@@ -371,6 +371,37 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+    delete:
+      tags: [spaces]
+      summary: Delete a space
+      operationId: deleteSpace
+      x-shelf-permission: O
+      description: Permanently deletes a space and its records (members, invites, books, editions, chapters, progress, and cover/PDF attachment rows). Cover and private PDF objects are queued in durable cleanup ledgers for asynchronous removal.
+      parameters:
+        - $ref: '#/components/parameters/Revision'
+      responses:
+        '204':
+          description: The space was permanently deleted.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /spaces/{spaceId}/transfer-ownership:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
@@ -2116,6 +2147,13 @@ components:
       schema:
         type: string
         pattern: ^OL[0-9]{1,20}M$
+    Revision:
+      name: revision
+      in: query
+      required: true
+      description: Current space revision.
+      schema:
+        $ref: '#/components/schemas/Version'
     Version:
       name: version
       in: query
