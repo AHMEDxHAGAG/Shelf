@@ -14,8 +14,10 @@ import (
 )
 
 type chapterReplacement struct {
-	ID    nullable[string] `json:"id"`
-	Title string           `json:"title"`
+	ID        nullable[string] `json:"id"`
+	Title     string           `json:"title"`
+	StartPage nullable[int]    `json:"start_page"`
+	EndPage   nullable[int]    `json:"end_page"`
 }
 
 type chapterCheck struct {
@@ -80,9 +82,11 @@ func (r routes) replaceChapters(w http.ResponseWriter, req *http.Request) {
 		if err != nil {
 			return err
 		}
+		existingByID := make(map[uuid.UUID]Chapter, len(existing.Chapters))
 		omitted := make([]uuid.UUID, 0, len(existing.Chapters))
 		maxPosition, retained := -1, 0
 		for _, chapter := range existing.Chapters {
+			existingByID[chapter.ID] = chapter
 			maxPosition = max(maxPosition, chapter.Position)
 			if retain[chapter.ID] {
 				retained++
@@ -92,6 +96,27 @@ func (r routes) replaceChapters(w http.ResponseWriter, req *http.Request) {
 		}
 		if retained != len(survivors) {
 			return httpx.Invalid("chapters")
+		}
+		startPages := make([]*int, len(input.Chapters))
+		endPages := make([]*int, len(input.Chapters))
+		for i, chapter := range input.Chapters {
+			var sp, ep *int
+			if chapter.ID.present {
+				prev := existingByID[ids[i]]
+				sp = prev.StartPage
+				ep = prev.EndPage
+			}
+			if chapter.StartPage.present {
+				sp = chapter.StartPage.value
+			}
+			if chapter.EndPage.present {
+				ep = chapter.EndPage.value
+			}
+			if !validateChapterPages(sp, ep, existing.Pages) {
+				return httpx.Invalid("chapters")
+			}
+			startPages[i] = sp
+			endPages[i] = ep
 		}
 		if len(omitted) > 0 {
 			if err := confirmChapterRemoval(ctx, tx, spaceID, bookID, editionID, version, omitted, input.Confirm); err != nil {
@@ -108,6 +133,15 @@ func (r routes) replaceChapters(w http.ResponseWriter, req *http.Request) {
 				return err
 			}
 		}
+		if len(existing.Chapters) == 0 && len(ids) > 0 {
+			if _, err := tx.Exec(ctx, `UPDATE shelf.tracking
+				SET current_page = NULL, version = version + 1, updated_at = now()
+				WHERE space_id = $1 AND book_id = $2 AND edition_id = $3
+					AND page_chapter_id IS NULL AND current_page IS NOT NULL`,
+				spaceID, bookID, editionID); err != nil {
+				return err
+			}
+		}
 		if len(survivors) > 0 {
 			offset := max(len(ids), maxPosition+1)
 			if _, err := tx.Exec(ctx, `UPDATE shelf.chapters SET position=position+$3
@@ -116,9 +150,13 @@ func (r routes) replaceChapters(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 		if len(ids) > 0 {
-			_, err := tx.Exec(ctx, `INSERT INTO shelf.chapters (id, edition_id, title, position)
-				SELECT id,$1,title,position-1 FROM unnest($2::uuid[],$3::text[]) WITH ORDINALITY AS val(id,title,position)
-				ON CONFLICT (edition_id,id) DO UPDATE SET title=EXCLUDED.title, position=EXCLUDED.position`, editionID, db.UUIDArray(ids), titles)
+			_, err := tx.Exec(ctx, `INSERT INTO shelf.chapters (id, edition_id, title, position, start_page, end_page)
+				SELECT id,$1,title,position-1,start_page,end_page
+				FROM unnest($2::uuid[],$3::text[],$4::integer[],$5::integer[]) WITH ORDINALITY AS val(id,title,start_page,end_page,position)
+				ON CONFLICT (edition_id,id) DO UPDATE
+				SET title=EXCLUDED.title, position=EXCLUDED.position,
+					start_page=EXCLUDED.start_page, end_page=EXCLUDED.end_page`,
+				editionID, db.UUIDArray(ids), titles, startPages, endPages)
 			if err != nil {
 				return err
 			}

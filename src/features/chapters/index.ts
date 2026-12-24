@@ -6,6 +6,7 @@ export {
   chaptersToRows,
   createChapterRow,
   rowsToChapterInputs,
+  validateChapterPageRanges,
   type ChapterEditorProps,
   type ChapterEditorRow,
   type EditChaptersDialogProps,

@@ -297,3 +297,56 @@ func TestEditionDeleteLastMigrationPDFAndAuth(t *testing.T) {
 		t.Fatalf("expected exactly 1 surviving edition after race, got %d (err=%v)", survivingCount, err)
 	}
 }
+
+func TestChapterPageRangesValidationAndLifecycle(t *testing.T) {
+	p := setupPhase4(t)
+	p.profiles("owner")
+	_, path := p.createSpace("owner")
+	root := path + "/books"
+
+	book := readJSON[books.Book](t, p.expect("POST", root, "owner", 201,
+		`{"title":"Range Book","author":"Author","description":null,"ol_work_id":null,"cover_id":null,"edition":{"label":"Paperback","isbn13":null,"ol_edition_id":null,"pages":200,"toc_source":"manual","chapters":[{"title":"Ch 1","start_page":1,"end_page":50},{"title":"Ch 2","start_page":51,"end_page":100}]}}`))
+	bookPath := root + "/" + book.ID.String()
+	edID := book.Editions[0].ID
+	edPath := bookPath + "/editions/" + edID.String()
+
+	ed := readJSON[books.Edition](t, p.expect("GET", edPath, "owner", 200, ""))
+	if len(ed.Chapters) != 2 || ed.Chapters[0].StartPage == nil || *ed.Chapters[0].StartPage != 1 ||
+		ed.Chapters[0].EndPage == nil || *ed.Chapters[0].EndPage != 50 {
+		t.Fatalf("unexpected initial chapter ranges: %+v", ed.Chapters)
+	}
+
+	// Reject invalid ranges on PUT /chapters
+	for _, bad := range []string{
+		fmt.Sprintf(`{"version":"1","toc_source":"manual","chapters":[{"id":%q,"title":"Ch 1","start_page":0,"end_page":10}]}`, ed.Chapters[0].ID),
+		fmt.Sprintf(`{"version":"1","toc_source":"manual","chapters":[{"id":%q,"title":"Ch 1","start_page":60,"end_page":50}]}`, ed.Chapters[0].ID),
+		fmt.Sprintf(`{"version":"1","toc_source":"manual","chapters":[{"id":%q,"title":"Ch 1","start_page":1,"end_page":201}]}`, ed.Chapters[0].ID),
+	} {
+		failure(t, p.expect("PUT", edPath+"/chapters", "owner", 422, bad), "invalid_input")
+	}
+
+	// Omitting start_page/end_page preserves existing range; explicit null clears it.
+	updated := readJSON[books.Edition](t, p.expect("PUT", edPath+"/chapters", "owner", 200,
+		fmt.Sprintf(`{"version":"1","toc_source":"manual","chapters":[{"id":%q,"title":"Ch 1 Renamed"},{"id":%q,"title":"Ch 2","start_page":null,"end_page":null}]}`,
+			ed.Chapters[0].ID, ed.Chapters[1].ID)))
+	if updated.Chapters[0].StartPage == nil || *updated.Chapters[0].StartPage != 1 ||
+		updated.Chapters[0].EndPage == nil || *updated.Chapters[0].EndPage != 50 {
+		t.Fatalf("omitting page range did not preserve Ch 1 range: %+v", updated.Chapters[0])
+	}
+	if updated.Chapters[1].StartPage != nil || updated.Chapters[1].EndPage != nil {
+		t.Fatalf("explicit null did not clear Ch 2 range: %+v", updated.Chapters[1])
+	}
+
+	// Adding chapters to a 0-chapter edition clears standalone page bookmark.
+	zeroEd := readJSON[books.Edition](t, p.expect("POST", bookPath+"/editions", "owner", 201,
+		`{"label":"Zero","isbn13":null,"ol_edition_id":null,"pages":150,"toc_source":"manual","chapters":[]}`))
+	zeroPath := bookPath + "/editions/" + zeroEd.ID.String()
+	p.expect("PUT", zeroPath+"/progress/position", "owner", 200,
+		`{"mode":"page","chapter_id":null,"page":75,"version":"0","edition_version":"1"}`)
+	p.expect("PUT", zeroPath+"/chapters", "owner", 200,
+		`{"version":"1","toc_source":"manual","chapters":[{"title":"Added Ch 1","start_page":1,"end_page":150}]}`)
+	prog := readJSON[progress.Progress](t, p.expect("GET", bookPath+"/progress", "owner", 200, ""))
+	if prog.Mine == nil || prog.Mine.CurrentPage != nil {
+		t.Fatalf("adding chapters did not clear standalone page bookmark: %+v", prog.Mine)
+	}
+}

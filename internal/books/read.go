@@ -48,9 +48,11 @@ type EditionSummary struct {
 }
 
 type Chapter struct {
-	ID       uuid.UUID `json:"id"`
-	Title    string    `json:"title"`
-	Position int       `json:"position"`
+	ID        uuid.UUID `json:"id"`
+	Title     string    `json:"title"`
+	Position  int       `json:"position"`
+	StartPage *int      `json:"start_page,omitempty"`
+	EndPage   *int      `json:"end_page,omitempty"`
 }
 
 type Edition struct {
@@ -278,14 +280,14 @@ func loadEdition(ctx context.Context, q db.Queryer, spaceID, bookID, editionID u
 	if err != nil {
 		return edition, err
 	}
-	rows, err := q.Query(ctx, `SELECT id, title, position FROM shelf.chapters
+	rows, err := q.Query(ctx, `SELECT id, title, position, start_page, end_page FROM shelf.chapters
 		WHERE edition_id = $1 AND retired_at IS NULL ORDER BY position`, editionID)
 	if err != nil {
 		return edition, err
 	}
 	edition.Chapters, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Chapter, error) {
 		var chapter Chapter
-		err := row.Scan(&chapter.ID, &chapter.Title, &chapter.Position)
+		err := row.Scan(&chapter.ID, &chapter.Title, &chapter.Position, &chapter.StartPage, &chapter.EndPage)
 		return chapter, err
 	})
 	return edition, err

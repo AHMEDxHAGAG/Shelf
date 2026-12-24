@@ -389,9 +389,12 @@ export function SelectedBook({
     }).then((ok) => ok && !pausedForConfirm);
   }
 
-  function setPageBookmark(chapterId: string, page: number | null): Promise<boolean> {
+  function setPageBookmark(chapterId: string | null, page: number | null): Promise<boolean> {
     const edition = detail?.edition;
     if (!mine || !edition || edition.id !== mine.edition_id) return Promise.resolve(false);
+    if (chapterId === null && !(edition.chapters.length === 0 && (edition.pages ?? 0) > 0)) {
+      return Promise.resolve(false);
+    }
     return saveProgress((signal) =>
       api.PUT("/spaces/{spaceId}/books/{bookId}/editions/{editionId}/progress/position", {
         params: { path: { spaceId, bookId, editionId: edition.id } },
@@ -404,6 +407,42 @@ export function SelectedBook({
         },
         signal,
       }).then(({ data }) => data));
+  }
+
+  function moveToChapterAndPage(chapterId: string, page: number): Promise<boolean> {
+    const edition = detail?.edition;
+    if (!mine || !edition || edition.id !== mine.edition_id) return Promise.resolve(false);
+    return saveProgress(async (signal) => {
+      const { data: moved } = await api.PUT(
+        "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/progress/position",
+        {
+          params: { path: { spaceId, bookId, editionId: edition.id } },
+          body: {
+            mode: "current",
+            chapter_id: chapterId,
+            version: mine.version,
+            edition_version: edition.version,
+          },
+          signal,
+        },
+      );
+      if (!moved) throw new Error("Could not move to the selected chapter.");
+      const { data: saved } = await api.PUT(
+        "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/progress/position",
+        {
+          params: { path: { spaceId, bookId, editionId: edition.id } },
+          body: {
+            mode: "page",
+            chapter_id: chapterId,
+            page,
+            version: moved.version,
+            edition_version: edition.version,
+          },
+          signal,
+        },
+      );
+      return saved;
+    });
   }
 
   function openEditor(kind: "metadata" | "chapters") {
@@ -446,6 +485,7 @@ export function SelectedBook({
         onToggleChapter={toggleChapter}
         onSetPosition={setChapterPosition}
         onSetPageBookmark={setPageBookmark}
+        onMoveToChapterAndPage={moveToChapterAndPage}
         onEditMetadata={() => openEditor("metadata")}
         onEditChapters={() => openEditor("chapters")}
         onEditionCreated={(createdEdition) => {
