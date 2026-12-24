@@ -659,11 +659,48 @@ export interface paths {
          * @description Array order defines positions. Omitted active chapters are retired. Omitting a checked chapter requires the current removal digest.
          */
         put: operations["replaceChapters"];
-        post?: never;
+        /**
+         * Add a chapter to an edition
+         * @description Inserts a single chapter at the optional zero-based position (appending when omitted) and shifts subsequent chapters cleanly. Preserves toc_source.
+         */
+        post: operations["createChapter"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters/{chapterId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+                /** @description Chapter UUID. */
+                chapterId: components["parameters"]["ChapterId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Retire a single chapter
+         * @description Retires a single active chapter and compacts remaining positions. Retiring a checked chapter requires the current removal digest via confirm_removal, matching PUT /chapters semantics.
+         */
+        delete: operations["deleteChapter"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a single chapter
+         * @description Renames, moves to a new zero-based position, or updates optional start_page/end_page on a single active chapter without replacing the entire chapter list. Omit start_page or end_page to preserve its value, or send null to clear it.
+         */
+        patch: operations["updateChapter"];
         trace?: never;
     };
     "/spaces/{spaceId}/books/{bookId}/progress": {
@@ -1449,6 +1486,26 @@ export interface components {
             /** @description Opaque server-issued confirmation digest. */
             confirm_removal?: string;
         };
+        CreateChapter: {
+            version: components["schemas"]["Version"];
+            title: string;
+            /** @description Optional zero-based insert position. Omit or pass null to append at the end. */
+            position?: number | null;
+            /** @description Optional first page of the chapter. */
+            start_page?: number | null;
+            /** @description Optional last page of the chapter. Must be greater than or equal to start_page when both are set. */
+            end_page?: number | null;
+        };
+        UpdateChapter: {
+            version: components["schemas"]["Version"];
+            title?: string;
+            /** @description Optional new zero-based position for the chapter. */
+            position?: number;
+            /** @description Optional first page of the chapter. Omit to preserve, send null to clear. */
+            start_page?: number | null;
+            /** @description Optional last page of the chapter. Omit to preserve, send null to clear. */
+            end_page?: number | null;
+        };
         SelectEdition: {
             /** Format: uuid */
             edition_id: string;
@@ -2108,6 +2165,8 @@ export interface components {
         EditionId: string;
         /** @description Chapter UUID. */
         ChapterId: string;
+        /** @description Opaque server-issued confirmation digest required when retiring a checked chapter. */
+        ConfirmRemoval: string;
         /** @description Opaque profile subject. */
         UserId: string;
         /** @description Public reader portfolio handle. */
@@ -3688,6 +3747,138 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["Unavailable"];
             409: components["responses"]["ReplaceChaptersConflict"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createChapter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateChapter"];
+            };
+        };
+        responses: {
+            /** @description The updated edition including the newly added chapter. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edition"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteChapter: {
+        parameters: {
+            query: {
+                /** @description Current version of the edition. */
+                version: components["parameters"]["EditionVersion"];
+                /** @description Opaque server-issued confirmation digest required when retiring a checked chapter. */
+                confirm_removal?: components["parameters"]["ConfirmRemoval"];
+            };
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+                /** @description Chapter UUID. */
+                chapterId: components["parameters"]["ChapterId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The updated edition with its remaining active chapters. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edition"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["ReplaceChaptersConflict"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateChapter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+                /** @description Chapter UUID. */
+                chapterId: components["parameters"]["ChapterId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateChapter"];
+            };
+        };
+        responses: {
+            /** @description The updated edition with its active chapter list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edition"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
             413: components["responses"]["TooLarge"];
             415: components["responses"]["UnsupportedMedia"];
             422: components["responses"]["InvalidInput"];
