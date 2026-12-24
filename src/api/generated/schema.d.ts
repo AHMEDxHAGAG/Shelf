@@ -275,6 +275,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/invites/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview an invitation
+         * @description Checks whether an invitation token is valid and returns minimal non-PII space metadata without consuming a use. Invalid, expired, exhausted and revoked tokens all return invite_unavailable. JSON request body is limited to 4 KiB.
+         */
+        post: operations["previewInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/invites/accept": {
         parameters: {
             query?: never;
@@ -971,6 +991,10 @@ export interface components {
             display_name: string;
             /** Format: uri-reference */
             avatar_url: string | null;
+            /** @description Public reading portfolio handle. Only exposed on space member profiles when portfolio_public is true. */
+            handle?: string | null;
+            /** @description Whether the member's reading portfolio is publicly accessible. */
+            portfolio_public?: boolean;
         };
         PortfolioBook: {
             /** Format: uuid */
@@ -1055,6 +1079,12 @@ export interface components {
              * @description Share this URL once. The invitation token is in its fragment.
              */
             join_url: string;
+        };
+        InvitePreview: {
+            space_name: string;
+            valid: boolean;
+            /** Format: date-time */
+            expires_at: string;
         };
         Cover: {
             /** Format: uuid */
@@ -2780,6 +2810,38 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    previewInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptInvite"];
+            };
+        };
+        responses: {
+            /** @description Preview metadata for a valid invitation. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitePreview"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            404: components["responses"]["InviteUnavailable"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];

@@ -55,6 +55,9 @@ func coverDatabase(t *testing.T) *db.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		if downPort, err := migrations.Migrations.ReadFile("migrations/0003_reader_portfolio.down.sql"); err == nil {
+			_, _ = database.Exec(context.Background(), string(downPort))
+		}
 		if _, err := database.Exec(context.Background(), "DROP TABLE IF EXISTS shelf.cover_attempts"); err != nil {
 			t.Error(err)
 		}
@@ -68,6 +71,13 @@ func coverDatabase(t *testing.T) *db.DB {
 		}
 	})
 	up, err = migrations.Migrations.ReadFile("migrations/0002_cover_attempts.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(up)); err != nil {
+		t.Fatal(err)
+	}
+	up, err = migrations.Migrations.ReadFile("migrations/0003_reader_portfolio.up.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

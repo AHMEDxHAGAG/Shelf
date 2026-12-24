@@ -181,6 +181,10 @@ export default function App() {
     route={route}
     navigate={navigate}
     navigateToProfile={navigateToProfile}
+    onOpenPortfolio={(handle) => {
+      setPortfolioFromProfile(false);
+      navigateToPortfolio(handle);
+    }}
     onOpenPublicPortfolio={(handle) => {
       setPortfolioFromProfile(true);
       navigateToPortfolio(handle);
@@ -201,6 +205,7 @@ function AuthenticatedShelf({
   route,
   navigate,
   navigateToProfile,
+  onOpenPortfolio,
   onOpenPublicPortfolio,
 }: {
   profile: Profile;
@@ -215,6 +220,7 @@ function AuthenticatedShelf({
   route: ReturnType<typeof useShelfRoute>["route"];
   navigate: Navigation;
   navigateToProfile: ReturnType<typeof useShelfRoute>["navigateToProfile"];
+  onOpenPortfolio: (handle: string) => void;
   onOpenPublicPortfolio: (handle: string) => void;
 }) {
   const { updateProfileIdentity } = useAuth();
@@ -399,6 +405,7 @@ function AuthenticatedShelf({
           onSpaceSaved={saveSpace}
           onRefreshSpaces={refreshSpaces}
           onMembershipChanged={updateSpaceMembership}
+          onOpenPortfolio={onOpenPortfolio}
           onDeleted={handleSpaceDeleted}
           onLeft={() => {
             removeSpace(space.id);
@@ -440,6 +447,7 @@ interface SpaceWorkspaceProps {
   onSpaceSaved: (space: Space) => void;
   onRefreshSpaces: () => void;
   onMembershipChanged: (spaceId: string, membership: Space["my_membership"]) => void;
+  onOpenPortfolio: (handle: string) => void;
   onDeleted: (spaceId: string) => void;
   onLeft: () => void;
   onUnavailable: () => void;
@@ -448,13 +456,32 @@ interface SpaceWorkspaceProps {
 function SpaceWorkspace({
   space, profile, cache, panelResetTick, selectedBookId, onSelectBook,
   sound, reducedMotion, onToggleSound, onBookOpenSound, onBookCloseSound,
-  onSpaceSaved, onRefreshSpaces, onMembershipChanged, onDeleted, onLeft, onUnavailable,
+  onSpaceSaved, onRefreshSpaces, onMembershipChanged, onOpenPortfolio, onDeleted, onLeft, onUnavailable,
 }: SpaceWorkspaceProps) {
   const { snapshot, error, unavailable, invalidate } = useShelfPolling(space.id, cache);
   const directory = useSpaceMembers(space.id, space.my_membership);
   const membersById = useMemo(() => Object.fromEntries(
-    directory.members.map((member) => [member.profile.id, member.profile.id === profile.id ? { ...member, profile } : member]),
+    directory.members.map((member) => [
+      member.profile.id,
+      member.profile.id === profile.id
+        ? { ...member, profile: { ...member.profile, ...profile } }
+        : member,
+    ]),
   ), [directory.members, profile]);
+  const memberReadingStats = useMemo(() => {
+    const stats: Record<string, { inProgress: number; finished: number }> = {};
+    for (const book of snapshot?.books ?? []) {
+      for (const reader of book.readers) {
+        const status = resolveReadingStatus(reader);
+        if (status !== "reading" && status !== "finished") continue;
+        const entry = stats[reader.user_id] ?? { inProgress: 0, finished: 0 };
+        if (status === "finished") entry.finished += 1;
+        else entry.inProgress += 1;
+        stats[reader.user_id] = entry;
+      }
+    }
+    return stats;
+  }, [snapshot?.books]);
   const memberList = useMemo(() => Object.values(membersById), [membersById]);
   const membership = membersById[profile.id] ?? space.my_membership;
   const flags = membership.flags;
@@ -519,6 +546,8 @@ function SpaceWorkspace({
       current.version !== prev.version ||
       current.profile.display_name !== prev.profile.display_name ||
       current.profile.avatar_url !== prev.profile.avatar_url ||
+      current.profile.handle !== prev.profile.handle ||
+      current.profile.portfolio_public !== prev.profile.portfolio_public ||
       current.flags.can_add_books !== prev.flags.can_add_books ||
       current.flags.can_edit_books !== prev.flags.can_edit_books ||
       current.flags.can_delete_books !== prev.flags.can_delete_books ||
@@ -899,6 +928,7 @@ function SpaceWorkspace({
             shelfRevision={snapshot?.revision}
             onClose={closeBook}
             onChanged={invalidate}
+            onOpenPortfolio={onOpenPortfolio}
           />
         </BookDetailEntrance>
       )}
@@ -925,6 +955,8 @@ function SpaceWorkspace({
           {directory.error && <ErrorBanner message={directory.error} onRetry={() => void directory.refresh()} />}
           <MembersPanel spaceId={space.id} members={memberList} currentUserId={profile.id}
             spaceRevision={snapshot?.revision ?? space.revision}
+            readingStatsByUserId={memberReadingStats}
+            onOpenPortfolio={onOpenPortfolio}
             canManage={membership.is_owner} hideHeading onLeftSpace={onLeft} onRefresh={directory.refresh}
             onMemberUpdated={(member) => { directory.update(member); invalidate(); }}
             onMemberRemoved={(id) => { directory.remove(id); invalidate(); }}
@@ -938,7 +970,7 @@ function SpaceWorkspace({
       )}
       {!selectedBookId && panel === "invites" && canSeeInvites && (
         <Dialog open onClose={closePanel} returnFocusRef={manageButtonRef} title="Space invites" size="lg">
-          <SpaceInvites spaceId={space.id} canInvite={flags.can_invite} onChanged={invalidate} />
+          <SpaceInvites spaceId={space.id} membersById={membersById} canInvite={flags.can_invite} onChanged={invalidate} />
         </Dialog>
       )}
       {!selectedBookId && panel === "trash" && flags.can_delete_books && (
@@ -1026,8 +1058,8 @@ function BookDetailEntrance({
   return <div ref={ref}>{children}</div>;
 }
 
-function SpaceInvites({ spaceId, canInvite, onChanged }: {
-  spaceId: string; canInvite: boolean; onChanged: () => void;
+function SpaceInvites({ spaceId, membersById, canInvite, onChanged }: {
+  spaceId: string; membersById: Readonly<Record<string, components["schemas"]["Member"]>>; canInvite: boolean; onChanged: () => void;
 }) {
   const [invites, setInvites] = useState<Invite[]>();
   const [error, setError] = useState<string>();
@@ -1073,7 +1105,7 @@ function SpaceInvites({ spaceId, canInvite, onChanged }: {
   if (!invites && !error) return <LoadingState label="Loading invites..." />;
   return <>
     {error && <ErrorBanner message={error} onRetry={refresh} />}
-    {invites && <InvitesPanel spaceId={spaceId} invites={invites} canInvite={canInvite} hideHeading
+    {invites && <InvitesPanel spaceId={spaceId} invites={invites} membersById={membersById} canInvite={canInvite} hideHeading
       onInviteCreated={changed} onInviteRevoked={changed} />}
   </>;
 }

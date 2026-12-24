@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { ArrowRightLeft, LogOut, Trash2 } from "lucide-react";
+import { ArrowRightLeft, ExternalLink, LogOut, Search, Trash2 } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { Avatar, Button, ErrorBanner, cx } from "@/ui";
@@ -18,6 +18,11 @@ export type OwnershipTransferResult = components["schemas"]["TransferOwnershipRe
   previousOwnerAction: PreviousOwnerAction;
 };
 
+export interface MemberReadingStats {
+  inProgress: number;
+  finished: number;
+}
+
 export interface MembersPanelProps {
   spaceId: string;
   spaceRevision?: string;
@@ -25,6 +30,8 @@ export interface MembersPanelProps {
   currentUserId: string;
   canManage: boolean;
   hideHeading?: boolean;
+  readingStatsByUserId?: Readonly<Record<string, MemberReadingStats>>;
+  onOpenPortfolio?: (handle: string) => void;
   onMemberUpdated?: (member: Member) => void;
   onMemberRemoved?: (userId: string) => void;
   onLeftSpace?: () => void;
@@ -80,6 +87,31 @@ function badgeClass(preset: MemberPresetLabel): string {
   }
 }
 
+function formatJoinedDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+function getPublicPortfolioHandle(profile: Member["profile"]): string | null {
+  if (!profile.portfolio_public || !profile.handle) return null;
+  return profile.handle;
+}
+
+function formatReadingSummary(stats: MemberReadingStats | undefined): string {
+  const inProgress = stats?.inProgress ?? 0;
+  const finished = stats?.finished ?? 0;
+  if (inProgress === 0 && finished === 0) return "No books in progress";
+  const parts: string[] = [];
+  if (inProgress > 0) parts.push(`${inProgress} reading`);
+  if (finished > 0) parts.push(`${finished} finished`);
+  return parts.join(" · ");
+}
+
 export function MembersPanel({
   spaceId,
   spaceRevision,
@@ -87,6 +119,8 @@ export function MembersPanel({
   currentUserId,
   canManage,
   hideHeading = false,
+  readingStatsByUserId,
+  onOpenPortfolio,
   onMemberUpdated,
   onMemberRemoved,
   onLeftSpace,
@@ -95,6 +129,7 @@ export function MembersPanel({
   className,
 }: MembersPanelProps) {
   const targetSelectId = useId();
+  const [searchQuery, setSearchQuery] = useState("");
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
@@ -117,6 +152,15 @@ export function MembersPanel({
   const eligibleMembers = members.filter((member) => member.profile.id !== currentUserId);
   const selectedTarget =
     eligibleMembers.find((member) => member.profile.id === selectedTargetId);
+  const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
+  const filteredMembers = normalizedQuery
+    ? members.filter((member) => {
+        const preset = derivePreset(member.is_owner, member.flags);
+        const publicHandle = getPublicPortfolioHandle(member.profile) ?? "";
+        const haystack = `${member.profile.display_name} ${publicHandle} ${preset}`.toLocaleLowerCase();
+        return haystack.includes(normalizedQuery);
+      })
+    : members;
 
   function openTransfer(action: PreviousOwnerAction) {
     setError(null);
@@ -331,7 +375,9 @@ export function MembersPanel({
         <div>
           {!hideHeading ? <h2 className="font-serif text-xl font-semibold text-ink">Members</h2> : null}
           <p className={cx("text-sm text-muted", !hideHeading && "mt-0.5")}>
-            {members.length} {members.length === 1 ? "member" : "members"} in this space.
+            {normalizedQuery
+              ? `Showing ${filteredMembers.length} of ${members.length} ${members.length === 1 ? "member" : "members"}.`
+              : `${members.length} ${members.length === 1 ? "member" : "members"} in this space.`}
           </p>
         </div>
 
@@ -540,13 +586,42 @@ export function MembersPanel({
         </div>
       ) : null}
 
+      {members.length > 0 ? (
+        <label className="flex min-h-10 w-full items-center gap-2 rounded-lg border border-line bg-canvas/50 px-3 text-muted focus-within:border-accent sm:max-w-xs">
+          <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <input
+            type="search"
+            aria-label="Search members"
+            placeholder="Search name, role, or handle..."
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            className="h-full min-w-0 flex-1 bg-transparent py-2 text-sm text-ink placeholder:text-muted/80 focus:outline-none"
+          />
+        </label>
+      ) : null}
+
+      {filteredMembers.length === 0 && normalizedQuery ? (
+        <div className="space-y-2 rounded-xl border border-dashed border-line px-4 py-8 text-center text-sm text-muted">
+          <p>No members match &ldquo;{searchQuery.trim()}&rdquo;.</p>
+          <Button variant="ghost" size="sm" onClick={() => setSearchQuery("")}>
+            Clear search
+          </Button>
+        </div>
+      ) : (
       <ul className="space-y-3">
-        {members.map((member) => {
+        {filteredMembers.map((member) => {
           const userId = member.profile.id;
           const displayName = member.profile.display_name;
           const isYou = userId === currentUserId;
           const preset = derivePreset(member.is_owner, member.flags);
           const isBusy = busyUserId === userId;
+          const portfolioHandle = getPublicPortfolioHandle(member.profile);
+          const portfolioHref = portfolioHandle
+            ? `/u/${encodeURIComponent(portfolioHandle.toLowerCase())}`
+            : null;
+          const readingStats = readingStatsByUserId
+            ? readingStatsByUserId[userId]
+            : undefined;
 
           return (
             <li
@@ -576,7 +651,39 @@ export function MembersPanel({
                       >
                         {preset}
                       </span>
+                      {portfolioHref && portfolioHandle ? (
+                        <a
+                          href={portfolioHref}
+                          aria-label={`View ${displayName}'s reading portfolio`}
+                          onClick={(event) => {
+                            if (
+                              onOpenPortfolio &&
+                              !event.metaKey &&
+                              !event.ctrlKey &&
+                              !event.shiftKey &&
+                              !event.altKey &&
+                              event.button === 0
+                            ) {
+                              event.preventDefault();
+                              onOpenPortfolio(portfolioHandle);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-accent hover:bg-accent/10 hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                        >
+                          <span>@{portfolioHandle}</span>
+                          <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        </a>
+                      ) : null}
                     </div>
+                    <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted tabular-nums">
+                      <span>Joined {formatJoinedDate(member.joined_at)}</span>
+                      {readingStatsByUserId ? (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{formatReadingSummary(readingStats)}</span>
+                        </>
+                      ) : null}
+                    </p>
                   </div>
                 </div>
 
@@ -666,17 +773,22 @@ export function MembersPanel({
                             disabled={actionsDisabled}
                             onClick={() => handleToggleFlag(member, descriptor.key)}
                             className={cx(
-                              "flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left text-sm transition-colors reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-55",
+                              "flex min-h-11 w-full cursor-pointer items-start justify-between gap-3 rounded-lg border px-3 py-2 text-left text-sm transition-colors reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-55",
                               checked
                                 ? "border-accent/40 bg-accent/10 text-ink"
                                 : "border-line bg-canvas/40 text-muted hover:text-ink",
                             )}
                           >
-                            <span className="font-medium">{descriptor.label}</span>
+                            <span className="min-w-0">
+                              <span className="block font-medium">{descriptor.label}</span>
+                              <span className="mt-0.5 block text-xs font-normal text-muted">
+                                {descriptor.description}
+                              </span>
+                            </span>
                             <span
                               aria-hidden="true"
                               className={cx(
-                                "relative inline-flex h-5 w-9 shrink-0 rounded-full border border-transparent transition-colors reduce-motion",
+                                "relative mt-0.5 inline-flex h-5 w-9 shrink-0 rounded-full border border-transparent transition-colors reduce-motion",
                                 checked ? "bg-accent" : "bg-line",
                               )}
                             >
@@ -699,6 +811,7 @@ export function MembersPanel({
           );
         })}
       </ul>
+      )}
     </section>
   );
 }

@@ -45,6 +45,7 @@ var routeRules = map[string]routeRule{
 	"GET " + space + "/invites":                           {"I (own) | O", InviteOrManage},
 	"POST " + space + "/invites":                          {"I", Invite},
 	"DELETE " + space + "/invites/{inviteId}":             {"(I & creator) | O", InviteOrManage},
+	"POST /api/v1/invites/preview":                        {"public", NoMembership},
 	"POST /api/v1/invites/accept":                         {"U + valid token", NoMembership},
 	"GET " + space + "/search":                            {"A|E", AddOrEdit},
 	"GET " + space + "/providers/{provider}/{providerId}": {"A|E", AddOrEdit},

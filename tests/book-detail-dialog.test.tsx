@@ -1426,4 +1426,65 @@ describe("BookDetailDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add edition" }));
     expect(await screen.findByText("Edition label must be 200 characters or fewer.")).toBeInTheDocument();
   });
+
+  it("links only public reading circle members to /u/{handle} without nesting inside button (#49)", () => {
+    const onOpenPortfolio = vi.fn();
+    const circleMembers: Record<string, Member> = {
+      u1: {
+        ...makeMember("u1", "Ada Lovelace"),
+        profile: {
+          id: "u1",
+          display_name: "Ada Lovelace",
+          avatar_url: null,
+          handle: "ada-lovelace",
+          portfolio_public: true,
+        },
+      },
+      u2: {
+        ...makeMember("u2", "Bob Private"),
+        profile: {
+          id: "u2",
+          display_name: "Bob Private",
+          avatar_url: null,
+          handle: "secret-bob",
+          portfolio_public: false,
+        },
+      },
+    };
+    const circleProgress: Progress = {
+      readers: [
+        { user_id: "u1", edition_id: edition.id, done: 1, total: 3, percent: 33 },
+        { user_id: "u2", edition_id: edition.id, done: 2, total: 3, percent: 67 },
+      ],
+      mine: null,
+    };
+
+    render(
+      <BookDetailDialog
+        open
+        onClose={() => {}}
+        book={book}
+        progress={circleProgress}
+        edition={edition}
+        membersById={circleMembers}
+        currentUserId="u1"
+        spaceId="s1"
+        canTrackProgress
+        onOpenPortfolio={onOpenPortfolio}
+      />,
+    );
+
+    const adaLink = screen.getByRole("link", {
+      name: "View Ada Lovelace's reading portfolio",
+    });
+    expect(adaLink).toHaveAttribute("href", "/u/ada-lovelace");
+    expect(adaLink.closest("button")).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: "View Bob Private's reading portfolio" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("@secret-bob")).not.toBeInTheDocument();
+
+    fireEvent.click(adaLink);
+    expect(onOpenPortfolio).toHaveBeenCalledWith("ada-lovelace");
+  });
 });

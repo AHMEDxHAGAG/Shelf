@@ -724,6 +724,43 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+  /invites/preview:
+    post:
+      tags: [invites]
+      summary: Preview an invitation
+      operationId: previewInvite
+      x-shelf-permission: public
+      security: []
+      description: Checks whether an invitation token is valid and returns minimal non-PII space metadata without consuming a use. Invalid, expired, exhausted and revoked tokens all return invite_unavailable. JSON request body is limited to 4 KiB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptInvite'
+      responses:
+        '200':
+          description: Preview metadata for a valid invitation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitePreview'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '404':
+          $ref: '#/components/responses/InviteUnavailable'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /invites/accept:
     post:
       tags: [invites]
@@ -2911,6 +2948,15 @@ components:
           type: [string, 'null']
           format: uri-reference
           pattern: '^(https://|/api/v1/avatars/)'
+        handle:
+          type: [string, 'null']
+          minLength: 3
+          maxLength: 40
+          pattern: ^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$
+          description: Public reading portfolio handle. Only exposed on space member profiles when portfolio_public is true.
+        portfolio_public:
+          type: boolean
+          description: Whether the member's reading portfolio is publicly accessible.
     PortfolioBook:
       type: object
       additionalProperties: false
@@ -3132,6 +3178,22 @@ components:
           type: string
           format: uri-reference
           description: Share this URL once. The invitation token is in its fragment.
+    InvitePreview:
+      type: object
+      additionalProperties: false
+      required: [space_name, valid, expires_at]
+      properties:
+        space_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        valid:
+          type: boolean
+        expires_at:
+          type: string
+          format: date-time
+          pattern: Z$
     Cover:
       type: object
       additionalProperties: false

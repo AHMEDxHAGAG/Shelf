@@ -136,6 +136,12 @@ func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerif
 				return
 			}
 			publicAPI.ServeHTTP(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/invites/preview":
+			if database == nil {
+				httpx.WriteError(w, r, httpx.Temporary)
+				return
+			}
+			publicAPI.ServeHTTP(w, r)
 		case r.URL.Path == "/api/auth" || strings.HasPrefix(r.URL.Path, "/api/auth/"):
 			if proxy == nil {
 				httpx.WriteError(w, r, httpx.Temporary)
@@ -162,6 +168,7 @@ func publicRoutes(database *db.DB) *http.ServeMux {
 	api := http.NewServeMux()
 	if database != nil {
 		portfolio.RegisterPublic(api, database)
+		invites.RegisterPublic(api, database)
 	}
 	api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.Unavailable)

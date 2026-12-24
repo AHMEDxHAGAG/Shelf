@@ -1,5 +1,6 @@
 export {
   MembersPanel,
+  type MemberReadingStats,
   type MembersPanelProps,
   type OwnershipTransferResult,
 } from "./MembersPanel";

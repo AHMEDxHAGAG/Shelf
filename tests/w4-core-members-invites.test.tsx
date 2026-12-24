@@ -1,6 +1,6 @@
 import "./setup-jest-dom";
 import { StrictMode } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken, confirmSession, setAccessToken } from "../src/api/client";
 import type { components } from "../src/api/generated/schema";
@@ -681,6 +681,7 @@ describe("InvitesPanel", () => {
     expect(onInviteCreated).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: /revoke invite/i }));
+    fireEvent.click(screen.getByRole("button", { name: /confirm revoke/i }));
     await waitFor(() => {
       expect(onInviteRevoked).toHaveBeenCalledWith("inv-1");
     });
@@ -737,6 +738,7 @@ describe("InvitesPanel", () => {
     expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/join#token=secret-new-123`);
 
     fireEvent.click(screen.getByRole("button", { name: "Revoke invite (0/1 uses)" }));
+    fireEvent.click(screen.getByRole("button", { name: /confirm revoke/i }));
     await waitFor(() => {
       expect(onInviteRevoked).toHaveBeenCalledWith("inv-new");
     });
@@ -861,6 +863,7 @@ describe("InvitesPanel", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Revoke invite (1/5 uses)" }));
+    fireEvent.click(screen.getByRole("button", { name: /confirm revoke/i }));
     await waitFor(() => {
       expect(onInviteRevoked).toHaveBeenCalledWith("inv-other");
     });
@@ -943,6 +946,7 @@ describe("InvitesPanel", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Revoke invite (0/1 uses)" }));
+    fireEvent.click(screen.getByRole("button", { name: /confirm revoke/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Could not revoke invite right now.",
     );
@@ -1003,12 +1007,189 @@ describe("InvitesPanel", () => {
     const revokeA = screen.getByRole("button", { name: "Revoke invite (0/2 uses)" });
     const revokeB = screen.getByRole("button", { name: "Revoke invite (0/3 uses)" });
     fireEvent.click(revokeA);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm revoke" }));
 
-    expect(revokeA).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Revoking..." })).toBeDisabled();
     expect(revokeB).toBeDisabled();
 
     resolveRevoke();
     await waitFor(() => expect(revokeB).toBeEnabled());
+  });
+
+  it("shows creator display names, creation/revocation timestamps, active-only filter, revoke cancel, presets, and accessible auto-reset copy feedback", async () => {
+    const activeInvite: Invite = {
+      id: "inv-active",
+      creator: "u-owner",
+      created_at: "2026-12-20T10:00:00Z",
+      expires_at: "2027-01-20T10:00:00Z",
+      revoked_at: null,
+      max_uses: 10,
+      uses: 2,
+    };
+    const revokedInvite: Invite = {
+      ...activeInvite,
+      id: "inv-revoked",
+      creator: "u-former",
+      revoked_at: "2026-12-21T12:00:00Z",
+    };
+    const expiredInvite: Invite = {
+      ...activeInvite,
+      id: "inv-expired",
+      expires_at: "2020-01-01T12:00:00Z",
+    };
+    const exhaustedInvite: Invite = {
+      ...activeInvite,
+      id: "inv-exhausted",
+      uses: 10,
+      max_uses: 10,
+    };
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const req = input as Request;
+      const path = new URL(req.url).pathname;
+      if (req.method === "POST" && path === "/api/v1/spaces/s1/invites") {
+        expect(await req.json()).toEqual({ max_uses: 10, hours: 168 });
+        return Response.json(
+          {
+            invite: { ...activeInvite, id: "inv-preset", uses: 0 },
+            join_url: "/join#token=preset-link-123",
+          },
+          { status: 201 },
+        );
+      }
+      throw new Error(`Unexpected ${req.method} ${path}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <InvitesPanel
+        spaceId="s1"
+        invites={[activeInvite, revokedInvite, expiredInvite, exhaustedInvite]}
+        membersById={{ [ownerMember.profile.id]: ownerMember }}
+      />,
+    );
+
+    // Creator display names and fallback
+    expect(screen.getAllByText(/by Maya Lin/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/by Former member/)).toBeInTheDocument();
+    expect(screen.getAllByText(/^Created /).length).toBe(4);
+    expect(screen.getByText(/^Revoked /)).toBeInTheDocument();
+
+    // Active-only filter hides revoked, expired, exhausted invites
+    fireEvent.click(screen.getByRole("checkbox", { name: /active only \(1\)/i }));
+    expect(screen.getByText("Active")).toBeInTheDocument();
+    expect(screen.queryByText("Revoked")).not.toBeInTheDocument();
+    expect(screen.queryByText("Expired")).not.toBeInTheDocument();
+    expect(screen.queryByText("Exhausted")).not.toBeInTheDocument();
+
+    // Cancel revoke confirmation does not call DELETE
+    fireEvent.click(screen.getByRole("button", { name: "Revoke invite (2/10 uses)" }));
+    expect(screen.getByText("Revoke this invite?")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText("Revoke this invite?")).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Quick preset populates inputs and creates matching invite
+    fireEvent.click(screen.getByRole("button", { name: "Group · 10 uses · 7 days" }));
+    expect(screen.getByLabelText(/max uses/i)).toHaveValue(10);
+    expect(screen.getByLabelText(/expires in/i)).toHaveValue(168);
+    fireEvent.click(screen.getByRole("button", { name: /create invite link/i }));
+    expect(await screen.findByRole("region", { name: "New invite link" })).toBeInTheDocument();
+
+    // Accessible copy feedback with aria-live announcement and auto-reset
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /copy link/i }));
+        await Promise.resolve();
+      });
+      expect(screen.getByRole("button", { name: /copied/i })).toBeInTheDocument();
+      expect(screen.getByRole("status")).toHaveTextContent("Invite link copied to clipboard.");
+
+      await act(async () => {
+        vi.advanceTimersByTime(2600);
+      });
+      expect(screen.getByRole("button", { name: /copy link/i })).toBeInTheDocument();
+      expect(screen.getByRole("status")).toHaveTextContent("");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("MembersPanel enhancements (#49)", () => {
+  it("displays joined date, permission helper descriptions, search/filter, reading summary, and public-only portfolio links", () => {
+    const publicMember: Member = {
+      ...editorMember,
+      profile: {
+        ...editorMember.profile,
+        handle: "grace-hopper",
+        portfolio_public: true,
+      },
+    };
+    const privateMember: Member = {
+      ...readerMember,
+      profile: {
+        ...readerMember.profile,
+        handle: "private-alan",
+        portfolio_public: false,
+      },
+    };
+    const onOpenPortfolio = vi.fn();
+
+    render(
+      <MembersPanel
+        spaceId="s1"
+        members={[ownerMember, publicMember, privateMember]}
+        currentUserId={ownerMember.profile.id}
+        canManage
+        readingStatsByUserId={{
+          [ownerMember.profile.id]: { inProgress: 2, finished: 1 },
+          [publicMember.profile.id]: { inProgress: 1, finished: 0 },
+        }}
+        onOpenPortfolio={onOpenPortfolio}
+      />,
+    );
+
+    // Joined dates and helper descriptions
+    expect(screen.getAllByText(/^Joined /).length).toBe(3);
+    expect(
+      screen.getAllByText("Can add new books and editions to the shelf").length,
+    ).toBeGreaterThanOrEqual(1);
+
+    // Reading summaries
+    expect(screen.getByText("2 reading · 1 finished")).toBeInTheDocument();
+    expect(screen.getByText("1 reading")).toBeInTheDocument();
+    expect(screen.getByText("No books in progress")).toBeInTheDocument();
+
+    // Public portfolio link only for portfolio_public=true with handle
+    const priyaLink = screen.getByRole("link", {
+      name: "View Priya Nair's reading portfolio",
+    });
+    expect(priyaLink).toHaveAttribute("href", "/u/grace-hopper");
+    expect(
+      screen.queryByRole("link", { name: "View Omar Farouk's reading portfolio" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("@private-alan")).not.toBeInTheDocument();
+
+    fireEvent.click(priyaLink);
+    expect(onOpenPortfolio).toHaveBeenCalledWith("grace-hopper");
+
+    // Search/filter members by handle, clear search recovery
+    const searchInput = screen.getByRole("searchbox", { name: "Search members" });
+    fireEvent.change(searchInput, { target: { value: "grace-hopper" } });
+    expect(screen.getByText("Showing 1 of 3 members.")).toBeInTheDocument();
+    expect(screen.getByText("Priya Nair")).toBeInTheDocument();
+    expect(screen.queryByText("Omar Farouk")).not.toBeInTheDocument();
+
+    fireEvent.change(searchInput, { target: { value: "nonexistent" } });
+    expect(screen.getByText(/No members match/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.getByText("3 members in this space.")).toBeInTheDocument();
   });
 });
 
@@ -1151,7 +1332,7 @@ describe("JoinSpacePage", () => {
     expect(sessionStorage.getItem(INVITE_STORAGE_KEY)).toBeNull();
   });
 
-  it("accepts token when signed in, calls onJoined, and clears sessionStorage", async () => {
+  it("previews invite when signed in, requires explicit join click, calls onJoined, and clears sessionStorage", async () => {
     sessionStorage.setItem(INVITE_STORAGE_KEY, "tok-ready");
     const space: Space = {
       id: "s-joined",
@@ -1159,13 +1340,26 @@ describe("JoinSpacePage", () => {
       revision: "1",
       my_membership: readerMember,
     };
+    const acceptCalls = vi.fn();
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const req = input as Request;
-        expect(new URL(req.url).pathname).toBe("/api/v1/invites/accept");
-        expect(await req.json()).toEqual({ token: "tok-ready" });
-        return Response.json(space);
+        const path = new URL(req.url).pathname;
+        if (path === "/api/v1/invites/preview") {
+          expect(await req.json()).toEqual({ token: "tok-ready" });
+          return Response.json({
+            space_name: "Cozy Club",
+            valid: true,
+            expires_at: "2027-01-20T00:00:00Z",
+          });
+        }
+        if (path === "/api/v1/invites/accept") {
+          acceptCalls();
+          expect(await req.json()).toEqual({ token: "tok-ready" });
+          return Response.json(space);
+        }
+        throw new Error(`Unexpected ${req.method} ${path}`);
       }),
     );
 
@@ -1181,10 +1375,46 @@ describe("JoinSpacePage", () => {
       </AuthContext.Provider>,
     );
 
+    expect(await screen.findByRole("heading", { name: "Cozy Club" })).toBeInTheDocument();
+    expect(screen.getByText(/Valid invite · Expires/)).toBeInTheDocument();
+    expect(acceptCalls).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Join Cozy Club" }));
     await waitFor(() => {
       expect(onJoined).toHaveBeenCalledWith(space);
     });
+    expect(acceptCalls).toHaveBeenCalledOnce();
     expect(sessionStorage.getItem(INVITE_STORAGE_KEY)).toBeNull();
+  });
+
+  it("shows preview details to unauthenticated users before Google sign-in", async () => {
+    window.history.replaceState(null, "", "/join#token=tok-preview-anon");
+    const signInWithGoogle = vi.fn().mockResolvedValue(true);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const req = input as Request;
+        expect(new URL(req.url).pathname).toBe("/api/v1/invites/preview");
+        expect(req.headers.get("Authorization")).toBeNull();
+        expect(await req.json()).toEqual({ token: "tok-preview-anon" });
+        return Response.json({
+          space_name: "Midnight Readers",
+          valid: true,
+          expires_at: "2027-01-20T00:00:00Z",
+        });
+      }),
+    );
+
+    render(
+      <AuthContext.Provider value={makeAuthValue({ status: "unauthenticated", signInWithGoogle })}>
+        <JoinSpacePage />
+      </AuthContext.Provider>,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Midnight Readers" })).toBeInTheDocument();
+    expect(screen.getByText(/Valid invite · Expires/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /sign in with google to join/i }));
+    expect(signInWithGoogle).toHaveBeenCalledWith("/join", expect.any(AbortSignal));
   });
 
   it("shows clear message and clears sessionStorage on 404 invite_unavailable", async () => {
@@ -1219,6 +1449,7 @@ describe("JoinSpacePage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       /invalid, expired, or revoked/i,
     );
+    expect(screen.queryByRole("button", { name: /join/i })).not.toBeInTheDocument();
     expect(window.location.hash).toBe("");
     expect(sessionStorage.getItem(INVITE_STORAGE_KEY)).toBeNull();
   });
