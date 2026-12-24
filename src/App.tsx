@@ -8,7 +8,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { ArrowRight, BookOpen, ChevronDown, Keyboard, Library, List, Mail, Pencil, Plus, Search, Settings2, Trash2, Users, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, BookOpen, ChevronDown, Keyboard, Library, List, Mail, Pencil, Plus, Search, Settings2, Trash2, Users, Volume2, VolumeX } from "lucide-react";
 import { animate } from "motion";
 import { ApiError, api, onSessionInvalidated } from "@/api/client";
 import type { components } from "@/api/generated/schema";
@@ -19,6 +19,7 @@ import {
 } from "@/features/bookDetail";
 import { SelectedBook } from "@/features/bookDetail/SelectedBook";
 import { AddBookDialog } from "@/features/bookForm";
+import { CatalogTransferDialog } from "@/features/catalogTransfer";
 import { InvitesPanel, JoinSpacePage, clearInviteToken } from "@/features/invites";
 import { MembersPanel } from "@/features/members";
 import { PortfolioPage } from "@/features/portfolio";
@@ -68,7 +69,7 @@ type Space = components["schemas"]["Space"];
 type Profile = components["schemas"]["Profile"];
 type Invite = components["schemas"]["Invite"];
 type Card = components["schemas"]["Card"];
-type ModalPanel = "rename" | "delete-space";
+type ModalPanel = "rename" | "delete-space" | "transfer";
 type Panel = RoutePanel | ModalPanel;
 type ShelfView = "shelf" | "index";
 type Navigation = ReturnType<typeof useShelfRoute>["navigate"];
@@ -685,6 +686,8 @@ function SpaceWorkspace({
   const lastMemberRevision = useRef<string>(null);
   const lostAccess = unavailable || directory.unavailable;
   const canSeeInvites = flags.can_invite || membership.is_owner;
+  const canExportCatalog = membership.is_owner || flags.can_edit_books;
+  const canTransferCatalog = canExportCatalog || flags.can_add_books;
 
   const addOpen = !selectedBookId && !modalPanel && routePanel === "add" && flags.can_add_books;
   const urlPanel =
@@ -782,8 +785,12 @@ function SpaceWorkspace({
     if ((modalPanel === "rename" || modalPanel === "delete-space") && !membership.is_owner) {
       setModalPanel(undefined);
     }
+    if (modalPanel === "transfer" && !canTransferCatalog) {
+      setModalPanel(undefined);
+    }
   }, [
     canSeeInvites,
+    canTransferCatalog,
     flags.can_add_books,
     flags.can_delete_books,
     membership.is_owner,
@@ -1303,6 +1310,25 @@ function SpaceWorkspace({
                     <Mail size={14} className="text-muted" aria-hidden="true" /> Invites
                   </Button>
                 )}
+                {canTransferCatalog && (
+                  <Button
+                    role="menuitem"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setSettings(false);
+                      setModalPanel("transfer");
+                    }}
+                    className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
+                  >
+                    <ArrowLeftRight size={14} className="text-muted" aria-hidden="true" />{" "}
+                    {flags.can_add_books && canExportCatalog
+                      ? "Import / export"
+                      : canExportCatalog
+                        ? "Export catalog"
+                        : "Import books"}
+                  </Button>
+                )}
                 {flags.can_delete_books && (
                   <Button
                     role="menuitem"
@@ -1496,6 +1522,21 @@ function SpaceWorkspace({
             onInviteRevoked={() => showToast("Invite revoked")}
           />
         </Dialog>
+      )}
+      {!selectedBookId && panel === "transfer" && canTransferCatalog && (
+        <CatalogTransferDialog
+          open
+          spaceId={space.id}
+          spaceName={space.name}
+          canImport={flags.can_add_books}
+          canExport={canExportCatalog}
+          canTrackProgress={flags.can_track_progress}
+          returnFocusRef={manageButtonRef}
+          onClose={() => closePanel()}
+          onImported={() => {
+            invalidate();
+          }}
+        />
       )}
       {!selectedBookId && panel === "trash" && flags.can_delete_books && (
         <Dialog open onClose={() => closePanel()} returnFocusRef={manageButtonRef} title="Deleted books" size="lg">

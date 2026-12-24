@@ -473,6 +473,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/spaces/{spaceId}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Export full space catalog
+         * @description Exports all active books in the space along with editions, ISBNs, chapter counts, and active member reading progress as JSON or spreadsheet-safe CSV (RFC-4180 escaped with formula-injection neutralization).
+         */
+        get: operations["exportSpaceCatalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spaces/{spaceId}/books": {
         parameters: {
             query?: never;
@@ -488,6 +511,29 @@ export interface paths {
         put?: never;
         /** Create a book with its first edition */
         post: operations["createBook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/books/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk import books into a space
+         * @description Validates and imports up to 100 books in a single request. When `dry_run` is true, checks validation and duplicates (against active shelf books and earlier rows in the batch) without modifying data. When `dry_run` is false, inserts unique valid rows, optionally records the importing member's reading status when `can_track_progress` is granted, and returns per-row outcomes.
+         */
+        post: operations["importBooks"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1917,6 +1963,94 @@ export interface components {
             message: string;
         };
         AuthErrorResponse: components["schemas"]["UpstreamAuthError"] | components["schemas"]["ErrorResponse"];
+        ExportEdition: {
+            /** Format: uuid */
+            id: string;
+            label: string;
+            isbn13: string | null;
+            ol_edition_id: string | null;
+            pages: number | null;
+            toc_source: string;
+            chapter_count: number;
+        };
+        ExportReader: {
+            user_id: string;
+            display_name: string;
+            /** Format: uuid */
+            edition_id: string;
+            status?: components["schemas"]["ReadingStatus"];
+            done: number;
+            total: number;
+            percent: number | null;
+            current_page?: number | null;
+        };
+        ExportBook: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            author: string;
+            description: string | null;
+            ol_work_id: string | null;
+            version: string;
+            /** Format: date-time */
+            created_at: string;
+            editions: components["schemas"]["ExportEdition"][];
+            readers: components["schemas"]["ExportReader"][];
+        };
+        CatalogExport: {
+            /** Format: uuid */
+            space_id: string;
+            space_name: string;
+            revision: string;
+            /** Format: date-time */
+            exported_at: string;
+            books: components["schemas"]["ExportBook"][];
+        };
+        ImportBookInput: {
+            title: string;
+            author: string;
+            isbn13?: string | null;
+            pages?: number | null;
+            label?: string | null;
+            description?: string | null;
+            ol_work_id?: string | null;
+            ol_edition_id?: string | null;
+            status?: string | null;
+        };
+        ImportBooksRequest: {
+            /** @default false */
+            dry_run: boolean;
+            books: components["schemas"]["ImportBookInput"][];
+        };
+        ImportRowResult: {
+            index: number;
+            title: string;
+            author: string;
+            /** @enum {string} */
+            outcome: "would_add" | "added" | "skipped_duplicate" | "failed";
+            /** Format: uuid */
+            book_id?: string;
+            status_applied?: boolean;
+            /** @enum {string} */
+            matched_by?: "ol_work_id" | "isbn13" | "ol_edition_id" | "title_author";
+            /** Format: uuid */
+            existing_book_id?: string;
+            existing_title?: string;
+            existing_author?: string;
+            existing_row?: number;
+            code?: string;
+            fields?: string[];
+            message?: string;
+        };
+        ImportBooksResponse: {
+            dry_run: boolean;
+            total: number;
+            added: number;
+            skipped: number;
+            failed: number;
+            revision: string;
+            results: components["schemas"]["ImportRowResult"][];
+        };
     };
     responses: {
         /** @description The request could not be parsed. */
@@ -3348,6 +3482,42 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    exportSpaceCatalog: {
+        parameters: {
+            query?: {
+                /** @description Output format (`json` or `csv`). Defaults to `json`. */
+                format?: "json" | "csv";
+            };
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Full space catalog export. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogExport"];
+                    "text/csv": string;
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
     listBooks: {
         parameters: {
             query?: {
@@ -3437,6 +3607,44 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["Unavailable"];
             409: components["responses"]["CreateBookConflict"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    importBooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportBooksRequest"];
+            };
+        };
+        responses: {
+            /** @description Dry-run preview or per-row import outcomes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportBooksResponse"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
             413: components["responses"]["TooLarge"];
             415: components["responses"]["UnsupportedMedia"];
             422: components["responses"]["InvalidInput"];
