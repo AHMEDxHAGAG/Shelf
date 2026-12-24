@@ -1,6 +1,7 @@
 import "./setup-jest-dom";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { api, ApiError } from "../src/api/client";
 import type { components } from "../src/api/generated/schema";
 import { BookDetailDialog } from "../src/features/bookDetail";
 
@@ -236,16 +237,15 @@ describe("BookDetailDialog", () => {
     expect(screen.getByText("A Warrior in the Mist")).not.toHaveClass("wrap-anywhere");
     expect(screen.getByText("A Warrior in the Mist")).toHaveClass("break-words");
     const ch1 = screen.getByRole("button", {
-      name: "Remove bookmark from chapter 1: A Warrior in the Mist",
+      name: "Mark chapter 1 incomplete: A Warrior in the Mist",
     });
     const ch2 = screen.getByRole("button", {
-      name: "Bookmark chapter 2: The Shadow",
+      name: "Mark chapter 2 complete: The Shadow",
     });
     expect(ch1).toHaveAttribute("aria-pressed", "true");
-    expect(ch1.querySelector("svg")).toHaveClass("fill-current");
     expect(ch1.querySelector("svg")).toHaveClass("bookmark-pop");
     expect(ch2).toHaveAttribute("aria-pressed", "false");
-    expect(ch2.querySelector("svg")).not.toHaveClass("fill-current");
+    expect(ch2.querySelector("svg")).not.toHaveClass("bookmark-pop");
 
     fireEvent.click(ch2);
     expect(onToggleChapter).toHaveBeenCalledWith("c2", true);
@@ -254,7 +254,7 @@ describe("BookDetailDialog", () => {
     expect(onToggleChapter).toHaveBeenCalledWith("c1", false);
   });
 
-  it("flips aria-pressed and label from Bookmark to Remove bookmark when a chapter becomes checked", () => {
+  it("flips aria-pressed and label from complete to incomplete when a chapter becomes checked", () => {
     const onToggleChapter = vi.fn();
     const makeProgress = (checked: string[]): Progress => ({
       readers: [{ user_id: "u1", edition_id: "e1", done: checked.length, total: 2, percent: 0 }],
@@ -284,21 +284,20 @@ describe("BookDetailDialog", () => {
 
     const { rerender } = render(tree(makeProgress([])));
     const off = screen.getByRole("button", {
-      name: "Bookmark chapter 1: A Warrior in the Mist",
+      name: "Mark chapter 1 complete: A Warrior in the Mist",
     });
     expect(off).toHaveAttribute("aria-pressed", "false");
-    expect(off.querySelector("svg")).not.toHaveClass("fill-current");
+    expect(off.querySelector("svg")).not.toHaveClass("bookmark-pop");
 
     rerender(tree(makeProgress(["c1"])));
     const on = screen.getByRole("button", {
-      name: "Remove bookmark from chapter 1: A Warrior in the Mist",
+      name: "Mark chapter 1 incomplete: A Warrior in the Mist",
     });
     expect(on).toHaveAttribute("aria-pressed", "true");
-    expect(on.querySelector("svg")).toHaveClass("fill-current");
     expect(on.querySelector("svg")).toHaveClass("bookmark-pop");
   });
 
-  it("disables bookmark buttons when not interactive and blocks toggles while pending or busy", () => {
+  it("disables completion buttons when not interactive and blocks toggles while pending or busy", () => {
     const onToggleChapter = vi.fn();
     const progress: Progress = {
       readers: [{ user_id: "u1", edition_id: "e1", done: 1, total: 2, percent: 50 }],
@@ -331,7 +330,7 @@ describe("BookDetailDialog", () => {
     // Not interactive (view-only permission while tracking this edition): disabled.
     const { rerender } = render(tree({ canTrackProgress: false }));
     const disabledBtn = screen.getByRole("button", {
-      name: "Remove bookmark from chapter 1: A Warrior in the Mist",
+      name: "Mark chapter 1 incomplete: A Warrior in the Mist",
     });
     expect(disabledBtn).toBeDisabled();
     expect(disabledBtn).toHaveAttribute("aria-disabled", "true");
@@ -341,7 +340,7 @@ describe("BookDetailDialog", () => {
     // Pending chapter: not disabled attribute, but aria-disabled and click is a no-op.
     rerender(tree({ canTrackProgress: true, pending: ["c2"] }));
     const pendingBtn = screen.getByRole("button", {
-      name: "Bookmark chapter 2: The Shadow",
+      name: "Mark chapter 2 complete: The Shadow",
     });
     expect(pendingBtn).not.toBeDisabled();
     expect(pendingBtn).toHaveAttribute("aria-disabled", "true");
@@ -351,14 +350,14 @@ describe("BookDetailDialog", () => {
     // Busy progress sync: same guard.
     rerender(tree({ canTrackProgress: true, progressBusy: true }));
     const busyBtn = screen.getByRole("button", {
-      name: "Bookmark chapter 2: The Shadow",
+      name: "Mark chapter 2 complete: The Shadow",
     });
     expect(busyBtn).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(busyBtn);
     expect(onToggleChapter).not.toHaveBeenCalled();
   });
 
-  it("filters chapters with All/Bookmarked pills combined with the text filter", () => {
+  it("filters chapters with All/Completed pills combined with the text filter", () => {
     const progress: Progress = {
       readers: [{ user_id: "u1", edition_id: "e1", done: 1, total: 2, percent: 50 }],
       mine: {
@@ -388,29 +387,29 @@ describe("BookDetailDialog", () => {
 
     const pills = screen.getByRole("group", { name: "Chapter filter" });
     const allPill = within(pills).getByRole("button", { name: "All (2)" });
-    const bookmarkedPill = within(pills).getByRole("button", { name: "Bookmarked (1)" });
+    const completedPill = within(pills).getByRole("button", { name: "Completed (1)" });
     expect(allPill).toHaveAttribute("aria-pressed", "true");
-    expect(bookmarkedPill).toHaveAttribute("aria-pressed", "false");
+    expect(completedPill).toHaveAttribute("aria-pressed", "false");
 
     const chaptersList = screen.getByRole("list", { name: "Chapters" });
     expect(within(chaptersList).getAllByRole("listitem")).toHaveLength(2);
 
-    // Bookmarked pill restricts to checked chapters only and updates aria-pressed.
-    fireEvent.click(bookmarkedPill);
-    expect(bookmarkedPill).toHaveAttribute("aria-pressed", "true");
+    // Completed pill restricts to checked chapters only and updates aria-pressed.
+    fireEvent.click(completedPill);
+    expect(completedPill).toHaveAttribute("aria-pressed", "true");
     expect(allPill).toHaveAttribute("aria-pressed", "false");
     expect(within(chaptersList).getAllByRole("listitem")).toHaveLength(1);
     expect(within(chaptersList).getByText("A Warrior in the Mist")).toBeInTheDocument();
     expect(within(chaptersList).queryByText("The Shadow")).not.toBeInTheDocument();
 
-    // Text filter ANDs with the pill: matching bookmarked chapter stays visible.
+    // Text filter ANDs with the pill: matching completed chapter stays visible.
     const filterInput = screen.getByRole("textbox", { name: "Filter chapters" });
     fireEvent.change(filterInput, { target: { value: "Warrior" } });
     expect(within(chaptersList).getByText("A Warrior in the Mist")).toBeInTheDocument();
 
-    // ...and a non-bookmarked match yields bookmark-aware empty copy.
+    // ...and a non-completed match yields completed-aware empty copy.
     fireEvent.change(filterInput, { target: { value: "Shadow" } });
-    expect(screen.getByText(/No bookmarked chapters match/)).toBeInTheDocument();
+    expect(screen.getByText(/No completed chapters match/)).toBeInTheDocument();
 
     // Clearing from the empty state restores All + both chapters.
     fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
@@ -442,7 +441,7 @@ describe("BookDetailDialog", () => {
 
     expect(screen.queryByRole("button", { name: /track my progress/i })).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /^(Bookmark|Remove bookmark) chapter/ }),
+      screen.queryByRole("button", { name: /^Mark chapter \d+ (complete|incomplete):/ }),
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /bookmark actions/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /set .* as current chapter/i })).not.toBeInTheDocument();
@@ -976,5 +975,159 @@ describe("BookDetailDialog", () => {
     // Second Escape closes the dialog
     fireEvent.keyDown(region, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("exposes Set current button safely for touch and hover without overlapping avatars (#21)", () => {
+    const progress: Progress = {
+      readers: [
+        { user_id: "u1", edition_id: "e1", done: 1, total: 2, percent: 50 },
+        { user_id: "u2", edition_id: "e1", done: 0, total: 2, percent: 0 },
+      ],
+      mine: {
+        user_id: "u1",
+        edition_id: "e1",
+        done: 1,
+        total: 2,
+        percent: 50,
+        version: "2",
+        checked_chapter_ids: ["c1"],
+      },
+    };
+
+    render(
+      <BookDetailDialog
+        open
+        onClose={() => {}}
+        book={book}
+        progress={progress}
+        edition={edition}
+        membersById={membersById}
+        currentUserId="u1"
+        canTrackProgress
+        onSetPosition={vi.fn()}
+      />,
+    );
+
+    const setCurrentBtn = screen.getByRole("button", {
+      name: "Set A Warrior in the Mist as current chapter",
+    });
+    expect(setCurrentBtn.className).not.toContain("absolute");
+    expect(setCurrentBtn.className).toContain("pointer-events-none");
+    expect(setCurrentBtn.className).toContain("group-hover:pointer-events-auto");
+    expect(setCurrentBtn.className).toContain("group-focus-within:pointer-events-auto");
+    expect(setCurrentBtn.className).toContain("focus-visible:pointer-events-auto");
+    expect(setCurrentBtn.className).toContain("[@media(hover:none)]:opacity-100");
+    expect(setCurrentBtn.className).toContain("[@media(hover:none)]:pointer-events-auto");
+  });
+
+  it("clusters same-percent 0% readers without fake rightward drift and reflects optimisticCheck (#21)", () => {
+    const progress: Progress = {
+      readers: [
+        { user_id: "u1", edition_id: "e1", done: 0, total: 2, percent: 0 },
+        { user_id: "u2", edition_id: "e1", done: 0, total: 2, percent: 0 },
+        { user_id: "u3", edition_id: "e1", done: 0, total: 2, percent: 0 },
+        { user_id: "u4", edition_id: "e1", done: 0, total: 2, percent: 0 },
+      ],
+      mine: {
+        user_id: "u1",
+        edition_id: "e1",
+        done: 0,
+        total: 2,
+        percent: 0,
+        version: "1",
+        checked_chapter_ids: [],
+      },
+    };
+
+    const { container, rerender } = render(
+      <BookDetailDialog
+        open
+        onClose={() => {}}
+        book={book}
+        progress={progress}
+        edition={edition}
+        membersById={membersById}
+        currentUserId="u1"
+        canTrackProgress
+      />,
+    );
+
+    const cluster = container.querySelector<HTMLElement>("[data-ruler-cluster='true']");
+    expect(cluster).not.toBeNull();
+    expect(cluster!.style.left).toBe("0%");
+    expect(screen.getByRole("button", { name: "2 more readers at 0%" })).toBeInTheDocument();
+
+    // Optimistic check moves Maya from 0% to 50% immediately
+    rerender(
+      <BookDetailDialog
+        open
+        onClose={() => {}}
+        book={book}
+        progress={progress}
+        edition={edition}
+        membersById={membersById}
+        currentUserId="u1"
+        canTrackProgress
+        optimisticCheck={{ id: "c1", checked: true }}
+      />,
+    );
+
+    const mayaPin = screen.getByRole("button", { name: /Maya Lin:/ });
+    const mayaCluster = mayaPin.parentElement!;
+    expect(mayaCluster.style.left).toBe("50%");
+    const zeroCluster = container.querySelector<HTMLElement>("[data-ruler-cluster='true']");
+    expect(zeroCluster!.style.left).toBe("0%");
+    expect(screen.getByRole("button", { name: "1 more reader at 0%" })).toBeInTheDocument();
+  });
+
+  it("clears deleteError on open/close and renders it only inside the dialog while open (#21)", async () => {
+    const postSpy = vi.spyOn(api, "POST").mockRejectedValueOnce(
+      new ApiError(new Response(null, { status: 500 }), {
+        code: "internal_error",
+        message: "Delete failed temporarily",
+        request_id: "req-1",
+      }),
+    );
+    try {
+      render(
+        <BookDetailDialog
+          open
+          onClose={() => {}}
+          book={book}
+          progress={{ readers: [], mine: null }}
+          edition={edition}
+          membersById={membersById}
+          currentUserId="u1"
+          spaceId="s1"
+          canTrackProgress
+          canDeleteBooks
+        />,
+      );
+
+      // Open Manage -> Delete Book
+      fireEvent.click(screen.getByText("Manage book").closest("summary")!);
+      fireEvent.click(screen.getByRole("button", { name: "Delete Book" }));
+
+      const dialog = screen.getByRole("region", { name: "Move book to trash?" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Move to trash" }));
+
+      // Shown ONLY inside the dialog while open (not duplicated on the page)
+      expect(await screen.findAllByText("Delete failed temporarily")).toHaveLength(1);
+      expect(within(dialog).getByText("Delete failed temporarily")).toBeInTheDocument();
+
+      // Closing clears deleteError so it does not linger on the page
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() =>
+        expect(screen.queryByRole("region", { name: "Move book to trash?" })).toBeNull(),
+      );
+      expect(screen.queryByText("Delete failed temporarily")).not.toBeInTheDocument();
+
+      // Re-opening starts with a clean dialog
+      fireEvent.click(screen.getByText("Manage book").closest("summary")!);
+      fireEvent.click(screen.getByRole("button", { name: "Delete Book" }));
+      expect(screen.queryByText("Delete failed temporarily")).not.toBeInTheDocument();
+    } finally {
+      postSpy.mockRestore();
+    }
   });
 });

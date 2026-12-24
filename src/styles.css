@@ -27,8 +27,16 @@
   display: none;
 }
 
-.shelf3d-slot:not(:hover, :focus-within) .shelf3d-readers {
-  visibility: hidden;
+@media (hover: hover) {
+  .shelf3d-slot:not(:hover, :focus-within) .shelf3d-readers {
+    visibility: hidden;
+  }
+}
+
+@media (hover: none) {
+  .shelf3d-slot .shelf3d-readers {
+    visibility: visible;
+  }
 }
 
 button:not(:disabled) {
@@ -129,8 +137,28 @@ button:not(:disabled) {
 
 /* Viewport-locked desktop Reading Desk; falls back to document scroll on short viewports and high zoom */
 @media (min-width: 1024px) and (min-height: 680px) {
-  .reading-desk-viewport {
+  main:has(.reading-desk-viewport) {
+    display: flex;
+    flex-direction: column;
     height: calc(100dvh - 3.35rem);
+    overflow: hidden;
+  }
+
+  main:has(.reading-desk-viewport) > [role="alert"] {
+    flex-shrink: 0;
+  }
+
+  main:has(.reading-desk-viewport) > :has(> .reading-desk-viewport) {
+    display: flex;
+    flex: 1 1 0%;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .reading-desk-viewport {
+    flex: 1 1 0%;
+    min-height: 0;
+    max-height: calc(100dvh - 3.35rem);
     overflow: hidden;
   }
 }
@@ -180,6 +208,12 @@ button:not(:disabled) {
 @media (prefers-reduced-motion: reduce) {
   .bookmark-pop {
     animation: none;
+  }
+
+  .book-stage-volume,
+  .book-stage-volume:hover {
+    transform: none;
+    transition: none;
   }
 }
 

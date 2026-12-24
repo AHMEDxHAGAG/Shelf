@@ -394,6 +394,10 @@ export function Shelf3D({
   }, [size]);
 
   useEffect(() => {
+    setHoveredBook(null);
+  }, [selectedBookId]);
+
+  useEffect(() => {
     if (!shelf.current || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
       (entries) => {
@@ -618,6 +622,7 @@ export function Shelf3D({
                         const dragged = event.detail > 0 && touch.current?.moved;
                         touch.current = null;
                         if (dragged) return;
+                        setHoveredBook(null);
                         setRestingBook(null);
                         onBookSound?.();
                         const anchor =

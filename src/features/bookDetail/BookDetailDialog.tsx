@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Circle,
   Eye,
   ListOrdered,
   MoreHorizontal,
@@ -812,15 +813,32 @@ export function BookDetailDialog({
   }, [effectiveCheckedSet, mine?.done, sortedChapters, trackingViewedEdition]);
 
   const resolvedReaders = useMemo<ResolvedReader[]>(() => {
-    const list = readers.map((reader) => {
-      const member = membersById[reader.user_id];
+    const list = readers.map((rawReader) => {
+      const member = membersById[rawReader.user_id];
       const displayName = member?.profile.display_name ?? "Reader";
       const avatarUrl = member?.profile.avatar_url ?? null;
       const editionLabel = cleanEditionLabel(
-        editionLabelsById.get(reader.edition_id) ?? "Edition",
+        editionLabelsById.get(rawReader.edition_id) ?? "Edition",
         book?.title,
       );
-      const isYou = currentUserId !== null && reader.user_id === currentUserId;
+      const isYou = currentUserId !== null && rawReader.user_id === currentUserId;
+      const applyOptimistic =
+        isYou &&
+        Boolean(optimisticCheck) &&
+        Boolean(edition && mine && mine.edition_id === edition.id) &&
+        sortedChapters.length > 0;
+      const reader = applyOptimistic
+        ? (() => {
+            const done = sortedChapters.filter((ch) => effectiveCheckedSet.has(ch.id)).length;
+            const total = sortedChapters.length;
+            return {
+              ...rawReader,
+              done,
+              total,
+              percent: Math.round((done / total) * 100),
+            };
+          })()
+        : rawReader;
       const hasChapters = reader.total > 0 && reader.percent !== null;
       const tone = getReaderTone(reader.user_id, isYou);
       const chapterStatus = resolveReaderChapter(
@@ -891,6 +909,40 @@ export function BookDetailDialog({
     }
     return Math.max(0, Math.min(100, max));
   }, [trackReaders]);
+
+  const rulerClusters = useMemo(() => {
+    const items = trackReaders
+      .map((item) => {
+        const rawPct =
+          item.reader.done >= item.reader.total ? 100 : (item.reader.percent ?? 0);
+        return {
+          item,
+          pct: Math.max(0, Math.min(100, rawPct)),
+        };
+      })
+      .sort((a, b) => a.pct - b.pct);
+
+    const clusters: { pct: number; members: ResolvedReader[] }[] = [];
+    for (const entry of items) {
+      const last = clusters.at(-1);
+      if (last && Math.abs(entry.pct - last.pct) < 4) {
+        last.members.push(entry.item);
+      } else {
+        clusters.push({ pct: entry.pct, members: [entry.item] });
+      }
+    }
+
+    return clusters.map((cluster) => {
+      const prioritized = [...cluster.members].sort((a, b) => {
+        const aScore =
+          (a.reader.user_id === previewedReaderId ? 2 : 0) + (a.isYou ? 1 : 0);
+        const bScore =
+          (b.reader.user_id === previewedReaderId ? 2 : 0) + (b.isYou ? 1 : 0);
+        return bScore - aScore;
+      });
+      return { pct: cluster.pct, members: prioritized };
+    });
+  }, [previewedReaderId, trackReaders]);
 
   const friendsByChapterId = useMemo(() => {
     const map = new Map<string, ResolvedReader[]>();
@@ -1253,6 +1305,12 @@ export function BookDetailDialog({
     void executeSetPosition("current", chapter);
   }
 
+  function closeDeleteDialog() {
+    setDeleteOpen(false);
+    setDeleteConfirm(null);
+    setDeleteError(null);
+  }
+
   async function handleDelete(confirmationDigest?: string) {
     if (!book || !spaceId || deleting) return;
     setDeleting(true);
@@ -1266,6 +1324,7 @@ export function BookDetailDialog({
         },
       });
       setDeleteConfirm(null);
+      setDeleteError(null);
       setDeleteOpen(false);
       onDeleted?.(book.id);
     } catch (cause) {
@@ -1406,7 +1465,7 @@ export function BookDetailDialog({
           />
         ) : null}
 
-        {deleteError ? (
+        {deleteError && !deleteOpen ? (
           <ErrorBanner
             message={deleteError}
             onDismiss={() => setDeleteError(null)}
@@ -1445,7 +1504,7 @@ export function BookDetailDialog({
             <aside
               className={cx(
                 "min-w-0 border-b border-line/85 py-4 editorial-scroll",
-                "lg:col-span-2 lg:order-1 lg:py-3.5 xl:col-span-1 xl:order-3 xl:min-h-0 xl:overflow-y-auto xl:border-b-0 xl:border-r-0 xl:py-5 xl:pl-7 xl:pr-0",
+                "lg:col-span-2 lg:order-1 lg:max-h-[42dvh] lg:overflow-y-auto lg:py-3.5 xl:col-span-1 xl:order-3 xl:min-h-0 xl:max-h-none xl:border-b-0 xl:border-r-0 xl:py-5 xl:pl-7 xl:pr-0",
               )}
             >
               <div
@@ -1612,7 +1671,7 @@ export function BookDetailDialog({
                     <div
                       className={cx(
                         "absolute left-0 top-full z-30 mt-1.5 w-48 rounded-xl border border-line bg-surface p-1.5 shadow-[0_14px_32px_-12px_rgba(24,20,14,0.22)]",
-                        "xl:top-auto xl:bottom-full xl:mt-0 xl:mb-1.5",
+                        "lg:top-auto lg:bottom-full lg:mt-0 lg:mb-1.5",
                       )}
                     >
                       {spaceId && (canAddBooks || canEditBooks) ? (
@@ -1669,6 +1728,7 @@ export function BookDetailDialog({
                             onClick={() => {
                               setManageMenuOpen(false);
                               setDeleteConfirm(null);
+                              setDeleteError(null);
                               setDeleteOpen(true);
                             }}
                             className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-muted hover:bg-[#a23225]/8 hover:text-[#8d2a1f]"
@@ -1757,7 +1817,7 @@ export function BookDetailDialog({
               id={circlePanelId}
               aria-labelledby={friendsHeadingId}
               className={cx(
-                "min-w-0 py-4 lg:order-3 lg:min-h-0 lg:sticky lg:top-0 lg:self-start lg:max-h-full lg:bg-canvas lg:overflow-y-auto lg:border-r-0 lg:py-5 lg:pl-6 lg:pr-0 xl:order-2 xl:border-r xl:border-line/80 xl:px-7 editorial-scroll",
+                "min-w-0 py-4 lg:order-3 lg:min-h-0 lg:sticky lg:top-13 lg:self-start lg:max-h-full lg:bg-canvas lg:overflow-y-auto lg:border-r-0 lg:py-5 lg:pl-6 lg:pr-0 xl:order-2 xl:border-r xl:border-line/80 xl:px-7 editorial-scroll",
                 effectiveMobileTab !== "circle" && "max-lg:hidden",
               )}
             >
@@ -1799,60 +1859,81 @@ export function BookDetailDialog({
                       ))}
                     </div>
 
-                    {trackReaders.map((item, idx) => {
-                      const rawPct =
-                        item.reader.done >= item.reader.total
-                          ? 100
-                          : (item.reader.percent ?? 0);
-                      const pct = Math.max(0, Math.min(100, rawPct));
-                      const samePosBefore = trackReaders
-                        .slice(0, idx)
-                        .filter((prev) => {
-                          const prevPct =
-                            prev.reader.done >= prev.reader.total
-                              ? 100
-                              : (prev.reader.percent ?? 0);
-                          return Math.abs(prevPct - pct) < 4;
-                        }).length;
-                      const offsetX =
-                        samePosBefore === 0
-                          ? 0
-                          : pct < 12
-                            ? samePosBefore * 10
-                            : pct > 88
-                              ? -samePosBefore * 10
-                              : (samePosBefore % 2 === 1 ? 1 : -1) *
-                                Math.ceil(samePosBefore / 2) *
-                                10;
-                      const statusLabel =
-                        item.chapterStatus.kind === "finished"
-                          ? "Finished"
-                          : item.chapterStatus.kind === "chapter"
-                            ? `Ch. ${item.chapterStatus.number} · ${item.chapterStatus.title}`
-                            : "Not started";
-                      const isPinActive = previewedReaderId === item.reader.user_id;
+                    {rulerClusters.map((cluster) => {
+                      const shown = cluster.members.slice(0, 2);
+                      const overflow = cluster.members.length - shown.length;
+                      const clusterTransform =
+                        cluster.members.length === 1
+                          ? "translate(-50%, -50%)"
+                          : cluster.pct <= 0
+                            ? "translate(-10px, -50%)"
+                            : cluster.pct >= 100
+                              ? "translate(calc(-100% + 10px), -50%)"
+                              : "translate(-50%, -50%)";
+                      const clusterHasActive = cluster.members.some(
+                        (member) =>
+                          member.reader.user_id === previewedReaderId || member.isYou,
+                      );
 
                       return (
-                        <button
-                          key={item.reader.user_id}
-                          type="button"
-                          title={`${item.displayName}: ${statusLabel}`}
-                          aria-label={`${item.displayName}: ${statusLabel}`}
-                          onClick={() => handleSelectReader(item)}
+                        <div
+                          key={`${cluster.pct}:${cluster.members.map((m) => m.reader.user_id).join(",")}`}
+                          data-ruler-cluster={cluster.members.length > 1 ? "true" : undefined}
                           style={{
-                            left: `${pct}%`,
-                            transform: `translate(calc(-50% + ${offsetX}px), -50%)`,
-                            zIndex: isPinActive ? 30 : item.isYou ? 20 : 10 + idx,
+                            left: `${cluster.pct}%`,
+                            transform: clusterTransform,
+                            zIndex: clusterHasActive ? 30 : 10,
                           }}
-                          className="absolute top-1/2 rounded-full p-0.5 transition-transform duration-200 hover:scale-110 focus-visible:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent reduce-motion"
+                          className={cx(
+                            "absolute top-1/2 flex items-center",
+                            cluster.members.length > 1 && "-space-x-2",
+                          )}
                         >
-                          <MiniReaderDot
-                            name={item.displayName}
-                            avatarUrl={item.avatarUrl}
-                            tone={item.tone}
-                            active={isPinActive}
-                          />
-                        </button>
+                          {shown.map((item, idx) => {
+                            const statusLabel =
+                              item.chapterStatus.kind === "finished"
+                                ? "Finished"
+                                : item.chapterStatus.kind === "chapter"
+                                  ? `Ch. ${item.chapterStatus.number} · ${item.chapterStatus.title}`
+                                  : "Not started";
+                            const isPinActive = previewedReaderId === item.reader.user_id;
+
+                            return (
+                              <button
+                                key={item.reader.user_id}
+                                type="button"
+                                title={`${item.displayName}: ${statusLabel}`}
+                                aria-label={`${item.displayName}: ${statusLabel}`}
+                                onClick={() => handleSelectReader(item)}
+                                style={{
+                                  zIndex: isPinActive ? 30 : item.isYou ? 20 : 10 + idx,
+                                }}
+                                className="relative rounded-full p-0.5 transition-transform duration-200 hover:z-30 hover:scale-110 focus-visible:z-30 focus-visible:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent reduce-motion"
+                              >
+                                <MiniReaderDot
+                                  name={item.displayName}
+                                  avatarUrl={item.avatarUrl}
+                                  tone={item.tone}
+                                  active={isPinActive}
+                                />
+                              </button>
+                            );
+                          })}
+                          {overflow > 0 ? (
+                            <button
+                              type="button"
+                              title={cluster.members
+                                .slice(2)
+                                .map((m) => m.displayName)
+                                .join(", ")}
+                              aria-label={`${overflow} more ${overflow === 1 ? "reader" : "readers"} at ${Math.round(cluster.pct)}%`}
+                              onClick={() => setShowAllReaders(true)}
+                              className="relative z-10 inline-flex h-5.5 min-w-5.5 items-center justify-center rounded-full bg-surface px-1 text-[9px] font-semibold text-ink shadow-[0_0_0_1.5px_var(--shelf-line),0_1px_2px_rgba(28,22,14,0.16)] transition-transform duration-200 hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent reduce-motion"
+                            >
+                              +{overflow}
+                            </button>
+                          ) : null}
+                        </div>
                       );
                     })}
                   </div>
@@ -2070,6 +2151,7 @@ export function BookDetailDialog({
                 data-testid="chapters-resize-handle"
                 onPointerDown={chaptersPanelResize.handlePointerDown}
                 onKeyDown={chaptersPanelResize.handleKeyDown}
+                onDoubleClick={chaptersPanelResize.resetWidth}
                 className={cx(
                   "group absolute inset-y-0 right-0 z-20 hidden w-3 cursor-col-resize touch-none items-stretch justify-center focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent xl:flex",
                   chaptersPanelResize.isDragging && "bg-accent/10",
@@ -2093,7 +2175,7 @@ export function BookDetailDialog({
 
               {/* Pinned Top Control Header (Never Scrolls Away on Desktop;
                   sticky in page-scroll/mobile contexts so progress stays visible) */}
-              <div className="shrink-0 border-b border-line/85 pb-3 max-lg:sticky max-lg:top-0 max-lg:z-10 max-lg:bg-canvas">
+              <div className="shrink-0 border-b border-line/85 pb-3 max-lg:sticky max-lg:top-13 max-lg:z-10 max-lg:bg-canvas max-lg:pt-2">
                 <button
                   type="button"
                   aria-controls={circlePanelId}
@@ -2268,7 +2350,7 @@ export function BookDetailDialog({
                   </div>
                 ) : null}
 
-                {/* All / Bookmarked pills — only meaningful while tracking this edition */}
+                {/* All / Completed pills — only meaningful while tracking this edition */}
                 {trackingViewedEdition && sortedChapters.length > 0 ? (
                   <div
                     role="group"
@@ -2299,14 +2381,11 @@ export function BookDetailDialog({
                           : "border border-line bg-surface/85 text-muted hover:border-accent/40 hover:text-ink",
                       )}
                     >
-                      <Bookmark
-                        className={cx(
-                          "h-3 w-3 shrink-0",
-                          chapterPill === "bookmarked" && "fill-current",
-                        )}
+                      <CheckCircle2
+                        className="h-3 w-3 shrink-0"
                         aria-hidden="true"
                       />
-                      <span>Bookmarked ({bookmarkedCount})</span>
+                      <span>Completed ({bookmarkedCount})</span>
                     </button>
                   </div>
                 ) : null}
@@ -2498,9 +2577,9 @@ export function BookDetailDialog({
                     <div className="flex flex-col items-start gap-2 py-6">
                       <p className="text-sm text-muted">
                         {chapterPill === "bookmarked" && !normalizedChapterFilter
-                          ? "No bookmarked chapters yet — chapters you mark complete will appear here."
+                          ? "No completed chapters yet — chapters you mark complete will appear here."
                           : chapterPill === "bookmarked"
-                            ? <>No bookmarked chapters match &ldquo;{chapterFilter.trim()}&rdquo;.</>
+                            ? <>No completed chapters match &ldquo;{chapterFilter.trim()}&rdquo;.</>
                             : <>No chapters match &ldquo;{chapterFilter.trim()}&rdquo;.</>}
                       </p>
                       <button
@@ -2598,8 +2677,8 @@ export function BookDetailDialog({
                                     aria-pressed={isChecked}
                                     aria-label={
                                       isChecked
-                                        ? `Remove bookmark from chapter ${number}: ${chapter.title}`
-                                        : `Bookmark chapter ${number}: ${chapter.title}`
+                                        ? `Mark chapter ${number} incomplete: ${chapter.title}`
+                                        : `Mark chapter ${number} complete: ${chapter.title}`
                                     }
                                     disabled={!interactive}
                                     aria-disabled={
@@ -2618,13 +2697,17 @@ export function BookDetailDialog({
                                       "disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100",
                                     )}
                                   >
-                                    <Bookmark
-                                      aria-hidden="true"
-                                      className={cx(
-                                        "h-[18px] w-[18px] transition-colors reduce-motion",
-                                        isChecked && "fill-current bookmark-pop",
-                                      )}
-                                    />
+                                    {isChecked ? (
+                                      <CheckCircle2
+                                        aria-hidden="true"
+                                        className="h-[18px] w-[18px] transition-colors reduce-motion bookmark-pop"
+                                      />
+                                    ) : (
+                                      <Circle
+                                        aria-hidden="true"
+                                        className="h-[18px] w-[18px] transition-colors reduce-motion"
+                                      />
+                                    )}
                                   </button>
                                   <span
                                     dir="auto"
@@ -2711,10 +2794,10 @@ export function BookDetailDialog({
                                     disabled={progressBusy || isPending}
                                     aria-label={`Set ${chapter.title} as current chapter`}
                                     onClick={() => handleRequestSetChapter(chapter, index)}
-                                    className="absolute top-1/2 right-1 z-10 inline-flex min-h-7 -translate-y-1/2 items-center gap-1 rounded-md bg-surface/95 px-2 py-1 text-[11px] font-medium whitespace-nowrap text-accent opacity-0 shadow-sm ring-1 ring-line/70 transition-opacity hover:bg-accent/10 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40"
+                                    className="pointer-events-none inline-flex min-h-7 max-w-0 items-center gap-1 overflow-hidden rounded-md bg-surface/95 px-0 py-1 text-[11px] font-medium whitespace-nowrap text-accent opacity-0 shadow-sm ring-0 ring-line/70 transition-[opacity,max-width,padding] hover:bg-accent/10 group-hover:pointer-events-auto group-hover:max-w-40 group-hover:px-2 group-hover:opacity-100 group-hover:ring-1 group-focus-within:pointer-events-auto group-focus-within:max-w-40 group-focus-within:px-2 group-focus-within:opacity-100 group-focus-within:ring-1 focus-visible:pointer-events-auto focus-visible:max-w-40 focus-visible:px-2 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:max-w-none [@media(hover:none)]:overflow-visible [@media(hover:none)]:px-2 [@media(hover:none)]:opacity-100 [@media(hover:none)]:ring-1"
                                   >
                                     <Bookmark className="h-3 w-3 shrink-0" aria-hidden="true" />
-                                    <span>Set bookmark</span>
+                                    <span className="max-sm:sr-only">Set current</span>
                                   </button>
                                 ) : null}
                               </div>
@@ -2746,7 +2829,7 @@ export function BookDetailDialog({
 
       <Dialog
         open={Boolean(deleteOpen && book && canDeleteBooks)}
-        onClose={() => setDeleteOpen(false)}
+        onClose={closeDeleteDialog}
         title="Move book to trash?"
         description="Readers will no longer see it on the shelf, but history is preserved if restored."
         size="sm"
@@ -2766,7 +2849,7 @@ export function BookDetailDialog({
               <Button
                 variant="secondary"
                 disabled={deleting}
-                onClick={() => setDeleteOpen(false)}
+                onClick={closeDeleteDialog}
               >
                 Cancel
               </Button>

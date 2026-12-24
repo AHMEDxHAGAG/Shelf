@@ -15,37 +15,41 @@ interface StageRect {
   height: number;
 }
 
-function measureDestination(): StageRect {
+const TARGET_WAIT_CAP_MS = 150;
+
+function findStageTargetRect(): StageRect | null {
   const targetEl =
     document.querySelector("[data-book-stage-target]") ??
     document.querySelector(".book-stage-face");
-  if (targetEl) {
-    const rect = targetEl.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      return {
-        left: rect.left,
-        top: rect.top,
-        width: rect.width,
-        height: rect.height,
-      };
-    }
-  }
+  if (!targetEl) return null;
+  const rect = targetEl.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  return {
+    left: rect.left,
+    top: rect.top,
+    width: rect.width,
+    height: rect.height,
+  };
+}
 
+function getFallbackDestination(): StageRect {
   const viewportWidth = window.innerWidth || 1280;
-  const compact = viewportWidth < 640;
-  const width = compact ? 160 : 176;
-  const height = compact ? 224 : 248;
-  const left = compact
-    ? Math.max(24, Math.round((viewportWidth - width) / 2))
-    : viewportWidth >= 1280
-      ? Math.round(
-          (viewportWidth - Math.min(viewportWidth, 1760)) / 2 +
-            Math.min(viewportWidth, 1760) -
-            248,
-        )
-      : Math.max(24, Math.round((viewportWidth - Math.min(viewportWidth, 1760)) / 2 + 48));
-  const top = compact ? 184 : 200;
-  return { left, top, width, height };
+  // Matches responsive .book-stage-volume sizes in BookDetailDialog.tsx:
+  // <640px: 67x96 (left-aligned), 640-1279px: 78x112 (left-aligned), >=1280px: 146x208 (right dossier).
+  if (viewportWidth < 640) {
+    return { left: 34, top: 138, width: 67, height: 96 };
+  }
+  if (viewportWidth < 1280) {
+    return { left: 46, top: 138, width: 78, height: 112 };
+  }
+  const containerWidth = Math.min(viewportWidth, 1760);
+  const containerLeft = (viewportWidth - containerWidth) / 2;
+  const asideRight = containerLeft + containerWidth - 48;
+  const asideInnerWidth = 280 - 28;
+  const width = 146;
+  const height = 208;
+  const left = Math.round(asideRight - asideInnerWidth / 2 - width / 2);
+  return { left, top: 146, width, height };
 }
 
 export function BookLaunchOverlay({ origin, reducedMotion, onDone }: BookLaunchOverlayProps) {
@@ -70,7 +74,78 @@ export function BookLaunchOverlay({ origin, reducedMotion, onDone }: BookLaunchO
       setTarget(null);
       return;
     }
-    setTarget(measureDestination());
+
+    const immediate = findStageTargetRect();
+    if (immediate) {
+      setTarget(immediate);
+      return;
+    }
+
+    // SelectedBook may still be mounting; wait briefly for [data-book-stage-target]
+    // before falling back so the cover does not snap across mismatched sizes/coords.
+    let settled = false;
+    let rafId: number | null = null;
+    let timerId: number | null = null;
+    let observer: MutationObserver | null = null;
+
+    const cleanup = () => {
+      if (observer) {
+        observer.disconnect();
+        observer = null;
+      }
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    const resolveTarget = (rect: StageRect) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      setTarget(rect);
+    };
+
+    const check = () => {
+      const found = findStageTargetRect();
+      if (found) {
+        resolveTarget(found);
+        return true;
+      }
+      return false;
+    };
+
+    if (typeof MutationObserver !== "undefined" && document.body) {
+      observer = new MutationObserver(() => {
+        check();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
+
+    const deadline = performance.now() + TARGET_WAIT_CAP_MS;
+    const tick = () => {
+      if (settled) return;
+      if (check()) return;
+      if (performance.now() >= deadline) {
+        resolveTarget(getFallbackDestination());
+        return;
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+
+    timerId = window.setTimeout(() => {
+      resolveTarget(findStageTargetRect() ?? getFallbackDestination());
+    }, TARGET_WAIT_CAP_MS);
+
+    return () => {
+      settled = true;
+      cleanup();
+    };
   }, [canAnimate, origin]);
 
   useLayoutEffect(() => {
