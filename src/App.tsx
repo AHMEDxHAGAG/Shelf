@@ -23,7 +23,7 @@ import { BookLaunchOverlay } from "@/features/shelf/BookLaunchOverlay";
 import { BookIndex } from "@/features/shelf/BookIndex";
 import { Shelf3D } from "@/features/shelf/Shelf3D";
 import type { BookLaunchOrigin } from "@/features/shelf/types";
-import { SPACE_NAME_MAX_LENGTH, SpaceSwitcher } from "@/features/spaces";
+import { DeleteSpaceDialog, SPACE_NAME_MAX_LENGTH, SpaceSwitcher } from "@/features/spaces";
 import { TrashPanel, useTrashCount } from "@/features/trash";
 import { createBookSounds, prefersReducedMotion, type BookSounds } from "@/lib/audio";
 import { useShelfPolling, type ShelfCache } from "@/queries/useShelfPolling";
@@ -35,7 +35,7 @@ type Space = components["schemas"]["Space"];
 type Profile = components["schemas"]["Profile"];
 type Invite = components["schemas"]["Invite"];
 type Card = components["schemas"]["Card"];
-type Panel = "members" | "invites" | "trash" | "rename";
+type Panel = "members" | "invites" | "trash" | "rename" | "delete-space";
 type Navigation = ReturnType<typeof useShelfRoute>["navigate"];
 
 const workspaceLayout = "mx-auto w-full max-w-[1760px] px-5 py-4 sm:px-8 sm:py-5 xl:px-12";
@@ -307,6 +307,14 @@ function AuthenticatedShelf({
     setSpaces((items) => items?.filter((item) => item.id !== id));
   }
 
+  // After a successful DELETE, land on the next remaining space (replace, so Back does
+  // not return to the deleted space) or on "/" where the welcome view shows when none remain.
+  function handleSpaceDeleted(id: string) {
+    const next = spaces?.find((item) => item.id !== id);
+    removeSpace(id);
+    navigate(next?.id, undefined, true);
+  }
+
   return (
     <>
       <SpaceSwitcher
@@ -363,6 +371,7 @@ function AuthenticatedShelf({
           onSpaceSaved={saveSpace}
           onRefreshSpaces={refreshSpaces}
           onMembershipChanged={updateSpaceMembership}
+          onDeleted={handleSpaceDeleted}
           onLeft={() => {
             removeSpace(space.id);
             navigate(undefined, undefined, true);
@@ -403,6 +412,7 @@ interface SpaceWorkspaceProps {
   onSpaceSaved: (space: Space) => void;
   onRefreshSpaces: () => void;
   onMembershipChanged: (spaceId: string, membership: Space["my_membership"]) => void;
+  onDeleted: (spaceId: string) => void;
   onLeft: () => void;
   onUnavailable: () => void;
 }
@@ -410,7 +420,7 @@ interface SpaceWorkspaceProps {
 function SpaceWorkspace({
   space, profile, cache, panelResetTick, selectedBookId, onSelectBook,
   sound, reducedMotion, onToggleSound, onBookOpenSound, onBookCloseSound,
-  onSpaceSaved, onRefreshSpaces, onMembershipChanged, onLeft, onUnavailable,
+  onSpaceSaved, onRefreshSpaces, onMembershipChanged, onDeleted, onLeft, onUnavailable,
 }: SpaceWorkspaceProps) {
   const { snapshot, error, unavailable, invalidate } = useShelfPolling(space.id, cache);
   const directory = useSpaceMembers(space.id, space.my_membership);
@@ -493,7 +503,7 @@ function SpaceWorkspace({
   useEffect(() => {
     if (!flags.can_add_books) setAddOpen(false);
     if ((panel === "invites" && !canSeeInvites) || (panel === "trash" && !flags.can_delete_books) ||
-        (panel === "rename" && !membership.is_owner)) setPanel(undefined);
+        ((panel === "rename" || panel === "delete-space") && !membership.is_owner)) setPanel(undefined);
   }, [canSeeInvites, flags.can_add_books, flags.can_delete_books, membership.is_owner, panel]);
 
   useEffect(() => {
@@ -771,6 +781,20 @@ function SpaceWorkspace({
                     ) : null}
                   </Button>
                 )}
+                {membership.is_owner && (
+                  <Button
+                    role="menuitem"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setSettings(false);
+                      setPanel("delete-space");
+                    }}
+                    className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-[#a23225] hover:bg-[#a23225]/8 hover:text-[#8d2a1f]"
+                  >
+                    <Trash2 size={14} aria-hidden="true" /> Delete space
+                  </Button>
+                )}
               </div>
             )}
           </div>
@@ -841,13 +865,26 @@ function SpaceWorkspace({
           invalidate();
         }} />
       )}
+      {!selectedBookId && panel === "delete-space" && membership.is_owner && (
+        <DeleteSpaceDialog space={space} latestRevision={snapshot?.revision ?? space.revision}
+          memberCount={memberList.length} returnFocusRef={manageButtonRef}
+          onClose={closePanel} onSpaceUpdated={onSpaceSaved}
+          onDeleted={() => onDeleted(space.id)} />
+      )}
       {!selectedBookId && panel === "members" && (
         <Dialog open onClose={closePanel} returnFocusRef={manageButtonRef} title="Space members" size="lg">
           {directory.error && <ErrorBanner message={directory.error} onRetry={() => void directory.refresh()} />}
           <MembersPanel spaceId={space.id} members={memberList} currentUserId={profile.id}
+            spaceRevision={snapshot?.revision ?? space.revision}
             canManage={membership.is_owner} hideHeading onLeftSpace={onLeft} onRefresh={directory.refresh}
             onMemberUpdated={(member) => { directory.update(member); invalidate(); }}
-            onMemberRemoved={(id) => { directory.remove(id); invalidate(); }} />
+            onMemberRemoved={(id) => { directory.remove(id); invalidate(); }}
+            onOwnershipTransferred={({ space: transferredSpace }) => {
+              if (transferredSpace) {
+                onSpaceSaved(transferredSpace);
+                invalidate();
+              }
+            }} />
         </Dialog>
       )}
       {!selectedBookId && panel === "invites" && canSeeInvites && (

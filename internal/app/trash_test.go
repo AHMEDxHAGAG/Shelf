@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	migrations "github.com/AHMEDxHAGAG/Shelf/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/books"
 	"github.com/AHMEDxHAGAG/Shelf/internal/spaces"
 	"github.com/google/uuid"
@@ -32,26 +31,7 @@ type trashPageResp struct {
 
 func trashIntegrationSetup(t *testing.T) phase4 {
 	t.Helper()
-	p := setupPhase4(t)
-	for _, version := range []string{"0002_cover_attempts", "0007_edition_pdfs"} {
-		script, err := migrations.Migrations.ReadFile("migrations/" + version + ".up.sql")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := p.database.Exec(t.Context(), string(script)); err != nil {
-			t.Fatalf("apply %s: %v", version, err)
-		}
-		down, err := migrations.Migrations.ReadFile("migrations/" + version + ".down.sql")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			if _, err := p.database.Exec(context.Background(), string(down)); err != nil {
-				t.Error(err)
-			}
-		})
-	}
-	return p
+	return setupPhase4(t)
 }
 
 func seedCover(t *testing.T, p phase4, spaceID uuid.UUID, uploader string) uuid.UUID {

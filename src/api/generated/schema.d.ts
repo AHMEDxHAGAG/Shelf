@@ -128,11 +128,38 @@ export interface paths {
         get: operations["getSpace"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a space
+         * @description Permanently deletes a space and its records (members, invites, books, editions, chapters, progress, and cover/PDF attachment rows). Cover and private PDF objects are queued in durable cleanup ledgers for asynchronous removal.
+         */
+        delete: operations["deleteSpace"];
         options?: never;
         head?: never;
         /** Rename a space */
         patch: operations["updateSpace"];
+        trace?: never;
+    };
+    "/spaces/{spaceId}/transfer-ownership": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Transfer space ownership
+         * @description Atomically promotes an active recipient to owner, updates the active owner witness, bumps the space revision, and applies previous_owner_action to the actor.
+         */
+        post: operations["transferSpaceOwnership"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/spaces/{spaceId}/members": {
@@ -1297,6 +1324,17 @@ export interface components {
             name: string;
             revision: components["schemas"]["Version"];
         };
+        TransferOwnership: {
+            revision: components["schemas"]["Version"];
+            target_user_id: string;
+            target_version: components["schemas"]["Version"];
+            /** @enum {string} */
+            previous_owner_action: "reader" | "leave" | "stay_owner";
+        };
+        TransferOwnershipResult: {
+            space: components["schemas"]["Space"] | null;
+            successor: components["schemas"]["Member"];
+        };
         /** @description An owner has all flags enabled. Demotion supplies explicit replacement flags. */
         UpdateMember: {
             version: components["schemas"]["Version"];
@@ -1992,6 +2030,8 @@ export interface components {
         ProviderId: string;
         /** @description Preferred Open Library edition ID. */
         ProviderEditionId: string;
+        /** @description Current space revision. */
+        Revision: components["schemas"]["Version"];
         /** @description Current membership version. */
         Version: components["schemas"]["Version"];
         /** @description Current version of the deleted book. */
@@ -2300,6 +2340,40 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    deleteSpace: {
+        parameters: {
+            query: {
+                /** @description Current space revision. */
+                revision: components["parameters"]["Revision"];
+            };
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The space was permanently deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
     updateSpace: {
         parameters: {
             query?: never;
@@ -2323,6 +2397,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Space"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    transferSpaceOwnership: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferOwnership"];
+            };
+        };
+        responses: {
+            /** @description Ownership transferred. space is null when previous_owner_action is leave. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferOwnershipResult"];
                 };
             };
             400: components["responses"]["Malformed"];

@@ -29,6 +29,8 @@ func Register(mux policy.Registrar, database *db.DB) {
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}", r.get)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/members", r.members)
 	mux.HandleFunc("PATCH /api/v1/spaces/{spaceId}", r.rename)
+	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}", r.delete)
+	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/transfer-ownership", r.transferOwnership)
 	mux.HandleFunc("PATCH /api/v1/spaces/{spaceId}/members/{userId}", r.updateMember)
 	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/members/{userId}", r.removeMember)
 	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/leave", r.leave)
