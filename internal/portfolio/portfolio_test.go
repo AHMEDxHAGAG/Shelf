@@ -587,15 +587,23 @@ func TestBuildPortfolioFiltersByReadingStatus(t *testing.T) {
 		{BookID: uuid.New(), Title: "Paused", Author: "C", NormTitle: "paused", NormAuthor: "c", EditionLabel: "Ed", TotalChapters: 10, CompletedChapters: 5, LastReadAt: &now, Status: "paused"},
 		{BookID: uuid.New(), Title: "Dropped", Author: "D", NormTitle: "dropped", NormAuthor: "d", EditionLabel: "Ed", TotalChapters: 10, CompletedChapters: 2, LastReadAt: &now, Status: "dnf"},
 		{BookID: uuid.New(), Title: "Done Zero", Author: "E", NormTitle: "done zero", NormAuthor: "e", EditionLabel: "Ed", Pages: intPtr(200), TotalChapters: 0, CompletedChapters: 0, LastReadAt: &now, Status: "finished"},
+		{BookID: uuid.New(), Title: "Page Zero", Author: "F", NormTitle: "page zero", NormAuthor: "f", EditionLabel: "Ed", Pages: intPtr(200), TotalChapters: 0, CompletedChapters: 0, CurrentPage: intPtr(70), LastReadAt: &now, Status: "reading"},
 	}
 	p := buildPortfolio(profile, rows)
 	if len(p.FinishedBooks) != 1 || p.FinishedBooks[0].Title != "Done Zero" || p.FinishedBooks[0].Percent != 100 {
 		t.Fatalf("unexpected finished books: %+v", p.FinishedBooks)
 	}
-	if len(p.CurrentlyReading) != 1 || p.CurrentlyReading[0].Title != "Reading" || p.CurrentlyReading[0].Percent != 40 {
-		t.Fatalf("unexpected currently reading: %+v", p.CurrentlyReading)
+	if len(p.CurrentlyReading) != 2 {
+		t.Fatalf("unexpected currently reading count: %+v", p.CurrentlyReading)
 	}
-	if p.Stats.BooksFinished != 1 || p.Stats.CurrentlyReading != 1 || p.Stats.PagesRead != 200 || p.Stats.ChaptersRead != 11 {
+	byTitle := make(map[string]PortfolioBook)
+	for _, b := range p.CurrentlyReading {
+		byTitle[b.Title] = b
+	}
+	if byTitle["Reading"].Percent != 40 || byTitle["Page Zero"].Percent != 35 {
+		t.Fatalf("unexpected currently reading percents: %+v", p.CurrentlyReading)
+	}
+	if p.Stats.BooksFinished != 1 || p.Stats.CurrentlyReading != 2 || p.Stats.PagesRead != 200 || p.Stats.ChaptersRead != 11 {
 		t.Fatalf("unexpected stats: %+v", p.Stats)
 	}
 }
@@ -642,6 +650,7 @@ func testIntegrationDB(t *testing.T) *db.DB {
 		"migrations/0004_reading_page.up.sql",
 		"migrations/0005_profile_identity.up.sql",
 		"migrations/0008_reading_status.up.sql",
+		"migrations/0009_page_tracking.up.sql",
 	}
 	for _, file := range migrationFiles {
 		script, err := migrations.Migrations.ReadFile(file)
@@ -656,6 +665,7 @@ func testIntegrationDB(t *testing.T) *db.DB {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		for _, file := range []string{
+			"migrations/0009_page_tracking.down.sql",
 			"migrations/0008_reading_status.down.sql",
 			"migrations/0005_profile_identity.down.sql",
 			"migrations/0004_reading_page.down.sql",

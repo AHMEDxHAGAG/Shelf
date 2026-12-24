@@ -740,7 +740,7 @@ export interface paths {
         get?: never;
         /**
          * Update my chapter position or page bookmark
-         * @description Atomically sets chapter checks for the edition, or updates the bookmarked page of the current chapter without changing chapter checks. Use version "0" to start tracking with current, finished, or reset mode.
+         * @description Atomically sets chapter checks for the edition, or updates the bookmarked page (for the current chapter, or for the edition directly when it has no chapters and a known page count) without changing chapter checks. Use version "0" to start tracking with current, finished, reset, or zero-chapter page mode.
          */
         put: operations["setChapterPosition"];
         post?: never;
@@ -1095,20 +1095,32 @@ export interface components {
             edition: components["schemas"]["EditionDraft"];
             decision?: components["schemas"]["Decision"];
         };
-        /** @description Use an active chapter ID to retain it. Omit the ID to create a chapter. */
+        /** @description Use an active chapter ID to retain it. Omit the ID to create a chapter. Omit start_page or end_page on an existing chapter to keep its value, or send null to clear it. */
         ChapterInput: {
             /** Format: uuid */
             id?: string;
             title: string;
+            /** @description Optional first page of the chapter. */
+            start_page?: number | null;
+            /** @description Optional last page of the chapter. Must be greater than or equal to start_page when both are set. */
+            end_page?: number | null;
         };
         NewChapterInput: {
             title: string;
+            /** @description Optional first page of the chapter. */
+            start_page?: number | null;
+            /** @description Optional last page of the chapter. Must be greater than or equal to start_page when both are set. */
+            end_page?: number | null;
         };
         Chapter: {
             /** Format: uuid */
             id: string;
             title: string;
             position: number;
+            /** @description Optional first page of the chapter. */
+            start_page?: number | null;
+            /** @description Optional last page of the chapter. */
+            end_page?: number | null;
         };
         EditionDraft: {
             label: string;
@@ -1202,7 +1214,7 @@ export interface components {
             status?: components["schemas"]["ReadingStatus"];
             done: number;
             total: number;
-            /** @description Floor of 100 times done divided by total. Null when total is zero. */
+            /** @description Floor of 100 times done divided by total (interpolated smoothly when the current chapter has a page range and current_page is set). When total is zero and the edition has pages > 0, returns 100 when finished, floor of 100 times current_page divided by pages when a page is saved, or null otherwise. */
             percent: number | null;
             /**
              * Format: uuid
@@ -1213,7 +1225,7 @@ export interface components {
             current_chapter_title?: string;
             /** @description Zero-based position of the current active unchecked chapter. Omitted when finished or when the edition has no active chapters. */
             current_chapter_position?: number;
-            /** @description Page bookmark for the current chapter, when set. Visible to members of the space. */
+            /** @description Page bookmark for the current chapter, or for the edition when it has no chapters and pages > 0. Visible to members of the space. */
             current_page?: number;
         };
         Mine: {
@@ -1223,7 +1235,7 @@ export interface components {
             status?: components["schemas"]["ReadingStatus"];
             done: number;
             total: number;
-            /** @description Floor of 100 times done divided by total. Null when total is zero. */
+            /** @description Floor of 100 times done divided by total (interpolated smoothly when the current chapter has a page range and current_page is set). When total is zero and the edition has pages > 0, returns 100 when finished, floor of 100 times current_page divided by pages when a page is saved, or null otherwise. */
             percent: number | null;
             /**
              * Format: uuid
@@ -1234,7 +1246,7 @@ export interface components {
             current_chapter_title?: string;
             /** @description Zero-based position of the current active unchecked chapter. Omitted when finished or when the edition has no active chapters. */
             current_chapter_position?: number;
-            /** @description Page bookmark for the current chapter, when set. Visible to members of the space. */
+            /** @description Page bookmark for the current chapter, or for the edition when it has no chapters and pages > 0. Visible to members of the space. */
             current_page?: number;
             version: components["schemas"]["Version"];
             checked_chapter_ids: string[];
@@ -1424,7 +1436,7 @@ export interface components {
             mode: "current" | "finished" | "reset" | "page";
             /**
              * Format: uuid
-             * @description Required for current and page modes. In page mode, it must match the tracked current chapter. Must be null or omitted for finished and reset.
+             * @description Required for current mode. In page mode, must match the tracked current chapter when the edition has chapters, or be null/omitted when the edition has no chapters and pages > 0. Must be null or omitted for finished and reset.
              */
             chapter_id?: string | null;
             /** @description Only set in page mode. Cannot exceed the page count when known. Null or omitted clears the page bookmark in page mode. */

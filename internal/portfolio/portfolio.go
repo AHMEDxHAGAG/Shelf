@@ -514,8 +514,9 @@ func buildPortfolio(profile profileRow, rows []trackedBookRow) Portfolio {
 		isFinished := row.Status == "finished" ||
 			(row.Status == "" && row.TotalChapters > 0 && row.CompletedChapters >= row.TotalChapters)
 		isReading := row.Status == "reading" ||
-			(row.Status == "" && row.TotalChapters > 0 && row.CompletedChapters < row.TotalChapters &&
-				(row.CompletedChapters > 0 || hasPageProgress))
+			(row.Status == "" && ((row.TotalChapters > 0 && row.CompletedChapters < row.TotalChapters &&
+				(row.CompletedChapters > 0 || hasPageProgress)) ||
+				(row.TotalChapters == 0 && hasPageProgress && row.Pages != nil && *row.Pages > 0)))
 
 		if !isFinished && !isReading {
 			continue
@@ -560,6 +561,8 @@ func buildPortfolio(profile profileRow, rows []trackedBookRow) Portfolio {
 		pct := 0
 		if row.TotalChapters > 0 {
 			pct = 100 * row.CompletedChapters / row.TotalChapters
+		} else if hasPageProgress && row.Pages != nil && *row.Pages > 0 {
+			pct = min(100, 100*(*row.CurrentPage)/(*row.Pages))
 		}
 		book := PortfolioBook{
 			BookID:            row.BookID,

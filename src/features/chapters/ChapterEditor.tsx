@@ -17,6 +17,10 @@ export interface ChapterEditorRow {
   key: string;
   id?: string;
   title: string;
+  startPage?: string;
+  endPage?: string;
+  hadStartPage?: boolean;
+  hadEndPage?: boolean;
 }
 
 export interface ChapterEditorProps {
@@ -26,6 +30,7 @@ export interface ChapterEditorProps {
   olEntries?: readonly OpenLibraryTocEntry[];
   onFetchChapters?: () => Promise<{ chapters: readonly { title: string }[]; source: "ol" | "catalog" | null }>;
   canFetchChapters?: boolean;
+  maxPage?: number | null;
   disabled?: boolean;
   className?: string;
 }
@@ -34,22 +39,81 @@ type EditorTab = "manual" | "paste" | "ol";
 
 let localRowCounter = 0;
 
-export function createChapterRow(title = "", id?: string): ChapterEditorRow {
+export function createChapterRow(
+  title = "",
+  id?: string,
+  startPage?: number | null,
+  endPage?: number | null,
+): ChapterEditorRow {
   localRowCounter += 1;
-  return id !== undefined
-    ? { key: `chapter-row-${localRowCounter}`, id, title }
-    : { key: `chapter-row-${localRowCounter}`, title };
+  return {
+    key: `chapter-row-${localRowCounter}`,
+    ...(id !== undefined ? { id } : {}),
+    title,
+    ...(startPage != null ? { startPage: String(startPage), hadStartPage: true } : {}),
+    ...(endPage != null ? { endPage: String(endPage), hadEndPage: true } : {}),
+  };
 }
 
 export function chaptersToRows(chapters: readonly ChapterInput[]): ChapterEditorRow[] {
-  return chapters.map((chapter) => createChapterRow(chapter.title, chapter.id));
+  return chapters.map((chapter) =>
+    createChapterRow(chapter.title, chapter.id, chapter.start_page, chapter.end_page),
+  );
+}
+
+function parseOptionalPage(raw: string | undefined): number | null {
+  const trimmed = raw?.trim() ?? "";
+  if (!trimmed) return null;
+  if (!/^\d+$/.test(trimmed)) return NaN;
+  return Number(trimmed);
+}
+
+export function validateChapterPageRanges(
+  rows: readonly ChapterEditorRow[],
+  maxPage?: number | null,
+): string | null {
+  const limit = maxPage != null && maxPage > 0 ? maxPage : 100_000;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (!row.title.trim()) continue;
+    const start = parseOptionalPage(row.startPage);
+    const end = parseOptionalPage(row.endPage);
+    if (Number.isNaN(start) || (start !== null && (!Number.isInteger(start) || start < 1 || start > limit))) {
+      return `Chapter ${i + 1} start page must be a whole number between 1 and ${limit.toLocaleString()}.`;
+    }
+    if (Number.isNaN(end) || (end !== null && (!Number.isInteger(end) || end < 1 || end > limit))) {
+      return `Chapter ${i + 1} end page must be a whole number between 1 and ${limit.toLocaleString()}.`;
+    }
+    if (start !== null && end !== null && end < start) {
+      return `Chapter ${i + 1} end page must be greater than or equal to its start page.`;
+    }
+  }
+  return null;
 }
 
 export function rowsToChapterInputs(rows: readonly ChapterEditorRow[]): ChapterInput[] {
   return rows
-    .map((row) => ({ id: row.id, title: row.title.trim() }))
+    .map((row) => ({
+      id: row.id,
+      title: row.title.trim(),
+      startRaw: row.startPage,
+      endRaw: row.endPage,
+      hadStartPage: Boolean(row.hadStartPage),
+      hadEndPage: Boolean(row.hadEndPage),
+    }))
     .filter((chapter) => chapter.title.length > 0)
-    .map((chapter) => (chapter.id ? { id: chapter.id, title: chapter.title } : { title: chapter.title }));
+    .map((chapter) => {
+      const start = parseOptionalPage(chapter.startRaw);
+      const end = parseOptionalPage(chapter.endRaw);
+      const start_page = start !== null && !Number.isNaN(start) ? start : null;
+      const end_page = end !== null && !Number.isNaN(end) ? end : null;
+      return {
+        ...(chapter.id ? { id: chapter.id } : {}),
+        title: chapter.title,
+        ...(start_page !== null || (chapter.id && chapter.hadStartPage) ? { start_page } : {}),
+        ...(end_page !== null || (chapter.id && chapter.hadEndPage) ? { end_page } : {}),
+      };
+    });
 }
 
 function normalizeOlLabel(entry: OpenLibraryTocEntry): string {
@@ -97,7 +161,14 @@ export function buildReplacedChapterRows(
     const matched = bucket?.shift();
     if (matched?.id) {
       preservedCount += 1;
-      return createChapterRow(trimmed, matched.id);
+      const start = parseOptionalPage(matched.startPage);
+      const end = parseOptionalPage(matched.endPage);
+      return createChapterRow(
+        trimmed,
+        matched.id,
+        start !== null && !Number.isNaN(start) ? start : null,
+        end !== null && !Number.isNaN(end) ? end : null,
+      );
     }
     return createChapterRow(trimmed);
   });
@@ -127,6 +198,7 @@ export function ChapterEditor({
   olEntries,
   onFetchChapters,
   canFetchChapters = true,
+  maxPage = null,
   disabled = false,
   className,
 }: ChapterEditorProps) {
@@ -193,6 +265,14 @@ export function ChapterEditor({
     setPendingReplace(null);
     onChange(
       rows.map((row) => (row.key === key ? { ...row, title: nextTitle } : row)),
+      tocSource,
+    );
+  }
+
+  function handleUpdateRowPage(key: string, field: "startPage" | "endPage", value: string) {
+    setPendingReplace(null);
+    onChange(
+      rows.map((row) => (row.key === key ? { ...row, [field]: value } : row)),
       tocSource,
     );
   }
@@ -614,6 +694,33 @@ export function ChapterEditor({
                     placeholder={`Chapter ${index + 1}`}
                     className="min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-canvas/50 px-3 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
                   />
+                  <div className="hidden shrink-0 items-center gap-1 sm:flex">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      aria-label={`Chapter ${index + 1} start page`}
+                      disabled={disabled}
+                      value={row.startPage ?? ""}
+                      onChange={(event) => handleUpdateRowPage(row.key, "startPage", event.target.value)}
+                      placeholder="p."
+                      title={maxPage ? `Start page (1–${maxPage.toLocaleString()})` : "Optional start page"}
+                      className="min-h-11 w-14 rounded-lg border border-line bg-canvas/50 px-2 py-2 text-center text-xs text-ink tabular-nums placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                    />
+                    <span aria-hidden="true" className="text-xs text-muted">–</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      aria-label={`Chapter ${index + 1} end page`}
+                      disabled={disabled}
+                      value={row.endPage ?? ""}
+                      onChange={(event) => handleUpdateRowPage(row.key, "endPage", event.target.value)}
+                      placeholder="end"
+                      title={maxPage ? `End page (1–${maxPage.toLocaleString()})` : "Optional end page"}
+                      className="min-h-11 w-14 rounded-lg border border-line bg-canvas/50 px-2 py-2 text-center text-xs text-ink tabular-nums placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                    />
+                  </div>
                   <div className="flex shrink-0 items-center gap-0.5">
                     <Button
                       variant="ghost"
@@ -714,6 +821,11 @@ export function EditChaptersDialog({
   }, [open, edition]);
 
   async function submitChapters(confirmRemovalDigest?: string) {
+    const pageError = validateChapterPageRanges(rows, edition.pages);
+    if (pageError) {
+      setError(pageError);
+      return;
+    }
     const chapters = rowsToChapterInputs(rows);
     if (chapters.length > MAX_CHAPTERS) {
       setError(`An edition can have at most ${MAX_CHAPTERS.toLocaleString()} chapters.`);
@@ -828,6 +940,7 @@ export function EditChaptersDialog({
               : undefined
           }
           canFetchChapters={Boolean(bookTitle?.trim())}
+          maxPage={edition.pages}
           disabled={saving}
           onChange={(nextRows, nextSource) => {
             setRows(nextRows);
