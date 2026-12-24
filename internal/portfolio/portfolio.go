@@ -146,6 +146,7 @@ type trackedBookRow struct {
 	CompletedChapters int
 	LastReadAt        *time.Time
 	CurrentPage       *int
+	Status            string
 }
 
 type routes struct {
@@ -373,7 +374,7 @@ func assignAutoHandle(ctx context.Context, tx pgx.Tx, userID, displayName string
 func loadTrackedBooks(ctx context.Context, q db.Queryer, userID string) ([]trackedBookRow, error) {
 	rows, err := q.Query(ctx, `
 		WITH active_tracking AS (
-			SELECT t.space_id, t.book_id, t.user_id, t.edition_id, t.current_page, t.updated_at,
+			SELECT t.space_id, t.book_id, t.user_id, t.edition_id, t.status, t.current_page, t.updated_at,
 				b.title, b.author, b.norm_title, b.norm_author,
 				cv.public_url AS cover_url,
 				e.label AS edition_label, e.pages
@@ -405,8 +406,9 @@ func loadTrackedBooks(ctx context.Context, q db.Queryer, userID string) ([]track
 			t.cover_url, t.edition_label, t.pages,
 			coalesce(tot.total_chapters, 0),
 			coalesce(chk.completed_chapters, 0),
-			coalesce(chk.last_read_at, CASE WHEN t.current_page > 0 THEN t.updated_at END),
-			t.current_page
+			coalesce(chk.last_read_at, CASE WHEN t.current_page > 0 OR t.status = 'finished' THEN t.updated_at END),
+			t.current_page,
+			t.status
 		FROM active_tracking t
 		LEFT JOIN totals tot USING (edition_id)
 		LEFT JOIN checked chk USING (space_id, book_id)`, userID)
@@ -431,6 +433,7 @@ func loadTrackedBooks(ctx context.Context, q db.Queryer, userID string) ([]track
 			&row.CompletedChapters,
 			&row.LastReadAt,
 			&row.CurrentPage,
+			&row.Status,
 		); err != nil {
 			return nil, err
 		}
@@ -505,7 +508,17 @@ func buildPortfolio(profile profileRow, rows []trackedBookRow) Portfolio {
 	for _, row := range rows {
 		chaptersRead += row.CompletedChapters
 		hasPageProgress := row.CurrentPage != nil && *row.CurrentPage > 0
-		if row.TotalChapters <= 0 || (row.CompletedChapters <= 0 && !hasPageProgress) {
+
+		// Classify using explicit reading status; fall back to chapter counts only
+		// for legacy rows without a status value.
+		isFinished := row.Status == "finished" ||
+			(row.Status == "" && row.TotalChapters > 0 && row.CompletedChapters >= row.TotalChapters)
+		isReading := row.Status == "reading" ||
+			(row.Status == "" && ((row.TotalChapters > 0 && row.CompletedChapters < row.TotalChapters &&
+				(row.CompletedChapters > 0 || hasPageProgress)) ||
+				(row.TotalChapters == 0 && hasPageProgress && row.Pages != nil && *row.Pages > 0)))
+
+		if !isFinished && !isReading {
 			continue
 		}
 
@@ -516,11 +529,15 @@ func buildPortfolio(profile profileRow, rows []trackedBookRow) Portfolio {
 		}
 		key := bookKey{normTitle: row.NormTitle, normAuthor: row.NormAuthor}
 
-		if row.CompletedChapters >= row.TotalChapters {
+		if isFinished {
 			var finishedAt *time.Time
 			if lastRead != nil {
 				t := *lastRead
 				finishedAt = &t
+			}
+			pct := 100
+			if row.TotalChapters > 0 {
+				pct = 100 * row.CompletedChapters / row.TotalChapters
 			}
 			book := PortfolioBook{
 				BookID:            row.BookID,
@@ -531,7 +548,7 @@ func buildPortfolio(profile profileRow, rows []trackedBookRow) Portfolio {
 				Pages:             row.Pages,
 				TotalChapters:     row.TotalChapters,
 				CompletedChapters: row.CompletedChapters,
-				Percent:           100,
+				Percent:           pct,
 				FinishedAt:        finishedAt,
 				LastReadAt:        lastRead,
 			}
@@ -541,7 +558,12 @@ func buildPortfolio(profile profileRow, rows []trackedBookRow) Portfolio {
 			continue
 		}
 
-		pct := 100 * row.CompletedChapters / row.TotalChapters
+		pct := 0
+		if row.TotalChapters > 0 {
+			pct = 100 * row.CompletedChapters / row.TotalChapters
+		} else if hasPageProgress && row.Pages != nil && *row.Pages > 0 {
+			pct = min(100, 100*(*row.CurrentPage)/(*row.Pages))
+		}
 		book := PortfolioBook{
 			BookID:            row.BookID,
 			Title:             row.Title,

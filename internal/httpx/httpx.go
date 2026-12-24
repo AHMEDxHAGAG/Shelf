@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"strconv"
@@ -27,6 +28,11 @@ func RequestID(next http.Handler) http.Handler {
 		w.Header().Set("X-Request-ID", id)
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id)))
 	})
+}
+
+func RequestIDFromContext(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
 }
 
 type Error struct {
@@ -82,6 +88,16 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	if !ok {
 		id = uuid.NewString()
 		w.Header().Set("X-Request-ID", id)
+	}
+	if apiErr.Status == http.StatusInternalServerError {
+		slog.ErrorContext(r.Context(), "unexpected server error",
+			"request_id", id,
+			"method", r.Method,
+			"path", r.URL.Path,
+			"status", apiErr.Status,
+			"code", apiErr.Code,
+			"err", err,
+		)
 	}
 	if apiErr.Status == http.StatusUnauthorized && strings.HasPrefix(r.URL.Path, "/api/v1/") {
 		w.Header().Set("WWW-Authenticate", "Bearer")

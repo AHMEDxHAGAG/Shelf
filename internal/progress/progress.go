@@ -13,16 +13,36 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+type ReadingStatus string
+
+const (
+	StatusWantToRead ReadingStatus = "want_to_read"
+	StatusReading    ReadingStatus = "reading"
+	StatusPaused     ReadingStatus = "paused"
+	StatusFinished   ReadingStatus = "finished"
+	StatusDNF        ReadingStatus = "dnf"
+)
+
+func ValidStatus(s ReadingStatus) bool {
+	switch s {
+	case StatusWantToRead, StatusReading, StatusPaused, StatusFinished, StatusDNF:
+		return true
+	default:
+		return false
+	}
+}
+
 type Reader struct {
-	UserID                 string     `json:"user_id"`
-	EditionID              uuid.UUID  `json:"edition_id"`
-	Done                   int        `json:"done"`
-	Total                  int        `json:"total"`
-	Percent                *int       `json:"percent"`
-	CurrentChapterID       *uuid.UUID `json:"current_chapter_id,omitempty"`
-	CurrentChapterTitle    *string    `json:"current_chapter_title,omitempty"`
-	CurrentChapterPosition *int       `json:"current_chapter_position,omitempty"`
-	CurrentPage            *int       `json:"current_page,omitempty"`
+	UserID                 string        `json:"user_id"`
+	EditionID              uuid.UUID     `json:"edition_id"`
+	Status                 ReadingStatus `json:"status,omitempty"`
+	Done                   int           `json:"done"`
+	Total                  int           `json:"total"`
+	Percent                *int          `json:"percent"`
+	CurrentChapterID       *uuid.UUID    `json:"current_chapter_id,omitempty"`
+	CurrentChapterTitle    *string       `json:"current_chapter_title,omitempty"`
+	CurrentChapterPosition *int          `json:"current_chapter_position,omitempty"`
+	CurrentPage            *int          `json:"current_page,omitempty"`
 }
 
 type Mine struct {
@@ -44,6 +64,31 @@ func percent(done, total int) *int {
 	return &value
 }
 
+func readerPercent(status ReadingStatus, done, total int, currentPage, editionPages, curStartPage, curEndPage *int) *int {
+	if total == 0 {
+		if editionPages != nil && *editionPages > 0 {
+			if status == StatusFinished {
+				value := 100
+				return &value
+			}
+			if currentPage != nil && *currentPage > 0 {
+				value := min(100, 100*(*currentPage)/(*editionPages))
+				return &value
+			}
+		}
+		return nil
+	}
+	base := 100 * done / total
+	if status != StatusFinished && currentPage != nil && curStartPage != nil && curEndPage != nil &&
+		*curEndPage >= *curStartPage && *currentPage >= *curStartPage && *currentPage <= *curEndPage {
+		span := *curEndPage - *curStartPage + 1
+		intra := (100 * (*currentPage - *curStartPage)) / (span * total)
+		value := min(99, base+intra)
+		return &value
+	}
+	return &base
+}
+
 func ListReaders(ctx context.Context, q db.Queryer, spaceID uuid.UUID, bookID *uuid.UUID) (map[uuid.UUID][]Reader, error) {
 	var ids []uuid.UUID
 	if bookID != nil {
@@ -55,7 +100,7 @@ func ListReaders(ctx context.Context, q db.Queryer, spaceID uuid.UUID, bookID *u
 func ListReadersForBooks(ctx context.Context, q db.Queryer, spaceID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID][]Reader, error) {
 	rows, err := q.Query(ctx, `
 		WITH active_tracking AS (
-			SELECT t.space_id, t.book_id, t.user_id, t.edition_id, t.page_chapter_id, t.current_page
+			SELECT t.space_id, t.book_id, t.user_id, t.edition_id, t.status, t.page_chapter_id, t.current_page
 			FROM shelf.tracking t
 			JOIN shelf.members m USING (space_id, user_id)
 			JOIN shelf.books b ON (b.space_id, b.id) = (t.space_id, t.book_id)
@@ -73,12 +118,19 @@ func ListReadersForBooks(ctx context.Context, q db.Queryer, spaceID uuid.UUID, i
 			JOIN shelf.chapters c ON (c.edition_id, c.id) = (k.edition_id, k.chapter_id)
 			WHERE c.retired_at IS NULL GROUP BY t.book_id, t.user_id
 		)
-		SELECT t.book_id, t.user_id, t.edition_id, coalesce(k.done, 0), coalesce(c.total, 0),
-			cur.id, cur.title, cur.position, CASE WHEN t.page_chapter_id = cur.id THEN t.current_page END
-		FROM active_tracking t LEFT JOIN totals c USING (edition_id)
-		LEFT JOIN checked k USING (book_id, user_id)
+		SELECT t.book_id, t.user_id, t.edition_id, t.status, coalesce(k.done, 0), coalesce(c.total, 0),
+			cur.id, cur.title, cur.position,
+			CASE
+				WHEN coalesce(c.total, 0) = 0 AND t.page_chapter_id IS NULL THEN t.current_page
+				WHEN t.page_chapter_id = cur.id THEN t.current_page
+			END,
+			e.pages, cur.start_page, cur.end_page
+		FROM active_tracking t
+		JOIN shelf.editions e ON e.id = t.edition_id
+		LEFT JOIN totals c ON c.edition_id = t.edition_id
+		LEFT JOIN checked k ON (k.book_id, k.user_id) = (t.book_id, t.user_id)
 		LEFT JOIN LATERAL (
-			SELECT ch.id, ch.title, ch.position
+			SELECT ch.id, ch.title, ch.position, ch.start_page, ch.end_page
 			FROM shelf.chapters ch
 			WHERE ch.edition_id = t.edition_id
 				AND ch.retired_at IS NULL
@@ -102,20 +154,25 @@ func ListReadersForBooks(ctx context.Context, q db.Queryer, spaceID uuid.UUID, i
 	for rows.Next() {
 		var id uuid.UUID
 		var reader Reader
+		var editionPages, curStartPage, curEndPage *int
 		if err := rows.Scan(
 			&id,
 			&reader.UserID,
 			&reader.EditionID,
+			&reader.Status,
 			&reader.Done,
 			&reader.Total,
 			&reader.CurrentChapterID,
 			&reader.CurrentChapterTitle,
 			&reader.CurrentChapterPosition,
 			&reader.CurrentPage,
+			&editionPages,
+			&curStartPage,
+			&curEndPage,
 		); err != nil {
 			return nil, err
 		}
-		reader.Percent = percent(reader.Done, reader.Total)
+		reader.Percent = readerPercent(reader.Status, reader.Done, reader.Total, reader.CurrentPage, editionPages, curStartPage, curEndPage)
 		readers[id] = append(readers[id], reader)
 	}
 	return readers, rows.Err()
@@ -123,9 +180,10 @@ func ListReadersForBooks(ctx context.Context, q db.Queryer, spaceID uuid.UUID, i
 
 func getMine(ctx context.Context, q db.Queryer, spaceID, bookID uuid.UUID, sub string) (*Mine, error) {
 	mine := Mine{Reader: Reader{UserID: sub}}
+	var editionPages, curStartPage, curEndPage *int
 	err := q.QueryRow(ctx, `
-		SELECT t.edition_id, t.version::text,
-			(SELECT count(*) FROM shelf.chapters c WHERE c.edition_id = t.edition_id AND c.retired_at IS NULL),
+		SELECT t.edition_id, t.status, t.version::text,
+			coalesce(tot.total, 0),
 			ARRAY(
 				SELECT c.id FROM shelf.chapter_checks k
 				JOIN shelf.chapters c ON (c.edition_id, c.id) = (k.edition_id, k.chapter_id)
@@ -133,10 +191,20 @@ func getMine(ctx context.Context, q db.Queryer, spaceID, bookID uuid.UUID, sub s
 					AND c.retired_at IS NULL
 				ORDER BY c.position
 			),
-			cur.id, cur.title, cur.position, CASE WHEN t.page_chapter_id = cur.id THEN t.current_page END
+			cur.id, cur.title, cur.position,
+			CASE
+				WHEN coalesce(tot.total, 0) = 0 AND t.page_chapter_id IS NULL THEN t.current_page
+				WHEN t.page_chapter_id = cur.id THEN t.current_page
+			END,
+			e.pages, cur.start_page, cur.end_page
 		FROM shelf.tracking t
+		JOIN shelf.editions e ON e.id = t.edition_id
 		LEFT JOIN LATERAL (
-			SELECT ch.id, ch.title, ch.position
+			SELECT count(*)::int AS total FROM shelf.chapters c
+			WHERE c.edition_id = t.edition_id AND c.retired_at IS NULL
+		) tot ON true
+		LEFT JOIN LATERAL (
+			SELECT ch.id, ch.title, ch.position, ch.start_page, ch.end_page
 			FROM shelf.chapters ch
 			WHERE ch.edition_id = t.edition_id
 				AND ch.retired_at IS NULL
@@ -154,6 +222,7 @@ func getMine(ctx context.Context, q db.Queryer, spaceID, bookID uuid.UUID, sub s
 		WHERE t.space_id = $1 AND t.book_id = $2 AND t.user_id = $3`,
 		spaceID, bookID, sub).Scan(
 		&mine.EditionID,
+		&mine.Status,
 		&mine.Version,
 		&mine.Total,
 		&mine.Checked,
@@ -161,6 +230,9 @@ func getMine(ctx context.Context, q db.Queryer, spaceID, bookID uuid.UUID, sub s
 		&mine.CurrentChapterTitle,
 		&mine.CurrentChapterPosition,
 		&mine.CurrentPage,
+		&editionPages,
+		&curStartPage,
+		&curEndPage,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -169,7 +241,7 @@ func getMine(ctx context.Context, q db.Queryer, spaceID, bookID uuid.UUID, sub s
 		return nil, err
 	}
 	mine.Done = len(mine.Checked)
-	mine.Percent = percent(mine.Done, mine.Total)
+	mine.Percent = readerPercent(mine.Status, mine.Done, mine.Total, mine.CurrentPage, editionPages, curStartPage, curEndPage)
 	return &mine, nil
 }
 
@@ -179,6 +251,7 @@ func Register(mux policy.Registrar, database *db.DB) {
 	r := routes{database}
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/books/{bookId}/progress", r.get)
 	mux.HandleFunc("PUT /api/v1/spaces/{spaceId}/books/{bookId}/progress/me", r.selectEdition)
+	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/books/{bookId}/progress/me", r.deleteMine)
 	mux.HandleFunc("PUT /api/v1/spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters/{chapterId}/check", r.check)
 	mux.HandleFunc("PUT /api/v1/spaces/{spaceId}/books/{bookId}/editions/{editionId}/progress/position", r.setPosition)
 }
@@ -246,21 +319,34 @@ func (r routes) selectEdition(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	var input struct {
-		Edition string `json:"edition_id"`
-		Version string `json:"version"`
+		Edition string  `json:"edition_id"`
+		Version string  `json:"version"`
+		Status  *string `json:"status"`
 	}
 	if err := httpx.DecodeJSON(w, req, &input); err != nil {
 		httpx.WriteError(w, req, err)
 		return
 	}
+	var invalid []string
 	editionID, ok := httpx.ParseUUID(input.Edition)
 	if !ok {
-		httpx.WriteError(w, req, httpx.Invalid("edition_id"))
-		return
+		invalid = append(invalid, "edition_id")
 	}
 	version, ok := httpx.ParseVersion(input.Version, true)
 	if !ok {
-		httpx.WriteError(w, req, httpx.Invalid("version"))
+		invalid = append(invalid, "version")
+	}
+	var requestedStatus *ReadingStatus
+	if input.Status != nil {
+		status := ReadingStatus(*input.Status)
+		if !ValidStatus(status) {
+			invalid = append(invalid, "status")
+		} else {
+			requestedStatus = &status
+		}
+	}
+	if len(invalid) > 0 {
+		httpx.WriteError(w, req, httpx.Invalid(invalid...))
 		return
 	}
 	r.write(w, req, spaceID, bookID, func(ctx context.Context, tx pgx.Tx, sub string) (bool, error) {
@@ -271,13 +357,18 @@ func (r routes) selectEdition(w http.ResponseWriter, req *http.Request) {
 			return false, err
 		}
 		var currentEdition uuid.UUID
+		var currentStatus ReadingStatus
 		var currentVersion int64
-		err := tx.QueryRow(ctx, `SELECT edition_id, version FROM shelf.tracking
+		err := tx.QueryRow(ctx, `SELECT edition_id, status, version FROM shelf.tracking
 			WHERE space_id = $1 AND book_id = $2 AND user_id = $3 FOR UPDATE`, spaceID, bookID, sub).
-			Scan(&currentEdition, &currentVersion)
+			Scan(&currentEdition, &currentStatus, &currentVersion)
 		if errors.Is(err, pgx.ErrNoRows) && version == 0 {
-			_, err := tx.Exec(ctx, `INSERT INTO shelf.tracking (space_id, book_id, user_id, edition_id)
-				VALUES ($1, $2, $3, $4)`, spaceID, bookID, sub, editionID)
+			status := StatusWantToRead
+			if requestedStatus != nil {
+				status = *requestedStatus
+			}
+			_, err := tx.Exec(ctx, `INSERT INTO shelf.tracking (space_id, book_id, user_id, edition_id, status)
+				VALUES ($1, $2, $3, $4, $5)`, spaceID, bookID, sub, editionID, status)
 			return true, err
 		}
 		if err != nil {
@@ -286,14 +377,60 @@ func (r routes) selectEdition(w http.ResponseWriter, req *http.Request) {
 		if currentVersion != version {
 			return false, staleVersion("tracking_version", currentVersion)
 		}
-		if currentEdition == editionID {
+		nextStatus := currentStatus
+		if requestedStatus != nil {
+			nextStatus = *requestedStatus
+		}
+		if currentEdition == editionID && nextStatus == currentStatus {
 			return false, nil
 		}
-		_, err = tx.Exec(ctx, `UPDATE shelf.tracking SET edition_id = $4, page_chapter_id = NULL, current_page = NULL,
-			version = version + 1, updated_at = now()
-			WHERE space_id = $1 AND book_id = $2 AND user_id = $3`, spaceID, bookID, sub, editionID)
+		if currentEdition != editionID {
+			_, err = tx.Exec(ctx, `UPDATE shelf.tracking SET edition_id = $4, status = $5, page_chapter_id = NULL, current_page = NULL,
+				version = version + 1, updated_at = now()
+				WHERE space_id = $1 AND book_id = $2 AND user_id = $3`, spaceID, bookID, sub, editionID, nextStatus)
+			return true, err
+		}
+		_, err = tx.Exec(ctx, `UPDATE shelf.tracking SET status = $4, version = version + 1, updated_at = now()
+			WHERE space_id = $1 AND book_id = $2 AND user_id = $3`, spaceID, bookID, sub, nextStatus)
 		return true, err
 	})
+}
+
+func (r routes) deleteMine(w http.ResponseWriter, req *http.Request) {
+	spaceID, bookID, err := BookPath(req)
+	if err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	sub := auth.Subject(req.Context())
+	err = r.database.WithSpaceLock(req.Context(), spaceID, func(ctx context.Context, tx pgx.Tx, _ int64) error {
+		if _, err := policy.RequireRoute(ctx, tx, spaceID, sub, req); err != nil {
+			return err
+		}
+		var exists int
+		if err := tx.QueryRow(ctx, `SELECT 1 FROM shelf.books WHERE space_id = $1 AND id = $2 AND active`,
+			spaceID, bookID).Scan(&exists); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM shelf.chapter_checks
+			WHERE space_id = $1 AND book_id = $2 AND user_id = $3`, spaceID, bookID, sub); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM shelf.tracking
+			WHERE space_id = $1 AND book_id = $2 AND user_id = $3`, spaceID, bookID, sub)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() > 0 {
+			return db.BumpRevision(ctx, tx, spaceID)
+		}
+		return nil
+	})
+	if err != nil {
+		httpx.WriteError(w, req, policy.Missing(err))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (r routes) check(w http.ResponseWriter, req *http.Request) {
@@ -370,7 +507,14 @@ func (r routes) check(w http.ResponseWriter, req *http.Request) {
 		if err != nil || tag.RowsAffected() == 0 {
 			return false, err
 		}
-		_, err = tx.Exec(ctx, `WITH cur AS (
+		_, err = tx.Exec(ctx, `WITH stats AS (
+				SELECT
+					(SELECT count(*) FROM shelf.chapters c WHERE c.edition_id = $4 AND c.retired_at IS NULL) AS total,
+					(SELECT count(*) FROM shelf.chapter_checks ck
+						JOIN shelf.chapters c ON (c.edition_id, c.id) = (ck.edition_id, ck.chapter_id)
+						WHERE ck.space_id = $1 AND ck.user_id = $3 AND ck.book_id = $2 AND ck.edition_id = $4
+							AND c.retired_at IS NULL) AS done
+			), cur AS (
 				SELECT ch.id
 				FROM shelf.chapters ch
 				WHERE ch.edition_id = $4
@@ -387,6 +531,11 @@ func (r routes) check(w http.ResponseWriter, req *http.Request) {
 				LIMIT 1
 			)
 			UPDATE shelf.tracking t SET version = t.version + 1, updated_at = now(),
+				status = CASE
+					WHEN (SELECT total FROM stats) > 0 AND (SELECT done FROM stats) >= (SELECT total FROM stats) THEN 'finished'
+					WHEN (SELECT done FROM stats) > 0 THEN 'reading'
+					ELSE 'want_to_read'
+				END,
 				page_chapter_id = CASE WHEN t.page_chapter_id IS DISTINCT FROM (SELECT id FROM cur) THEN NULL ELSE t.page_chapter_id END,
 				current_page = CASE WHEN t.page_chapter_id IS DISTINCT FROM (SELECT id FROM cur) THEN NULL ELSE t.current_page END
 			WHERE t.space_id = $1 AND t.book_id = $2 AND t.user_id = $3`, spaceID, bookID, sub, editionID)
@@ -424,14 +573,23 @@ func parsePositionInput(input positionInput) (parsedPosition, []string) {
 	var fields []string
 
 	switch positionMode(input.Mode) {
-	case positionCurrent, positionPage:
-		parsed.mode = positionMode(input.Mode)
+	case positionCurrent:
+		parsed.mode = positionCurrent
 		if input.ChapterID == nil {
 			fields = append(fields, "chapter_id")
 		} else if id, ok := httpx.ParseUUID(*input.ChapterID); !ok {
 			fields = append(fields, "chapter_id")
 		} else {
 			parsed.chapterID = id
+		}
+	case positionPage:
+		parsed.mode = positionPage
+		if input.ChapterID != nil {
+			if id, ok := httpx.ParseUUID(*input.ChapterID); !ok {
+				fields = append(fields, "chapter_id")
+			} else {
+				parsed.chapterID = id
+			}
 		}
 	case positionFinished, positionReset:
 		parsed.mode = positionMode(input.Mode)
@@ -451,7 +609,7 @@ func parsePositionInput(input positionInput) (parsedPosition, []string) {
 		fields = append(fields, "page")
 	}
 
-	version, validVersion := httpx.ParseVersion(input.Version, parsed.mode != positionPage)
+	version, validVersion := httpx.ParseVersion(input.Version, true)
 	if !validVersion {
 		fields = append(fields, "version")
 	} else {
@@ -520,6 +678,40 @@ func (r routes) setPosition(w http.ResponseWriter, req *http.Request) {
 			if input.Page != nil && editionPages != nil && *input.Page > *editionPages {
 				return false, httpx.Invalid("page")
 			}
+			if parsed.chapterID == uuid.Nil {
+				var totalChapters int
+				if err := tx.QueryRow(ctx, `SELECT count(*) FROM shelf.chapters
+					WHERE edition_id = $1 AND retired_at IS NULL`, editionID).Scan(&totalChapters); err != nil {
+					return false, err
+				}
+				if totalChapters > 0 {
+					return false, httpx.Invalid("chapter_id")
+				}
+				if editionPages == nil || *editionPages <= 0 {
+					return false, httpx.Invalid("page")
+				}
+				if needInsert {
+					if input.Page == nil {
+						return false, pgx.ErrNoRows
+					}
+					_, err := tx.Exec(ctx, `INSERT INTO shelf.tracking (space_id, book_id, user_id, edition_id, status, page_chapter_id, current_page)
+						VALUES ($1, $2, $3, $4, $5, NULL, $6)`, spaceID, bookID, sub, editionID, StatusReading, input.Page)
+					return true, err
+				}
+				tag, err := tx.Exec(ctx, `UPDATE shelf.tracking SET version = version + 1, updated_at = now(),
+					status = CASE WHEN $4::integer IS NOT NULL AND status = 'want_to_read' THEN 'reading' ELSE status END,
+					page_chapter_id = NULL,
+					current_page = $4
+					WHERE space_id = $1 AND book_id = $2 AND user_id = $3
+						AND (current_page IS DISTINCT FROM $4
+							OR page_chapter_id IS NOT NULL
+							OR ($4 IS NOT NULL AND status = 'want_to_read'))`,
+					spaceID, bookID, sub, input.Page)
+				return tag.RowsAffected() > 0, err
+			}
+			if needInsert {
+				return false, pgx.ErrNoRows
+			}
 			mine, err := getMine(ctx, tx, spaceID, bookID, sub)
 			if err != nil {
 				return false, err
@@ -531,10 +723,13 @@ func (r routes) setPosition(w http.ResponseWriter, req *http.Request) {
 				return false, nil
 			}
 			tag, err := tx.Exec(ctx, `UPDATE shelf.tracking SET version = version + 1, updated_at = now(),
+				status = CASE WHEN $5::integer IS NOT NULL AND status = 'want_to_read' THEN 'reading' ELSE status END,
 				page_chapter_id = CASE WHEN $5::integer IS NULL THEN NULL ELSE $4::uuid END,
 				current_page = $5
 				WHERE space_id = $1 AND book_id = $2 AND user_id = $3
-					AND (current_page IS DISTINCT FROM $5 OR ($5 IS NOT NULL AND page_chapter_id IS DISTINCT FROM $4))`,
+					AND (current_page IS DISTINCT FROM $5
+						OR ($5 IS NOT NULL AND page_chapter_id IS DISTINCT FROM $4)
+						OR ($5 IS NOT NULL AND status = 'want_to_read'))`,
 				spaceID, bookID, sub, parsed.chapterID, input.Page)
 			return tag.RowsAffected() > 0, err
 		}
@@ -548,9 +743,17 @@ func (r routes) setPosition(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 
+		nextStatus := StatusReading
+		switch parsed.mode {
+		case positionFinished:
+			nextStatus = StatusFinished
+		case positionReset:
+			nextStatus = StatusWantToRead
+		}
+
 		if needInsert {
-			if _, err := tx.Exec(ctx, `INSERT INTO shelf.tracking (space_id, book_id, user_id, edition_id)
-				VALUES ($1, $2, $3, $4)`, spaceID, bookID, sub, editionID); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO shelf.tracking (space_id, book_id, user_id, edition_id, status)
+				VALUES ($1, $2, $3, $4, $5)`, spaceID, bookID, sub, editionID, nextStatus); err != nil {
 				return false, err
 			}
 		}
@@ -607,11 +810,14 @@ func (r routes) setPosition(w http.ResponseWriter, req *http.Request) {
 			keepPageFor = &parsed.chapterID
 		}
 		tag, err := tx.Exec(ctx, `UPDATE shelf.tracking SET version = version + 1, updated_at = now(),
+			status = $6,
 			page_chapter_id = CASE WHEN page_chapter_id = $4 THEN page_chapter_id END,
 			current_page = CASE WHEN page_chapter_id = $4 THEN current_page END
 			WHERE space_id = $1 AND book_id = $2 AND user_id = $3
-				AND ($5 OR (page_chapter_id IS NOT NULL AND page_chapter_id IS DISTINCT FROM $4))`,
-			spaceID, bookID, sub, keepPageFor, checksChanged)
+				AND ($5 OR status IS DISTINCT FROM $6
+					OR (page_chapter_id IS NOT NULL AND page_chapter_id IS DISTINCT FROM $4)
+					OR ($4::uuid IS NULL AND current_page IS NOT NULL))`,
+			spaceID, bookID, sub, keepPageFor, checksChanged, nextStatus)
 		return tag.RowsAffected() > 0, err
 	})
 }

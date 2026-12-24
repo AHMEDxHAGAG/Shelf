@@ -15,7 +15,11 @@ export interface paths {
         get: operations["getProfile"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete my account
+         * @description Permanently deletes the authenticated user's profile, custom avatar, reading progress, and memberships. Rejects with 409 last_owner while the user solely owns one or more spaces. When a session cookie is sent, validates that it matches the bearer subject, revokes active upstream sessions, and clears auth session cookies on 204. Shared-space records created by the deleted user are retained with anonymized attribution.
+         */
+        delete: operations["deleteAccount"];
         options?: never;
         head?: never;
         patch?: never;
@@ -128,11 +132,38 @@ export interface paths {
         get: operations["getSpace"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a space
+         * @description Permanently deletes a space and its records (members, invites, books, editions, chapters, progress, and cover/PDF attachment rows). Cover and private PDF objects are queued in durable cleanup ledgers for asynchronous removal.
+         */
+        delete: operations["deleteSpace"];
         options?: never;
         head?: never;
         /** Rename a space */
         patch: operations["updateSpace"];
+        trace?: never;
+    };
+    "/spaces/{spaceId}/transfer-ownership": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Transfer space ownership
+         * @description Atomically promotes an active recipient to owner, updates the active owner witness, bumps the space revision, and applies previous_owner_action to the actor.
+         */
+        post: operations["transferSpaceOwnership"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/spaces/{spaceId}/members": {
@@ -239,6 +270,26 @@ export interface paths {
         post?: never;
         /** Revoke an invitation */
         delete: operations["revokeInvite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/invites/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview an invitation
+         * @description Checks whether an invitation token is valid and returns minimal non-PII space metadata without consuming a use. Invalid, expired, exhausted and revoked tokens all return invite_unavailable. JSON request body is limited to 4 KiB.
+         */
+        post: operations["previewInvite"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -374,6 +425,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/spaces/{spaceId}/covers/{coverId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Staged cover UUID. */
+                coverId: components["parameters"]["CoverId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Discard an unattached staged cover
+         * @description Discards an unattached staged cover in the space. Covers referenced by active or trashed books are rejected with 409 cover_in_use.
+         */
+        delete: operations["discardCover"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spaces/{spaceId}/shelf": {
         parameters: {
             query?: never;
@@ -480,7 +556,36 @@ export interface paths {
         get: operations["listTrash"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Empty trash
+         * @description Permanently deletes all trashed books in the space regardless of any search filter, guarded by the reviewed space revision.
+         */
+        delete: operations["emptyTrash"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/trash/{bookId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Permanently delete a trashed book
+         * @description Permanently deletes a single soft-deleted book, its editions, chapters, progress, and queued PDF attachments, and marks newly unreferenced covers for cleanup.
+         */
+        delete: operations["permanentlyDeleteBook"];
         options?: never;
         head?: never;
         patch?: never;
@@ -548,7 +653,11 @@ export interface paths {
         get: operations["getEdition"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete an edition
+         * @description Deletes an edition, its chapters, its chapter checks, and any attached PDF (queued for cleanup). Rejects deletion of the book's last remaining edition. If readers currently track this edition (including departed members), target_edition_id must specify another edition of the same active book to migrate them atomically (clearing their page bookmark).
+         */
+        delete: operations["deleteEdition"];
         options?: never;
         head?: never;
         /** Update edition metadata */
@@ -575,11 +684,48 @@ export interface paths {
          * @description Array order defines positions. Omitted active chapters are retired. Omitting a checked chapter requires the current removal digest.
          */
         put: operations["replaceChapters"];
-        post?: never;
+        /**
+         * Add a chapter to an edition
+         * @description Inserts a single chapter at the optional zero-based position (appending when omitted) and shifts subsequent chapters cleanly. Preserves toc_source.
+         */
+        post: operations["createChapter"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters/{chapterId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+                /** @description Chapter UUID. */
+                chapterId: components["parameters"]["ChapterId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Retire a single chapter
+         * @description Retires a single active chapter and compacts remaining positions. Retiring a checked chapter requires the current removal digest via confirm_removal, matching PUT /chapters semantics.
+         */
+        delete: operations["deleteChapter"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a single chapter
+         * @description Renames, moves to a new zero-based position, or updates optional start_page/end_page on a single active chapter without replacing the entire chapter list. Omit start_page or end_page to preserve its value, or send null to clear it.
+         */
+        patch: operations["updateChapter"];
         trace?: never;
     };
     "/spaces/{spaceId}/books/{bookId}/progress": {
@@ -620,7 +766,11 @@ export interface paths {
         /** Select my tracking edition */
         put: operations["selectTrackingEdition"];
         post?: never;
-        delete?: never;
+        /**
+         * Stop tracking a book
+         * @description Deletes the actor's tracking row, chapter checks, and page bookmark for the book and removes them from its Reading Circle. Idempotent when the actor is not currently tracking the book.
+         */
+        delete: operations["stopTrackingBook"];
         options?: never;
         head?: never;
         patch?: never;
@@ -672,7 +822,7 @@ export interface paths {
         get?: never;
         /**
          * Update my chapter position or page bookmark
-         * @description Atomically sets chapter checks for the edition, or updates the bookmarked page of the current chapter without changing chapter checks. Use version "0" to start tracking with current, finished, or reset mode.
+         * @description Atomically sets chapter checks for the edition, or updates the bookmarked page (for the current chapter, or for the edition directly when it has no chapters and a known page count) without changing chapter checks. Use version "0" to start tracking with current, finished, reset, or zero-chapter page mode.
          */
         put: operations["setChapterPosition"];
         post?: never;
@@ -916,6 +1066,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check API readiness */
+        get: operations["getReady"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -934,6 +1101,10 @@ export interface components {
             display_name: string;
             /** Format: uri-reference */
             avatar_url: string | null;
+            /** @description Public reading portfolio handle. Only exposed on space member profiles when portfolio_public is true. */
+            handle?: string | null;
+            /** @description Whether the member's reading portfolio is publicly accessible. */
+            portfolio_public?: boolean;
         };
         PortfolioBook: {
             /** Format: uuid */
@@ -1019,6 +1190,12 @@ export interface components {
              */
             join_url: string;
         };
+        InvitePreview: {
+            space_name: string;
+            valid: boolean;
+            /** Format: date-time */
+            expires_at: string;
+        };
         Cover: {
             /** Format: uuid */
             id: string;
@@ -1058,22 +1235,32 @@ export interface components {
             edition: components["schemas"]["EditionDraft"];
             decision?: components["schemas"]["Decision"];
         };
-        /** @description Use an active chapter ID to retain it. Omit the ID to create a chapter. */
+        /** @description Use an active chapter ID to retain it. Omit the ID to create a chapter. Omit start_page or end_page on an existing chapter to keep its value, or send null to clear it. */
         ChapterInput: {
             /** Format: uuid */
             id?: string;
             title: string;
+            /** @description Optional first page of the chapter. */
             start_page?: number | null;
+            /** @description Optional last page of the chapter. Must be greater than or equal to start_page when both are set. */
+            end_page?: number | null;
         };
         NewChapterInput: {
             title: string;
+            /** @description Optional first page of the chapter. */
+            start_page?: number | null;
+            /** @description Optional last page of the chapter. Must be greater than or equal to start_page when both are set. */
+            end_page?: number | null;
         };
         Chapter: {
             /** Format: uuid */
             id: string;
             title: string;
             position: number;
+            /** @description Optional first page of the chapter. */
             start_page?: number | null;
+            /** @description Optional last page of the chapter. */
+            end_page?: number | null;
         };
         EditionDraft: {
             label: string;
@@ -1190,13 +1377,19 @@ export interface components {
             page_count: number;
             printed_page_offset: number;
         };
+        /**
+         * @description Per-reader explicit reading status for a tracked book.
+         * @enum {string}
+         */
+        ReadingStatus: "want_to_read" | "reading" | "paused" | "finished" | "dnf";
         Reader: {
             user_id: string;
             /** Format: uuid */
             edition_id: string;
+            status?: components["schemas"]["ReadingStatus"];
             done: number;
             total: number;
-            /** @description Floor of 100 times done divided by total. Null when total is zero. */
+            /** @description Floor of 100 times done divided by total (interpolated smoothly when the current chapter has a page range and current_page is set). When total is zero and the edition has pages > 0, returns 100 when finished, floor of 100 times current_page divided by pages when a page is saved, or null otherwise. */
             percent: number | null;
             /**
              * Format: uuid
@@ -1207,16 +1400,17 @@ export interface components {
             current_chapter_title?: string;
             /** @description Zero-based position of the current active unchecked chapter. Omitted when finished or when the edition has no active chapters. */
             current_chapter_position?: number;
-            /** @description Page bookmark for the current chapter, when set. Visible to members of the space. */
+            /** @description Page bookmark for the current chapter, or for the edition when it has no chapters and pages > 0. Visible to members of the space. */
             current_page?: number;
         };
         Mine: {
             user_id: string;
             /** Format: uuid */
             edition_id: string;
+            status?: components["schemas"]["ReadingStatus"];
             done: number;
             total: number;
-            /** @description Floor of 100 times done divided by total. Null when total is zero. */
+            /** @description Floor of 100 times done divided by total (interpolated smoothly when the current chapter has a page range and current_page is set). When total is zero and the edition has pages > 0, returns 100 when finished, floor of 100 times current_page divided by pages when a page is saved, or null otherwise. */
             percent: number | null;
             /**
              * Format: uuid
@@ -1227,7 +1421,7 @@ export interface components {
             current_chapter_title?: string;
             /** @description Zero-based position of the current active unchecked chapter. Omitted when finished or when the edition has no active chapters. */
             current_chapter_position?: number;
-            /** @description Page bookmark for the current chapter, when set. Visible to members of the space. */
+            /** @description Page bookmark for the current chapter, or for the edition when it has no chapters and pages > 0. Visible to members of the space. */
             current_page?: number;
             version: components["schemas"]["Version"];
             checked_chapter_ids: string[];
@@ -1244,6 +1438,7 @@ export interface components {
             cover: components["schemas"]["Cover"] | null;
             version: components["schemas"]["Version"];
             readers: components["schemas"]["Reader"][];
+            has_chapters?: boolean;
         };
         DeletedCard: {
             /** Format: uuid */
@@ -1320,6 +1515,9 @@ export interface components {
             items: components["schemas"]["DeletedCard"][];
             /** @description Opaque cursor bound to the space and query. */
             next_cursor: string | null;
+            /** @description Total number of deleted books in the space regardless of search query. */
+            total_count: number;
+            revision: components["schemas"]["Version"];
         };
         PageHit: {
             items: components["schemas"]["Hit"][];
@@ -1332,6 +1530,17 @@ export interface components {
         UpdateSpace: {
             name: string;
             revision: components["schemas"]["Version"];
+        };
+        TransferOwnership: {
+            revision: components["schemas"]["Version"];
+            target_user_id: string;
+            target_version: components["schemas"]["Version"];
+            /** @enum {string} */
+            previous_owner_action: "reader" | "leave" | "stay_owner";
+        };
+        TransferOwnershipResult: {
+            space: components["schemas"]["Space"] | null;
+            successor: components["schemas"]["Member"];
         };
         /** @description An owner has all flags enabled. Demotion supplies explicit replacement flags. */
         UpdateMember: {
@@ -1386,11 +1595,32 @@ export interface components {
             /** @description Opaque server-issued confirmation digest. */
             confirm_removal?: string;
         };
+        CreateChapter: {
+            version: components["schemas"]["Version"];
+            title: string;
+            /** @description Optional zero-based insert position. Omit or pass null to append at the end. */
+            position?: number | null;
+            /** @description Optional first page of the chapter. */
+            start_page?: number | null;
+            /** @description Optional last page of the chapter. Must be greater than or equal to start_page when both are set. */
+            end_page?: number | null;
+        };
+        UpdateChapter: {
+            version: components["schemas"]["Version"];
+            title?: string;
+            /** @description Optional new zero-based position for the chapter. */
+            position?: number;
+            /** @description Optional first page of the chapter. Omit to preserve, send null to clear. */
+            start_page?: number | null;
+            /** @description Optional last page of the chapter. Omit to preserve, send null to clear. */
+            end_page?: number | null;
+        };
         SelectEdition: {
             /** Format: uuid */
             edition_id: string;
             /** @description Decimal bigint string. Use "0" to start tracking when no personal tracking row exists. */
             version: string;
+            status?: components["schemas"]["ReadingStatus"];
         };
         SetChapterCheck: {
             checked: boolean;
@@ -1402,7 +1632,7 @@ export interface components {
             mode: "current" | "finished" | "reset" | "page";
             /**
              * Format: uuid
-             * @description Required for current and page modes. In page mode, it must match the tracked current chapter. Must be null or omitted for finished and reset.
+             * @description Required for current mode. In page mode, must match the tracked current chapter when the edition has chapters, or be null/omitted when the edition has no chapters and pages > 0. Must be null or omitted for finished and reset.
              */
             chapter_id?: string | null;
             /** @description Only set in page mode. Cannot exceed the page count when known. Null or omitted clears the page bookmark in page mode. */
@@ -1414,6 +1644,13 @@ export interface components {
         Health: {
             /** @constant */
             status: "ok";
+        };
+        /** @description The cover is attached to an active or trashed book and cannot be discarded. */
+        CoverInUseError: {
+            /** @constant */
+            code: "cover_in_use";
+            message: string;
+            request_id: string;
         };
         /** @description The request could not be parsed. */
         MalformedError: {
@@ -1556,6 +1793,21 @@ export interface components {
             code: "last_owner";
             message: string;
             request_id: string;
+            details?: {
+                /** @description Spaces solely owned by the user that block account deletion. */
+                spaces?: {
+                    /** Format: uuid */
+                    id: string;
+                    name: string;
+                }[];
+            };
+        };
+        /** @description A book must retain at least one edition. */
+        LastEditionError: {
+            /** @constant */
+            code: "last_edition";
+            message: string;
+            request_id: string;
         };
         /** @description The resource changed since it was read. */
         StaleVersionError: {
@@ -1621,7 +1873,7 @@ export interface components {
             request_id: string;
         };
         ErrorResponse: {
-            error: components["schemas"]["MalformedError"] | components["schemas"]["QueryTooShortError"] | components["schemas"]["UnauthenticatedError"] | components["schemas"]["ForbiddenError"] | components["schemas"]["UnavailableError"] | components["schemas"]["NotFoundError"] | components["schemas"]["HandleTakenError"] | components["schemas"]["InviteUnavailableError"] | components["schemas"]["DuplicateBookError"] | components["schemas"]["PossibleDuplicateError"] | components["schemas"]["IdentityConflictError"] | components["schemas"]["DeletedMatchError"] | components["schemas"]["RestoreConflictError"] | components["schemas"]["ConfirmationRequiredError"] | components["schemas"]["LastOwnerError"] | components["schemas"]["StaleVersionError"] | components["schemas"]["TooLargeError"] | components["schemas"]["UnsupportedMediaError"] | components["schemas"]["InvalidInputError"] | components["schemas"]["RateLimitedError"] | components["schemas"]["ProviderFailureError"] | components["schemas"]["TemporarilyUnavailableError"] | components["schemas"]["InternalErrorError"];
+            error: components["schemas"]["MalformedError"] | components["schemas"]["QueryTooShortError"] | components["schemas"]["UnauthenticatedError"] | components["schemas"]["ForbiddenError"] | components["schemas"]["UnavailableError"] | components["schemas"]["NotFoundError"] | components["schemas"]["HandleTakenError"] | components["schemas"]["InviteUnavailableError"] | components["schemas"]["DuplicateBookError"] | components["schemas"]["PossibleDuplicateError"] | components["schemas"]["IdentityConflictError"] | components["schemas"]["DeletedMatchError"] | components["schemas"]["RestoreConflictError"] | components["schemas"]["ConfirmationRequiredError"] | components["schemas"]["LastOwnerError"] | components["schemas"]["LastEditionError"] | components["schemas"]["StaleVersionError"] | components["schemas"]["TooLargeError"] | components["schemas"]["UnsupportedMediaError"] | components["schemas"]["InvalidInputError"] | components["schemas"]["RateLimitedError"] | components["schemas"]["ProviderFailureError"] | components["schemas"]["TemporarilyUnavailableError"] | components["schemas"]["InternalErrorError"];
         };
         SocialSignIn: {
             /** @constant */
@@ -1740,6 +1992,17 @@ export interface components {
             content: {
                 "application/json": {
                     error: components["schemas"]["UnavailableError"];
+                };
+            };
+        };
+        /** @description The cover is attached to a book and cannot be discarded. */
+        CoverInUse: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    error: components["schemas"]["CoverInUseError"];
                 };
             };
         };
@@ -1952,6 +2215,17 @@ export interface components {
             };
         };
         /** @description The requested mutation conflicts with current state. */
+        DeleteEditionConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    error: components["schemas"]["LastEditionError"] | components["schemas"]["ConfirmationRequiredError"] | components["schemas"]["StaleVersionError"];
+                };
+            };
+        };
+        /** @description The requested mutation conflicts with current state. */
         ReplaceChaptersConflict: {
             headers: {
                 [name: string]: unknown;
@@ -2014,10 +2288,14 @@ export interface components {
         InviteId: string;
         /** @description Book UUID. */
         BookId: string;
+        /** @description Staged cover UUID. */
+        CoverId: string;
         /** @description Edition UUID. */
         EditionId: string;
         /** @description Chapter UUID. */
         ChapterId: string;
+        /** @description Opaque server-issued confirmation digest required when retiring a checked chapter. */
+        ConfirmRemoval: string;
         /** @description Opaque profile subject. */
         UserId: string;
         /** @description Public reader portfolio handle. */
@@ -2028,14 +2306,26 @@ export interface components {
         ProviderId: string;
         /** @description Preferred Open Library edition ID. */
         ProviderEditionId: string;
+        /** @description Current space revision. */
+        Revision: components["schemas"]["Version"];
         /** @description Current membership version. */
         Version: components["schemas"]["Version"];
+        /** @description Current version of the deleted book. */
+        BookVersion: components["schemas"]["Version"];
+        /** @description Current version of the edition. */
+        EditionVersion: components["schemas"]["Version"];
+        /** @description Surviving edition UUID on the same active book to migrate readers tracking the deleted edition. */
+        TargetEditionId: string;
+        /** @description Reviewed space revision returned by the trash snapshot. */
+        SpaceRevision: components["schemas"]["Version"];
         /** @description Cursor returned by the corresponding page. */
         Cursor: string;
         /** @description Maximum items per page. */
         Limit: number;
         /** @description Title, author, ISBN or general search text. */
         SearchQuery: string;
+        /** @description Optional ISO 639 language code (2-3 letters) or "all" to filter search results. Defaults to unrestricted/all languages. */
+        SearchLang: string;
         /** @description Filter books by title or author. */
         BookQuery: string;
         /** @description Previously returned shelf ETag. */
@@ -2089,6 +2379,42 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Account deleted and auth session cookies cleared. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            /** @description The user solely owns one or more spaces that must be transferred or deleted first. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: components["schemas"]["LastOwnerError"];
+                    };
+                };
+            };
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
@@ -2332,6 +2658,40 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    deleteSpace: {
+        parameters: {
+            query: {
+                /** @description Current space revision. */
+                revision: components["parameters"]["Revision"];
+            };
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The space was permanently deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
     updateSpace: {
         parameters: {
             query?: never;
@@ -2355,6 +2715,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Space"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    transferSpaceOwnership: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferOwnership"];
+            };
+        };
+        responses: {
+            /** @description Ownership transferred. space is null when previous_owner_action is leave. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferOwnershipResult"];
                 };
             };
             400: components["responses"]["Malformed"];
@@ -2607,6 +3006,38 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    previewInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptInvite"];
+            };
+        };
+        responses: {
+            /** @description Preview metadata for a valid invitation. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitePreview"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            404: components["responses"]["InviteUnavailable"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
     acceptInvite: {
         parameters: {
             query?: never;
@@ -2646,6 +3077,8 @@ export interface operations {
             query: {
                 /** @description Title, author, ISBN or general search text. */
                 q: components["parameters"]["SearchQuery"];
+                /** @description Optional ISO 639 language code (2-3 letters) or "all" to filter search results. Defaults to unrestricted/all languages. */
+                lang?: components["parameters"]["SearchLang"];
                 /** @description Cursor returned by the corresponding page. */
                 cursor?: components["parameters"]["Cursor"];
             };
@@ -2765,11 +3198,12 @@ export interface operations {
             };
             cookie?: never;
         };
-        /** @description Raw JPEG or WebP body from 1 to 499999 bytes. Maximum input dimensions are 4096 pixels per side and 12 megapixels. */
+        /** @description Raw JPEG, WebP, or PNG body from 1 to 499999 bytes. Maximum input dimensions are 4096 pixels per side and 12 megapixels. */
         requestBody: {
             content: {
                 "image/jpeg": string;
                 "image/webp": string;
+                "image/png": string;
             };
         };
         responses: {
@@ -2830,6 +3264,38 @@ export interface operations {
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             502: components["responses"]["ProviderFailure"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    discardCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Staged cover UUID. */
+                coverId: components["parameters"]["CoverId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The staged cover was discarded. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["CoverInUse"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
             default: components["responses"]["Error"];
         };
@@ -3108,6 +3574,8 @@ export interface operations {
     listTrash: {
         parameters: {
             query?: {
+                /** @description Filter books by title or author. */
+                q?: components["parameters"]["BookQuery"];
                 /** @description Cursor returned by the corresponding page. */
                 cursor?: components["parameters"]["Cursor"];
                 /** @description Maximum items per page. */
@@ -3122,7 +3590,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A page of deleted books. */
+            /** @description A page of deleted books with unfiltered total count and snapshot revision. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3135,6 +3603,76 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    emptyTrash: {
+        parameters: {
+            query: {
+                /** @description Reviewed space revision returned by the trash snapshot. */
+                revision: components["parameters"]["SpaceRevision"];
+            };
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Trash was emptied (or was already empty at the reviewed revision). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    permanentlyDeleteBook: {
+        parameters: {
+            query: {
+                /** @description Current version of the deleted book. */
+                version: components["parameters"]["BookVersion"];
+            };
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The trashed book was permanently deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
             422: components["responses"]["InvalidInput"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -3258,6 +3796,46 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    deleteEdition: {
+        parameters: {
+            query: {
+                /** @description Current version of the edition. */
+                version: components["parameters"]["EditionVersion"];
+                /** @description Surviving edition UUID on the same active book to migrate readers tracking the deleted edition. */
+                target_edition_id?: components["parameters"]["TargetEditionId"];
+            };
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The edition was deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["DeleteEditionConflict"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
     updateEdition: {
         parameters: {
             query?: never;
@@ -3344,6 +3922,138 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    createChapter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateChapter"];
+            };
+        };
+        responses: {
+            /** @description The updated edition including the newly added chapter. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edition"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteChapter: {
+        parameters: {
+            query: {
+                /** @description Current version of the edition. */
+                version: components["parameters"]["EditionVersion"];
+                /** @description Opaque server-issued confirmation digest required when retiring a checked chapter. */
+                confirm_removal?: components["parameters"]["ConfirmRemoval"];
+            };
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+                /** @description Chapter UUID. */
+                chapterId: components["parameters"]["ChapterId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The updated edition with its remaining active chapters. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edition"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["ReplaceChaptersConflict"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateChapter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+                /** @description Chapter UUID. */
+                chapterId: components["parameters"]["ChapterId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateChapter"];
+            };
+        };
+        responses: {
+            /** @description The updated edition with its active chapter list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Edition"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
     getBookProgress: {
         parameters: {
             query?: never;
@@ -3411,6 +4121,37 @@ export interface operations {
             413: components["responses"]["TooLarge"];
             415: components["responses"]["UnsupportedMedia"];
             422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    stopTrackingBook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stopped tracking the book. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
@@ -3965,6 +4706,48 @@ export interface operations {
                 };
             };
             429: components["responses"]["RateLimited"];
+        };
+    };
+    getReady: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The API process can reach the database. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "ok"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Health"];
+                };
+            };
+            /** @description The database is unreachable or not configured. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "status": "unavailable"
+                     *     }
+                     */
+                    "application/json": {
+                        /** @constant */
+                        status: "unavailable";
+                    };
+                };
+            };
         };
     };
 }

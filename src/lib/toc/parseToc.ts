@@ -223,3 +223,21 @@ export function parseToc(input: string): ParsedToc {
 
   return { chapters, excludedCount, warnings };
 }
+
+// Leading chapter numbering prefixes stripped during idempotent auto-numbering:
+// "Chapter 1: Prologue", "Ch. 2 - Awakening", "3. Middle", "04) End", "5: Finale".
+// Bare numbers ("1984") or prefix-only titles ("Chapter 2") are left untouched.
+const LEADING_CHAPTER_NUMBER_RE =
+  /^(?:(?:chapter|ch\.?)\s+\d+(?:\s*[:.\-–—]\s*|\s+)|\d+[.):]\s+)/i;
+
+/**
+ * Removes an unambiguous leading chapter number prefix if a non-empty title remains.
+ */
+export function stripLeadingChapterNumber(title: string): string {
+  const trimmed = title.trim();
+  if (!trimmed) return "";
+  const match = LEADING_CHAPTER_NUMBER_RE.exec(trimmed);
+  if (!match) return trimmed;
+  const remainder = trimmed.slice(match[0].length).trim();
+  return remainder.length > 0 ? remainder : trimmed;
+}

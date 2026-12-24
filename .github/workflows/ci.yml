@@ -49,10 +49,10 @@ jobs:
           go run ./cmd/migrate -dir up
           go run ./cmd/migrate -dir down
           go run ./cmd/migrate -dir up
-          go run ./cmd/migrate -dir down -version 0008_pdf_annotations
-          go run ./cmd/migrate -dir down -version 0007_edition_pdfs
-          go run ./cmd/migrate -dir up -version 0007_edition_pdfs
-          go run ./cmd/migrate -dir up -version 0008_pdf_annotations
+          go run ./cmd/migrate -dir down -version 0010_pdf_annotations
+          go run ./cmd/migrate -dir down -version 0009_page_tracking
+          go run ./cmd/migrate -dir up -version 0009_page_tracking
+          go run ./cmd/migrate -dir up -version 0010_pdf_annotations
 
       - name: Create isolated empty databases for Go integration tests
         env:
@@ -116,3 +116,20 @@ jobs:
 
       - name: Lint OpenAPI specification
         run: npx --yes @redocly/cli@1.34.5 lint docs/openapi.yaml
+
+  security:
+    name: Go Vulnerability Check
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache: true
+
+      - name: Run govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...

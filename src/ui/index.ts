@@ -11,3 +11,4 @@ export {
   type ErrorBannerProps,
   type LoadingStateProps,
 } from "./Feedback";
+export { ThemeSwitcher, type ThemeSwitcherProps } from "./ThemeSwitcher";

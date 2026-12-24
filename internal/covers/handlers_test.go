@@ -55,6 +55,9 @@ func coverDatabase(t *testing.T) *db.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		if downPort, err := migrations.Migrations.ReadFile("migrations/0003_reader_portfolio.down.sql"); err == nil {
+			_, _ = database.Exec(context.Background(), string(downPort))
+		}
 		if _, err := database.Exec(context.Background(), "DROP TABLE IF EXISTS shelf.cover_attempts"); err != nil {
 			t.Error(err)
 		}
@@ -68,6 +71,13 @@ func coverDatabase(t *testing.T) *db.DB {
 		}
 	})
 	up, err = migrations.Migrations.ReadFile("migrations/0002_cover_attempts.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(up)); err != nil {
+		t.Fatal(err)
+	}
+	up, err = migrations.Migrations.ReadFile("migrations/0003_reader_portfolio.up.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +216,7 @@ func TestCoverHandlersCheckPermissionAndStageOrCleanUp(t *testing.T) {
 	handler := New(database, blob, nil, "covers@example.test")
 	handler.download.Transport = coverTransport(func(r *http.Request) (*http.Response, error) {
 		downloads.Add(1)
-		if r.URL.String() != "https://covers.openlibrary.org/b/id/42-M.jpg?default=false" ||
+		if r.URL.String() != "https://covers.openlibrary.org/b/id/42-L.jpg?default=false" ||
 			r.UserAgent() != "Shelf/1.0 (covers@example.test)" {
 			t.Errorf("unexpected provider request: %s, UA %q", r.URL, r.UserAgent())
 		}
@@ -234,6 +244,7 @@ func TestCoverHandlersCheckPermissionAndStageOrCleanUp(t *testing.T) {
 		body          []byte
 	}{
 		{"upload", "image/jpeg", jpegData},
+		{"upload", "image/png", pngData},
 		{"copy", "application/json", []byte(`{"provider":"ol","cover_ref":"42"}`)},
 	} {
 		result := request(test.action, test.media, test.body)
@@ -254,7 +265,7 @@ func TestCoverHandlersCheckPermissionAndStageOrCleanUp(t *testing.T) {
 	}
 	revokeAtDownload.Store(true)
 	lost := request("copy", "application/json", []byte(`{"provider":"ol","cover_ref":"42"}`))
-	if lost.Code != 403 || puts.Load() != 2 {
+	if lost.Code != 403 || puts.Load() != 3 {
 		t.Fatalf("copy after revocation returned %d, blob PUTs=%d", lost.Code, puts.Load())
 	}
 	if err := setEditor(t.Context(), true); err != nil {
@@ -262,7 +273,7 @@ func TestCoverHandlersCheckPermissionAndStageOrCleanUp(t *testing.T) {
 	}
 	revokeAtPut.Store(true)
 	failed := request("upload", "image/jpeg", jpegData)
-	if failed.Code != 403 || deletes.Load() != 1 || puts.Load() != 3 {
+	if failed.Code != 403 || deletes.Load() != 1 || puts.Load() != 4 {
 		t.Fatalf("upload after revocation returned %d, blob PUTs=%d, cleanup deletes=%d", failed.Code, puts.Load(), deletes.Load())
 	}
 	var reserved int
@@ -280,8 +291,171 @@ func TestCoverHandlersCheckPermissionAndStageOrCleanUp(t *testing.T) {
 	}
 	limited := request("upload", "image/jpeg", []byte("not an image"))
 	if limited.Code != 429 || limited.Header().Get("Retry-After") == "" ||
-		!strings.Contains(limited.Body.String(), `"code":"rate_limited"`) || puts.Load() != 3 {
+		!strings.Contains(limited.Body.String(), `"code":"rate_limited"`) || puts.Load() != 4 {
 		t.Fatalf("admission should reject before decoding or uploading: %d %s", limited.Code, limited.Body)
 	}
+}
 
+func TestOpenLibraryCopyFallsBackFromLargeToMedium(t *testing.T) {
+	database := coverDatabase(t)
+	space := coverSpaces(t, database)[0]
+	var requested []string
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pathname := r.URL.Query().Get("pathname")
+		_, _ = io.Copy(io.Discard, r.Body)
+		fmt.Fprintf(w, `{"url":%q,"pathname":%q}`, "https://shelf-test.public.blob.vercel-storage.com/"+pathname, pathname)
+	}))
+	defer mock.Close()
+	blob := NewBlobClient("test-token", "shelf-test.public.blob.vercel-storage.com")
+	blob.endpoint = mock.URL
+	pngData := pngBytes(t, image.NewNRGBA(image.Rect(0, 0, 4, 4)))
+	handler := New(database, blob, nil, "covers@example.test")
+	handler.download.Transport = coverTransport(func(r *http.Request) (*http.Response, error) {
+		requested = append(requested, r.URL.String())
+		if strings.Contains(r.URL.Path, "-L.jpg") {
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("missing"))}, nil
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(bytes.NewReader(pngData)),
+			Header:     http.Header{"Content-Type": {"image/png"}},
+		}, nil
+	})
+	mux := http.NewServeMux()
+	Register(mux, handler)
+	api := auth.Authenticate(coverVerifier{}, mux)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/spaces/"+space.String()+"/covers/copy",
+		strings.NewReader(`{"provider":"ol","cover_ref":"99"}`))
+	req.Header.Set("Authorization", "Bearer owner")
+	req.Header.Set("Content-Type", "application/json")
+	res := httptest.NewRecorder()
+	api.ServeHTTP(res, req)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("fallback copy = %d %s", res.Code, res.Body)
+	}
+	if len(requested) != 2 ||
+		requested[0] != "https://covers.openlibrary.org/b/id/99-L.jpg?default=false" ||
+		requested[1] != "https://covers.openlibrary.org/b/id/99-M.jpg?default=false" {
+		t.Fatalf("unexpected OL cover sequence: %v", requested)
+	}
+}
+
+func TestDiscardStagedCover(t *testing.T) {
+	database := coverDatabase(t)
+	space := coverSpaces(t, database)[0]
+	if _, err := database.Exec(t.Context(), `INSERT INTO shelf.profiles(id,display_name) VALUES ('reader','Reader'),('outsider','Outsider')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), `INSERT INTO shelf.members(space_id,user_id,is_owner,can_add_books,can_edit_books,can_delete_books,can_invite,can_track_progress)
+		VALUES ($1,'reader',false,false,false,false,false,true)`, space); err != nil {
+		t.Fatal(err)
+	}
+
+	var blobDeletes atomic.Int32
+	var failBlob atomic.Bool
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/delete" {
+			blobDeletes.Add(1)
+			if failBlob.Load() {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer mock.Close()
+	blob := NewBlobClient("test-token", "shelf-test.public.blob.vercel-storage.com")
+	blob.endpoint = mock.URL
+	handler := New(database, blob, nil, "")
+	mux := http.NewServeMux()
+	Register(mux, handler)
+	api := auth.Authenticate(coverVerifier{}, mux)
+
+	insertCover := func() uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		path := "covers/" + space.String() + "/" + id.String() + ".jpg"
+		url := "https://shelf-test.public.blob.vercel-storage.com/" + path
+		if _, err := database.Exec(t.Context(), `INSERT INTO shelf.covers(id,space_id,uploader,blob_path,public_url,mime,bytes)
+			VALUES ($1,$2,'owner',$3,$4,'image/jpeg',128)`, id, space, path, url); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	attachBook := func(coverID uuid.UUID, deleted bool) {
+		t.Helper()
+		title := coverID.String()
+		if _, err := database.Exec(t.Context(), `INSERT INTO shelf.books
+			(space_id,title,author,norm_title,norm_author,cover_id,created_by,deleted_at,deleted_by)
+			VALUES ($1,$2,'Author',$2,'author',$3,'owner',
+			CASE WHEN $4::bool THEN now() END, CASE WHEN $4::bool THEN 'owner' END)`, space, title, coverID, deleted); err != nil {
+			t.Fatal(err)
+		}
+	}
+	del := func(user string, coverID uuid.UUID) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodDelete, "/api/v1/spaces/"+space.String()+"/covers/"+coverID.String(), nil)
+		req.Header.Set("Authorization", "Bearer "+user)
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, req)
+		return rec
+	}
+
+	staged := insertCover()
+	active := insertCover()
+	trashed := insertCover()
+	deferred := insertCover()
+	attachBook(active, false)
+	attachBook(trashed, true)
+
+	// Authorization checks.
+	if rec := del("reader", staged); rec.Code != http.StatusForbidden {
+		t.Fatalf("reader discard = %d %s, want 403", rec.Code, rec.Body)
+	}
+	if rec := del("outsider", staged); rec.Code != http.StatusNotFound {
+		t.Fatalf("outsider discard = %d %s, want 404", rec.Code, rec.Body)
+	}
+	// Missing cover.
+	if rec := del("owner", uuid.New()); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing discard = %d %s, want 404", rec.Code, rec.Body)
+	}
+	// Refuse active and trashed book covers.
+	for _, tc := range []struct {
+		name string
+		id   uuid.UUID
+	}{
+		{"active", active},
+		{"trashed", trashed},
+	} {
+		rec := del("owner", tc.id)
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"cover_in_use"`) {
+			t.Fatalf("%s cover discard = %d %s, want 409 cover_in_use", tc.name, rec.Code, rec.Body)
+		}
+	}
+	if blobDeletes.Load() != 0 {
+		t.Fatalf("blob DELETE called %d times for refused covers", blobDeletes.Load())
+	}
+
+	// Cleanly discards unattached staged cover.
+	if rec := del("owner", staged); rec.Code != http.StatusNoContent {
+		t.Fatalf("staged discard = %d %s, want 204", rec.Code, rec.Body)
+	}
+	if blobDeletes.Load() != 1 {
+		t.Fatalf("blobDeletes = %d, want 1", blobDeletes.Load())
+	}
+	var exists bool
+	if err := database.QueryRow(t.Context(), "SELECT EXISTS (SELECT 1 FROM shelf.covers WHERE id=$1)", staged).Scan(&exists); err != nil || exists {
+		t.Fatalf("discarded cover still exists: exists=%v err=%v", exists, err)
+	}
+
+	// Blob failure still marks retiring_at so maintenance retries and returns 204.
+	failBlob.Store(true)
+	if rec := del("owner", deferred); rec.Code != http.StatusNoContent {
+		t.Fatalf("deferred discard = %d %s, want 204", rec.Code, rec.Body)
+	}
+	var retiring bool
+	if err := database.QueryRow(t.Context(), "SELECT retiring_at IS NOT NULL FROM shelf.covers WHERE id=$1", deferred).Scan(&retiring); err != nil || !retiring {
+		t.Fatalf("deferred cover not marked retiring_at: retiring=%v err=%v", retiring, err)
+	}
 }

@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { LogOut, Trash2 } from "lucide-react";
+import { useId, useState } from "react";
+import { ArrowRightLeft, ExternalLink, LogOut, Search, Trash2 } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { Avatar, Button, ErrorBanner, cx } from "@/ui";
@@ -13,19 +13,54 @@ import {
 
 type Flags = components["schemas"]["Flags"];
 type Member = components["schemas"]["Member"];
+type PreviousOwnerAction = components["schemas"]["TransferOwnership"]["previous_owner_action"];
+export type OwnershipTransferResult = components["schemas"]["TransferOwnershipResult"] & {
+  previousOwnerAction: PreviousOwnerAction;
+};
+
+export interface MemberReadingStats {
+  inProgress: number;
+  finished: number;
+}
 
 export interface MembersPanelProps {
   spaceId: string;
+  spaceRevision?: string;
   members: readonly Member[];
   currentUserId: string;
   canManage: boolean;
   hideHeading?: boolean;
+  readingStatsByUserId?: Readonly<Record<string, MemberReadingStats>>;
+  onOpenPortfolio?: (handle: string) => void;
   onMemberUpdated?: (member: Member) => void;
   onMemberRemoved?: (userId: string) => void;
   onLeftSpace?: () => void;
+  onOwnershipTransferred?: (result: OwnershipTransferResult) => void;
   onRefresh?: () => Promise<void> | void;
   className?: string;
 }
+
+const PREVIOUS_OWNER_ACTIONS: readonly {
+  value: PreviousOwnerAction;
+  label: string;
+  description: string;
+}[] = [
+  {
+    value: "reader",
+    label: "Stay as a Reader",
+    description: "You remain in the space with Reader access.",
+  },
+  {
+    value: "leave",
+    label: "Leave the space",
+    description: "You leave the space and the new owner keeps it.",
+  },
+  {
+    value: "stay_owner",
+    label: "Stay as an Owner",
+    description: "You and the new owner are both owners.",
+  },
+];
 
 interface PendingDemotion {
   member: Member;
@@ -35,6 +70,7 @@ interface PendingDemotion {
 
 const LAST_OWNER_MESSAGE = "Promote another owner before leaving or demoting yourself.";
 const STALE_VERSION_MESSAGE = "This member's permissions changed elsewhere. Please review the latest state and try again.";
+const STALE_TRANSFER_MESSAGE = "This space or member changed elsewhere. Please review the latest state and try again.";
 
 function badgeClass(preset: MemberPresetLabel): string {
   switch (preset) {
@@ -51,28 +87,93 @@ function badgeClass(preset: MemberPresetLabel): string {
   }
 }
 
+function formatJoinedDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+function getPublicPortfolioHandle(profile: Member["profile"]): string | null {
+  if (!profile.portfolio_public || !profile.handle) return null;
+  return profile.handle;
+}
+
+function formatReadingSummary(stats: MemberReadingStats | undefined): string {
+  const inProgress = stats?.inProgress ?? 0;
+  const finished = stats?.finished ?? 0;
+  if (inProgress === 0 && finished === 0) return "No books in progress";
+  const parts: string[] = [];
+  if (inProgress > 0) parts.push(`${inProgress} reading`);
+  if (finished > 0) parts.push(`${finished} finished`);
+  return parts.join(" · ");
+}
+
 export function MembersPanel({
   spaceId,
+  spaceRevision,
   members,
   currentUserId,
   canManage,
   hideHeading = false,
+  readingStatsByUserId,
+  onOpenPortfolio,
   onMemberUpdated,
   onMemberRemoved,
   onLeftSpace,
+  onOwnershipTransferred,
   onRefresh,
   className,
 }: MembersPanelProps) {
+  const targetSelectId = useId();
+  const [searchQuery, setSearchQuery] = useState("");
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [pendingDemotion, setPendingDemotion] = useState<PendingDemotion | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const actionsDisabled = busyUserId !== null || leaving;
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
+  const [previousOwnerAction, setPreviousOwnerAction] =
+    useState<PreviousOwnerAction>("reader");
+  const [transferring, setTransferring] = useState(false);
+  const [refreshTransferRevision, setRefreshTransferRevision] = useState(false);
+  const actionsDisabled = busyUserId !== null || leaving || transferring;
+
+  const currentMember = members.find((member) => member.profile.id === currentUserId);
+  const currentIsOwner = currentMember?.is_owner === true;
+  const ownerCount = members.filter((member) => member.is_owner).length;
+  const isSoloOwner = currentIsOwner && ownerCount === 1;
+  // The members list only contains active members, so anyone else is eligible.
+  const eligibleMembers = members.filter((member) => member.profile.id !== currentUserId);
+  const selectedTarget =
+    eligibleMembers.find((member) => member.profile.id === selectedTargetId);
+  const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
+  const filteredMembers = normalizedQuery
+    ? members.filter((member) => {
+        const preset = derivePreset(member.is_owner, member.flags);
+        const publicHandle = getPublicPortfolioHandle(member.profile) ?? "";
+        const haystack = `${member.profile.display_name} ${publicHandle} ${preset}`.toLocaleLowerCase();
+        return haystack.includes(normalizedQuery);
+      })
+    : members;
+
+  function openTransfer(action: PreviousOwnerAction) {
+    setError(null);
+    setPendingDemotion(null);
+    setConfirmLeave(false);
+    setConfirmRemoveId(null);
+    setPreviousOwnerAction(action);
+    setSelectedTargetId(eligibleMembers[0]?.profile.id ?? null);
+    setTransferOpen(true);
+  }
 
   async function updateMember(member: Member, nextIsOwner: boolean, nextFlags: Flags) {
-    if (!canManage || busyUserId || leaving) return;
+    if (!canManage || busyUserId || leaving || transferring) return;
     setError(null);
     setBusyUserId(member.profile.id);
     try {
@@ -139,7 +240,7 @@ export function MembersPanel({
   }
 
   async function handleRemove(member: Member) {
-    if (!canManage || busyUserId || leaving) return;
+    if (!canManage || busyUserId || leaving || transferring) return;
     setError(null);
     setBusyUserId(member.profile.id);
     try {
@@ -165,8 +266,82 @@ export function MembersPanel({
     }
   }
 
+  function handleLeaveClick() {
+    if (actionsDisabled) return;
+    // A solo owner cannot leave directly; guide them into transferring
+    // ownership instead of sending a leave request that would fail.
+    if (isSoloOwner) {
+      openTransfer("leave");
+      return;
+    }
+    setError(null);
+    setConfirmLeave(true);
+  }
+
+  async function resolveSpaceRevision(): Promise<string> {
+    if (spaceRevision && !refreshTransferRevision) return spaceRevision;
+    const { data } = await api.GET("/spaces/{spaceId}", {
+      params: { path: { spaceId } },
+    });
+    if (!data) throw new Error("Could not load the space revision.");
+    return data.revision;
+  }
+
+  async function handleTransfer() {
+    if (!currentIsOwner || transferring || busyUserId || leaving) return;
+    const target = selectedTarget;
+    if (!target) {
+      setError("Choose a member to transfer ownership to.");
+      return;
+    }
+    setError(null);
+    setTransferring(true);
+    try {
+      const revision = await resolveSpaceRevision();
+      const { data } = await api.POST("/spaces/{spaceId}/transfer-ownership", {
+        params: { path: { spaceId } },
+        body: {
+          revision,
+          target_user_id: target.profile.id,
+          target_version: target.version,
+          previous_owner_action: previousOwnerAction,
+        },
+      });
+      if (!data?.successor) throw new Error("Could not transfer ownership.");
+      const result: OwnershipTransferResult = {
+        space: data.space ?? null,
+        successor: data.successor,
+        previousOwnerAction,
+      };
+      setTransferOpen(false);
+      setConfirmLeave(false);
+      if (result.previousOwnerAction === "leave" || result.space === null) {
+        onOwnershipTransferred?.(result);
+        onLeftSpace?.();
+        return;
+      }
+      onMemberUpdated?.(result.successor);
+      onOwnershipTransferred?.(result);
+      await onRefresh?.();
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.code === "stale_version") {
+        setRefreshTransferRevision(true);
+        setError(STALE_TRANSFER_MESSAGE);
+        await onRefresh?.();
+      } else if (cause instanceof ApiError && cause.code === "last_owner") {
+        setError(LAST_OWNER_MESSAGE);
+      } else {
+        setError(
+          cause instanceof ApiError ? cause.message : "Could not transfer ownership.",
+        );
+      }
+    } finally {
+      setTransferring(false);
+    }
+  }
+
   async function handleLeave() {
-    if (busyUserId || leaving) return;
+    if (busyUserId || leaving || transferring) return;
     setError(null);
     setLeaving(true);
     try {
@@ -177,7 +352,12 @@ export function MembersPanel({
       onLeftSpace?.();
     } catch (cause) {
       if (cause instanceof ApiError && cause.code === "last_owner") {
+        // Ownership changed elsewhere; guide the owner into a transfer now.
         setError(LAST_OWNER_MESSAGE);
+        setConfirmLeave(false);
+        setPreviousOwnerAction("leave");
+        setSelectedTargetId(eligibleMembers[0]?.profile.id ?? null);
+        setTransferOpen(true);
       } else if (cause instanceof ApiError && cause.code === "stale_version") {
         setError(STALE_VERSION_MESSAGE);
         await onRefresh?.();
@@ -195,44 +375,56 @@ export function MembersPanel({
         <div>
           {!hideHeading ? <h2 className="font-serif text-xl font-semibold text-ink">Members</h2> : null}
           <p className={cx("text-sm text-muted", !hideHeading && "mt-0.5")}>
-            {members.length} {members.length === 1 ? "member" : "members"} in this space.
+            {normalizedQuery
+              ? `Showing ${filteredMembers.length} of ${members.length} ${members.length === 1 ? "member" : "members"}.`
+              : `${members.length} ${members.length === 1 ? "member" : "members"} in this space.`}
           </p>
         </div>
 
-        {confirmLeave ? (
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-medium text-muted">Leave this space?</span>
-            <Button
-              variant="danger"
-              size="sm"
-              disabled={actionsDisabled}
-              onClick={() => void handleLeave()}
-            >
-              {leaving ? "Leaving..." : "Confirm leave"}
-            </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {currentIsOwner && !transferOpen ? (
             <Button
               variant="secondary"
               size="sm"
               disabled={actionsDisabled}
-              onClick={() => setConfirmLeave(false)}
+              onClick={() => openTransfer("reader")}
             >
-              Cancel
+              <ArrowRightLeft className="h-4 w-4" aria-hidden="true" />
+              <span>Transfer ownership</span>
             </Button>
-          </div>
-        ) : (
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={actionsDisabled}
-            onClick={() => {
-              setError(null);
-              setConfirmLeave(true);
-            }}
-          >
-            <LogOut className="h-4 w-4" aria-hidden="true" />
-            <span>Leave space</span>
-          </Button>
-        )}
+          ) : null}
+          {confirmLeave ? (
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-medium text-muted">Leave this space?</span>
+              <Button
+                variant="danger"
+                size="sm"
+                disabled={actionsDisabled}
+                onClick={() => void handleLeave()}
+              >
+                {leaving ? "Leaving..." : "Confirm leave"}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={actionsDisabled}
+                onClick={() => setConfirmLeave(false)}
+              >
+                Cancel
+              </Button>
+            </div>
+          ) : (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={actionsDisabled}
+              onClick={handleLeaveClick}
+            >
+              <LogOut className="h-4 w-4" aria-hidden="true" />
+              <span>Leave space</span>
+            </Button>
+          )}
+        </div>
       </div>
 
       {error ? (
@@ -277,13 +469,159 @@ export function MembersPanel({
         </div>
       ) : null}
 
+      {transferOpen && currentIsOwner ? (
+        <div
+          role="region"
+          aria-label="Transfer ownership"
+          className="space-y-4 rounded-xl border border-accent/40 bg-accent/10 p-4"
+        >
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-ink">Transfer ownership</p>
+            <p className="text-sm text-ink/90">
+              {isSoloOwner && previousOwnerAction === "leave"
+                ? "You are the only owner, so you cannot leave until ownership is transferred. Choose a new owner to continue."
+                : "Choose the member who will become the new owner. The transfer happens in one step, together with what happens to your access."}
+            </p>
+          </div>
+
+          {eligibleMembers.length === 0 ? (
+            <p className="text-sm text-ink/90">
+              No other active members can take ownership yet. Invite someone to this
+              space first, then transfer ownership.
+            </p>
+          ) : (
+            <>
+              <div>
+                <label htmlFor={targetSelectId} className="block text-sm font-medium text-ink">
+                  New owner
+                </label>
+                <select
+                  id={targetSelectId}
+                  value={selectedTarget?.profile.id ?? ""}
+                  disabled={actionsDisabled}
+                  onChange={(event) => {
+                    setSelectedTargetId(event.target.value);
+                    if (error) setError(null);
+                  }}
+                  className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-base text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-55"
+                >
+                  {!selectedTarget && <option value="" disabled>Choose a member</option>}
+                  {eligibleMembers.map((member) => (
+                    <option key={member.profile.id} value={member.profile.id}>
+                      {member.profile.display_name}
+                      {member.is_owner ? " (owner)" : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <fieldset>
+                <legend className="text-sm font-medium text-ink">
+                  What happens to you after the transfer?
+                </legend>
+                <div className="mt-2 space-y-2">
+                  {PREVIOUS_OWNER_ACTIONS.map((option) => (
+                    <label
+                      key={option.value}
+                      className={cx(
+                        "flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border px-3 py-2 text-sm transition-colors reduce-motion focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent",
+                        previousOwnerAction === option.value
+                          ? "border-accent/40 bg-accent/10 text-ink"
+                          : "border-line bg-canvas/40 text-muted hover:text-ink",
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name="previous-owner-action"
+                        value={option.value}
+                        aria-label={option.label}
+                        checked={previousOwnerAction === option.value}
+                        disabled={actionsDisabled}
+                        onChange={() => {
+                          setPreviousOwnerAction(option.value);
+                          if (error) setError(null);
+                        }}
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-accent"
+                      />
+                      <span>
+                        <span className="font-medium">{option.label}</span>
+                        <span className="block text-xs">{option.description}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+
+              {selectedTarget ? (
+                <p className="text-sm text-ink/90">
+                  Transfer ownership to {selectedTarget.profile.display_name}?{" "}
+                  {previousOwnerAction === "reader"
+                    ? "You will stay in the space as a Reader."
+                    : previousOwnerAction === "leave"
+                      ? "You will leave the space."
+                      : "You will stay in the space as an Owner."}
+                </p>
+              ) : null}
+            </>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant={previousOwnerAction === "leave" ? "danger" : "primary"}
+              size="sm"
+              disabled={actionsDisabled || eligibleMembers.length === 0 || !selectedTarget}
+              onClick={() => void handleTransfer()}
+            >
+              {transferring ? "Transferring..." : "Confirm transfer"}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={actionsDisabled}
+              onClick={() => setTransferOpen(false)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {members.length > 0 ? (
+        <label className="flex min-h-10 w-full items-center gap-2 rounded-lg border border-line bg-canvas/50 px-3 text-muted focus-within:border-accent sm:max-w-xs">
+          <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <input
+            type="search"
+            aria-label="Search members"
+            placeholder="Search name, role, or handle..."
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            className="h-full min-w-0 flex-1 bg-transparent py-2 text-sm text-ink placeholder:text-muted/80 focus:outline-none"
+          />
+        </label>
+      ) : null}
+
+      {filteredMembers.length === 0 && normalizedQuery ? (
+        <div className="space-y-2 rounded-xl border border-dashed border-line px-4 py-8 text-center text-sm text-muted">
+          <p>No members match &ldquo;{searchQuery.trim()}&rdquo;.</p>
+          <Button variant="ghost" size="sm" onClick={() => setSearchQuery("")}>
+            Clear search
+          </Button>
+        </div>
+      ) : (
       <ul className="space-y-3">
-        {members.map((member) => {
+        {filteredMembers.map((member) => {
           const userId = member.profile.id;
           const displayName = member.profile.display_name;
           const isYou = userId === currentUserId;
           const preset = derivePreset(member.is_owner, member.flags);
           const isBusy = busyUserId === userId;
+          const portfolioHandle = getPublicPortfolioHandle(member.profile);
+          const portfolioHref = portfolioHandle
+            ? `/u/${encodeURIComponent(portfolioHandle.toLowerCase())}`
+            : null;
+          const readingStats = readingStatsByUserId
+            ? readingStatsByUserId[userId]
+            : undefined;
 
           return (
             <li
@@ -313,7 +651,39 @@ export function MembersPanel({
                       >
                         {preset}
                       </span>
+                      {portfolioHref && portfolioHandle ? (
+                        <a
+                          href={portfolioHref}
+                          aria-label={`View ${displayName}'s reading portfolio`}
+                          onClick={(event) => {
+                            if (
+                              onOpenPortfolio &&
+                              !event.metaKey &&
+                              !event.ctrlKey &&
+                              !event.shiftKey &&
+                              !event.altKey &&
+                              event.button === 0
+                            ) {
+                              event.preventDefault();
+                              onOpenPortfolio(portfolioHandle);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-accent hover:bg-accent/10 hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                        >
+                          <span>@{portfolioHandle}</span>
+                          <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        </a>
+                      ) : null}
                     </div>
+                    <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted tabular-nums">
+                      <span>Joined {formatJoinedDate(member.joined_at)}</span>
+                      {readingStatsByUserId ? (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{formatReadingSummary(readingStats)}</span>
+                        </>
+                      ) : null}
+                    </p>
                   </div>
                 </div>
 
@@ -403,17 +773,22 @@ export function MembersPanel({
                             disabled={actionsDisabled}
                             onClick={() => handleToggleFlag(member, descriptor.key)}
                             className={cx(
-                              "flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left text-sm transition-colors reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-55",
+                              "flex min-h-11 w-full cursor-pointer items-start justify-between gap-3 rounded-lg border px-3 py-2 text-left text-sm transition-colors reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-55",
                               checked
                                 ? "border-accent/40 bg-accent/10 text-ink"
                                 : "border-line bg-canvas/40 text-muted hover:text-ink",
                             )}
                           >
-                            <span className="font-medium">{descriptor.label}</span>
+                            <span className="min-w-0">
+                              <span className="block font-medium">{descriptor.label}</span>
+                              <span className="mt-0.5 block text-xs font-normal text-muted">
+                                {descriptor.description}
+                              </span>
+                            </span>
                             <span
                               aria-hidden="true"
                               className={cx(
-                                "relative inline-flex h-5 w-9 shrink-0 rounded-full border border-transparent transition-colors reduce-motion",
+                                "relative mt-0.5 inline-flex h-5 w-9 shrink-0 rounded-full border border-transparent transition-colors reduce-motion",
                                 checked ? "bg-accent" : "bg-line",
                               )}
                             >
@@ -436,6 +811,7 @@ export function MembersPanel({
           );
         })}
       </ul>
+      )}
     </section>
   );
 }

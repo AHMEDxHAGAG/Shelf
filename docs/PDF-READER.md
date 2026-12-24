@@ -10,9 +10,9 @@ Tracks [Shelf issue #54](https://github.com/AHMEDxHAGAG/Shelf/issues/54).
     - `shelf.pdf_upload_attempts` durable upload & cleanup ledger (outlives edition/book deletion so object keys remain available for retry).
     - `shelf.edition_pdfs` private attachment table with a composite foreign key to `shelf.pdf_upload_attempts` guaranteeing relational consistency between each attachment and its attempt scope/uploader.
     - `shelf.edition_pdf_cleanup` trigger queues retired or deleted attachments into `cleanup_needed` without performing storage HTTP calls inside DB transactions.
-  - `db/migrations/0008_pdf_annotations.{up,down}.sql`:
+  - `db/migrations/0010_pdf_annotations.{up,down}.sql`:
     - `shelf.pdf_annotations` private per-user annotations, highlights, and bookmarks keyed by `(pdf_id, user_id)` with `ON DELETE CASCADE` on `shelf.edition_pdfs(id)`, `FOREIGN KEY (space_id, user_id)` to `shelf.members`, and optimistic `version` concurrency control.
-    - Optional nullable `start_page` column on `shelf.chapters` (`1..100000`) for PDF outline page boundaries.
+    - Chapter `start_page`/`end_page` boundaries (`1..100000`) are owned by `db/migrations/0009_page_tracking.{up,down}.sql` and reused here for PDF outline page boundaries.
 - **Environment-driven Neon Private Object Storage & S3-compatible boundary (`neon.ts`, `internal/pdfs/storage.go`, `internal/pdfs/storage_compat.go`, `cmd/pdfstoragecheck/main.go`):**
   - `neon.ts` declares the dedicated private bucket `"shelf-private-pdfs"` without replacing existing Neon Postgres or Neon Auth configuration.
   - Explicit `PDF_STORAGE_*` variables (`PDF_STORAGE_BUCKET`, `PDF_STORAGE_REGION`, `PDF_STORAGE_ENDPOINT`, `PDF_STORAGE_ACCESS_KEY_ID`, `PDF_STORAGE_SECRET_ACCESS_KEY`, optional `PDF_STORAGE_SESSION_TOKEN`) always take precedence.

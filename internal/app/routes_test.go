@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	migrations "github.com/AHMEDxHAGAG/Shelf/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
@@ -71,10 +70,17 @@ func TestOpenAPIOperationsReachRuntimeHandlers(t *testing.T) {
 					if response.Code != http.StatusOK || strings.TrimSpace(response.Body.String()) != `{"status":"ok"}` {
 						t.Fatalf("health returned %d %s", response.Code, response.Body)
 					}
-				case path == "/avatars/{avatarId}":
+				case path == "/ready":
+					response := httptest.NewRecorder()
+					req := httptest.NewRequest(method, requestPath, nil)
+					handler.ServeHTTP(response, req)
+					if response.Code != http.StatusServiceUnavailable || strings.TrimSpace(response.Body.String()) != `{"status":"unavailable"}` {
+						t.Fatalf("ready returned %d %s", response.Code, response.Body)
+					}
+				case path == "/avatars/{avatarId}", path == "/invites/preview":
 					_, pattern := publicRoutes(database).Handler(httptest.NewRequest(method, requestPath, nil))
 					if pattern != method+" "+prefix+path {
-						t.Fatalf("unexpected public avatar route %q", pattern)
+						t.Fatalf("unexpected public route %q, want %q", pattern, method+" "+prefix+path)
 					}
 				case prefix == "/api":
 					// The trusted auth proxy checks the registered method before upstream I/O.
@@ -111,18 +117,6 @@ func TestDefaultMediaHandlersEnforceWireContract(t *testing.T) {
 	t.Setenv("BLOB_READ_WRITE_TOKEN", "test-token")
 	t.Setenv("BLOB_PUBLIC_HOST", "")
 	p := setupPhase4(t)
-	up, err := migrations.Migrations.ReadFile("migrations/0002_cover_attempts.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := p.database.Exec(t.Context(), string(up)); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := p.database.Exec(context.Background(), "DROP TABLE shelf.cover_attempts"); err != nil {
-			t.Error(err)
-		}
-	})
 	p.profiles("owner", "editor", "adder", "reader", "outsider")
 	_, path := p.createSpace("owner")
 	for _, user := range []string{"editor", "adder", "reader"} {

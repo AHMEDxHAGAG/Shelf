@@ -11,13 +11,13 @@ export interface ButtonProps extends ComponentPropsWithRef<"button"> {
 
 const variantClasses: Record<ButtonVariant, string> = {
   primary:
-    "bg-accent text-surface border border-transparent shadow-[0_1px_2px_rgba(24,42,32,0.18),inset_0_1px_0_rgba(255,255,255,0.14)] hover:bg-[#193b2b] active:translate-y-[0.5px]",
+    "bg-accent text-surface border border-transparent shadow-[var(--shelf-shadow-sm),inset_0_1px_0_rgba(255,255,255,0.14)] hover:bg-accent-hover active:translate-y-[0.5px]",
   secondary:
-    "bg-surface text-ink border border-line shadow-[0_1px_2px_rgba(34,37,29,0.04)] hover:border-ink/30 hover:bg-canvas/70",
+    "bg-surface text-ink border border-line shadow-[var(--shelf-shadow-sm)] hover:border-ink/30 hover:bg-canvas/70",
   ghost:
     "bg-transparent text-ink border border-transparent hover:bg-ink/6",
   danger:
-    "bg-[#a23225] text-[#fff9f5] border border-transparent shadow-[0_1px_2px_rgba(120,24,16,0.18)] hover:bg-[#8d2a1f]",
+    "bg-danger text-danger-ink border border-transparent shadow-[var(--shelf-shadow-sm)] hover:bg-[var(--shelf-danger-hover)]",
 };
 
 const sizeClasses: Record<ButtonSize, string> = {

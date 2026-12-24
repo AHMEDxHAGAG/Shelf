@@ -43,6 +43,49 @@ func TestPercent(t *testing.T) {
 	}
 }
 
+func TestReaderPercent(t *testing.T) {
+	// Zero-chapter edition without page count stays nil.
+	if got := readerPercent(StatusWantToRead, 0, 0, nil, nil, nil, nil); got != nil {
+		t.Fatalf("got %v, want nil", *got)
+	}
+	// Zero-chapter edition with pages > 0: nil when want_to_read & no page.
+	if got := readerPercent(StatusWantToRead, 0, 0, nil, intPtr(300), nil, nil); got != nil {
+		t.Fatalf("got %v, want nil", *got)
+	}
+	// Zero-chapter edition with page saved computes floor percent.
+	for _, tc := range []struct {
+		page, pages, want int
+	}{
+		{1, 300, 0},
+		{150, 300, 50},
+		{300, 300, 100},
+		{350, 300, 100},
+	} {
+		got := readerPercent(StatusReading, 0, 0, intPtr(tc.page), intPtr(tc.pages), nil, nil)
+		if got == nil || *got != tc.want {
+			t.Fatalf("readerPercent(page=%d, pages=%d) = %v, want %d", tc.page, tc.pages, got, tc.want)
+		}
+	}
+	// Zero-chapter edition with pages > 0 and finished status returns 100.
+	if got := readerPercent(StatusFinished, 0, 0, nil, intPtr(300), nil, nil); got == nil || *got != 100 {
+		t.Fatalf("finished 0-chapter percent = %v, want 100", got)
+	}
+	// Chaptered edition with chapter page range interpolates smoothly and caps at 99 until finished.
+	for _, tc := range []struct {
+		done, total, page, start, end, want int
+	}{
+		{0, 3, 1, 1, 100, 0},
+		{0, 3, 50, 1, 100, 16},
+		{1, 3, 150, 101, 200, 49},
+		{2, 3, 300, 201, 300, 99},
+	} {
+		got := readerPercent(StatusReading, tc.done, tc.total, intPtr(tc.page), intPtr(300), intPtr(tc.start), intPtr(tc.end))
+		if got == nil || *got != tc.want {
+			t.Fatalf("smooth percent(%+v) = %v, want %d", tc, got, tc.want)
+		}
+	}
+}
+
 func TestParsePositionInput(t *testing.T) {
 	chapterID := uuid.New()
 	chapterStr := chapterID.String()
@@ -105,6 +148,19 @@ func TestParsePositionInput(t *testing.T) {
 			wantMode:  positionReset,
 			wantVer:   3,
 			wantEdVer: 2,
+		},
+		{
+			name: "page without chapter_id and version 0 for zero-chapter editions",
+			input: positionInput{
+				Mode:           "page",
+				ChapterID:      nil,
+				Page:           intPtr(42),
+				Version:        "0",
+				EditionVersion: "1",
+			},
+			wantMode:  positionPage,
+			wantVer:   0,
+			wantEdVer: 1,
 		},
 		{
 			name: "current missing chapter_id",
@@ -541,22 +597,32 @@ func TestListReadersForBooksScansCurrentChapter(t *testing.T) {
 					*(dest[0].(*uuid.UUID)) = bookID
 					*(dest[1].(*string)) = "alice"
 					*(dest[2].(*uuid.UUID)) = edID
-					*(dest[3].(*int)) = 1
-					*(dest[4].(*int)) = 3
-					*(dest[5].(**uuid.UUID)) = &chID
-					*(dest[6].(**string)) = strPtr("Chapter 2")
-					*(dest[7].(**int)) = intPtr(1)
+					*(dest[3].(*ReadingStatus)) = StatusReading
+					*(dest[4].(*int)) = 1
+					*(dest[5].(*int)) = 3
+					*(dest[6].(**uuid.UUID)) = &chID
+					*(dest[7].(**string)) = strPtr("Chapter 2")
+					*(dest[8].(**int)) = intPtr(1)
+					*(dest[9].(**int)) = nil
+					*(dest[10].(**int)) = intPtr(300)
+					*(dest[11].(**int)) = nil
+					*(dest[12].(**int)) = nil
 					return nil
 				},
 				func(dest ...any) error {
 					*(dest[0].(*uuid.UUID)) = bookID
 					*(dest[1].(*string)) = "bob"
 					*(dest[2].(*uuid.UUID)) = edID
-					*(dest[3].(*int)) = 3
+					*(dest[3].(*ReadingStatus)) = StatusFinished
 					*(dest[4].(*int)) = 3
-					*(dest[5].(**uuid.UUID)) = nil
-					*(dest[6].(**string)) = nil
-					*(dest[7].(**int)) = nil
+					*(dest[5].(*int)) = 3
+					*(dest[6].(**uuid.UUID)) = nil
+					*(dest[7].(**string)) = nil
+					*(dest[8].(**int)) = nil
+					*(dest[9].(**int)) = nil
+					*(dest[10].(**int)) = intPtr(300)
+					*(dest[11].(**int)) = nil
+					*(dest[12].(**int)) = nil
 					return nil
 				},
 			},
@@ -611,12 +677,17 @@ func TestGetMineScansCurrentChapter(t *testing.T) {
 			row: fakeRow{
 				scan: func(dest ...any) error {
 					*(dest[0].(*uuid.UUID)) = edID
-					*(dest[1].(*string)) = "4"
-					*(dest[2].(*int)) = 3
-					*(dest[3].(*[]uuid.UUID)) = []uuid.UUID{ch1}
-					*(dest[4].(**uuid.UUID)) = &ch2
-					*(dest[5].(**string)) = strPtr("Second Chapter")
-					*(dest[6].(**int)) = intPtr(1)
+					*(dest[1].(*ReadingStatus)) = StatusReading
+					*(dest[2].(*string)) = "4"
+					*(dest[3].(*int)) = 3
+					*(dest[4].(*[]uuid.UUID)) = []uuid.UUID{ch1}
+					*(dest[5].(**uuid.UUID)) = &ch2
+					*(dest[6].(**string)) = strPtr("Second Chapter")
+					*(dest[7].(**int)) = intPtr(1)
+					*(dest[8].(**int)) = nil
+					*(dest[9].(**int)) = intPtr(300)
+					*(dest[10].(**int)) = nil
+					*(dest[11].(**int)) = nil
 					return nil
 				},
 			},
@@ -685,11 +756,32 @@ func testIntegrationDB(t *testing.T) *db.DB {
 			t.Error(err)
 		}
 	})
+	portfolioMigration, err := migrations.Migrations.ReadFile("migrations/0003_reader_portfolio.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(portfolioMigration)); err != nil {
+		t.Fatal(err)
+	}
 	pageMigration, err := migrations.Migrations.ReadFile("migrations/0004_reading_page.up.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := database.Exec(t.Context(), string(pageMigration)); err != nil {
+		t.Fatal(err)
+	}
+	statusMigration, err := migrations.Migrations.ReadFile("migrations/0008_reading_status.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(statusMigration)); err != nil {
+		t.Fatal(err)
+	}
+	pageTrackingMigration, err := migrations.Migrations.ReadFile("migrations/0009_page_tracking.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(pageTrackingMigration)); err != nil {
 		t.Fatal(err)
 	}
 	return database
@@ -989,6 +1081,246 @@ func TestSetPositionAndCurrentChapterIntegration(t *testing.T) {
 		t.Fatalf("re-checking ch1 resurrected stale page on ch2: %+v", mine)
 	}
 
+	// Explicit reading status updates preserve chapter checks and page bookmark.
+	meURL := fmt.Sprintf("/api/v1/spaces/%s/books/%s/progress/me", spaceID, bookID)
+	call("PUT", meURL, "alice", fmt.Sprintf(`{"edition_id":%q,"version":"12","status":"invalid_status"}`, edID), 422)
+	setPage(ch2, "77", "12", 200)
+	w = call("PUT", meURL, "alice", fmt.Sprintf(`{"edition_id":%q,"version":"13","status":"paused"}`, edID), 200)
+	mine = decodeMine(w)
+	if mine.Version != "14" || mine.Status != StatusPaused || mine.Done != 2 || mine.CurrentPage == nil || *mine.CurrentPage != 77 {
+		t.Fatalf("setting status=paused lost progress: %+v", mine)
+	}
+	// Setting the same status on the same edition is an idempotent no-op.
+	revBefore = spaceRev()
+	w = call("PUT", meURL, "alice", fmt.Sprintf(`{"edition_id":%q,"version":"14","status":"paused"}`, edID), 200)
+	mine = decodeMine(w)
+	if mine.Version != "14" || mine.Status != StatusPaused || spaceRev() != revBefore {
+		t.Fatalf("setting unchanged status bumped version/revision: %+v", mine)
+	}
+	w = call("PUT", meURL, "alice", fmt.Sprintf(`{"edition_id":%q,"version":"14","status":"dnf"}`, edID), 200)
+	mine = decodeMine(w)
+	if mine.Version != "15" || mine.Status != StatusDNF || mine.Done != 2 {
+		t.Fatalf("setting status=dnf failed: %+v", mine)
+	}
+	// Reset progress keeps tracking row and resets status to want_to_read.
+	w = call("PUT", posURL, "alice", `{"mode":"reset","version":"15","edition_version":"1"}`, 200)
+	mine = decodeMine(w)
+	if mine.Status != StatusWantToRead || mine.Done != 0 || mine.CurrentPage != nil {
+		t.Fatalf("reset progress did not reset status to want_to_read: %+v", mine)
+	}
+	// Re-check a chapter -> reading; mark finished -> finished.
+	w = call("PUT", ch1CheckURL, "alice", fmt.Sprintf(`{"checked":true,"version":%q,"edition_version":"1"}`, mine.Version), 200)
+	mine = decodeMine(w)
+	if mine.Status != StatusReading || mine.Done != 1 {
+		t.Fatalf("checking first chapter did not set status=reading: %+v", mine)
+	}
+	w = call("PUT", posURL, "alice", fmt.Sprintf(`{"mode":"finished","version":%q,"edition_version":"1"}`, mine.Version), 200)
+	mine = decodeMine(w)
+	if mine.Status != StatusFinished || mine.Done != 3 {
+		t.Fatalf("mode=finished did not set status=finished: %+v", mine)
+	}
+	// Unchecking one chapter from finished moves status back to reading.
+	w = call("PUT", ch1CheckURL, "alice", fmt.Sprintf(`{"checked":false,"version":%q,"edition_version":"1"}`, mine.Version), 200)
+	mine = decodeMine(w)
+	if mine.Status != StatusReading || mine.Done != 2 {
+		t.Fatalf("unchecking chapter from finished did not set status=reading: %+v", mine)
+	}
+
+	// DELETE /progress/me removes tracking + chapter checks and removes reader from Reading Circle.
+	call("DELETE", fmt.Sprintf("/api/v1/spaces/%s/books/%s/progress/me", spaceID, uuid.New()), "alice", "", 404)
+	call("DELETE", meURL, "outsider", "", 404)
+	revBefore = spaceRev()
+	call("DELETE", meURL, "alice", "", 204)
+	if spaceRev() != revBefore+1 {
+		t.Fatalf("DELETE /progress/me did not bump space revision: got %d want %d", spaceRev(), revBefore+1)
+	}
+	var remainingTracking, remainingChecks int
+	if err := database.QueryRow(ctx, `SELECT count(*) FROM shelf.tracking WHERE space_id = $1 AND book_id = $2 AND user_id = 'alice'`, spaceID, bookID).Scan(&remainingTracking); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.QueryRow(ctx, `SELECT count(*) FROM shelf.chapter_checks WHERE space_id = $1 AND book_id = $2 AND user_id = 'alice'`, spaceID, bookID).Scan(&remainingChecks); err != nil {
+		t.Fatal(err)
+	}
+	if remainingTracking != 0 || remainingChecks != 0 {
+		t.Fatalf("DELETE /progress/me left rows behind: tracking=%d checks=%d", remainingTracking, remainingChecks)
+	}
+	w = call("GET", progressURL, "alice", "", 200)
+	var afterDelete Progress
+	if err := json.Unmarshal(w.Body.Bytes(), &afterDelete); err != nil {
+		t.Fatal(err)
+	}
+	if afterDelete.Mine != nil || len(afterDelete.Readers) != 1 || afterDelete.Readers[0].UserID != "bob" || afterDelete.Readers[0].CurrentChapterID != nil {
+		t.Fatalf("expected alice removed from Reading Circle leaving only bob, got %+v", afterDelete)
+	}
+	// Repeating DELETE /progress/me is idempotent 204 without bumping revision.
+	revBefore = spaceRev()
+	call("DELETE", meURL, "alice", "", 204)
+	if spaceRev() != revBefore {
+		t.Fatalf("idempotent DELETE /progress/me bumped revision: got %d want %d", spaceRev(), revBefore)
+	}
+	// After stopping tracking, alice can start tracking again with version "0".
+	w = call("PUT", meURL, "alice", fmt.Sprintf(`{"edition_id":%q,"version":"0","status":"want_to_read"}`, edID), 200)
+	mine = decodeMine(w)
+	if mine.Version != "1" || mine.Status != StatusWantToRead || mine.Done != 0 {
+		t.Fatalf("expected fresh tracking row after DELETE, got %+v", mine)
+	}
+
+}
+
+func TestZeroChapterPageTrackingAndRangesIntegration(t *testing.T) {
+	database := testIntegrationDB(t)
+	ctx := t.Context()
+
+	spaceID := uuid.New()
+	bookID := uuid.New()
+	pagedZeroEd := uuid.New()
+	unpagedZeroEd := uuid.New()
+	rangedEd := uuid.New()
+	ch1, ch2 := uuid.New(), uuid.New()
+
+	tx, err := database.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO shelf.profiles (id, display_name) VALUES ('alice', 'Alice'), ('bob', 'Bob')`, nil},
+		{`INSERT INTO shelf.spaces (id, name, owner_witness) VALUES ($1, 'Pages Club', 'alice')`, []any{spaceID}},
+		{`INSERT INTO shelf.members (space_id, user_id, is_owner, can_add_books, can_edit_books, can_delete_books, can_invite, can_track_progress)
+			VALUES ($1, 'alice', true, true, true, true, true, true),
+			       ($1, 'bob', false, false, false, false, false, true)`, []any{spaceID}},
+		{`INSERT INTO shelf.books (id, space_id, title, author, norm_title, norm_author, created_by)
+			VALUES ($1, $2, 'Page Book', 'Author', 'page book', 'author', 'alice')`, []any{bookID, spaceID}},
+		{`INSERT INTO shelf.editions (id, space_id, book_id, label, pages, toc_source)
+			VALUES ($1, $4, $5, 'Zero With Pages', 250, 'manual'),
+			       ($2, $4, $5, 'Zero No Pages', NULL, 'manual'),
+			       ($3, $4, $5, 'Ranged Chapters', 200, 'manual')`, []any{pagedZeroEd, unpagedZeroEd, rangedEd, spaceID, bookID}},
+		{`INSERT INTO shelf.chapters (id, edition_id, title, position, start_page, end_page)
+			VALUES ($1, $3, 'Part 1', 0, 1, 100),
+			       ($2, $3, 'Part 2', 1, 101, 200)`, []any{ch1, ch2, rangedEd}},
+	} {
+		if _, err := tx.Exec(ctx, stmt.sql, stmt.args...); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatalf("seed failed (%s): %v", stmt.sql, err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	mux := http.NewServeMux()
+	router := policy.Router{Mux: mux, DB: database, Subject: auth.Subject}
+	Register(router, database)
+	handler := auth.Authenticate(staticVerifier{}, mux)
+
+	call := func(method, path, user, body string, wantStatus int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+user)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != wantStatus {
+			t.Fatalf("%s %s as %s: status=%d, want %d; body=%s", method, path, user, w.Code, wantStatus, w.Body.String())
+		}
+		return w
+	}
+	decodeMine := func(w *httptest.ResponseRecorder) Mine {
+		t.Helper()
+		var out Mine
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	zeroPos := fmt.Sprintf("/api/v1/spaces/%s/books/%s/editions/%s/progress/position", spaceID, bookID, pagedZeroEd)
+	unpagedPos := fmt.Sprintf("/api/v1/spaces/%s/books/%s/editions/%s/progress/position", spaceID, bookID, unpagedZeroEd)
+	rangedPos := fmt.Sprintf("/api/v1/spaces/%s/books/%s/editions/%s/progress/position", spaceID, bookID, rangedEd)
+	progressURL := fmt.Sprintf("/api/v1/spaces/%s/books/%s/progress", spaceID, bookID)
+
+	// Unpaged 0-chapter edition rejects page mode.
+	call("PUT", unpagedPos, "alice", `{"mode":"page","chapter_id":null,"page":10,"version":"0","edition_version":"1"}`, 422)
+	// Clearing page when untracked returns 404 without creating a row.
+	call("PUT", zeroPos, "alice", `{"mode":"page","chapter_id":null,"page":null,"version":"0","edition_version":"1"}`, 404)
+	// Out-of-bounds page rejected.
+	call("PUT", zeroPos, "alice", `{"mode":"page","chapter_id":null,"page":251,"version":"0","edition_version":"1"}`, 422)
+	call("PUT", zeroPos, "alice", `{"mode":"page","chapter_id":null,"page":0,"version":"0","edition_version":"1"}`, 422)
+
+	// Start tracking 0-chapter edition with pages > 0 directly via mode=page, chapter_id=null.
+	mine := decodeMine(call("PUT", zeroPos, "alice", `{"mode":"page","chapter_id":null,"page":50,"version":"0","edition_version":"1"}`, 200))
+	if mine.Version != "1" || mine.Status != StatusReading || mine.CurrentPage == nil || *mine.CurrentPage != 50 ||
+		mine.Percent == nil || *mine.Percent != 20 || mine.CurrentChapterID != nil {
+		t.Fatalf("unexpected initial 0-chapter page save: %+v", mine)
+	}
+
+	// Update page bookmark -> 125/250 = 50%.
+	mine = decodeMine(call("PUT", zeroPos, "alice", `{"mode":"page","chapter_id":null,"page":125,"version":"1","edition_version":"1"}`, 200))
+	if mine.Version != "2" || mine.CurrentPage == nil || *mine.CurrentPage != 125 || mine.Percent == nil || *mine.Percent != 50 {
+		t.Fatalf("unexpected updated 0-chapter page save: %+v", mine)
+	}
+
+	// Verify GET /progress exposes alice's standalone page & percent to bob.
+	var prog Progress
+	if err := json.Unmarshal(call("GET", progressURL, "bob", "", 200).Body.Bytes(), &prog); err != nil {
+		t.Fatal(err)
+	}
+	if len(prog.Readers) != 1 || prog.Readers[0].CurrentPage == nil || *prog.Readers[0].CurrentPage != 125 ||
+		prog.Readers[0].Percent == nil || *prog.Readers[0].Percent != 50 {
+		t.Fatalf("unexpected reader visibility for 0-chapter page: %+v", prog.Readers)
+	}
+
+	// Clear standalone page bookmark.
+	mine = decodeMine(call("PUT", zeroPos, "alice", `{"mode":"page","chapter_id":null,"page":null,"version":"2","edition_version":"1"}`, 200))
+	if mine.Version != "3" || mine.CurrentPage != nil || mine.Percent != nil {
+		t.Fatalf("unexpected cleared 0-chapter page: %+v", mine)
+	}
+
+	// Save page again, then mark finished -> status=finished, percent=100, current_page cleared.
+	mine = decodeMine(call("PUT", zeroPos, "alice", `{"mode":"page","chapter_id":null,"page":200,"version":"3","edition_version":"1"}`, 200))
+	if mine.Percent == nil || *mine.Percent != 80 {
+		t.Fatalf("expected 80%%, got %+v", mine)
+	}
+	mine = decodeMine(call("PUT", zeroPos, "alice", `{"mode":"finished","version":"4","edition_version":"1"}`, 200))
+	if mine.Status != StatusFinished || mine.Percent == nil || *mine.Percent != 100 || mine.CurrentPage != nil {
+		t.Fatalf("unexpected finished 0-chapter state: %+v", mine)
+	}
+
+	// Reset -> want_to_read, percent=nil, current_page=nil.
+	mine = decodeMine(call("PUT", zeroPos, "alice", `{"mode":"reset","version":"5","edition_version":"1"}`, 200))
+	if mine.Status != StatusWantToRead || mine.Percent != nil || mine.CurrentPage != nil {
+		t.Fatalf("unexpected reset 0-chapter state: %+v", mine)
+	}
+
+	// Chaptered edition with start_page/end_page: smooth interpolation & requires chapter_id.
+	mine = decodeMine(call("PUT", rangedPos, "bob", fmt.Sprintf(`{"mode":"current","chapter_id":%q,"version":"0","edition_version":"1"}`, ch1), 200))
+	call("PUT", rangedPos, "bob", `{"mode":"page","chapter_id":null,"page":50,"version":"1","edition_version":"1"}`, 422)
+	mine = decodeMine(call("PUT", rangedPos, "bob", fmt.Sprintf(`{"mode":"page","chapter_id":%q,"page":51,"version":"1","edition_version":"1"}`, ch1), 200))
+	if mine.Percent == nil || *mine.Percent != 25 {
+		t.Fatalf("expected smooth interpolated percent=25 (ch1 pp.1-100, page 51), got %+v", mine)
+	}
+	mine = decodeMine(call("PUT", rangedPos, "bob", fmt.Sprintf(`{"mode":"current","chapter_id":%q,"version":"2","edition_version":"1"}`, ch2), 200))
+	mine = decodeMine(call("PUT", rangedPos, "bob", fmt.Sprintf(`{"mode":"page","chapter_id":%q,"page":151,"version":"3","edition_version":"1"}`, ch2), 200))
+	if mine.Percent == nil || *mine.Percent != 75 {
+		t.Fatalf("expected smooth interpolated percent=75 (ch2 pp.101-200, page 151), got %+v", mine)
+	}
+}
+
+func TestValidStatus(t *testing.T) {
+	for _, s := range []ReadingStatus{StatusWantToRead, StatusReading, StatusPaused, StatusFinished, StatusDNF} {
+		if !ValidStatus(s) {
+			t.Fatalf("ValidStatus(%q) = false, want true", s)
+		}
+	}
+	for _, s := range []ReadingStatus{"", "completed", "READING", "dropped"} {
+		if ValidStatus(s) {
+			t.Fatalf("ValidStatus(%q) = true, want false", s)
+		}
+	}
 }
 
 func TestStaleVersionDiscriminator(t *testing.T) {

@@ -1,0 +1,253 @@
+import {
+  resolveReadingStatus,
+  type ReadingStatus,
+  type ReadingStatusFilter,
+} from "./readingStatus";
+import type { Card, Reader } from "./types";
+
+export type ShelfSort =
+  | "recently_added"
+  | "title"
+  | "author"
+  | "most_active"
+  | "my_progress";
+
+export type ReaderFilter = "all" | "active" | (string & {});
+
+export const SHELF_SORT_OPTIONS: readonly {
+  value: ShelfSort;
+  label: string;
+}[] = [
+  { value: "recently_added", label: "Recently added" },
+  { value: "title", label: "Title A–Z" },
+  { value: "author", label: "Author A–Z" },
+  { value: "most_active", label: "Most active readers" },
+  { value: "my_progress", label: "My progress" },
+];
+
+const STATUS_PROGRESS_TIE_BREAK: Readonly<Record<ReadingStatus, number>> = {
+  finished: 5,
+  reading: 4,
+  paused: 3,
+  dnf: 2,
+  want_to_read: 1,
+};
+
+const textCollator = new Intl.Collator(undefined, {
+  sensitivity: "base",
+  numeric: true,
+});
+
+export function parseShelfSort(value: string | null): ShelfSort {
+  switch (value) {
+    case "recently_added":
+    case "title":
+    case "author":
+    case "most_active":
+    case "my_progress":
+      return value;
+    default:
+      return "recently_added";
+  }
+}
+
+export function normalizeSearchKey(value: string): string {
+  return value
+    .normalize("NFKC")
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .toLocaleLowerCase()
+    .replace(/ß/g, "ss")
+    .replace(/[\p{P}\p{Z}\s]+/gu, " ")
+    .trim();
+}
+
+function foldRawSearch(value: string): string {
+  return value
+    .normalize("NFKC")
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .toLocaleLowerCase()
+    .replace(/ß/g, "ss");
+}
+
+export function matchesBookSearch(
+  book: Pick<Card, "title" | "author">,
+  rawQuery: string,
+): boolean {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) return true;
+  const needle = normalizeSearchKey(trimmed);
+  if (!needle) {
+    return foldRawSearch(`${book.title} ${book.author}`).includes(
+      foldRawSearch(trimmed),
+    );
+  }
+  return normalizeSearchKey(`${book.title} ${book.author}`).includes(needle);
+}
+
+export function bookHasActiveReaders(book: Pick<Card, "readers">): boolean {
+  return book.readers.some(
+    (reader) => resolveReadingStatus(reader) === "reading",
+  );
+}
+
+export function activeReaderCount(book: Pick<Card, "readers">): number {
+  let count = 0;
+  for (const reader of book.readers) {
+    if (resolveReadingStatus(reader) === "reading") count += 1;
+  }
+  return count;
+}
+
+export function bookHasNoChapters(
+  book: Pick<Card, "has_chapters" | "readers">,
+): boolean {
+  if (typeof book.has_chapters === "boolean") {
+    return !book.has_chapters;
+  }
+  // Fallback when has_chapters is absent (e.g. older cached payloads):
+  // only flag books where tracked editions explicitly report zero chapters.
+  return (
+    book.readers.length > 0 &&
+    book.readers.every((reader) => reader.total === 0)
+  );
+}
+
+function matchesStatus(
+  reader: Reader | undefined,
+  statusFilter: ReadingStatusFilter,
+): boolean {
+  if (statusFilter === "all") return true;
+  if (statusFilter === "untracked") return !reader;
+  return reader ? resolveReadingStatus(reader) === statusFilter : false;
+}
+
+function progressRank(reader: Reader | undefined): {
+  tracked: boolean;
+  percent: number;
+  tieBreak: number;
+} {
+  if (!reader) return { tracked: false, percent: -1, tieBreak: 0 };
+  const status = resolveReadingStatus(reader);
+  const percent = status === "finished" ? 100 : (reader.percent ?? -1);
+  return {
+    tracked: true,
+    percent,
+    tieBreak: STATUS_PROGRESS_TIE_BREAK[status],
+  };
+}
+
+export interface ShelfQueryOptions {
+  userId: string;
+  query: string;
+  statusFilter: ReadingStatusFilter;
+  readerFilter: ReaderFilter;
+  noChaptersOnly: boolean;
+  sort: ShelfSort;
+}
+
+export function hasActiveShelfFilters(
+  options: Pick<
+    ShelfQueryOptions,
+    "query" | "statusFilter" | "readerFilter" | "noChaptersOnly"
+  >,
+): boolean {
+  return (
+    Boolean(options.query.trim()) ||
+    options.statusFilter !== "all" ||
+    options.readerFilter !== "all" ||
+    options.noChaptersOnly
+  );
+}
+
+export function filterAndSortBooks(
+  books: readonly Card[],
+  options: ShelfQueryOptions,
+): Card[] {
+  const { userId, query, statusFilter, readerFilter, noChaptersOnly, sort } =
+    options;
+  const isSpecificMember = readerFilter !== "all" && readerFilter !== "active";
+
+  const indexed: { book: Card; index: number }[] = [];
+  for (let index = 0; index < books.length; index += 1) {
+    const book = books[index]!;
+    if (!matchesBookSearch(book, query)) continue;
+    if (noChaptersOnly && !bookHasNoChapters(book)) continue;
+
+    if (readerFilter === "active") {
+      if (!bookHasActiveReaders(book)) continue;
+      const mine = book.readers.find((reader) => reader.user_id === userId);
+      if (!matchesStatus(mine, statusFilter)) continue;
+    } else if (isSpecificMember) {
+      const target = book.readers.find(
+        (reader) => reader.user_id === readerFilter,
+      );
+      if (statusFilter === "all") {
+        if (!target) continue;
+      } else if (!matchesStatus(target, statusFilter)) {
+        continue;
+      }
+    } else {
+      const mine = book.readers.find((reader) => reader.user_id === userId);
+      if (!matchesStatus(mine, statusFilter)) continue;
+    }
+
+    indexed.push({ book, index });
+  }
+
+  // Snapshot books arrive in oldest-first creation order (ORDER BY created_at, id).
+  indexed.sort((a, b) => {
+    switch (sort) {
+      case "recently_added":
+        return b.index - a.index;
+      case "title": {
+        const titleDiff = textCollator.compare(a.book.title, b.book.title);
+        if (titleDiff !== 0) return titleDiff;
+        const authorDiff = textCollator.compare(a.book.author, b.book.author);
+        if (authorDiff !== 0) return authorDiff;
+        return b.index - a.index;
+      }
+      case "author": {
+        const authorDiff = textCollator.compare(a.book.author, b.book.author);
+        if (authorDiff !== 0) return authorDiff;
+        const titleDiff = textCollator.compare(a.book.title, b.book.title);
+        if (titleDiff !== 0) return titleDiff;
+        return b.index - a.index;
+      }
+      case "most_active": {
+        const activeDiff = activeReaderCount(b.book) - activeReaderCount(a.book);
+        if (activeDiff !== 0) return activeDiff;
+        const totalDiff = b.book.readers.length - a.book.readers.length;
+        if (totalDiff !== 0) return totalDiff;
+        return b.index - a.index;
+      }
+      case "my_progress": {
+        const rankA = progressRank(
+          a.book.readers.find((reader) => reader.user_id === userId),
+        );
+        const rankB = progressRank(
+          b.book.readers.find((reader) => reader.user_id === userId),
+        );
+        if (rankA.tracked !== rankB.tracked) return rankA.tracked ? -1 : 1;
+        if (rankB.percent !== rankA.percent) return rankB.percent - rankA.percent;
+        if (rankB.tieBreak !== rankA.tieBreak) {
+          return rankB.tieBreak - rankA.tieBreak;
+        }
+        return b.index - a.index;
+      }
+    }
+  });
+
+  return indexed.map((entry) => entry.book);
+}
+
+export function formatShelfResultSummary(
+  matchCount: number,
+  totalCount: number,
+  filtered: boolean,
+): string {
+  const noun = totalCount === 1 ? "book" : "books";
+  if (!filtered) return `${totalCount} ${noun}`;
+  return `Showing ${matchCount} of ${totalCount} ${noun}`;
+}

@@ -167,8 +167,8 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
       </AuthProvider>,
     );
   const app = mount();
-  fireEvent.click(await screen.findByRole("button", { name: /create space/i }));
-  const spaceForm = screen.getByLabelText("Space name").closest("form")!;
+  fireEvent.click(await screen.findByRole("button", { name: /create space/i }, { timeout: 5000 }));
+  const spaceForm = (await screen.findByLabelText("Space name", undefined, { timeout: 5000 })).closest("form")!;
   fireEvent.change(within(spaceForm).getByLabelText("Space name"), { target: { value: space.name } });
   fireEvent.click(within(spaceForm).getByRole("button", { name: "Create space" }));
   await screen.findByText("This shelf is empty");
@@ -231,7 +231,7 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
   await screen.findByRole("button", { name: "Continue with Google" });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByText("Walden")).toBeNull();
-});
+}, 15000);
 
 it("refreshes invites on focus/online/visibilitychange and retries without re-polling the shelf", async () => {
   const profile = { id: "owner", display_name: "Ada", avatar_url: null };

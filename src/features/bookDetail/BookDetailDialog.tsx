@@ -15,6 +15,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  SquarePen,
   Trash2,
   X,
 } from "lucide-react";
@@ -26,6 +27,7 @@ import {
   MAX_CHAPTER_TITLE_LENGTH,
   createChapterRow,
   rowsToChapterInputs,
+  validateChapterPageRanges,
   type ChapterEditorRow,
 } from "@/features/chapters";
 import {
@@ -44,8 +46,14 @@ import {
 } from "@/ui";
 import { handleTabKeys } from "@/ui/tabKeys";
 
+import { DeleteEditionDialog, EditEditionModal } from "./EditionDialogs";
 import { PageBookmark } from "./PageBookmark";
 import { PrivatePdfPanel, type PageSyncOptions, type PageSyncResult } from "@/features/pdfs";
+import {
+  READING_STATUS_META,
+  READING_STATUS_OPTIONS,
+  type ReadingStatus,
+} from "@/features/shelf/readingStatus";
 
 export type { PageSyncOptions, PageSyncResult };
 
@@ -70,6 +78,7 @@ export interface BookDetailDialogProps {
   currentUserId: string | null;
   canTrackProgress: boolean;
   spaceId?: string;
+  onOpenPortfolio?: (handle: string) => void;
   canAddBooks?: boolean;
   canEditBooks?: boolean;
   canDeleteBooks?: boolean;
@@ -82,13 +91,17 @@ export interface BookDetailDialogProps {
     mode: ChapterPositionMode,
     chapterId?: string | null,
   ) => Promise<boolean | void> | boolean | void;
-  onSetPageBookmark?: (chapterId: string, page: number | null) => Promise<boolean>;
+  onSetStatus?: (status: ReadingStatus) => Promise<boolean | void> | boolean | void;
+  onStopTracking?: () => Promise<boolean | void> | boolean | void;
+  onSetPageBookmark?: (chapterId: string | null, page: number | null) => Promise<boolean>;
   onSyncReadingPage?: (page: number, options?: PageSyncOptions) => Promise<PageSyncResult>;
+  onMoveToChapterAndPage?: (chapterId: string, page: number) => Promise<boolean>;
   onSelectEdition?: (editionId: string) => Promise<void> | void;
   onEditMetadata?: () => void;
   onEditChapters?: () => void;
   onEditionCreated?: (edition: Edition) => void;
   onEditionUpdated?: (edition: Edition) => void;
+  onEditionDeleted?: (editionId: string, migratedToEditionId: string | null) => void;
   onDeleted?: (bookId: string) => void;
   pendingChapterIds?: ReadonlySet<string> | readonly string[];
   isTrackingPending?: boolean;
@@ -137,21 +150,22 @@ function handleMenuKeyDown(
 const mobileTabByBookId = new Map<string, "circle" | "chapters">();
 
 const selfTone: ReaderTone = {
-  ring: "#1f4734",
-  soft: "rgba(31, 71, 52, 0.14)",
-  text: "#1f4734",
+  ring: "var(--shelf-reader-self-ring)",
+  soft: "var(--shelf-reader-self-soft)",
+  text: "var(--shelf-reader-self-text)",
 };
 
 const friendTones: readonly ReaderTone[] = [
-  { ring: "#8c3c29", soft: "rgba(140, 60, 41, 0.14)", text: "#6b2b1c" },
-  { ring: "#3b5678", soft: "rgba(59, 86, 120, 0.14)", text: "#2a3e59" },
-  { ring: "#8a6328", soft: "rgba(138, 99, 40, 0.15)", text: "#634519" },
-  { ring: "#6d4567", soft: "rgba(109, 69, 103, 0.14)", text: "#4f2e4b" },
-  { ring: "#2f6b64", soft: "rgba(47, 107, 100, 0.14)", text: "#1f4d48" },
+  { ring: "var(--shelf-reader-0-ring)", soft: "var(--shelf-reader-0-soft)", text: "var(--shelf-reader-0-text)" },
+  { ring: "var(--shelf-reader-1-ring)", soft: "var(--shelf-reader-1-soft)", text: "var(--shelf-reader-1-text)" },
+  { ring: "var(--shelf-reader-2-ring)", soft: "var(--shelf-reader-2-soft)", text: "var(--shelf-reader-2-text)" },
+  { ring: "var(--shelf-reader-3-ring)", soft: "var(--shelf-reader-3-soft)", text: "var(--shelf-reader-3-text)" },
+  { ring: "var(--shelf-reader-4-ring)", soft: "var(--shelf-reader-4-soft)", text: "var(--shelf-reader-4-text)" },
 ];
 
 type ResolvedChapterStatus =
   | { kind: "no_chapters" }
+  | { kind: "page"; page: number; percent: number | null }
   | { kind: "finished" }
   | { kind: "chapter"; id: string | null; title: string; number: number }
   | { kind: "not_started" };
@@ -161,6 +175,7 @@ interface ResolvedReader {
   displayName: string;
   shortName: string;
   avatarUrl: string | null;
+  portfolioHandle: string | null;
   editionLabel: string;
   isYou: boolean;
   hasChapters: boolean;
@@ -210,6 +225,34 @@ function cleanEditionLabel(label: string, bookTitle?: string): string {
   return cleaned || label;
 }
 
+function formatChapterPageRange(startPage?: number | null, endPage?: number | null): string | null {
+  if (startPage != null && endPage != null) {
+    return startPage === endPage ? `p. ${startPage}` : `pp. ${startPage}–${endPage}`;
+  }
+  if (startPage != null) return `p. ${startPage}`;
+  if (endPage != null) return `to p. ${endPage}`;
+  return null;
+}
+
+function findChapterForPage(chapters: readonly Chapter[], page: number): Chapter | null {
+  const exact = chapters.find(
+    (ch) => ch.start_page != null && ch.end_page != null && page >= ch.start_page && page <= ch.end_page,
+  );
+  if (exact) return exact;
+  let candidate: Chapter | null = null;
+  for (const ch of chapters) {
+    if (ch.start_page == null) continue;
+    if (ch.start_page <= page) {
+      if (ch.end_page == null || page <= ch.end_page) {
+        candidate = ch;
+      }
+    } else {
+      break;
+    }
+  }
+  return candidate;
+}
+
 function resolveReaderChapter(
   reader: Reader,
   isYou: boolean,
@@ -219,7 +262,16 @@ function resolveReaderChapter(
   effectiveCheckedSet: ReadonlySet<string>,
   optimisticCheck?: { id: string; checked: boolean },
 ): ResolvedChapterStatus {
-  if (reader.total === 0 || reader.percent === null) {
+  if (reader.status === "finished" && !optimisticCheck) {
+    return { kind: "finished" };
+  }
+  if (reader.total === 0) {
+    if (reader.current_page !== undefined) {
+      return { kind: "page", page: reader.current_page, percent: reader.percent };
+    }
+    return { kind: "no_chapters" };
+  }
+  if (reader.percent === null) {
     return { kind: "no_chapters" };
   }
   if (isYou && edition && mine && mine.edition_id === edition.id && sortedChapters.length > 0) {
@@ -309,6 +361,12 @@ function computeReaderDelta(
   const { reader, chapterStatus } = item;
 
   if (item.isYou) {
+    if (chapterStatus.kind === "page") {
+      return {
+        text: reader.percent !== null ? `${reader.percent}%` : `p. ${chapterStatus.page}`,
+        tone: "self",
+      };
+    }
     if (!item.hasChapters) return null;
     if (chapterStatus.kind === "finished") {
       return { text: `${reader.total}/${reader.total}`, tone: "finished" };
@@ -320,6 +378,12 @@ function computeReaderDelta(
 
   if (edition && reader.edition_id !== edition.id) {
     return { text: "Other edition", tone: "muted" };
+  }
+  if (chapterStatus.kind === "page") {
+    return {
+      text: reader.percent !== null ? `${reader.percent}%` : `p. ${chapterStatus.page}`,
+      tone: "muted",
+    };
   }
   if (!item.hasChapters || chapterStatus.kind === "no_chapters") {
     return null;
@@ -373,7 +437,7 @@ function MiniReaderDot({
   const dim = size === "xs" ? "h-4.5 w-4.5 text-[9px]" : "h-5.5 w-5.5 text-[9px]";
   const ringShadow = active
     ? `0 0 0 2px var(--shelf-surface), 0 0 0 4px ${tone.ring}`
-    : `0 0 0 1.5px ${tone.ring}, 0 1px 2px rgba(28, 22, 14, 0.16)`;
+    : `0 0 0 1.5px ${tone.ring}, var(--shelf-shadow-sm)`;
 
   if (showImage && avatarUrl) {
     return (
@@ -470,7 +534,16 @@ function AddEditionModal({ open, onClose, spaceId, bookId, onCreated }: AddEditi
       parsedPages = numeric;
     }
 
-    const chapters = rowsToChapterInputs(rows).map((ch) => ({ title: ch.title }));
+    const chapterPageError = validateChapterPageRanges(rows, parsedPages);
+    if (chapterPageError) {
+      setError(chapterPageError);
+      return;
+    }
+    const chapters = rowsToChapterInputs(rows).map((ch) => ({
+      title: ch.title,
+      ...(ch.start_page != null ? { start_page: ch.start_page } : {}),
+      ...(ch.end_page != null ? { end_page: ch.end_page } : {}),
+    }));
     if (chapters.length > MAX_CHAPTERS) {
       setError(`An edition can have at most ${MAX_CHAPTERS} chapters.`);
       return;
@@ -586,6 +659,7 @@ function AddEditionModal({ open, onClose, spaceId, bookId, onCreated }: AddEditi
         <ChapterEditor
           rows={rows}
           tocSource={tocSource}
+          maxPage={pages.trim() && Number.isInteger(Number(pages.trim())) ? Number(pages.trim()) : null}
           disabled={saving}
           onChange={(nextRows, nextSource) => {
             setRows(nextRows);
@@ -617,6 +691,7 @@ export function BookDetailDialog({
   currentUserId,
   canTrackProgress,
   spaceId,
+  onOpenPortfolio,
   canAddBooks = false,
   canEditBooks = false,
   canDeleteBooks = false,
@@ -626,13 +701,17 @@ export function BookDetailDialog({
   onTrackProgress,
   onToggleChapter,
   onSetPosition,
+  onSetStatus,
+  onStopTracking,
   onSetPageBookmark,
   onSyncReadingPage,
+  onMoveToChapterAndPage,
   onSelectEdition,
   onEditMetadata,
   onEditChapters,
   onEditionCreated,
   onEditionUpdated,
+  onEditionDeleted,
   onDeleted,
   pendingChapterIds,
   isTrackingPending = false,
@@ -663,6 +742,8 @@ export function BookDetailDialog({
   const chaptersPanelId = useId();
 
   const [addEditionOpen, setAddEditionOpen] = useState(false);
+  const [editEditionOpen, setEditEditionOpen] = useState(false);
+  const [deleteEditionOpen, setDeleteEditionOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<{
@@ -670,6 +751,8 @@ export function BookDetailDialog({
     digest: string;
   } | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [stopTrackingOpen, setStopTrackingOpen] = useState(false);
+  const [stoppingTracking, setStoppingTracking] = useState(false);
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
   const [manageMenuOpen, setManageMenuOpen] = useState(false);
   const [bookmarkMenuOpen, setBookmarkMenuOpen] = useState(false);
@@ -724,10 +807,14 @@ export function BookDetailDialog({
   useEffect(() => {
     if (!open) {
       setAddEditionOpen(false);
+      setEditEditionOpen(false);
+      setDeleteEditionOpen(false);
       setDeleteOpen(false);
       setDeleteConfirm(null);
       setDeleteError(null);
       setDeleting(false);
+      setStopTrackingOpen(false);
+      setStoppingTracking(false);
       setManageMenuOpen(false);
       setBookmarkMenuOpen(false);
       setPendingBackwardJump(null);
@@ -746,10 +833,13 @@ export function BookDetailDialog({
     setBookmarkFeedback(null);
     setManageMenuOpen(false);
     setBookmarkMenuOpen(false);
+    setStopTrackingOpen(false);
     autoAnchorKeyRef.current = null;
   }, [book?.id]);
 
   useEffect(() => {
+    setEditEditionOpen(false);
+    setDeleteEditionOpen(false);
     setPendingBackwardJump(null);
     setChapterFilter("");
     setChapterPill("all");
@@ -863,7 +953,7 @@ export function BookDetailDialog({
   const showManagementActions =
     Boolean(book) &&
     (Boolean(spaceId && (canAddBooks || canEditBooks)) ||
-      (canEditBooks && (Boolean(onEditMetadata) || Boolean(onEditChapters))) ||
+      (canEditBooks && (Boolean(onEditMetadata) || Boolean(onEditChapters) || Boolean(edition))) ||
       (Boolean(spaceId) && canDeleteBooks));
 
   const myFinished = useMemo(() => {
@@ -903,6 +993,10 @@ export function BookDetailDialog({
       const member = membersById[rawReader.user_id];
       const displayName = member?.profile.display_name ?? "Reader";
       const avatarUrl = member?.profile.avatar_url ?? null;
+      const portfolioHandle =
+        member?.profile.portfolio_public && member.profile.handle
+          ? member.profile.handle
+          : null;
       const editionLabel = cleanEditionLabel(
         editionLabelsById.get(rawReader.edition_id) ?? "Edition",
         book?.title,
@@ -925,7 +1019,7 @@ export function BookDetailDialog({
             };
           })()
         : rawReader;
-      const hasChapters = reader.total > 0 && reader.percent !== null;
+      const hasChapters = reader.percent !== null && (reader.total > 0 || reader.status === "finished" || reader.current_page !== undefined);
       const tone = getReaderTone(reader.user_id, isYou);
       const chapterStatus = resolveReaderChapter(
         reader,
@@ -942,6 +1036,7 @@ export function BookDetailDialog({
         displayName,
         shortName: firstName(displayName),
         avatarUrl,
+        portfolioHandle,
         editionLabel,
         isYou,
         hasChapters,
@@ -990,7 +1085,10 @@ export function BookDetailDialog({
   const leadingPercent = useMemo(() => {
     let max = 0;
     for (const item of trackReaders) {
-      const value = item.reader.done >= item.reader.total ? 100 : (item.reader.percent ?? 0);
+      const value =
+        item.reader.status === "finished" || (item.reader.total > 0 && item.reader.done >= item.reader.total)
+          ? 100
+          : (item.reader.percent ?? 0);
       if (value > max) max = value;
     }
     return Math.max(0, Math.min(100, max));
@@ -1000,7 +1098,9 @@ export function BookDetailDialog({
     const items = trackReaders
       .map((item) => {
         const rawPct =
-          item.reader.done >= item.reader.total ? 100 : (item.reader.percent ?? 0);
+          item.reader.status === "finished" || (item.reader.total > 0 && item.reader.done >= item.reader.total)
+            ? 100
+            : (item.reader.percent ?? 0);
         return {
           item,
           pct: Math.max(0, Math.min(100, rawPct)),
@@ -1371,6 +1471,26 @@ export function BookDetailDialog({
     }
   }
 
+  async function executeSetStatus(nextStatus: ReadingStatus) {
+    if (!onSetStatus || progressBusy) return;
+    const result = await onSetStatus(nextStatus);
+    if (result === false) return;
+    showTransientFeedback(`Status set to ${READING_STATUS_META[nextStatus].label}`);
+  }
+
+  async function handleConfirmStopTracking() {
+    if (!onStopTracking || stoppingTracking) return;
+    setStoppingTracking(true);
+    try {
+      const result = await onStopTracking();
+      if (result === false) return;
+      setStopTrackingOpen(false);
+      showTransientFeedback("Stopped tracking this book");
+    } finally {
+      setStoppingTracking(false);
+    }
+  }
+
   function handleRequestSetChapter(chapter: Chapter, chapterIndex: number) {
     if (!onSetPosition || progressBusy) return;
     const uncheckCount = trackingViewedEdition
@@ -1453,11 +1573,23 @@ export function BookDetailDialog({
     previewedReader && edition && previewedReader.reader.edition_id !== edition.id,
   );
 
+  const isZeroChapterPageEdition = Boolean(
+    edition && sortedChapters.length === 0 && (edition.pages ?? 0) > 0,
+  );
   const myPage = myCurrentChapter && mine?.current_chapter_id === myCurrentChapter.id
     ? mine.current_page
-    : undefined;
+    : trackingViewedEdition && isZeroChapterPageEdition && mine?.status !== "finished"
+      ? mine?.current_page
+      : undefined;
 
-  const pageBookmarkKey = edition && myCurrentChapter ? `${edition.id}:${myCurrentChapter.id}` : "";
+  const canShowPageBookmark = Boolean(
+    edition &&
+      (myCurrentChapter ||
+        (trackingViewedEdition && isZeroChapterPageEdition && mine?.status !== "finished")),
+  );
+  const pageBookmarkKey = canShowPageBookmark && edition
+    ? `${edition.id}:${myCurrentChapter?.id ?? "pages"}`
+    : "";
   const activePageBookmark =
     pageBookmarkState.key === pageBookmarkKey
       ? pageBookmarkState
@@ -1475,7 +1607,7 @@ export function BookDetailDialog({
     });
   }
 
-  const pageBookmark = edition && myCurrentChapter ? (
+  const pageBookmark = canShowPageBookmark && edition ? (
     <PageBookmark
       key={pageBookmarkKey}
       page={myPage}
@@ -1489,18 +1621,35 @@ export function BookDetailDialog({
       onErrorChange={(nextError) => updatePageBookmarkState({ error: nextError })}
       announcement={activePageBookmark.announcement}
       onAnnouncementChange={(announcement) => updatePageBookmarkState({ announcement })}
+      suggestChapter={
+        myCurrentChapter && sortedChapters.some((ch) => ch.start_page != null || ch.end_page != null)
+          ? (pageNum) => {
+              const target = findChapterForPage(sortedChapters, pageNum);
+              if (!target || target.id === myCurrentChapter.id) return null;
+              return { id: target.id, number: target.position + 1, title: target.title };
+            }
+          : undefined
+      }
+      onMoveToChapterAndSave={
+        canTrackProgress && myCurrentChapter && onMoveToChapterAndPage
+          ? onMoveToChapterAndPage
+          : undefined
+      }
       onSave={canTrackProgress && onSetPageBookmark
-        ? (page) => onSetPageBookmark(myCurrentChapter.id, page)
+        ? (page) => onSetPageBookmark(myCurrentChapter?.id ?? null, page)
         : undefined}
     />
   ) : null;
 
+  const myBookmarkStatusLabel = mine?.status ? READING_STATUS_META[mine.status].label : null;
   const myBookmarkSummaryText = trackingViewedEdition
-    ? myFinished
+    ? myFinished || mine?.status === "finished"
       ? "Finished"
       : myCurrentChapter
         ? `Ch. ${myCurrentChapter.position + 1} · ${myCurrentChapter.title}`
-        : "Not started"
+        : isZeroChapterPageEdition && myPage !== undefined && edition?.pages
+          ? `Page ${myPage} of ${edition.pages}`
+          : myBookmarkStatusLabel ?? "Not started"
     : mine
       ? `Tracking ${cleanEditionLabel(editionLabelsById.get(mine.edition_id) ?? "another edition", book?.title)}`
       : "Not started";
@@ -1508,7 +1657,7 @@ export function BookDetailDialog({
   const hasActionsBeforeDelete = Boolean(
     (spaceId && (canAddBooks || canEditBooks)) ||
       (canEditBooks && onEditMetadata) ||
-      (canEditBooks && edition && onEditChapters),
+      (canEditBooks && edition && (onEditChapters || spaceId)),
   );
 
   return (
@@ -1546,7 +1695,7 @@ export function BookDetailDialog({
             setPreviewedReaderId(null);
             return;
           }
-          if (!addEditionOpen && !deleteOpen) {
+          if (!addEditionOpen && !editEditionOpen && !deleteEditionOpen && !deleteOpen && !stopTrackingOpen) {
             event.stopPropagation();
             onClose();
           }
@@ -1640,14 +1789,14 @@ export function BookDetailDialog({
                 {/* Borderless Tonal Plinth + 3D Hardcover Showcase */}
                 <div
                   className={cx(
-                    "relative flex shrink-0 items-center justify-center rounded-xl bg-[#efeae0]/70 px-3.5 py-3 pr-5",
+                    "relative flex shrink-0 items-center justify-center rounded-xl bg-[var(--shelf-plinth)] px-3.5 py-3 pr-5",
                     "xl:w-full xl:px-5 xl:py-6",
                   )}
                 >
                   <div
                     aria-hidden="true"
                     className={cx(
-                      "pointer-events-none absolute bottom-2.5 h-3.5 w-20 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(34,25,14,0.18)_0%,transparent_72%)]",
+                      "pointer-events-none absolute bottom-2.5 h-3.5 w-20 rounded-full bg-[radial-gradient(ellipse_at_center,var(--shelf-plinth-shadow)_0%,transparent_72%)]",
                       "xl:bottom-3.5 xl:h-4 xl:w-36",
                     )}
                   />
@@ -1788,11 +1937,13 @@ export function BookDetailDialog({
                         ? (page, options) => onSyncReadingPage(page, options)
                         : onSetPageBookmark &&
                             progress?.mine?.edition_id === edition.id &&
-                            progress.mine.current_chapter_id
+                            (progress.mine.current_chapter_id || isZeroChapterPageEdition)
                           ? (page) => {
-                              const chapterId = progress.mine?.current_chapter_id;
-                              if (chapterId && progress.mine?.edition_id === edition.id) {
-                                return onSetPageBookmark(chapterId, page);
+                              if (progress.mine?.edition_id === edition.id) {
+                                return onSetPageBookmark(
+                                  progress.mine.current_chapter_id ?? null,
+                                  page,
+                                );
                               }
                               return false;
                             }
@@ -1836,7 +1987,7 @@ export function BookDetailDialog({
                         )
                       }
                       className={cx(
-                        "absolute left-0 top-full z-30 mt-1.5 w-48 rounded-xl border border-line bg-surface p-1.5 shadow-[0_14px_32px_-12px_rgba(24,20,14,0.22)]",
+                        "absolute left-0 top-full z-30 mt-1.5 w-48 rounded-xl border border-line bg-surface p-1.5 shadow-[var(--shelf-shadow-menu)]",
                         "lg:top-auto lg:bottom-full lg:mt-0 lg:mb-1.5",
                       )}
                     >
@@ -1868,6 +2019,20 @@ export function BookDetailDialog({
                           <span>Edit details</span>
                         </Button>
                       ) : null}
+                      {spaceId && canEditBooks && edition ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            setManageMenuOpen(false);
+                            setEditEditionOpen(true);
+                          }}
+                          className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
+                        >
+                          <SquarePen className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
+                          <span>Edit Edition</span>
+                        </Button>
+                      ) : null}
                       {canEditBooks && edition && onEditChapters ? (
                         <Button
                           size="sm"
@@ -1880,6 +2045,31 @@ export function BookDetailDialog({
                         >
                           <ListOrdered className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
                           <span>Edit Chapters</span>
+                        </Button>
+                      ) : null}
+                      {spaceId && canEditBooks && edition ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={book.editions.length <= 1}
+                          title={
+                            book.editions.length <= 1
+                              ? "A book must keep at least one edition."
+                              : undefined
+                          }
+                          onClick={() => {
+                            setManageMenuOpen(false);
+                            setDeleteEditionOpen(true);
+                          }}
+                          className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-muted hover:bg-danger-soft hover:text-danger-text disabled:hover:bg-transparent disabled:hover:text-muted"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Delete Edition</span>
+                          {book.editions.length <= 1 ? (
+                            <span className="ml-auto text-[10px] font-normal text-muted">
+                              Only
+                            </span>
+                          ) : null}
                         </Button>
                       ) : null}
                       {spaceId && canDeleteBooks ? (
@@ -1897,7 +2087,7 @@ export function BookDetailDialog({
                               setDeleteError(null);
                               setDeleteOpen(true);
                             }}
-                            className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-muted hover:bg-[#a23225]/8 hover:text-[#8d2a1f]"
+                            className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-muted hover:bg-danger-soft hover:text-danger-text"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>{deleting ? "Deleting..." : "Delete Book"}</span>
@@ -1922,6 +2112,10 @@ export function BookDetailDialog({
                 {trackingViewedEdition && sortedChapters.length > 0 ? (
                   <span className="shrink-0 text-xs font-semibold text-accent tabular-nums">
                     {effectiveDoneCount}/{sortedChapters.length}
+                  </span>
+                ) : trackingViewedEdition && isZeroChapterPageEdition && mine?.percent != null ? (
+                  <span className="shrink-0 text-xs font-semibold text-accent tabular-nums">
+                    {mine.percent}%
                   </span>
                 ) : null}
               </div>
@@ -2053,12 +2247,25 @@ export function BookDetailDialog({
                           )}
                         >
                           {shown.map((item, idx) => {
-                            const statusLabel =
+                            const baseStatusLabel =
                               item.chapterStatus.kind === "finished"
                                 ? "Finished"
                                 : item.chapterStatus.kind === "chapter"
                                   ? `Ch. ${item.chapterStatus.number} · ${item.chapterStatus.title}`
-                                  : "Not started";
+                                  : item.chapterStatus.kind === "page"
+                                    ? `Page ${item.chapterStatus.page}`
+                                    : item.reader.status === "want_to_read"
+                                      ? "Want to read"
+                                      : item.reader.status === "dnf"
+                                        ? "Did not finish"
+                                        : item.reader.status === "paused"
+                                          ? "Paused"
+                                          : "Not started";
+                            const statusLabel =
+                              (item.chapterStatus.kind === "chapter" || item.chapterStatus.kind === "page") &&
+                              (item.reader.status === "paused" || item.reader.status === "dnf")
+                                ? `${READING_STATUS_META[item.reader.status].shortLabel} · ${baseStatusLabel}`
+                                : baseStatusLabel;
                             const isPinActive = previewedReaderId === item.reader.user_id;
 
                             return (
@@ -2091,7 +2298,7 @@ export function BookDetailDialog({
                                 .join(", ")}
                               aria-label={`${overflow} more ${overflow === 1 ? "reader" : "readers"} at ${Math.round(cluster.pct)}%`}
                               onClick={() => setShowAllReaders(true)}
-                              className="relative z-10 inline-flex h-5.5 min-w-5.5 items-center justify-center rounded-full bg-surface px-1 text-[9px] font-semibold text-ink shadow-[0_0_0_1.5px_var(--shelf-line),0_1px_2px_rgba(28,22,14,0.16)] transition-transform duration-200 hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent reduce-motion"
+                              className="relative z-10 inline-flex h-5.5 min-w-5.5 items-center justify-center rounded-full bg-surface px-1 text-[9px] font-semibold text-ink shadow-[0_0_0_1.5px_var(--shelf-line),var(--shelf-shadow-sm)] transition-transform duration-200 hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent reduce-motion"
                             >
                               +{overflow}
                             </button>
@@ -2184,6 +2391,7 @@ export function BookDetailDialog({
 
                   return (
                     <li key={reader.user_id} className="min-w-0">
+                      <div className="flex min-w-0 flex-col">
                       <button
                         type="button"
                         aria-pressed={!item.isYou ? isPreviewed : undefined}
@@ -2244,30 +2452,50 @@ export function BookDetailDialog({
                             >
                               {chapterStatus.kind === "chapter"
                                 ? `Ch. ${chapterStatus.number} · ${chapterStatus.title}${reader.current_page !== undefined ? ` · Page ${reader.current_page}` : ""}`
-                                : chapterStatus.kind === "finished"
-                                  ? "Finished"
-                                  : chapterStatus.kind === "no_chapters"
-                                    ? "No chapters yet"
-                                    : "Not started"}
+                                : chapterStatus.kind === "page"
+                                  ? `Page ${chapterStatus.page}${edition?.pages && !isDifferentEdition ? ` of ${edition.pages}` : ""}`
+                                  : chapterStatus.kind === "finished"
+                                    ? "Finished"
+                                    : reader.status === "dnf"
+                                      ? "Did not finish"
+                                      : reader.status === "paused"
+                                        ? "Paused"
+                                        : reader.status === "want_to_read"
+                                          ? "Want to read"
+                                          : chapterStatus.kind === "no_chapters"
+                                            ? "No chapters yet"
+                                            : "Not started"}
                             </p>
                           </div>
                         </div>
 
-                        {delta ? (
+                        {delta || reader.status === "paused" || reader.status === "dnf" || reader.status === "want_to_read" ? (
                           <div className="shrink-0 pt-0.5 text-right tabular-nums">
-                            <span
-                              className={cx(
-                                "block text-xs whitespace-nowrap",
-                                delta.tone === "ahead" && "font-semibold text-[#8c3c29]",
-                                delta.tone === "same" && "font-semibold text-accent",
-                                delta.tone === "finished" && "font-semibold text-accent",
-                                delta.tone === "self" && "font-semibold text-ink",
-                                (delta.tone === "behind" || delta.tone === "muted") &&
-                                  "font-medium text-muted",
-                              )}
-                            >
-                              {delta.text}
-                            </span>
+                            {reader.status === "paused" || reader.status === "dnf" || (reader.status === "want_to_read" && chapterStatus.kind !== "not_started") ? (
+                              <span
+                                className={cx(
+                                  "mb-0.5 inline-block rounded-full border px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap",
+                                  READING_STATUS_META[reader.status].badgeClass,
+                                )}
+                              >
+                                {READING_STATUS_META[reader.status].shortLabel}
+                              </span>
+                            ) : null}
+                            {delta ? (
+                              <span
+                                className={cx(
+                                  "block text-xs whitespace-nowrap",
+                                  delta.tone === "ahead" && "font-semibold text-[var(--shelf-reader-0-text)]",
+                                  delta.tone === "same" && "font-semibold text-accent",
+                                  delta.tone === "finished" && "font-semibold text-accent",
+                                  delta.tone === "self" && "font-semibold text-ink",
+                                  (delta.tone === "behind" || delta.tone === "muted") &&
+                                    "font-medium text-muted",
+                                )}
+                              >
+                                {delta.text}
+                              </span>
+                            ) : null}
                             {isPreviewed ? (
                               <span className="mt-0.5 block text-[10px] font-medium text-accent">
                                 Viewing
@@ -2276,6 +2504,31 @@ export function BookDetailDialog({
                           </div>
                         ) : null}
                       </button>
+                      {item.portfolioHandle ? (
+                        <div className="-mt-1.5 px-2 pb-2 pl-11">
+                          <a
+                            href={`/u/${encodeURIComponent(item.portfolioHandle.toLowerCase())}`}
+                            aria-label={`View ${item.displayName}'s reading portfolio`}
+                            onClick={(event) => {
+                              if (
+                                onOpenPortfolio &&
+                                !event.metaKey &&
+                                !event.ctrlKey &&
+                                !event.shiftKey &&
+                                !event.altKey &&
+                                event.button === 0
+                              ) {
+                                event.preventDefault();
+                                onOpenPortfolio(item.portfolioHandle!);
+                              }
+                            }}
+                            className="inline-flex items-center text-[11px] font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                          >
+                            @{item.portfolioHandle}
+                          </a>
+                        </div>
+                      ) : null}
+                      </div>
                     </li>
                   );
                 })}
@@ -2371,7 +2624,7 @@ export function BookDetailDialog({
                       Your bookmark
                     </h3>
                     <div className="mt-0.5 hidden min-w-0 lg:block">
-                      {trackingViewedEdition && myFinished ? (
+                      {trackingViewedEdition && (myFinished || mine?.status === "finished") ? (
                         <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-accent">
                           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                           <span>Finished</span>
@@ -2380,8 +2633,14 @@ export function BookDetailDialog({
                         <p dir="auto" className="truncate text-sm font-semibold text-ink">
                           Ch. {myCurrentChapter.position + 1} · {myCurrentChapter.title}
                         </p>
+                      ) : trackingViewedEdition && isZeroChapterPageEdition && myPage !== undefined && edition?.pages ? (
+                        <p className="text-sm font-semibold text-ink tabular-nums">
+                          Page {myPage} of {edition.pages}
+                        </p>
                       ) : trackingViewedEdition ? (
-                        <p className="text-sm font-medium text-muted">Not started</p>
+                        <p className="text-sm font-medium text-muted">
+                          {myBookmarkStatusLabel ?? "Not started"}
+                        </p>
                       ) : mine ? (
                         <p className="truncate text-sm text-muted">
                           Tracking{" "}
@@ -2401,13 +2660,23 @@ export function BookDetailDialog({
                       <span className="text-xs font-semibold text-accent tabular-nums">
                         {effectiveDoneCount}/{sortedChapters.length}
                       </span>
+                    ) : trackingViewedEdition && isZeroChapterPageEdition && mine?.percent != null ? (
+                      <span className="text-xs font-semibold text-accent tabular-nums">
+                        {mine.percent}%
+                      </span>
                     ) : mine && mine.total > 0 ? (
                       <span className="text-xs font-semibold text-muted tabular-nums">
                         {mine.done}/{mine.total}
                       </span>
+                    ) : mine && mine.percent != null ? (
+                      <span className="text-xs font-semibold text-muted tabular-nums">
+                        {mine.percent}%
+                      </span>
                     ) : null}
 
-                    {canTrackProgress && edition && sortedChapters.length > 0 && onSetPosition ? (
+                    {canTrackProgress &&
+                    ((edition && (sortedChapters.length > 0 || (edition.pages ?? 0) > 0) && onSetPosition) ||
+                      (mine && onStopTracking)) ? (
                       <div ref={bookmarkMenuRef} className="relative">
                         <button
                           ref={bookmarkMenuButtonRef}
@@ -2434,34 +2703,92 @@ export function BookDetailDialog({
                                 () => setBookmarkMenuOpen(false),
                               )
                             }
-                            className="absolute right-0 top-full z-30 mt-1 w-44 rounded-xl border border-line bg-surface p-1.5 shadow-[0_14px_32px_-12px_rgba(24,20,14,0.22)]"
+                            className="absolute right-0 top-full z-30 mt-1 w-44 rounded-xl border border-line bg-surface p-1.5 shadow-[var(--shelf-shadow-menu)]"
                           >
-                            <button
-                              type="button"
-                              role="menuitem"
-                              disabled={progressBusy || isTrackingPending}
-                              onClick={() => void executeSetPosition("finished")}
-                              className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-medium text-ink transition-colors hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-50"
-                            >
-                              <Check className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
-                              <span>Mark finished</span>
-                            </button>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              disabled={progressBusy || isTrackingPending}
-                              onClick={() => void executeSetPosition("reset")}
-                              className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-medium text-muted transition-colors hover:bg-canvas hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>Reset progress</span>
-                            </button>
+                            {edition && (sortedChapters.length > 0 || (edition.pages ?? 0) > 0) && onSetPosition ? (
+                              <>
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  disabled={progressBusy || isTrackingPending}
+                                  onClick={() => void executeSetPosition("finished")}
+                                  className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-medium text-ink transition-colors hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  <Check className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+                                  <span>Mark finished</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  disabled={progressBusy || isTrackingPending}
+                                  onClick={() => void executeSetPosition("reset")}
+                                  className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-medium text-muted transition-colors hover:bg-canvas hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>Reset progress</span>
+                                </button>
+                              </>
+                            ) : null}
+                            {mine && onStopTracking ? (
+                              <>
+                                {edition && (sortedChapters.length > 0 || (edition.pages ?? 0) > 0) && onSetPosition ? (
+                                  <div className="my-1 border-t border-line/75" role="separator" />
+                                ) : null}
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  disabled={progressBusy || isTrackingPending || stoppingTracking}
+                                  onClick={() => {
+                                    setBookmarkMenuOpen(false);
+                                    setStopTrackingOpen(true);
+                                  }}
+                                  className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-medium text-muted transition-colors hover:bg-danger-soft hover:text-danger-text disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>Stop tracking</span>
+                                </button>
+                              </>
+                            ) : null}
                           </div>
                         ) : null}
                       </div>
                     ) : null}
                   </div>
                 </div>
+
+                {canTrackProgress && mine && onSetStatus ? (
+                  <div className="mt-2 flex items-center gap-2">
+                    <label
+                      htmlFor={`${chaptersHeadingId}-status`}
+                      className="shrink-0 text-[10px] font-semibold tracking-[0.12em] text-muted uppercase"
+                    >
+                      Status
+                    </label>
+                    <select
+                      id={`${chaptersHeadingId}-status`}
+                      aria-label="Reading status"
+                      value={
+                        mine.status ??
+                        (myFinished
+                          ? "finished"
+                          : effectiveDoneCount > 0 || myPage !== undefined
+                            ? "reading"
+                            : "want_to_read")
+                      }
+                      disabled={progressBusy || isTrackingPending || stoppingTracking}
+                      onChange={(event) =>
+                        void executeSetStatus(event.target.value as ReadingStatus)
+                      }
+                      className="min-h-8 min-w-0 rounded-lg border border-line bg-surface px-2 py-1 text-xs font-medium text-ink focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {READING_STATUS_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
 
                 {isDesktopLayout && pageBookmark && (
                   <div className={"hidden lg:block"}>
@@ -2687,7 +3014,7 @@ export function BookDetailDialog({
               {pendingBackwardJump ? (
                 <div
                   role="alert"
-                  className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[#8c3c29]/30 bg-[#8c3c29]/[0.06] px-3 py-2.5 text-xs text-ink"
+                  className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[var(--shelf-reader-0-ring)]/30 bg-[var(--shelf-reader-0-soft)] px-3 py-2.5 text-xs text-ink"
                 >
                   <p className="min-w-0 flex-1 leading-snug">
                     Move bookmark back to Ch. {pendingBackwardJump.chapterNumber}? This will
@@ -2746,17 +3073,40 @@ export function BookDetailDialog({
                       <p className="text-sm text-muted">
                         No chapters added to this edition yet.
                       </p>
-                      {canEditBooks && onEditChapters ? (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={onEditChapters}
-                          className="min-h-9 text-xs"
-                        >
-                          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Add chapters</span>
-                        </Button>
+                      {isZeroChapterPageEdition && edition.pages ? (
+                        <p className="text-xs text-muted">
+                          You can track progress by page (1–{edition.pages.toLocaleString()}).
+                        </p>
                       ) : null}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {canTrackProgress &&
+                        isZeroChapterPageEdition &&
+                        trackingViewedEdition &&
+                        mine?.status !== "finished" &&
+                        onSetPosition ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={progressBusy || isTrackingPending}
+                            onClick={() => void executeSetPosition("finished")}
+                            className="min-h-9 text-xs"
+                          >
+                            <Check className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+                            <span>Mark finished</span>
+                          </Button>
+                        ) : null}
+                        {canEditBooks && onEditChapters ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={onEditChapters}
+                            className="min-h-9 text-xs"
+                          >
+                            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Add chapters</span>
+                          </Button>
+                        ) : null}
+                      </div>
                     </div>
                   ) : visibleChapterItems.length === 0 ? (
                     <div className="flex flex-col items-start gap-2 py-6">
@@ -2906,6 +3256,14 @@ export function BookDetailDialog({
                                     )}
                                   >
                                     {chapter.title}
+                                    {(() => {
+                                      const range = formatChapterPageRange(chapter.start_page, chapter.end_page);
+                                      return range ? (
+                                        <span className="ml-2 text-xs font-normal text-muted tabular-nums no-underline">
+                                          {range}
+                                        </span>
+                                      ) : null;
+                                    })()}
                                   </span>
                                 </div>
                               ) : (
@@ -2914,6 +3272,14 @@ export function BookDetailDialog({
                                   className="min-w-0 flex-1 text-sm leading-snug text-ink break-words"
                                 >
                                   {chapter.title}
+                                  {(() => {
+                                    const range = formatChapterPageRange(chapter.start_page, chapter.end_page);
+                                    return range ? (
+                                      <span className="ml-2 text-xs font-normal text-muted tabular-nums">
+                                        {range}
+                                      </span>
+                                    ) : null;
+                                  })()}
                                 </span>
                               )}
 
@@ -3011,6 +3377,65 @@ export function BookDetailDialog({
           }}
         />
       ) : null}
+
+      {spaceId && book && edition && canEditBooks ? (
+        <>
+          <EditEditionModal
+            open={editEditionOpen}
+            onClose={() => setEditEditionOpen(false)}
+            spaceId={spaceId}
+            bookId={book.id}
+            edition={edition}
+            onUpdated={(updated) => {
+              setEditEditionOpen(false);
+              onEditionUpdated?.(updated);
+            }}
+          />
+          <DeleteEditionDialog
+            open={deleteEditionOpen}
+            onClose={() => setDeleteEditionOpen(false)}
+            spaceId={spaceId}
+            book={book}
+            edition={edition}
+            readers={readers}
+            onDeleted={(deletedId, migratedToId) => {
+              setDeleteEditionOpen(false);
+              onEditionDeleted?.(deletedId, migratedToId);
+            }}
+          />
+        </>
+      ) : null}
+
+      <Dialog
+        open={Boolean(stopTrackingOpen && book && mine && onStopTracking)}
+        onClose={() => {
+          if (!stoppingTracking) setStopTrackingOpen(false);
+        }}
+        title="Stop tracking this book?"
+        description="This removes your reading status, checked chapters, and page bookmark, and removes you from the Reading Circle. The book stays on the shelf."
+        size="sm"
+        dismissible={!stoppingTracking}
+      >
+        <div className="space-y-4">
+          {error ? <ErrorBanner message={error} /> : null}
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button
+              variant="secondary"
+              disabled={stoppingTracking}
+              onClick={() => setStopTrackingOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              disabled={stoppingTracking}
+              onClick={() => void handleConfirmStopTracking()}
+            >
+              {stoppingTracking ? "Stopping..." : "Stop tracking"}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
 
       <Dialog
         open={Boolean(deleteOpen && book && canDeleteBooks)}

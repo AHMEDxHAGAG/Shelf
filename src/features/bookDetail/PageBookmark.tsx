@@ -7,6 +7,8 @@ interface PageBookmarkProps {
   maxPage: number;
   disabled: boolean;
   onSave?: (page: number | null) => Promise<boolean>;
+  suggestChapter?: (page: number) => { id: string; number: number; title: string } | null;
+  onMoveToChapterAndSave?: (chapterId: string, page: number) => Promise<boolean>;
   editing?: boolean;
   onEditingChange?: (editing: boolean) => void;
   draft?: string;
@@ -22,6 +24,8 @@ export function PageBookmark({
   maxPage,
   disabled,
   onSave,
+  suggestChapter,
+  onMoveToChapterAndSave,
   editing: controlledEditing,
   onEditingChange,
   draft: controlledDraft,
@@ -48,6 +52,17 @@ export function PageBookmark({
   const announcement = controlledAnnouncement ?? localAnnouncement;
   const setAnnouncement = onAnnouncementChange ?? setLocalAnnouncement;
 
+  const trimmedDraft = draft.trim();
+  const numericDraft = /^\d+$/.test(trimmedDraft) ? Number(trimmedDraft) : NaN;
+  const validDraftPage =
+    Number.isInteger(numericDraft) && numericDraft >= 1 && numericDraft <= maxPage
+      ? numericDraft
+      : null;
+  const suggestedChapter =
+    editing && validDraftPage !== null && suggestChapter && onMoveToChapterAndSave
+      ? suggestChapter(validDraftPage)
+      : null;
+
   function closeEditor() {
     setEditing(false);
     requestAnimationFrame(() => trigger.current?.focus());
@@ -69,15 +84,29 @@ export function PageBookmark({
     }
   }
 
+  async function moveAndSave(target: { id: string; number: number; title: string }, value: number) {
+    if (disabled || saving || !onMoveToChapterAndSave) return;
+    setSaving(true);
+    setError("");
+    try {
+      if (await onMoveToChapterAndSave(target.id, value)) {
+        setAnnouncement(`Moved to Ch. ${target.number}, page ${value} saved.`);
+        closeEditor();
+      } else {
+        setError("Couldn’t move chapters and save the page. Try again.");
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const trimmed = draft.trim();
-    const value = Number(trimmed);
-    if (!/^\d+$/.test(trimmed) || !Number.isInteger(value) || value < 1 || value > maxPage) {
+    if (validDraftPage === null) {
       setError(`Enter a whole page number from 1 to ${maxPage.toLocaleString()}.`);
       return;
     }
-    void save(value);
+    void save(validDraftPage);
   }
 
   if (!onSave) {
@@ -122,7 +151,25 @@ export function PageBookmark({
             </Button>
             <Button size="sm" variant="ghost" disabled={saving} onClick={closeEditor}>Cancel</Button>
           </div>
-          {error && <p id={`${inputId}-error`} role="alert" className="mt-1 text-xs text-[#8c3c29]">{error}</p>}
+          {error && <p id={`${inputId}-error`} role="alert" className="mt-1 text-xs text-danger-text">{error}</p>}
+          {suggestedChapter && validDraftPage !== null && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-accent/25 bg-accent/[0.06] px-2.5 py-1.5 text-xs text-ink">
+              <span className="min-w-0">
+                Page {validDraftPage} is in{" "}
+                <strong className="font-semibold">
+                  Ch. {suggestedChapter.number} · {suggestedChapter.title}
+                </strong>
+              </span>
+              <button
+                type="button"
+                disabled={disabled || saving}
+                onClick={() => void moveAndSave(suggestedChapter, validDraftPage)}
+                className="font-semibold text-accent underline underline-offset-2 disabled:opacity-50"
+              >
+                Move to Ch. {suggestedChapter.number} &amp; save
+              </button>
+            </div>
+          )}
           <div className="mt-1 flex flex-wrap items-center gap-x-3 text-xs text-muted">
             <p id={`${inputId}-hint`}>Visible to readers in this space.</p>
             {page !== undefined && (

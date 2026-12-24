@@ -20,9 +20,11 @@ type Flags struct {
 }
 
 type Profile struct {
-	ID          string  `json:"id"`
-	DisplayName string  `json:"display_name"`
-	AvatarURL   *string `json:"avatar_url"`
+	ID              string  `json:"id"`
+	DisplayName     string  `json:"display_name"`
+	AvatarURL       *string `json:"avatar_url"`
+	Handle          *string `json:"handle,omitempty"`
+	PortfolioPublic *bool   `json:"portfolio_public,omitempty"`
 }
 
 type Member struct {
@@ -33,12 +35,16 @@ type Member struct {
 	JoinedAt time.Time `json:"joined_at"`
 }
 
-const MemberColumns = `p.id, p.display_name, p.avatar_url, m.is_owner, m.can_add_books,
-	m.can_edit_books, m.can_delete_books, m.can_invite, m.can_track_progress, m.version::text, m.joined_at`
+const MemberColumns = `p.id, p.display_name, p.avatar_url,
+	CASE WHEN p.portfolio_public THEN p.handle ELSE NULL END, p.portfolio_public,
+	m.is_owner, m.can_add_books, m.can_edit_books, m.can_delete_books,
+	m.can_invite, m.can_track_progress, m.version::text, m.joined_at`
 
 func (m *Member) ScanTargets() []any {
-	return []any{&m.Profile.ID, &m.Profile.DisplayName, &m.Profile.AvatarURL, &m.Owner, &m.Flags.Add,
-		&m.Flags.Edit, &m.Flags.Trash, &m.Flags.Invite, &m.Flags.Track, &m.Version, &m.JoinedAt}
+	return []any{&m.Profile.ID, &m.Profile.DisplayName, &m.Profile.AvatarURL,
+		&m.Profile.Handle, &m.Profile.PortfolioPublic,
+		&m.Owner, &m.Flags.Add, &m.Flags.Edit, &m.Flags.Trash,
+		&m.Flags.Invite, &m.Flags.Track, &m.Version, &m.JoinedAt}
 }
 
 type Capability int

@@ -1,10 +1,24 @@
 import { handleTabKeys } from "@/ui/tabKeys";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowDown, ArrowUp, Loader2, Plus, Sparkles, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  GripVertical,
+  Hash,
+  ListPlus,
+  Loader2,
+  Plus,
+  Sparkles,
+  Trash2,
+  Undo2,
+} from "lucide-react";
 import type { components } from "@/api/generated/schema";
 import { ApiError, api } from "@/api/client";
-import { parseToc, type OpenLibraryTocEntry } from "@/lib/toc";
+import { parseToc, stripLeadingChapterNumber, type OpenLibraryTocEntry } from "@/lib/toc";
 import { Button, Dialog, ErrorBanner, cx } from "@/ui";
+
+export type TocImportMode = "replace" | "append";
 
 type ChapterInput = components["schemas"]["ChapterInput"];
 type Edition = components["schemas"]["Edition"];
@@ -17,7 +31,10 @@ export interface ChapterEditorRow {
   key: string;
   id?: string;
   title: string;
-  start_page?: number | null;
+  startPage?: string;
+  endPage?: string;
+  hadStartPage?: boolean;
+  hadEndPage?: boolean;
 }
 
 export interface ChapterEditorProps {
@@ -27,6 +44,7 @@ export interface ChapterEditorProps {
   olEntries?: readonly OpenLibraryTocEntry[];
   onFetchChapters?: () => Promise<{ chapters: readonly { title: string }[]; source: "ol" | "catalog" | null }>;
   canFetchChapters?: boolean;
+  maxPage?: number | null;
   disabled?: boolean;
   className?: string;
 }
@@ -39,34 +57,76 @@ export function createChapterRow(
   title = "",
   id?: string,
   startPage?: number | null,
+  endPage?: number | null,
 ): ChapterEditorRow {
   localRowCounter += 1;
-  const row: ChapterEditorRow =
-    id !== undefined
-      ? { key: `chapter-row-${localRowCounter}`, id, title }
-      : { key: `chapter-row-${localRowCounter}`, title };
-  if (startPage !== undefined) {
-    row.start_page = startPage;
-  }
-  return row;
+  return {
+    key: `chapter-row-${localRowCounter}`,
+    ...(id !== undefined ? { id } : {}),
+    title,
+    ...(startPage != null ? { startPage: String(startPage), hadStartPage: true } : {}),
+    ...(endPage != null ? { endPage: String(endPage), hadEndPage: true } : {}),
+  };
 }
 
 export function chaptersToRows(chapters: readonly ChapterInput[]): ChapterEditorRow[] {
-  return chapters.map((chapter) => createChapterRow(chapter.title, chapter.id, chapter.start_page));
+  return chapters.map((chapter) =>
+    createChapterRow(chapter.title, chapter.id, chapter.start_page, chapter.end_page),
+  );
+}
+
+function parseOptionalPage(raw: string | undefined): number | null {
+  const trimmed = raw?.trim() ?? "";
+  if (!trimmed) return null;
+  if (!/^\d+$/.test(trimmed)) return NaN;
+  return Number(trimmed);
+}
+
+export function validateChapterPageRanges(
+  rows: readonly ChapterEditorRow[],
+  maxPage?: number | null,
+): string | null {
+  const limit = maxPage != null && maxPage > 0 ? maxPage : 100_000;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (!row.title.trim()) continue;
+    const start = parseOptionalPage(row.startPage);
+    const end = parseOptionalPage(row.endPage);
+    if (Number.isNaN(start) || (start !== null && (!Number.isInteger(start) || start < 1 || start > limit))) {
+      return `Chapter ${i + 1} start page must be a whole number between 1 and ${limit.toLocaleString()}.`;
+    }
+    if (Number.isNaN(end) || (end !== null && (!Number.isInteger(end) || end < 1 || end > limit))) {
+      return `Chapter ${i + 1} end page must be a whole number between 1 and ${limit.toLocaleString()}.`;
+    }
+    if (start !== null && end !== null && end < start) {
+      return `Chapter ${i + 1} end page must be greater than or equal to its start page.`;
+    }
+  }
+  return null;
 }
 
 export function rowsToChapterInputs(rows: readonly ChapterEditorRow[]): ChapterInput[] {
   return rows
-    .map((row) => ({ id: row.id, title: row.title.trim(), start_page: row.start_page }))
+    .map((row) => ({
+      id: row.id,
+      title: row.title.trim(),
+      startRaw: row.startPage,
+      endRaw: row.endPage,
+      hadStartPage: Boolean(row.hadStartPage),
+      hadEndPage: Boolean(row.hadEndPage),
+    }))
     .filter((chapter) => chapter.title.length > 0)
     .map((chapter) => {
-      const out: ChapterInput = chapter.id
-        ? { id: chapter.id, title: chapter.title }
-        : { title: chapter.title };
-      if (chapter.start_page !== undefined) {
-        out.start_page = chapter.start_page;
-      }
-      return out;
+      const start = parseOptionalPage(chapter.startRaw);
+      const end = parseOptionalPage(chapter.endRaw);
+      const start_page = start !== null && !Number.isNaN(start) ? start : null;
+      const end_page = end !== null && !Number.isNaN(end) ? end : null;
+      return {
+        ...(chapter.id ? { id: chapter.id } : {}),
+        title: chapter.title,
+        ...(start_page !== null || (chapter.id && chapter.hadStartPage) ? { start_page } : {}),
+        ...(end_page !== null || (chapter.id && chapter.hadEndPage) ? { end_page } : {}),
+      };
     });
 }
 
@@ -115,7 +175,17 @@ export function buildReplacedChapterRows(
     const matched = bucket?.shift();
     if (matched?.id) {
       preservedCount += 1;
-      return createChapterRow(trimmed, matched.id, matched.start_page);
+      const start = parseOptionalPage(matched.startPage);
+      const end = parseOptionalPage(matched.endPage);
+      const preserved = createChapterRow(
+        trimmed,
+        matched.id,
+        start !== null && !Number.isNaN(start) ? start : null,
+        end !== null && !Number.isNaN(end) ? end : null,
+      );
+      if (matched.hadStartPage) preserved.hadStartPage = true;
+      if (matched.hadEndPage) preserved.hadEndPage = true;
+      return preserved;
     }
     return createChapterRow(trimmed);
   });
@@ -126,6 +196,77 @@ export function buildReplacedChapterRows(
     removedIdCount: Math.max(0, totalExistingIds - preservedCount),
     truncatedCount,
   };
+}
+
+export function buildAppendedChapterRows(
+  existingRows: readonly ChapterEditorRow[],
+  incomingTitles: readonly string[],
+): {
+  rows: ChapterEditorRow[];
+  appendedCount: number;
+  preservedCount: number;
+  truncatedCount: number;
+} {
+  // Drop unsaved blank placeholder rows so appending into a fresh editor starts cleanly at row 1.
+  const baseRows = existingRows.filter((row) => Boolean(row.id) || row.title.trim().length > 0);
+  const preservedCount = baseRows.filter((row) => Boolean(row.id)).length;
+  const remaining = Math.max(0, MAX_CHAPTERS - baseRows.length);
+  const truncatedCount = Math.max(0, incomingTitles.length - remaining);
+  const appended = incomingTitles.slice(0, remaining).map((rawTitle) => createChapterRow(rawTitle.trim()));
+  return {
+    rows: [...baseRows, ...appended],
+    appendedCount: appended.length,
+    preservedCount,
+    truncatedCount,
+  };
+}
+
+export function reorderChapterRows(
+  rows: readonly ChapterEditorRow[],
+  fromIndex: number,
+  toIndex: number,
+): ChapterEditorRow[] {
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    fromIndex >= rows.length ||
+    toIndex < 0 ||
+    toIndex >= rows.length
+  ) {
+    return [...rows];
+  }
+  const next = [...rows];
+  const [moved] = next.splice(fromIndex, 1);
+  if (!moved) return [...rows];
+  next.splice(toIndex, 0, moved);
+  return next;
+}
+
+export function autoNumberChapterRows(
+  rows: readonly ChapterEditorRow[],
+): {
+  rows: ChapterEditorRow[];
+  numberedCount: number;
+  changed: boolean;
+} {
+  let num = 0;
+  let changed = false;
+  const next = rows.map((row) => {
+    const trimmed = row.title.trim();
+    if (!trimmed) return row;
+    num += 1;
+    const base = stripLeadingChapterNumber(trimmed);
+    const nextTitle = `Chapter ${num}: ${base}`;
+    if (nextTitle !== row.title) changed = true;
+    return { ...row, title: nextTitle };
+  });
+  return { rows: next, numberedCount: num, changed };
+}
+
+interface UndoSnapshot {
+  rows: ChapterEditorRow[];
+  tocSource: TocSource;
+  message: string;
 }
 
 interface PendingReplaceState {
@@ -145,27 +286,76 @@ export function ChapterEditor({
   olEntries,
   onFetchChapters,
   canFetchChapters = true,
+  maxPage = null,
   disabled = false,
   className,
 }: ChapterEditorProps) {
   const hasOlEntries = Boolean(olEntries && olEntries.length > 0);
   const [activeTab, setActiveTab] = useState<EditorTab>("manual");
+  const [importMode, setImportMode] = useState<TocImportMode>("replace");
   const [pasteText, setPasteText] = useState("");
   const [showAllOlSubheadings, setShowAllOlSubheadings] = useState(false);
   const [isFetchingChapters, setIsFetchingChapters] = useState(false);
   const [fetchStatus, setFetchStatus] = useState<{ message: string; isWarning: boolean } | null>(null);
   const [pendingReplace, setPendingReplace] = useState<PendingReplaceState | null>(null);
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
+  const [undoSnapshot, setUndoSnapshot] = useState<UndoSnapshot | null>(null);
+  const [showInsertAt, setShowInsertAt] = useState(false);
+  const [insertPosition, setInsertPosition] = useState("1");
+  const [draggedKey, setDraggedKey] = useState<string | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const [grabbedKey, setGrabbedKey] = useState<string | null>(null);
+  const [announcement, setAnnouncement] = useState("");
 
   const chapterInputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
+  const dragHandleRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const selectAllRef = useRef<HTMLInputElement>(null);
+  const draggedKeyRef = useRef<string | null>(null);
+  const grabOriginRowsRef = useRef<ChapterEditorRow[] | null>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
+  const insertPosInputRef = useRef<HTMLInputElement>(null);
   const hintsId = useId();
   const pasteId = useId();
+  const insertPosId = useId();
 
   useEffect(() => {
     if (activeTab === "ol" && !hasOlEntries) {
       setActiveTab("manual");
     }
   }, [activeTab, hasOlEntries]);
+
+  useEffect(() => {
+    const validKeys = new Set(rows.map((row) => row.key));
+    setSelectedKeys((current) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const key of current) {
+        if (validKeys.has(key)) next.add(key);
+        else changed = true;
+      }
+      return changed ? next : current;
+    });
+    if (grabbedKey && !validKeys.has(grabbedKey)) {
+      setGrabbedKey(null);
+      grabOriginRowsRef.current = null;
+    }
+  }, [rows, grabbedKey]);
+
+  const selectedCount = selectedKeys.size;
+  const allSelected = rows.length > 0 && selectedCount === rows.length;
+  const partiallySelected = selectedCount > 0 && selectedCount < rows.length;
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = partiallySelected;
+    }
+  }, [partiallySelected]);
+
+  useEffect(() => {
+    if (showInsertAt) {
+      requestAnimationFrame(() => insertPosInputRef.current?.focus());
+    }
+  }, [showInsertAt]);
 
   const effectiveTab: EditorTab = activeTab === "ol" && !hasOlEntries ? "manual" : activeTab;
 
@@ -192,6 +382,16 @@ export function ChapterEditor({
   }, [olEntries, showAllOlSubheadings, minOlLevel]);
 
   const nonEmptyCount = rows.filter((row) => row.title.trim().length > 0).length;
+  const hasExistingContent = rows.some((row) => Boolean(row.id) || row.title.trim().length > 0);
+
+  function announce(message: string) {
+    setAnnouncement(message);
+  }
+
+  function rowLabel(row: ChapterEditorRow): string {
+    const trimmed = row.title.trim();
+    return trimmed ? `"${trimmed}"` : `blank chapter`;
+  }
 
   function focusKey(key: string) {
     requestAnimationFrame(() => {
@@ -199,12 +399,42 @@ export function ChapterEditor({
     });
   }
 
+  function focusHandleKey(key: string) {
+    requestAnimationFrame(() => {
+      dragHandleRefs.current.get(key)?.focus();
+    });
+  }
+
   function handleAddRow() {
     if (rows.length >= MAX_CHAPTERS) return;
     setPendingReplace(null);
+    setUndoSnapshot(null);
     const nextRow = createChapterRow();
     onChange([...rows, nextRow], tocSource);
     focusKey(nextRow.key);
+    announce(`Added chapter at position ${rows.length + 1} of ${rows.length + 1}.`);
+  }
+
+  function handleOpenInsertAt() {
+    setInsertPosition(String(Math.min(Math.max(1, rows.length + 1), MAX_CHAPTERS)));
+    setShowInsertAt((current) => !current);
+  }
+
+  function handleConfirmInsertAt() {
+    if (disabled || rows.length >= MAX_CHAPTERS) return;
+    const raw = insertPosition.trim();
+    const parsed = /^\d+$/.test(raw) ? Number(raw) : 1;
+    const clampedPos = Math.min(Math.max(1, parsed), rows.length + 1);
+    const targetIndex = clampedPos - 1;
+    const nextRow = createChapterRow();
+    const next = [...rows];
+    next.splice(targetIndex, 0, nextRow);
+    setPendingReplace(null);
+    setUndoSnapshot(null);
+    setShowInsertAt(false);
+    onChange(next, tocSource);
+    focusKey(nextRow.key);
+    announce(`Inserted blank chapter at position ${clampedPos} of ${next.length}.`);
   }
 
   function handleRenameRow(key: string, nextTitle: string) {
@@ -215,40 +445,230 @@ export function ChapterEditor({
     );
   }
 
-  function handleMoveRow(index: number, direction: -1 | 1) {
-    const targetIndex = index + direction;
-    if (targetIndex < 0 || targetIndex >= rows.length) return;
-    const next = [...rows];
-    const current = next[index];
-    const target = next[targetIndex];
-    if (!current || !target) return;
+  function handleUpdateRowPage(key: string, field: "startPage" | "endPage", value: string) {
     setPendingReplace(null);
-    next[index] = target;
-    next[targetIndex] = current;
+    onChange(
+      rows.map((row) => (row.key === key ? { ...row, [field]: value } : row)),
+      tocSource,
+    );
+  }
+
+  function moveRowToIndex(fromIndex: number, toIndex: number, focusTarget: "input" | "handle" = "input") {
+    if (disabled || fromIndex === toIndex || toIndex < 0 || toIndex >= rows.length) return;
+    const current = rows[fromIndex];
+    if (!current) return;
+    setPendingReplace(null);
+    const next = reorderChapterRows(rows, fromIndex, toIndex);
     onChange(next, tocSource);
-    focusKey(current.key);
+    if (focusTarget === "handle") focusHandleKey(current.key);
+    else focusKey(current.key);
+    announce(`Moved ${rowLabel(current)} to position ${toIndex + 1} of ${next.length}.`);
+  }
+
+  function handleMoveRow(index: number, direction: -1 | 1, focusTarget: "input" | "handle" = "input") {
+    moveRowToIndex(index, index + direction, focusTarget);
   }
 
   function handleRemoveRow(key: string) {
     const index = rows.findIndex((row) => row.key === key);
     const nextFocus = rows[index + 1]?.key ?? rows[index - 1]?.key ?? null;
     chapterInputRefs.current.delete(key);
+    dragHandleRefs.current.delete(key);
     setPendingReplace(null);
+    setSelectedKeys((current) => {
+      if (!current.has(key)) return current;
+      const next = new Set(current);
+      next.delete(key);
+      return next;
+    });
     onChange(
       rows.filter((row) => row.key !== key),
       tocSource,
     );
     if (nextFocus) focusKey(nextFocus);
     else addButtonRef.current?.focus();
+    if (index >= 0) {
+      announce(`Removed chapter ${index + 1}.`);
+    }
+  }
+
+  function handleToggleSelect(key: string) {
+    setSelectedKeys((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
+  function handleToggleSelectAll() {
+    if (allSelected) {
+      setSelectedKeys(new Set());
+      announce("Cleared chapter selection.");
+    } else {
+      setSelectedKeys(new Set(rows.map((row) => row.key)));
+      announce(`Selected all ${rows.length} ${rows.length === 1 ? "chapter" : "chapters"}.`);
+    }
+  }
+
+  function handleBulkDelete() {
+    if (disabled || selectedKeys.size === 0) return;
+    const count = selectedKeys.size;
+    const snapshotRows = rows.map((row) => ({ ...row }));
+    const next = rows.filter((row) => !selectedKeys.has(row.key));
+    for (const key of selectedKeys) {
+      chapterInputRefs.current.delete(key);
+      dragHandleRefs.current.delete(key);
+    }
+    setPendingReplace(null);
+    setSelectedKeys(new Set());
+    const message = `Removed ${count} ${count === 1 ? "chapter" : "chapters"}.`;
+    setUndoSnapshot({ rows: snapshotRows, tocSource, message });
+    onChange(next, tocSource);
+    addButtonRef.current?.focus();
+    announce(`${message} Undo available.`);
+  }
+
+  function handleAutoNumber() {
+    if (disabled || nonEmptyCount === 0) return;
+    const snapshotRows = rows.map((row) => ({ ...row }));
+    const result = autoNumberChapterRows(rows);
+    if (!result.changed) {
+      announce("Chapters are already numbered.");
+      return;
+    }
+    const message = `Auto-numbered ${result.numberedCount} ${result.numberedCount === 1 ? "chapter" : "chapters"}.`;
+    setPendingReplace(null);
+    setUndoSnapshot({ rows: snapshotRows, tocSource, message });
+    onChange(result.rows, tocSource);
+    announce(`${message} Undo available.`);
+  }
+
+  function handleUndo() {
+    if (disabled || !undoSnapshot) return;
+    const snap = undoSnapshot;
+    setUndoSnapshot(null);
+    setPendingReplace(null);
+    onChange(snap.rows, snap.tocSource);
+    announce(`Undid action: ${snap.message}`);
+  }
+
+  function handleHandleKeyDown(event: React.KeyboardEvent<HTMLButtonElement>, row: ChapterEditorRow, index: number) {
+    if (disabled) return;
+    if (event.key === " " || event.key === "Enter") {
+      event.preventDefault();
+      if (grabbedKey === row.key) {
+        setGrabbedKey(null);
+        grabOriginRowsRef.current = null;
+        announce(`Dropped ${rowLabel(row)} at position ${index + 1} of ${rows.length}.`);
+      } else {
+        setGrabbedKey(row.key);
+        grabOriginRowsRef.current = rows.map((item) => ({ ...item }));
+        announce(
+          `Picked up ${rowLabel(row)} at position ${index + 1} of ${rows.length}. Use Arrow Up or Down to move, Space or Enter to drop, Escape to cancel.`,
+        );
+      }
+      return;
+    }
+    if (grabbedKey === row.key) {
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        if (index > 0) handleMoveRow(index, -1, "handle");
+        return;
+      }
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        if (index < rows.length - 1) handleMoveRow(index, 1, "handle");
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        const origin = grabOriginRowsRef.current;
+        setGrabbedKey(null);
+        grabOriginRowsRef.current = null;
+        if (origin) {
+          onChange(origin, tocSource);
+          focusHandleKey(row.key);
+        }
+        announce(`Cancelled reordering ${rowLabel(row)}.`);
+      }
+    }
+  }
+
+  function handleRowKeyDown(event: React.KeyboardEvent<HTMLLIElement>, index: number) {
+    if (disabled || !event.altKey) return;
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      const target = event.target instanceof HTMLButtonElement && dragHandleRefs.current.get(rows[index]?.key ?? "") === event.target
+        ? "handle"
+        : "input";
+      handleMoveRow(index, -1, target);
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      const target = event.target instanceof HTMLButtonElement && dragHandleRefs.current.get(rows[index]?.key ?? "") === event.target
+        ? "handle"
+        : "input";
+      handleMoveRow(index, 1, target);
+    }
+  }
+
+  function handleDragStart(event: React.DragEvent<HTMLLIElement>, key: string) {
+    if (disabled || event.target instanceof HTMLInputElement) {
+      event.preventDefault();
+      return;
+    }
+    draggedKeyRef.current = key;
+    setDraggedKey(key);
+    setGrabbedKey(null);
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", key);
+    }
+  }
+
+  function handleDragOver(event: React.DragEvent<HTMLLIElement>, index: number) {
+    if (disabled || !draggedKeyRef.current) return;
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = "move";
+    }
+    if (dragOverIndex !== index) {
+      setDragOverIndex(index);
+    }
+  }
+
+  function handleDrop(event: React.DragEvent<HTMLLIElement>, targetIndex: number) {
+    event.preventDefault();
+    const activeKey = draggedKeyRef.current || event.dataTransfer?.getData("text/plain") || null;
+    draggedKeyRef.current = null;
+    setDraggedKey(null);
+    setDragOverIndex(null);
+    if (disabled || !activeKey) return;
+    const fromIndex = rows.findIndex((row) => row.key === activeKey);
+    if (fromIndex < 0 || fromIndex === targetIndex) return;
+    moveRowToIndex(fromIndex, targetIndex, "handle");
+  }
+
+  function handleDragEnd() {
+    draggedKeyRef.current = null;
+    setDraggedKey(null);
+    setDragOverIndex(null);
   }
 
   function formatStatusMessage(
     baseMessage: string | null,
     preservedCount: number,
     truncatedCount: number,
+    appendedCount?: number,
   ): { message: string; isWarning: boolean } | null {
     const parts: string[] = [];
     if (baseMessage) parts.push(baseMessage);
+    if (appendedCount !== undefined && appendedCount > 0) {
+      parts.push(
+        `Appended ${appendedCount} ${appendedCount === 1 ? "chapter" : "chapters"}.`,
+      );
+    }
     if (preservedCount > 0) {
       parts.push(
         `Preserved ${preservedCount} existing saved chapter ${preservedCount === 1 ? "ID" : "IDs"}.`,
@@ -268,7 +688,27 @@ export function ChapterEditor({
     nextSource: TocSource,
     sourceLabel: string,
     baseStatus: string | null,
+    mode: TocImportMode = importMode,
   ) {
+    if (mode === "append") {
+      const appended = buildAppendedChapterRows(rows, incomingTitles);
+      setPendingReplace(null);
+      setUndoSnapshot(null);
+      const effectiveSource =
+        hasExistingContent && nextSource === "manual" ? tocSource : nextSource;
+      onChange(appended.rows, effectiveSource);
+      setActiveTab("manual");
+      const status = formatStatusMessage(
+        baseStatus,
+        appended.preservedCount,
+        appended.truncatedCount,
+        appended.appendedCount,
+      );
+      setFetchStatus(status);
+      if (!status) announce(`Appended ${appended.appendedCount} chapters.`);
+      return;
+    }
+
     const replaced = buildReplacedChapterRows(rows, incomingTitles);
     if (replaced.removedIdCount > 0) {
       setPendingReplace({
@@ -283,20 +723,28 @@ export function ChapterEditor({
       return;
     }
     setPendingReplace(null);
+    setUndoSnapshot(null);
     onChange(replaced.rows, nextSource);
     setActiveTab("manual");
-    setFetchStatus(formatStatusMessage(baseStatus, replaced.preservedCount, replaced.truncatedCount));
+    const status = formatStatusMessage(baseStatus, replaced.preservedCount, replaced.truncatedCount);
+    setFetchStatus(status);
+    if (!status) announce(`Applied ${replaced.rows.length} chapters.`);
   }
 
   function confirmPendingReplace() {
     if (!pendingReplace || disabled) return;
     const pending = pendingReplace;
     setPendingReplace(null);
+    setUndoSnapshot(null);
     onChange(pending.rows, pending.source);
     setActiveTab("manual");
-    setFetchStatus(
-      formatStatusMessage(pending.statusMessage, pending.preservedCount, pending.truncatedCount),
+    const status = formatStatusMessage(
+      pending.statusMessage,
+      pending.preservedCount,
+      pending.truncatedCount,
     );
+    setFetchStatus(status);
+    if (!status) announce(`Replaced chapter list with ${pending.rows.length} chapters.`);
   }
 
   function handleApplyPaste() {
@@ -306,6 +754,7 @@ export function ChapterEditor({
       "paste",
       "Paste TOC",
       null,
+      importMode,
     );
   }
 
@@ -316,6 +765,7 @@ export function ChapterEditor({
       "ol",
       "Open Library chapters",
       null,
+      importMode,
     );
   }
 
@@ -362,8 +812,15 @@ export function ChapterEditor({
     { id: "manual", label: "Manual" },
   ];
 
+  const showImportModeToggle =
+    hasExistingContent && (effectiveTab !== "manual" || Boolean(onFetchChapters));
+
   return (
     <fieldset aria-describedby={hintsId} className={cx("space-y-3", className)}>
+      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {announcement}
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <legend className="text-sm font-medium text-ink">Chapters</legend>
@@ -417,6 +874,45 @@ export function ChapterEditor({
           </div>
         </div>
       </div>
+
+      {showImportModeToggle ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line/80 bg-canvas/50 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-ink">Import mode:</span>
+            <div role="radiogroup" aria-label="Import mode" className="inline-flex rounded-md border border-line bg-surface p-0.5">
+              {(["replace", "append"] as const).map((mode) => {
+                const selected = importMode === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={disabled}
+                    onClick={() => {
+                      setImportMode(mode);
+                      setPendingReplace(null);
+                    }}
+                    className={cx(
+                      "rounded px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
+                      selected
+                        ? "bg-accent text-white"
+                        : "text-muted hover:text-ink",
+                    )}
+                  >
+                    {mode === "replace" ? "Replace" : "Append"}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <p className="text-xs text-muted">
+            {importMode === "replace"
+              ? "Matching chapter titles keep their saved IDs and page ranges."
+              : "Keeps all existing chapters, IDs, and page ranges."}
+          </p>
+        </div>
+      ) : null}
 
       {fetchStatus ? (
         <p
@@ -519,7 +1015,7 @@ export function ChapterEditor({
             disabled={disabled || visibleOlEntries.length === 0}
             onClick={handleApplyOl}
           >
-            Use Open Library chapters
+            {importMode === "append" ? "Append Open Library chapters" : "Use Open Library chapters"}
           </Button>
         </div>
       ) : null}
@@ -586,7 +1082,7 @@ export function ChapterEditor({
               disabled={disabled || parsedPaste.chapters.length === 0}
               onClick={handleApplyPaste}
             >
-              Use parsed chapters
+              {importMode === "append" ? "Append parsed chapters" : "Use parsed chapters"}
             </Button>
             {pasteText ? (
               <Button variant="ghost" size="sm" disabled={disabled} onClick={() => setPasteText("")}>
@@ -599,73 +1095,267 @@ export function ChapterEditor({
 
       {effectiveTab === "manual" ? (
         <div role="tabpanel" aria-label="Manual chapter list" className="space-y-3">
-          <div className="flex justify-end">
-            <Button
-              ref={addButtonRef}
-              variant="secondary"
-              size="sm"
-              disabled={disabled || rows.length >= MAX_CHAPTERS}
-              onClick={handleAddRow}
+          {undoSnapshot ? (
+            <div
+              role="status"
+              aria-label="Undo last bulk chapter action"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas/70 px-3 py-2 text-xs text-ink"
             >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>Add chapter</span>
-            </Button>
+              <span>{undoSnapshot.message}</span>
+              <div className="flex items-center gap-1.5">
+                <Button variant="secondary" size="sm" disabled={disabled} onClick={handleUndo}>
+                  <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Undo</span>
+                </Button>
+                <Button variant="ghost" size="sm" disabled={disabled} onClick={() => setUndoSnapshot(null)}>
+                  Dismiss
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {rows.length > 0 ? (
+                <label className="inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-md px-1.5 text-xs text-muted hover:text-ink">
+                  <input
+                    ref={selectAllRef}
+                    type="checkbox"
+                    aria-label="Select all chapters"
+                    disabled={disabled}
+                    checked={allSelected}
+                    onChange={handleToggleSelectAll}
+                    className="h-4 w-4 rounded border-line accent-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                  />
+                  <span>{selectedCount > 0 ? `${selectedCount} selected` : "Select all"}</span>
+                </label>
+              ) : null}
+              {selectedCount > 0 ? (
+                <>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    aria-label="Delete selected chapters"
+                    disabled={disabled}
+                    onClick={handleBulkDelete}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Delete selected ({selectedCount})</span>
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={disabled}
+                    onClick={() => setSelectedKeys(new Set())}
+                  >
+                    Clear
+                  </Button>
+                </>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {rows.length > 0 ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-label="Auto-number chapters"
+                  disabled={disabled || nonEmptyCount === 0}
+                  onClick={handleAutoNumber}
+                >
+                  <Hash className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Auto-number</span>
+                </Button>
+              ) : null}
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-expanded={showInsertAt}
+                disabled={disabled || rows.length >= MAX_CHAPTERS}
+                onClick={handleOpenInsertAt}
+              >
+                <ListPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Insert at...</span>
+              </Button>
+              <Button
+                ref={addButtonRef}
+                variant="secondary"
+                size="sm"
+                disabled={disabled || rows.length >= MAX_CHAPTERS}
+                onClick={handleAddRow}
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>Add chapter</span>
+              </Button>
+            </div>
           </div>
+
+          {showInsertAt ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-canvas/50 px-3 py-2 text-xs">
+              <label htmlFor={insertPosId} className="font-medium text-ink">
+                Insert at position (1–{rows.length + 1}):
+              </label>
+              <input
+                ref={insertPosInputRef}
+                id={insertPosId}
+                type="text"
+                inputMode="numeric"
+                maxLength={4}
+                disabled={disabled}
+                value={insertPosition}
+                onChange={(event) => setInsertPosition(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    handleConfirmInsertAt();
+                  } else if (event.key === "Escape") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setShowInsertAt(false);
+                  }
+                }}
+                className="min-h-8 w-16 rounded-md border border-line bg-surface px-2 py-1 text-center text-xs text-ink tabular-nums focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+              />
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={disabled || rows.length >= MAX_CHAPTERS}
+                onClick={handleConfirmInsertAt}
+              >
+                Insert
+              </Button>
+              <Button variant="ghost" size="sm" disabled={disabled} onClick={() => setShowInsertAt(false)}>
+                Cancel
+              </Button>
+            </div>
+          ) : null}
 
           {rows.length > 0 ? (
             <ol className="space-y-2">
-              {rows.map((row, index) => (
-                <li key={row.key} className="flex items-center gap-1.5 sm:gap-2">
-                  <span className="w-6 shrink-0 text-right text-xs font-medium text-muted tabular-nums">
-                    {index + 1}.
-                  </span>
-                  <input
-                    ref={(element) => {
-                      if (element) chapterInputRefs.current.set(row.key, element);
-                      else chapterInputRefs.current.delete(row.key);
-                    }}
-                    type="text"
-                    aria-label={`Chapter ${index + 1} title`}
-                    disabled={disabled}
-                    value={row.title}
-                    onChange={(event) => handleRenameRow(row.key, event.target.value)}
-                    placeholder={`Chapter ${index + 1}`}
-                    className="min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-canvas/50 px-3 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-                  />
-                  <div className="flex shrink-0 items-center gap-0.5">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`Move chapter ${index + 1} up`}
-                      disabled={disabled || index === 0}
-                      onClick={() => handleMoveRow(index, -1)}
-                      className="h-11 w-11 p-0 text-muted hover:text-ink"
-                    >
-                      <ArrowUp className="h-4 w-4" aria-hidden="true" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`Move chapter ${index + 1} down`}
-                      disabled={disabled || index === rows.length - 1}
-                      onClick={() => handleMoveRow(index, 1)}
-                      className="h-11 w-11 p-0 text-muted hover:text-ink"
-                    >
-                      <ArrowDown className="h-4 w-4" aria-hidden="true" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`Remove chapter ${index + 1}`}
+              {rows.map((row, index) => {
+                const isSelected = selectedKeys.has(row.key);
+                const isDragged = draggedKey === row.key;
+                const isGrabbed = grabbedKey === row.key;
+                const isDropTarget = dragOverIndex === index && draggedKey !== null && draggedKey !== row.key;
+                return (
+                  <li
+                    key={row.key}
+                    data-chapter-row-index={index}
+                    draggable={!disabled}
+                    onDragStart={(event) => handleDragStart(event, row.key)}
+                    onDragOver={(event) => handleDragOver(event, index)}
+                    onDrop={(event) => handleDrop(event, index)}
+                    onDragEnd={handleDragEnd}
+                    onKeyDown={(event) => handleRowKeyDown(event, index)}
+                    className={cx(
+                      "flex items-center gap-1 rounded-lg px-1 transition-opacity sm:gap-1.5",
+                      isDragged && "opacity-40",
+                      isGrabbed && "bg-accent/10 ring-2 ring-accent/50",
+                      isDropTarget && "border-t-2 border-accent",
+                      isSelected && !isGrabbed && "bg-canvas/70",
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      aria-label={`Select chapter ${index + 1}`}
                       disabled={disabled}
-                      onClick={() => handleRemoveRow(row.key)}
-                      className="h-11 w-11 p-0 text-muted hover:text-accent"
+                      checked={isSelected}
+                      onChange={() => handleToggleSelect(row.key)}
+                      className="h-4 w-4 shrink-0 rounded border-line accent-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                    />
+                    <button
+                      ref={(element) => {
+                        if (element) dragHandleRefs.current.set(row.key, element);
+                        else dragHandleRefs.current.delete(row.key);
+                      }}
+                      type="button"
+                      aria-label={`Drag to reorder chapter ${index + 1}`}
+                      aria-pressed={isGrabbed}
+                      disabled={disabled}
+                      title="Drag to reorder (Space to grab, or Alt+Up/Alt+Down)"
+                      onKeyDown={(event) => handleHandleKeyDown(event, row, index)}
+                      className="flex h-11 w-7 shrink-0 cursor-grab items-center justify-center rounded-md text-muted hover:text-ink active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40"
                     >
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    </Button>
-                  </div>
-                </li>
-              ))}
+                      <GripVertical className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                    <span className="w-6 shrink-0 text-right text-xs font-medium text-muted tabular-nums">
+                      {index + 1}.
+                    </span>
+                    <input
+                      ref={(element) => {
+                        if (element) chapterInputRefs.current.set(row.key, element);
+                        else chapterInputRefs.current.delete(row.key);
+                      }}
+                      type="text"
+                      aria-label={`Chapter ${index + 1} title`}
+                      disabled={disabled}
+                      value={row.title}
+                      onChange={(event) => handleRenameRow(row.key, event.target.value)}
+                      placeholder={`Chapter ${index + 1}`}
+                      className="min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-canvas/50 px-3 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                    />
+                    <div className="hidden shrink-0 items-center gap-1 sm:flex">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        aria-label={`Chapter ${index + 1} start page`}
+                        disabled={disabled}
+                        value={row.startPage ?? ""}
+                        onChange={(event) => handleUpdateRowPage(row.key, "startPage", event.target.value)}
+                        placeholder="p."
+                        title={maxPage ? `Start page (1–${maxPage.toLocaleString()})` : "Optional start page"}
+                        className="min-h-11 w-14 rounded-lg border border-line bg-canvas/50 px-2 py-2 text-center text-xs text-ink tabular-nums placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                      />
+                      <span aria-hidden="true" className="text-xs text-muted">–</span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        aria-label={`Chapter ${index + 1} end page`}
+                        disabled={disabled}
+                        value={row.endPage ?? ""}
+                        onChange={(event) => handleUpdateRowPage(row.key, "endPage", event.target.value)}
+                        placeholder="end"
+                        title={maxPage ? `End page (1–${maxPage.toLocaleString()})` : "Optional end page"}
+                        className="min-h-11 w-14 rounded-lg border border-line bg-canvas/50 px-2 py-2 text-center text-xs text-ink tabular-nums placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                      />
+                    </div>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label={`Move chapter ${index + 1} up`}
+                        disabled={disabled || index === 0}
+                        onClick={() => handleMoveRow(index, -1)}
+                        className="h-11 w-11 p-0 text-muted hover:text-ink"
+                      >
+                        <ArrowUp className="h-4 w-4" aria-hidden="true" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label={`Move chapter ${index + 1} down`}
+                        disabled={disabled || index === rows.length - 1}
+                        onClick={() => handleMoveRow(index, 1)}
+                        className="h-11 w-11 p-0 text-muted hover:text-ink"
+                      >
+                        <ArrowDown className="h-4 w-4" aria-hidden="true" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label={`Remove chapter ${index + 1}`}
+                        disabled={disabled}
+                        onClick={() => handleRemoveRow(row.key)}
+                        className="h-11 w-11 p-0 text-muted hover:text-accent"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </Button>
+                    </div>
+                  </li>
+                );
+              })}
             </ol>
           ) : (
             <p className="rounded-lg border border-dashed border-line px-4 py-3 text-center text-sm text-muted">
@@ -732,6 +1422,11 @@ export function EditChaptersDialog({
   }, [open, edition]);
 
   async function submitChapters(confirmRemovalDigest?: string) {
+    const pageError = validateChapterPageRanges(rows, edition.pages);
+    if (pageError) {
+      setError(pageError);
+      return;
+    }
     const chapters = rowsToChapterInputs(rows);
     if (chapters.length > MAX_CHAPTERS) {
       setError(`An edition can have at most ${MAX_CHAPTERS.toLocaleString()} chapters.`);
@@ -846,6 +1541,7 @@ export function EditChaptersDialog({
               : undefined
           }
           canFetchChapters={Boolean(bookTitle?.trim())}
+          maxPage={edition.pages}
           disabled={saving}
           onChange={(nextRows, nextSource) => {
             setRows(nextRows);

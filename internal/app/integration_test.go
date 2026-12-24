@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -27,6 +28,11 @@ import (
 )
 
 func integrationDB(t *testing.T) *db.DB {
+	t.Helper()
+	return integrationDBThrough(t, "")
+}
+
+func integrationDBThrough(t *testing.T, lastVersion string) *db.DB {
 	t.Helper()
 	dsn := os.Getenv("SHELF_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -70,27 +76,134 @@ func integrationDB(t *testing.T) *db.DB {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		for _, version := range []string{"0008_pdf_annotations", "0007_edition_pdfs"} {
-			if downScript, readErr := migrations.Migrations.ReadFile("migrations/" + version + ".down.sql"); readErr == nil {
-				if _, execErr := database.Exec(ctx, string(downScript)); execErr != nil {
-					t.Error(execErr)
-				}
-			}
-		}
 		if _, err := database.Exec(ctx, string(down)); err != nil {
 			t.Error(err)
 		}
 	})
-	for _, version := range []string{"0003_reader_portfolio", "0004_reading_page", "0005_profile_identity", "0007_edition_pdfs", "0008_pdf_annotations"} {
-		script, err := migrations.Migrations.ReadFile("migrations/" + version + ".up.sql")
+	files, err := fs.Glob(migrations.Migrations, "migrations/*.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		version := strings.TrimSuffix(strings.TrimPrefix(file, "migrations/"), ".up.sql")
+		if version == "0001_shelf" {
+			continue
+		}
+		if lastVersion != "" && version > lastVersion {
+			break
+		}
+		script, err := migrations.Migrations.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := database.Exec(t.Context(), string(script)); err != nil {
 			t.Fatal(err)
 		}
+		rollback, err := migrations.Migrations.ReadFile("migrations/" + version + ".down.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, err := database.Exec(ctx, string(rollback)); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 	return database
+}
+
+// @tier durable — Google sign-in must work after upgrading an existing database,
+// remain idempotent, and preserve identity customized in Shelf.
+func TestGoogleProfileSyncAfterIdentityMigration(t *testing.T) {
+	database := integrationDBThrough(t, "0004_reading_page")
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/neondb/auth/get-session" {
+			t.Errorf("unexpected auth upstream path %q", r.URL.Path)
+		}
+		fmt.Fprint(w, `{"session":{"userId":"google-reader"},"user":{"id":"google-reader","name":"Google Reader","image":"https://lh3.googleusercontent.com/google-avatar"}}`)
+	}))
+	defer upstream.Close()
+	base, err := auth.BaseURL(upstream.URL + "/neondb/auth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy, err := auth.NewProxy(base, "https://shelf.example", upstream.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := newHandler(database, proxy, verifyFunc(func(_ context.Context, token string) (string, error) {
+		return token, nil
+	}))
+	request := func(method, path, body string, wantStatus int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Host = "shelf.example"
+		r.Header.Set("Origin", "https://shelf.example")
+		r.Header.Set("Authorization", "Bearer google-reader")
+		r.Header.Set("Cookie", "__Secure-neon-auth.session_token=fixture")
+		if body != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != wantStatus {
+			t.Fatalf("%s %s = %d, want %d: %s", method, path, w.Code, wantStatus, w.Body)
+		}
+		return w
+	}
+
+	// Reproduce a deployed database missing the profile-identity migration.
+	failed := request("POST", "/api/v1/me/sync", "", http.StatusInternalServerError)
+	if !strings.Contains(failed.Body.String(), `"code":"internal_error"`) {
+		t.Fatalf("unexpected error response: %s", failed.Body)
+	}
+	script, err := migrations.Migrations.ReadFile("migrations/0005_profile_identity.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(script)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		profile := readJSON[policy.Profile](t, request("POST", "/api/v1/me/sync", "", http.StatusOK))
+		if profile.ID != "google-reader" || profile.DisplayName != "Google Reader" ||
+			profile.AvatarURL == nil || *profile.AvatarURL != "https://lh3.googleusercontent.com/google-avatar" {
+			t.Fatalf("unexpected synchronized profile: %+v", profile)
+		}
+	}
+	var count int
+	if err := database.QueryRow(t.Context(), "SELECT count(*) FROM shelf.profiles WHERE id = 'google-reader'").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("repeated sign-in created %d profiles, want 1", count)
+	}
+	statusScript, err := migrations.Migrations.ReadFile("migrations/0008_reading_status.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(statusScript)); err != nil {
+		t.Fatal(err)
+	}
+	var photo bytes.Buffer
+	if err := jpeg.Encode(&photo, image.NewRGBA(image.Rect(0, 0, 4, 4)), nil); err != nil {
+		t.Fatal(err)
+	}
+	custom := readJSON[policy.Profile](t, request("PATCH", "/api/v1/me/portfolio",
+		fmt.Sprintf(`{"display_name":"My Shelf Name","avatar_jpeg":%q}`, base64.StdEncoding.EncodeToString(photo.Bytes())), http.StatusOK))
+	if custom.DisplayName != "My Shelf Name" || custom.AvatarURL == nil || !strings.HasPrefix(*custom.AvatarURL, "/api/v1/avatars/") {
+		t.Fatalf("custom identity was not saved: %+v", custom)
+	}
+	synced := readJSON[policy.Profile](t, request("POST", "/api/v1/me/sync", "", http.StatusOK))
+	if synced.DisplayName != custom.DisplayName || synced.AvatarURL == nil || *synced.AvatarURL != *custom.AvatarURL {
+		t.Fatalf("Google sign-in overwrote custom identity: %+v", synced)
+	}
+	persisted := readJSON[policy.Profile](t, request("GET", "/api/v1/me", "", http.StatusOK))
+	if persisted.DisplayName != custom.DisplayName || persisted.AvatarURL == nil || *persisted.AvatarURL != *custom.AvatarURL {
+		t.Fatalf("custom identity was not persisted after sign-in: %+v", persisted)
+	}
 }
 
 func TestWalkingSkeleton(t *testing.T) {

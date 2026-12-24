@@ -28,6 +28,14 @@ type Invite struct {
 	CreatedAt time.Time  `json:"created_at"`
 }
 
+type InvitePreview struct {
+	SpaceName string    `json:"space_name"`
+	Valid     bool      `json:"valid"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+const invitePreviewBodyLimit = 4 << 10
+
 const columns = "id, creator, expires_at, revoked_at, max_uses, uses, created_at"
 
 var unavailable = &httpx.Error{Status: 404, Code: "invite_unavailable", Message: "The invite is unavailable."}
@@ -54,6 +62,19 @@ func Register(mux policy.Registrar, database *db.DB, origin func(*http.Request) 
 	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/invites", r.create)
 	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/invites/{inviteId}", r.revoke)
 	mux.HandleFunc("POST /api/v1/invites/accept", r.accept)
+}
+
+func RegisterPublic(mux *http.ServeMux, database *db.DB) {
+	r := routes{database: database}
+	mux.HandleFunc("POST /api/v1/invites/preview", r.preview)
+}
+
+func decodeTokenHash(token string) ([32]byte, bool) {
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(token)
+	if len(token) != 43 || err != nil || len(raw) != 32 {
+		return [32]byte{}, false
+	}
+	return sha256.Sum256([]byte(token)), true
 }
 
 func (r routes) list(w http.ResponseWriter, req *http.Request) {
@@ -163,6 +184,44 @@ func (r routes) revoke(w http.ResponseWriter, req *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (r routes) preview(w http.ResponseWriter, req *http.Request) {
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	var input struct {
+		Token string `json:"token"`
+	}
+	if err := httpx.DecodeJSONLimit(w, req, &input, invitePreviewBodyLimit); err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	hash, ok := decodeTokenHash(input.Token)
+	if !ok {
+		httpx.WriteError(w, req, unavailable)
+		return
+	}
+	var result InvitePreview
+	err := r.database.Snapshot(req.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT s.name, i.expires_at
+			FROM shelf.invites i
+			JOIN shelf.spaces s ON s.id = i.space_id
+			WHERE i.token_hash=$1
+				AND i.revoked_at IS NULL
+				AND i.uses<i.max_uses
+				AND clock_timestamp()<i.expires_at
+				AND EXISTS (SELECT 1 FROM shelf.members m WHERE m.space_id=i.space_id AND m.user_id=i.creator
+					AND m.left_at IS NULL AND m.can_invite)`, hash[:]).Scan(&result.SpaceName, &result.ExpiresAt)
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = unavailable
+		}
+		httpx.WriteError(w, req, err)
+		return
+	}
+	result.Valid = true
+	result.ExpiresAt = result.ExpiresAt.UTC()
+	httpx.JSON(w, http.StatusOK, result)
+}
+
 func (r routes) accept(w http.ResponseWriter, req *http.Request) {
 	var input struct {
 		Token string `json:"token"`
@@ -171,15 +230,14 @@ func (r routes) accept(w http.ResponseWriter, req *http.Request) {
 		httpx.WriteError(w, req, err)
 		return
 	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(input.Token)
-	if len(input.Token) != 43 || err != nil || len(raw) != 32 {
+	hash, ok := decodeTokenHash(input.Token)
+	if !ok {
 		httpx.WriteError(w, req, unavailable)
 		return
 	}
-	hash := sha256.Sum256([]byte(input.Token))
 	sub := auth.Subject(req.Context())
 	var result spaces.Space
-	err = r.database.Transaction(req.Context(), pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
+	err := r.database.Transaction(req.Context(), pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
 		var id, inviteID uuid.UUID
 		if err := tx.QueryRow(ctx, "SELECT space_id, id FROM shelf.invites WHERE token_hash=$1", hash[:]).Scan(&id, &inviteID); err != nil {
 			return err

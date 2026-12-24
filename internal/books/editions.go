@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
@@ -211,4 +212,128 @@ func (r routes) updateEdition(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, edition)
+}
+
+func deleteEditionParams(raw string) (version int64, targetEdition *uuid.UUID, err error) {
+	values, err := url.ParseQuery(raw)
+	if err != nil {
+		return 0, nil, httpx.Malformed
+	}
+	var invalid []string
+	verList := values["version"]
+	if len(verList) != 1 {
+		invalid = append(invalid, "version")
+	} else {
+		var ok bool
+		version, ok = httpx.ParseVersion(verList[0], false)
+		if !ok {
+			invalid = append(invalid, "version")
+		}
+	}
+	if targetList, hasTarget := values["target_edition_id"]; hasTarget {
+		if len(targetList) != 1 {
+			invalid = append(invalid, "target_edition_id")
+		} else if id, ok := httpx.ParseUUID(targetList[0]); !ok {
+			invalid = append(invalid, "target_edition_id")
+		} else {
+			targetEdition = &id
+		}
+	}
+	if len(invalid) > 0 {
+		return 0, nil, httpx.Invalid(invalid...)
+	}
+	return version, targetEdition, nil
+}
+
+func (r routes) deleteEdition(w http.ResponseWriter, req *http.Request) {
+	spaceID, bookID, editionID, err := editionPath(req)
+	if err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	version, targetEdition, err := deleteEditionParams(req.URL.RawQuery)
+	if err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	if targetEdition != nil && *targetEdition == editionID {
+		httpx.WriteError(w, req, httpx.Invalid("target_edition_id"))
+		return
+	}
+	err = r.write(req, spaceID, func(ctx context.Context, tx pgx.Tx, _ policy.Member) error {
+		if _, _, err := lockEdition(ctx, tx, spaceID, bookID, editionID, version); err != nil {
+			return err
+		}
+		var editionCount int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM shelf.editions WHERE space_id=$1 AND book_id=$2`,
+			spaceID, bookID).Scan(&editionCount); err != nil {
+			return err
+		}
+		if editionCount <= 1 {
+			return &httpx.Error{Status: 409, Code: "last_edition", Message: "A book must have at least one edition."}
+		}
+		if targetEdition != nil {
+			var exists int
+			err := tx.QueryRow(ctx, `SELECT 1 FROM shelf.editions
+				WHERE space_id=$1 AND book_id=$2 AND id=$3 AND id<>$4 AND book_active FOR UPDATE`,
+				spaceID, bookID, *targetEdition, editionID).Scan(&exists)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return httpx.Invalid("target_edition_id")
+			}
+			if err != nil {
+				return err
+			}
+		}
+		rows, err := tx.Query(ctx, `SELECT user_id, version::text FROM shelf.tracking
+			WHERE space_id=$1 AND book_id=$2 AND edition_id=$3 ORDER BY user_id`,
+			spaceID, bookID, editionID)
+		if err != nil {
+			return err
+		}
+		affected, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) ([2]string, error) {
+			var entry [2]string
+			err := row.Scan(&entry[0], &entry[1])
+			return entry, err
+		})
+		if err != nil {
+			return err
+		}
+		if len(affected) > 0 {
+			if targetEdition == nil {
+				hash := digest("delete-edition", spaceID, bookID, editionID, version, affected)
+				return &httpx.Error{
+					Status:  409,
+					Code:    "confirmation_required",
+					Message: "Readers are tracking this edition. Specify target_edition_id to migrate them before deleting.",
+					Details: struct {
+						AffectedCount int    `json:"affected_count"`
+						Digest        string `json:"digest"`
+					}{len(affected), hash},
+				}
+			}
+			if _, err := tx.Exec(ctx, `UPDATE shelf.tracking
+				SET edition_id=$4, page_chapter_id=NULL, current_page=NULL, version=version+1, updated_at=now()
+				WHERE space_id=$1 AND book_id=$2 AND edition_id=$3`,
+				spaceID, bookID, editionID, *targetEdition); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM shelf.chapter_checks
+			WHERE space_id=$1 AND book_id=$2 AND edition_id=$3`, spaceID, bookID, editionID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM shelf.chapters WHERE edition_id=$1`, editionID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM shelf.editions
+			WHERE space_id=$1 AND book_id=$2 AND id=$3`, spaceID, bookID, editionID); err != nil {
+			return err
+		}
+		return bumpBook(ctx, tx, spaceID, bookID)
+	})
+	if err != nil {
+		httpx.WriteError(w, req, policy.Missing(err))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

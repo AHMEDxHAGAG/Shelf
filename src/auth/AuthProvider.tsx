@@ -12,7 +12,8 @@ import { ApiError, api, clearAccessToken, confirmSession, onSessionInvalidated, 
 import type { components } from "@/api/generated/schema";
 import { clearInviteToken } from "@/features/invites/inviteStorage";
 import { ShelfBrand } from "@/features/spaces/ShelfBookplate";
-import { Button, ErrorBanner, cx } from "@/ui";
+import { Button, ErrorBanner, ThemeSwitcher, cx } from "@/ui";
+import { Loader2 } from "lucide-react";
 import { LoginShelfWall } from "./LoginShelfWall";
 import { useAuth } from "./useAuth";
 
@@ -23,9 +24,17 @@ type SocialSignInResult = components["schemas"]["SocialSignInResult"];
 
 export type AuthStatus = "loading" | "authenticated" | "unauthenticated";
 
+export interface AccountInfo {
+  email?: string;
+  emailVerified?: boolean;
+  sessionExpiresAt?: string;
+  sessionCreatedAt?: string;
+}
+
 export interface AuthContextValue {
   status: AuthStatus;
   profile: Profile | null;
+  accountInfo?: AccountInfo | null;
   updateProfileIdentity?: (identity: Pick<Profile, "display_name" | "avatar_url">) => void;
   error: string | null;
   isSigningIn: boolean;
@@ -33,6 +42,7 @@ export interface AuthContextValue {
   sessionGeneration: number;
   signInWithGoogle: (callbackURL?: string, signal?: AbortSignal) => Promise<boolean>;
   signOut: () => Promise<void>;
+  completeAccountDeletion?: () => void;
   retryAuth: () => Promise<void>;
   clearError: () => void;
 }
@@ -192,6 +202,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [sessionGeneration, setSessionGeneration] = useState(0);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [accountInfo, setAccountInfo] = useState<AccountInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
@@ -214,6 +225,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
     setSessionGeneration(clearAccessToken());
     clearInviteToken();
     setProfile(null);
+    setAccountInfo(null);
     setStatus("unauthenticated");
     setIsSigningIn(false);
     setIsSigningOut(false);
@@ -237,6 +249,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
     lastFailureRef.current = null;
     setSessionGeneration(clearAccessToken());
     setProfile(null);
+    setAccountInfo(null);
     setStatus("loading");
     setError(null);
 
@@ -327,12 +340,19 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       }
       setSessionGeneration(generation);
       setProfile(syncedProfile);
+      setAccountInfo({
+        email: sessionData.user.email,
+        emailVerified: sessionData.user.emailVerified,
+        sessionExpiresAt: sessionData.session.expiresAt,
+        sessionCreatedAt: sessionData.session.createdAt,
+      });
       setStatus("authenticated");
     } catch (err: unknown) {
       if (controller.signal.aborted) return;
       if (verifier) clearInviteToken();
       setSessionGeneration(clearAccessToken());
       setProfile(null);
+      setAccountInfo(null);
       setStatus("unauthenticated");
       if (!(err instanceof ApiError && err.status === 401)) {
         lastFailureRef.current = { kind: "hydrate" };
@@ -488,10 +508,17 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
     setProfile((current) => current ? { ...current, display_name, avatar_url } : current);
   }, []);
 
+  const completeAccountDeletion = useCallback(() => {
+    lastFailureRef.current = null;
+    setError(null);
+    endSession();
+  }, [endSession]);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       status,
       profile,
+      accountInfo,
       updateProfileIdentity,
       sessionGeneration,
       error,
@@ -499,10 +526,11 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       isSigningOut,
       signInWithGoogle,
       signOut,
+      completeAccountDeletion,
       retryAuth,
       clearError,
     }),
-    [status, profile, updateProfileIdentity, sessionGeneration, error, isSigningIn, isSigningOut, signInWithGoogle, signOut, retryAuth, clearError],
+    [status, profile, accountInfo, updateProfileIdentity, sessionGeneration, error, isSigningIn, isSigningOut, signInWithGoogle, signOut, completeAccountDeletion, retryAuth, clearError],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
@@ -544,13 +572,15 @@ export function SignInScreen({ callbackURL, className }: SignInScreenProps) {
       <div className="login-pane">
         <header className="login-header">
           <ShelfBrand />
+          <ThemeSwitcher />
         </header>
 
         <main className="login-main">
-          <h1 className="font-serif text-[clamp(2.5rem,4.4vw,4rem)] leading-[1.03] font-normal tracking-[-0.035em] text-ink">
-            Shared shelves for reading together.
+          <p className="login-eyebrow">A place for your reading life</p>
+          <h1 className="login-title">
+            Shared shelves for <em>reading together.</em>
           </h1>
-          <p className="mt-5 max-w-[38ch] text-[1.02rem] leading-[1.6] text-muted">
+          <p className="login-description">
             Collect books with friends, bookmark your chapter, and see where everyone is without losing your place.
           </p>
 
@@ -559,31 +589,34 @@ export function SignInScreen({ callbackURL, className }: SignInScreenProps) {
               message={error}
               onRetry={() => void retryAuth()}
               onDismiss={clearError}
-              className="mt-7 w-full max-w-sm"
+              className="mt-7 w-full"
             />
           ) : null}
 
-          <div className="mt-9 flex w-full max-w-sm flex-col items-start gap-3">
+          <div className="login-action">
             <Button
               variant="secondary"
               size="lg"
               onClick={() => void signInWithGoogle(callbackURL)}
               disabled={isSigningIn || isSigningOut}
-              className="w-full justify-center gap-3 rounded-lg border-ink/20 bg-surface px-5 text-[0.95rem] font-medium text-ink shadow-[0_1px_2px_rgba(34,37,29,0.06)] hover:border-ink/40 hover:bg-white sm:w-auto sm:min-w-[264px]"
+              aria-busy={isSigningIn || isSigningOut}
+              aria-describedby="login-google-hint"
+              className="login-google-button"
             >
-              <GoogleMark />
-              <span>{isSigningIn ? "Redirecting to Google…" : isSigningOut ? "Signing out…" : "Continue with Google"}</span>
+              {isSigningIn || isSigningOut ? (
+                <Loader2 className="h-[18px] w-[18px] shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+              ) : <GoogleMark />}
+              <span aria-live="polite">{isSigningIn ? "Redirecting to Google…" : isSigningOut ? "Signing out…" : "Continue with Google"}</span>
             </Button>
-            <p className="text-xs text-muted/90">
-              Sign in with Google. No separate password required.
+            <p id="login-google-hint" className="login-google-hint">
+              Your Google account is all you need.
             </p>
           </div>
         </main>
 
         <footer className="login-footer">
-          <span>Invite-only spaces</span>
-          <span aria-hidden="true">·</span>
-          <span>Chapter progress &amp; reading lists</span>
+          <span className="login-footer-label">Make room for a good book.</span>
+          <span>Invite-only spaces <span aria-hidden="true">&nbsp;·&nbsp;</span> Chapter bookmarks</span>
         </footer>
       </div>
 

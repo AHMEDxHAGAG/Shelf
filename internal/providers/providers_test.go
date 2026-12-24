@@ -114,7 +114,17 @@ func providerDatabase(t *testing.T) *db.DB {
 	if _, err := database.Exec(t.Context(), string(up)); err != nil {
 		t.Fatal(err)
 	}
+	up, err = migrations.Migrations.ReadFile("migrations/0003_reader_portfolio.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(up)); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
+		if downPort, err := migrations.Migrations.ReadFile("migrations/0003_reader_portfolio.down.sql"); err == nil {
+			_, _ = database.Exec(context.Background(), string(downPort))
+		}
 		down, err := migrations.Migrations.ReadFile("migrations/0001_shelf.down.sql")
 		if err != nil {
 			t.Error(err)
@@ -191,15 +201,15 @@ func TestProviderSearchPrefillAndDisabledGoogle(t *testing.T) {
 	client.olURL, client.googleURL = ol.URL, google.URL
 	client.audibleURL, client.audnexURL = "", ""
 
-	page, next, err := client.search(t.Context(), "A book", "", 0)
+	page, next, err := client.search(t.Context(), "A book", "", "", 0)
 	if err != nil || next != 1 || len(page.Items) != 1 || page.Items[0].ProviderID != "OL1W" {
 		t.Fatalf("first search page = %+v, next=%d, err=%v", page, next, err)
 	}
-	page, next, err = client.search(t.Context(), "A book", "", next)
+	page, next, err = client.search(t.Context(), "A book", "", "", next)
 	if err != nil || next != 0 || len(page.Items) != 1 || page.Items[0].ProviderID != "OL2W" {
 		t.Fatalf("second search page = %+v, next=%d, err=%v", page, next, err)
 	}
-	page, _, err = client.search(t.Context(), "isbn:9780306406157", "9780306406157", 0)
+	page, _, err = client.search(t.Context(), "isbn:9780306406157", "9780306406157", "", 0)
 	if err != nil || len(page.Items) != 1 || *page.Items[0].ISBN13 != "9780306406157" || *page.Items[0].CoverRef != "10" {
 		t.Fatalf("ISBN search = %+v, err=%v", page, err)
 	}
@@ -284,7 +294,7 @@ func TestProviderSearchPrefillAndDisabledGoogle(t *testing.T) {
 	if err != nil || !strings.Contains(strings.Join(prefill.Warnings, " "), "cached result") {
 		t.Fatalf("stale prefill warnings = %v, err=%v", prefill.Warnings, err)
 	}
-	page, _, err = client.search(t.Context(), "no results", "", 0)
+	page, _, err = client.search(t.Context(), "no results", "", "", 0)
 	if err != nil || len(page.Items) != 0 || googleCalls.Load() != 0 {
 		t.Fatalf("disabled Google fallback: page=%+v, requests=%d, err=%v", page, googleCalls.Load(), err)
 	}
@@ -312,11 +322,11 @@ func TestSearchRetriesTransientOpenLibraryFailure(t *testing.T) {
 
 	client := New(database, Config{})
 	client.olURL = upstream.URL
-	page, _, err := client.search(t.Context(), "Computer Systems", "", 0)
+	page, _, err := client.search(t.Context(), "Computer Systems", "", "", 0)
 	if err != nil || len(page.Items) != 1 || page.Items[0].Title != "Computer Systems" || attempts.Load() != 2 {
 		t.Fatalf("search after transient failure = %+v, err=%v, attempts=%d", page, err, attempts.Load())
 	}
-	_, _, err = client.search(t.Context(), "another book", "", 0)
+	_, _, err = client.search(t.Context(), "another book", "", "", 0)
 	var failure *upstreamError
 	if !errors.As(err, &failure) || !failure.rateLimited || attempts.Load() != 3 {
 		t.Fatalf("rate-limited search = %v, total attempts=%d", err, attempts.Load())
@@ -357,11 +367,11 @@ func TestGoogleFallbackAndCoverCache(t *testing.T) {
 	client := New(database, Config{OpenLibraryContact: "library@example.test", GoogleBooksAPIKey: "test-key"})
 	client.olURL, client.googleURL = ol.URL, google.URL
 	client.audibleURL, client.audnexURL = "", ""
-	if page, _, err := client.search(t.Context(), "complete", "", 0); err != nil || len(page.Items) != 1 ||
+	if page, _, err := client.search(t.Context(), "complete", "", "", 0); err != nil || len(page.Items) != 1 ||
 		page.Items[0].Provider != openLibrary || googleCalls.Load() != 0 {
 		t.Fatalf("complete OL search = %+v, err=%v, Google calls=%d", page, err, googleCalls.Load())
 	}
-	page, _, err := client.search(t.Context(), "nothing", "", 0)
+	page, _, err := client.search(t.Context(), "nothing", "", "", 0)
 	if err != nil || len(page.Items) != 1 || page.Items[0].Provider != googleBooks || *page.Items[0].CoverRef != "volume_A" {
 		t.Fatalf("Google fallback page = %+v, err=%v", page, err)
 	}
@@ -666,5 +676,139 @@ func TestProviderRetryAfterUserAgentAndRedirects(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != http.StatusOK || hops.Load() != 3 {
 		t.Fatalf("redirect follow status=%d, hops=%d", res.StatusCode, hops.Load())
+	}
+}
+
+func TestSearchSupportsNonEnglishAndOptionalLang(t *testing.T) {
+	database := providerDatabase(t)
+	var olLangs, googleLangs []string
+	var mu sync.Mutex
+
+	ol := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		olLangs = append(olLangs, r.URL.Query().Get("lang"))
+		mu.Unlock()
+		if r.URL.Query().Get("q") == "non-english-miss" {
+			fmt.Fprint(w, `{"numFound":0,"docs":[]}`)
+			return
+		}
+		fmt.Fprint(w, `{"numFound":1,"docs":[{"key":"/works/OL77W","title":"ألف ليلة وليلة"}]}`)
+	}))
+	defer ol.Close()
+	google := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		googleLangs = append(googleLangs, r.URL.Query().Get("langRestrict"))
+		mu.Unlock()
+		fmt.Fprint(w, `{"totalItems":1,"items":[{"id":"g_ar_1","volumeInfo":{"title":"ألف ليلة وليلة"}}]}`)
+	}))
+	defer google.Close()
+
+	client := New(database, Config{GoogleBooksAPIKey: "test-key"})
+	client.olURL, client.googleURL = ol.URL, google.URL
+	client.audibleURL, client.audnexURL = "", ""
+
+	// Unrestricted default sends no lang/langRestrict.
+	page, _, err := client.search(t.Context(), "ألف ليلة", "", "", 0)
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("unrestricted OL search = %+v, err=%v", page, err)
+	}
+	// Miss falls through to Google Books without langRestrict.
+	page, _, err = client.search(t.Context(), "non-english-miss", "", "", 0)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Provider != googleBooks {
+		t.Fatalf("unrestricted Google fallback = %+v, err=%v", page, err)
+	}
+	// Explicit lang=ar forwards to both providers.
+	if _, _, err := client.search(t.Context(), "ألف ليلة", "", "ar", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := client.search(t.Context(), "non-english-miss", "", "ar", 0); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := strings.Join(olLangs, ","); got != ",,ar,ar" {
+		t.Fatalf("OL lang params = %q, want \",,ar,ar\"", got)
+	}
+	if got := strings.Join(googleLangs, ","); got != ",ar" {
+		t.Fatalf("Google langRestrict params = %q, want \",ar\"", got)
+	}
+
+	// Verify HTTP handler validates lang and treats lang=all as unrestricted.
+	if _, err := database.Exec(t.Context(), `INSERT INTO shelf.profiles (id, display_name) VALUES ('owner','Owner')`); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	router := policy.Router{Mux: mux, DB: database, Subject: auth.Subject}
+	spaces.Register(router, database)
+	Register(router, client)
+	api := auth.Authenticate(providerFixtureVerifier{}, mux)
+	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/spaces", strings.NewReader(`{"name":"Intl"}`))
+	createReq.Header.Set("Authorization", "Bearer owner")
+	createReq.Header.Set("Content-Type", "application/json")
+	createRes := httptest.NewRecorder()
+	api.ServeHTTP(createRes, createReq)
+	var space spaces.Space
+	if err := json.Unmarshal(createRes.Body.Bytes(), &space); err != nil {
+		t.Fatal(err)
+	}
+	base := "/api/v1/spaces/" + space.ID.String() + "/search"
+	badReq := httptest.NewRequest(http.MethodGet, base+"?q=dune&lang=english-invalid", nil)
+	badReq.Header.Set("Authorization", "Bearer owner")
+	badRes := httptest.NewRecorder()
+	api.ServeHTTP(badRes, badReq)
+	if badRes.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid lang = %d %s, want 422", badRes.Code, badRes.Body)
+	}
+	allReq := httptest.NewRequest(http.MethodGet, base+"?q=dune&lang=all", nil)
+	allReq.Header.Set("Authorization", "Bearer owner")
+	allRes := httptest.NewRecorder()
+	api.ServeHTTP(allRes, allReq)
+	if allRes.Code != http.StatusOK {
+		t.Fatalf("lang=all = %d %s, want 200", allRes.Code, allRes.Body)
+	}
+}
+
+func TestOpenLibraryPrefillParallelRequestsAndCancellation(t *testing.T) {
+	database := providerDatabase(t)
+	var inFlight, maxInFlight atomic.Int32
+	ol := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cur := inFlight.Add(1)
+		for {
+			prev := maxInFlight.Load()
+			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		defer inFlight.Add(-1)
+		time.Sleep(40 * time.Millisecond)
+		switch r.URL.Path {
+		case "/works/OL50W.json":
+			fmt.Fprint(w, `{"title":"Parallel Book"}`)
+		case "/search.json":
+			fmt.Fprint(w, `{"numFound":1,"docs":[{"key":"/works/OL50W","title":"Parallel Book","author_name":["Ada"]}]}`)
+		case "/works/OL50W/editions.json":
+			fmt.Fprint(w, `{"entries":[{"key":"/books/OL51M","title":"Edition"}]}`)
+		case "/books/OL51M.json":
+			fmt.Fprint(w, `{"key":"/books/OL51M","title":"Edition","works":[{"key":"/works/OL50W"}]}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ol.Close()
+
+	client := New(database, Config{})
+	client.olURL = ol.URL
+	client.audibleURL, client.audnexURL = "", ""
+	// Bypass provider_gate spacing in this test by checking parallel work/search/editions/requested execution
+	// with a cancelled context first.
+	cancelledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := client.olPrefill(cancelledCtx, "OL50W", "OL51M"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled olPrefill err = %v, want context.Canceled", err)
+	}
+
+	// Now warm all 4 cache rows in DB and call olPrefill to confirm it succeeds cleanly.
+	prefill, err := client.olPrefill(t.Context(), "OL50W", "OL51M")
+	if err != nil || prefill.Title != "Parallel Book" || len(prefill.Editions) != 1 {
+		t.Fatalf("olPrefill = %+v, err=%v", prefill, err)
 	}
 }

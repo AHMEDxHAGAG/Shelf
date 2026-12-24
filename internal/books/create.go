@@ -31,7 +31,30 @@ func (n *nullable[T]) UnmarshalJSON(data []byte) error {
 }
 
 type chapterDraft struct {
-	Title string `json:"title"`
+	Title     string        `json:"title"`
+	StartPage nullable[int] `json:"start_page"`
+	EndPage   nullable[int] `json:"end_page"`
+}
+
+func validateChapterPages(startPage, endPage, editionPages *int) bool {
+	if startPage != nil && (*startPage < 1 || *startPage > 100000) {
+		return false
+	}
+	if endPage != nil && (*endPage < 1 || *endPage > 100000) {
+		return false
+	}
+	if startPage != nil && endPage != nil && *endPage < *startPage {
+		return false
+	}
+	if editionPages != nil {
+		if startPage != nil && *startPage > *editionPages {
+			return false
+		}
+		if endPage != nil && *endPage > *editionPages {
+			return false
+		}
+	}
+	return true
 }
 
 type editionDraft struct {
@@ -192,6 +215,9 @@ func (e *editionDraft) validate(prefix string) error {
 			if !httpx.ValidText(chapter.Title, 500) {
 				fields = append(fields, fmt.Sprintf("%schapters[%d].title", prefix, i))
 			}
+			if !validateChapterPages(chapter.StartPage.value, chapter.EndPage.value, e.Pages.value) {
+				fields = append(fields, fmt.Sprintf("%schapters[%d].pages", prefix, i))
+			}
 		}
 	}
 	if len(fields) > 0 {
@@ -221,11 +247,17 @@ func insertEdition(ctx context.Context, tx pgx.Tx, spaceID, bookID, editionID uu
 		return err
 	}
 	titles := make([]string, len(e.Chapters))
+	startPages := make([]*int, len(e.Chapters))
+	endPages := make([]*int, len(e.Chapters))
 	for i, chapter := range e.Chapters {
 		titles[i] = strings.TrimSpace(chapter.Title)
+		startPages[i] = chapter.StartPage.value
+		endPages[i] = chapter.EndPage.value
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO shelf.chapters (edition_id, title, position)
-		SELECT $1, title, position - 1 FROM unnest($2::text[]) WITH ORDINALITY AS list(title, position)`, editionID, titles)
+	_, err = tx.Exec(ctx, `INSERT INTO shelf.chapters (edition_id, title, position, start_page, end_page)
+		SELECT $1, title, position - 1, start_page, end_page
+		FROM unnest($2::text[], $3::integer[], $4::integer[]) WITH ORDINALITY AS list(title, start_page, end_page, position)`,
+		editionID, titles, startPages, endPages)
 	return err
 }
 

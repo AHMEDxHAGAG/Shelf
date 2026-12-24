@@ -1,6 +1,7 @@
 export {
   AuthProvider,
   SignInScreen,
+  type AccountInfo,
   type AuthContextValue,
   type AuthProviderProps,
   type AuthStatus,

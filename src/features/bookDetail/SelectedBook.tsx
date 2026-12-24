@@ -17,6 +17,7 @@ type Member = components["schemas"]["Member"];
 type Mine = components["schemas"]["Mine"];
 type Progress = components["schemas"]["Progress"];
 type Reader = components["schemas"]["Reader"];
+type ReadingStatus = components["schemas"]["ReadingStatus"];
 type Detail = { book: Book; progress: Progress; edition: Edition | null };
 type ChapterChange = { id: string; checked: boolean };
 
@@ -32,6 +33,7 @@ interface SelectedBookProps {
   shelfRevision?: string;
   onClose: (deleted?: boolean) => void;
   onChanged: () => void;
+  onOpenPortfolio?: (handle: string) => void;
 }
 
 function fetchEdition(spaceId: string, bookId: string, editionId: string, signal: AbortSignal) {
@@ -48,6 +50,7 @@ function withMine(progress: Progress, mine: Mine): Progress {
   const {
     user_id,
     edition_id,
+    status,
     done,
     total,
     percent,
@@ -59,6 +62,7 @@ function withMine(progress: Progress, mine: Mine): Progress {
   const reader: Reader = {
     user_id,
     edition_id,
+    ...(status !== undefined ? { status } : {}),
     done,
     total,
     percent,
@@ -100,7 +104,7 @@ function applyEdition(prev: Detail, nextEdition: Edition): Detail {
 
 export function SelectedBook({
   bookId, spaceId, userId, membersById, canTrackProgress,
-  canAddBooks, canEditBooks, canDeleteBooks, shelfRevision, onClose, onChanged,
+  canAddBooks, canEditBooks, canDeleteBooks, shelfRevision, onClose, onChanged, onOpenPortfolio,
 }: SelectedBookProps) {
   const [detail, setDetail] = useState<Detail>();
   const [loading, setLoading] = useState(true);
@@ -265,6 +269,57 @@ export function SelectedBook({
       }).then(({ data }) => data));
   }
 
+  function setStatus(status: ReadingStatus): Promise<boolean> {
+    if (!mine) return Promise.resolve(false);
+    return saveProgress((signal) =>
+      api.PUT("/spaces/{spaceId}/books/{bookId}/progress/me", {
+        params: { path: { spaceId, bookId } },
+        body: { edition_id: mine.edition_id, version: mine.version, status },
+        signal,
+      }).then(({ data }) => data));
+  }
+
+  async function stopTracking(): Promise<boolean> {
+    if (!canTrackProgress || !detail || writeInProgress.current || loading) return false;
+    read.current?.abort();
+    read.current = null;
+    writeInProgress.current = true;
+    setWriting(true);
+    setError(undefined);
+    const signal = AbortSignal.timeout(20_000);
+    try {
+      await api.DELETE("/spaces/{spaceId}/books/{bookId}/progress/me", {
+        params: { path: { spaceId, bookId } },
+        signal,
+      });
+      onChanged();
+      if (mounted.current) {
+        setDetail((prev) =>
+          prev
+            ? {
+                ...prev,
+                progress: {
+                  mine: null,
+                  readers: prev.progress.readers.filter((item) => item.user_id !== userId),
+                },
+              }
+            : prev,
+        );
+      }
+      return true;
+    } catch (cause) {
+      if (mounted.current) {
+        setError(cause instanceof ApiError ? cause.message : "Could not stop tracking this book.");
+      }
+      return false;
+    } finally {
+      writeInProgress.current = false;
+      if (mounted.current) {
+        setWriting(false);
+      }
+    }
+  }
+
   async function toggleChapter(chapterId: string, checked: boolean) {
     const edition = detail?.edition;
     if (!mine || !edition || edition.id !== mine.edition_id) return;
@@ -339,9 +394,12 @@ export function SelectedBook({
     }).then((ok) => ok && !pausedForConfirm);
   }
 
-  function setPageBookmark(chapterId: string, page: number | null): Promise<boolean> {
+  function setPageBookmark(chapterId: string | null, page: number | null): Promise<boolean> {
     const edition = detail?.edition;
     if (!mine || !edition || edition.id !== mine.edition_id) return Promise.resolve(false);
+    if (chapterId === null && !(edition.chapters.length === 0 && (edition.pages ?? 0) > 0)) {
+      return Promise.resolve(false);
+    }
     return saveProgress((signal) =>
       api.PUT("/spaces/{spaceId}/books/{bookId}/editions/{editionId}/progress/position", {
         params: { path: { spaceId, bookId, editionId: edition.id } },
@@ -368,8 +426,14 @@ export function SelectedBook({
       ? edition.chapters.find((ch) => ch.id === targetChapterId) ?? null
       : null;
 
-    // If no chapter boundary target was provided, fall back to current tracked chapter.
+    // If no chapter boundary target was provided, fall back to current tracked chapter
+    // or edition-level page tracking on 0-chapter editions with a page count.
     if (!targetChapter) {
+      const isZeroChapterPageEdition = edition.chapters.length === 0 && (edition.pages ?? 0) > 0;
+      if (mine && mine.edition_id === edition.id && isZeroChapterPageEdition) {
+        const ok = await setPageBookmark(null, page);
+        return ok ? { status: "saved" } : { status: "error", message: "Could not save your reading page." };
+      }
       if (!mine || mine.edition_id !== edition.id || !mine.current_chapter_id) {
         return {
           status: "error",
@@ -474,6 +538,42 @@ export function SelectedBook({
     return ok ? { status: "saved" } : { status: "error", message: "Could not save your reading page." };
   }
 
+  function moveToChapterAndPage(chapterId: string, page: number): Promise<boolean> {
+    const edition = detail?.edition;
+    if (!mine || !edition || edition.id !== mine.edition_id) return Promise.resolve(false);
+    return saveProgress(async (signal) => {
+      const { data: moved } = await api.PUT(
+        "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/progress/position",
+        {
+          params: { path: { spaceId, bookId, editionId: edition.id } },
+          body: {
+            mode: "current",
+            chapter_id: chapterId,
+            version: mine.version,
+            edition_version: edition.version,
+          },
+          signal,
+        },
+      );
+      if (!moved) throw new Error("Could not move to the selected chapter.");
+      const { data: saved } = await api.PUT(
+        "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/progress/position",
+        {
+          params: { path: { spaceId, bookId, editionId: edition.id } },
+          body: {
+            mode: "page",
+            chapter_id: chapterId,
+            page,
+            version: moved.version,
+            edition_version: edition.version,
+          },
+          signal,
+        },
+      );
+      return saved;
+    });
+  }
+
   function openEditor(kind: "metadata" | "chapters") {
     if (read.current) {
       read.current.abort();
@@ -500,6 +600,7 @@ export function SelectedBook({
         membersById={membersById}
         currentUserId={userId}
         spaceId={spaceId}
+        onOpenPortfolio={onOpenPortfolio}
         canTrackProgress={canTrackProgress}
         canAddBooks={canAddBooks}
         canEditBooks={canEditBooks}
@@ -508,11 +609,14 @@ export function SelectedBook({
         error={error}
         onRetry={() => void load()}
         onTrackProgress={trackEdition}
+        onSetStatus={setStatus}
+        onStopTracking={stopTracking}
         onSelectEdition={browseEdition}
         onToggleChapter={toggleChapter}
         onSetPosition={setChapterPosition}
         onSetPageBookmark={setPageBookmark}
         onSyncReadingPage={syncReadingPage}
+        onMoveToChapterAndPage={moveToChapterAndPage}
         onEditMetadata={() => openEditor("metadata")}
         onEditChapters={() => openEditor("chapters")}
         onEditionCreated={(createdEdition) => {
@@ -522,6 +626,50 @@ export function SelectedBook({
         }}
         onEditionUpdated={(updatedEdition) => {
           setDetail((prev) => (prev ? applyEdition(prev, updatedEdition) : prev));
+          changed();
+        }}
+        onEditionDeleted={(deletedEditionId, migratedToEditionId) => {
+          const fallbackId =
+            migratedToEditionId ??
+            detail?.book.editions.find((item) => item.id !== deletedEditionId)?.id ??
+            null;
+          viewedEdition.current = fallbackId;
+          setDetail((prev) => {
+            if (!prev) return prev;
+            const editions = prev.book.editions.filter((item) => item.id !== deletedEditionId);
+            const targetSummary = editions.find((item) => item.id === migratedToEditionId);
+            const nextReaders = migratedToEditionId
+              ? prev.progress.readers.map((reader) =>
+                  reader.edition_id === deletedEditionId
+                    ? {
+                        user_id: reader.user_id,
+                        edition_id: migratedToEditionId,
+                        done: 0,
+                        total: targetSummary?.total ?? 0,
+                        percent: targetSummary && targetSummary.total > 0 ? 0 : null,
+                      }
+                    : reader,
+                )
+              : prev.progress.readers;
+            const nextMine =
+              migratedToEditionId && prev.progress.mine?.edition_id === deletedEditionId
+                ? {
+                    user_id: prev.progress.mine.user_id,
+                    edition_id: migratedToEditionId,
+                    done: 0,
+                    total: targetSummary?.total ?? 0,
+                    percent: targetSummary && targetSummary.total > 0 ? 0 : null,
+                    version: prev.progress.mine.version,
+                    checked_chapter_ids: [],
+                  }
+                : prev.progress.mine;
+            return {
+              ...prev,
+              book: { ...prev.book, editions, readers: nextReaders },
+              progress: { readers: nextReaders, mine: nextMine },
+              edition: prev.edition?.id === deletedEditionId ? null : prev.edition,
+            };
+          });
           changed();
         }}
         onDeleted={() => {

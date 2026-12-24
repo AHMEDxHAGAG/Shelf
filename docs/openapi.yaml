@@ -37,7 +37,7 @@ tags:
   - name: pdfs
     description: Manage private user-uploaded PDFs attached to an edition for active space members.
   - name: trash
-    description: Soft-delete and restore books.
+    description: Soft-delete, restore, search, and permanently delete books.
 x-shelf-permissions:
   public: Anonymous access is permitted.
   U: Authenticated bearer subject.
@@ -71,6 +71,46 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '404':
           $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [profile]
+      summary: Delete my account
+      operationId: deleteAccount
+      x-shelf-permission: U
+      description: >-
+        Permanently deletes the authenticated user's profile, custom avatar,
+        reading progress, and memberships. Rejects with 409 last_owner while the
+        user solely owns one or more spaces. When a session cookie is sent,
+        validates that it matches the bearer subject, revokes active upstream
+        sessions, and clears auth session cookies on 204. Shared-space records
+        created by the deleted user are retained with anonymized attribution.
+      responses:
+        '204':
+          description: Account deleted and auth session cookies cleared.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          description: The user solely owns one or more spaces that must be transferred or deleted first.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [error]
+                properties:
+                  error:
+                    $ref: '#/components/schemas/LastOwnerError'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -371,6 +411,83 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+    delete:
+      tags: [spaces]
+      summary: Delete a space
+      operationId: deleteSpace
+      x-shelf-permission: O
+      description: Permanently deletes a space and its records (members, invites, books, editions, chapters, progress, and cover/PDF attachment rows). Cover and private PDF objects are queued in durable cleanup ledgers for asynchronous removal.
+      parameters:
+        - $ref: '#/components/parameters/Revision'
+      responses:
+        '204':
+          description: The space was permanently deleted.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/transfer-ownership:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    post:
+      tags: [spaces]
+      summary: Transfer space ownership
+      operationId: transferSpaceOwnership
+      x-shelf-permission: O
+      description: Atomically promotes an active recipient to owner, updates the active owner witness, bumps the space revision, and applies previous_owner_action to the actor.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferOwnership'
+      responses:
+        '200':
+          description: Ownership transferred. space is null when previous_owner_action is leave.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferOwnershipResult'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /spaces/{spaceId}/members:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
@@ -607,6 +724,43 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+  /invites/preview:
+    post:
+      tags: [invites]
+      summary: Preview an invitation
+      operationId: previewInvite
+      x-shelf-permission: public
+      security: []
+      description: Checks whether an invitation token is valid and returns minimal non-PII space metadata without consuming a use. Invalid, expired, exhausted and revoked tokens all return invite_unavailable. JSON request body is limited to 4 KiB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptInvite'
+      responses:
+        '200':
+          description: Preview metadata for a valid invitation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitePreview'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '404':
+          $ref: '#/components/responses/InviteUnavailable'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /invites/accept:
     post:
       tags: [invites]
@@ -658,6 +812,7 @@ paths:
       x-shelf-permission: A|E
       parameters:
         - $ref: '#/components/parameters/SearchQuery'
+        - $ref: '#/components/parameters/SearchLang'
         - $ref: '#/components/parameters/Cursor'
       responses:
         '200':
@@ -789,7 +944,7 @@ paths:
       description: The server validates and re-encodes a static image before staging it for this space.
       requestBody:
         required: true
-        description: Raw JPEG or WebP body from 1 to 499999 bytes. Maximum input dimensions are 4096 pixels
+        description: Raw JPEG, WebP, or PNG body from 1 to 499999 bytes. Maximum input dimensions are 4096 pixels
           per side and 12 megapixels.
         content:
           image/jpeg:
@@ -797,6 +952,10 @@ paths:
               type: string
               format: binary
           image/webp:
+            schema:
+              type: string
+              format: binary
+          image/png:
             schema:
               type: string
               format: binary
@@ -871,6 +1030,37 @@ paths:
           $ref: '#/components/responses/InternalError'
         '502':
           $ref: '#/components/responses/ProviderFailure'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/covers/{coverId}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/CoverId'
+    delete:
+      tags: [covers]
+      summary: Discard an unattached staged cover
+      operationId: discardCover
+      x-shelf-permission: A|E
+      description: Discards an unattached staged cover in the space. Covers referenced by active or trashed books are rejected with 409 cover_in_use.
+      responses:
+        '204':
+          description: The staged cover was discarded.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/CoverInUse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
@@ -1147,11 +1337,12 @@ paths:
       operationId: listTrash
       x-shelf-permission: D
       parameters:
+        - $ref: '#/components/parameters/BookQuery'
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/Limit'
       responses:
         '200':
-          description: A page of deleted books.
+          description: A page of deleted books with unfiltered total count and snapshot revision.
           content:
             application/json:
               schema:
@@ -1164,6 +1355,72 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [trash]
+      summary: Empty trash
+      operationId: emptyTrash
+      x-shelf-permission: D
+      description: Permanently deletes all trashed books in the space regardless of any search filter, guarded by the reviewed space revision.
+      parameters:
+        - $ref: '#/components/parameters/SpaceRevision'
+      responses:
+        '204':
+          description: Trash was emptied (or was already empty at the reviewed revision).
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/trash/{bookId}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+    delete:
+      tags: [trash]
+      summary: Permanently delete a trashed book
+      operationId: permanentlyDeleteBook
+      x-shelf-permission: D
+      description: Permanently deletes a single soft-deleted book, its editions, chapters, progress, and queued PDF attachments, and marks newly unreferenced covers for cleanup.
+      parameters:
+        - $ref: '#/components/parameters/BookVersion'
+      responses:
+        '204':
+          description: The trashed book was permanently deleted.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
         '422':
           $ref: '#/components/responses/InvalidInput'
         '429':
@@ -1339,6 +1596,38 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+    delete:
+      tags: [editions]
+      summary: Delete an edition
+      operationId: deleteEdition
+      x-shelf-permission: E
+      description: Deletes an edition, its chapters, its chapter checks, and any attached PDF (queued for cleanup). Rejects deletion of the book's last remaining edition. If readers currently track this edition (including departed members), target_edition_id must specify another edition of the same active book to migrate them atomically (clearing their page bookmark).
+      parameters:
+        - $ref: '#/components/parameters/EditionVersion'
+        - $ref: '#/components/parameters/TargetEditionId'
+      responses:
+        '204':
+          description: The edition was deleted.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/DeleteEditionConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
@@ -1378,6 +1667,134 @@ paths:
           $ref: '#/components/responses/TooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [chapters]
+      summary: Add a chapter to an edition
+      operationId: createChapter
+      x-shelf-permission: E
+      description: Inserts a single chapter at the optional zero-based position (appending when omitted) and shifts subsequent chapters cleanly. Preserves toc_source.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateChapter'
+      responses:
+        '201':
+          description: The updated edition including the newly added chapter.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Edition'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters/{chapterId}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+      - $ref: '#/components/parameters/EditionId'
+      - $ref: '#/components/parameters/ChapterId'
+    patch:
+      tags: [chapters]
+      summary: Update a single chapter
+      operationId: updateChapter
+      x-shelf-permission: E
+      description: Renames, moves to a new zero-based position, or updates optional start_page/end_page on a single active chapter without replacing the entire chapter list. Omit start_page or end_page to preserve its value, or send null to clear it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateChapter'
+      responses:
+        '200':
+          description: The updated edition with its active chapter list.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Edition'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [chapters]
+      summary: Retire a single chapter
+      operationId: deleteChapter
+      x-shelf-permission: E
+      description: Retires a single active chapter and compacts remaining positions. Retiring a checked chapter requires the current removal digest via confirm_removal, matching PUT /chapters semantics.
+      parameters:
+        - $ref: '#/components/parameters/EditionVersion'
+        - $ref: '#/components/parameters/ConfirmRemoval'
+      responses:
+        '200':
+          description: The updated edition with its remaining active chapters.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Edition'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/ReplaceChaptersConflict'
         '422':
           $ref: '#/components/responses/InvalidInput'
         '429':
@@ -1464,6 +1881,31 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+    delete:
+      tags: [progress]
+      summary: Stop tracking a book
+      operationId: stopTrackingBook
+      x-shelf-permission: T
+      description: Deletes the actor's tracking row, chapter checks, and page bookmark for the book and removes them from its Reading Circle. Idempotent when the actor is not currently tracking the book.
+      responses:
+        '204':
+          description: Stopped tracking the book.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters/{chapterId}/check:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
@@ -1523,7 +1965,7 @@ paths:
       summary: Update my chapter position or page bookmark
       operationId: setChapterPosition
       x-shelf-permission: T
-      description: Atomically sets chapter checks for the edition, or updates the bookmarked page of the current chapter without changing chapter checks. Use version "0" to start tracking with current, finished, or reset mode.
+      description: Atomically sets chapter checks for the edition, or updates the bookmarked page (for the current chapter, or for the edition directly when it has no chapters and a known page count) without changing chapter checks. Use version "0" to start tracking with current, finished, reset, or zero-chapter page mode.
       requestBody:
         required: true
         content:
@@ -2054,6 +2496,36 @@ paths:
         '429':
           $ref: '#/components/responses/RateLimited'
       security: []
+  /ready:
+    get:
+      tags: [auth]
+      summary: Check API readiness
+      operationId: getReady
+      x-shelf-permission: public
+      responses:
+        '200':
+          description: The API process can reach the database.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                status: ok
+        '503':
+          description: The database is unreachable or not configured.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: unavailable
+              example:
+                status: unavailable
+      security: []
 components:
   securitySchemes:
     bearerAuth:
@@ -2090,6 +2562,14 @@ components:
       schema:
         type: string
         format: uuid
+    CoverId:
+      name: coverId
+      in: path
+      required: true
+      description: Staged cover UUID.
+      schema:
+        type: string
+        format: uuid
     EditionId:
       name: editionId
       in: path
@@ -2106,6 +2586,14 @@ components:
       schema:
         type: string
         format: uuid
+    ConfirmRemoval:
+      name: confirm_removal
+      in: query
+      required: false
+      description: Opaque server-issued confirmation digest required when retiring a checked chapter.
+      schema:
+        type: string
+        minLength: 1
     UserId:
       name: userId
       in: path
@@ -2149,11 +2637,47 @@ components:
       schema:
         type: string
         pattern: ^OL[0-9]{1,20}M$
+    Revision:
+      name: revision
+      in: query
+      required: true
+      description: Current space revision.
+      schema:
+        $ref: '#/components/schemas/Version'
     Version:
       name: version
       in: query
       required: true
       description: Current membership version.
+      schema:
+        $ref: '#/components/schemas/Version'
+    BookVersion:
+      name: version
+      in: query
+      required: true
+      description: Current version of the deleted book.
+      schema:
+        $ref: '#/components/schemas/Version'
+    EditionVersion:
+      name: version
+      in: query
+      required: true
+      description: Current version of the edition.
+      schema:
+        $ref: '#/components/schemas/Version'
+    TargetEditionId:
+      name: target_edition_id
+      in: query
+      required: false
+      description: Surviving edition UUID on the same active book to migrate readers tracking the deleted edition.
+      schema:
+        type: string
+        format: uuid
+    SpaceRevision:
+      name: revision
+      in: query
+      required: true
+      description: Reviewed space revision returned by the trash snapshot.
       schema:
         $ref: '#/components/schemas/Version'
     Cursor:
@@ -2185,6 +2709,14 @@ components:
         minLength: 1
         maxLength: 200
         pattern: \S
+    SearchLang:
+      name: lang
+      in: query
+      required: false
+      description: Optional ISO 639 language code (2-3 letters) or "all" to filter search results. Defaults to unrestricted/all languages.
+      schema:
+        type: string
+        pattern: ^(all|[a-zA-Z]{2,3})$
     BookQuery:
       name: q
       in: query
@@ -2304,6 +2836,17 @@ components:
             properties:
               error:
                 $ref: '#/components/schemas/UnavailableError'
+    CoverInUse:
+      description: The cover is attached to a book and cannot be discarded.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                $ref: '#/components/schemas/CoverInUseError'
     NotFound:
       description: The requested reading portfolio was not found.
       content:
@@ -2549,6 +3092,20 @@ components:
           examples:
             duplicateBook:
               $ref: '#/components/examples/duplicateBook'
+    DeleteEditionConflict:
+      description: The requested mutation conflicts with current state.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                oneOf:
+                  - $ref: '#/components/schemas/LastEditionError'
+                  - $ref: '#/components/schemas/ConfirmationRequiredError'
+                  - $ref: '#/components/schemas/StaleVersionError'
     ReplaceChaptersConflict:
       description: The requested mutation conflicts with current state.
       content:
@@ -2699,6 +3256,15 @@ components:
           type: [string, 'null']
           format: uri-reference
           pattern: '^(https://|/api/v1/avatars/)'
+        handle:
+          type: [string, 'null']
+          minLength: 3
+          maxLength: 40
+          pattern: ^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$
+          description: Public reading portfolio handle. Only exposed on space member profiles when portfolio_public is true.
+        portfolio_public:
+          type: boolean
+          description: Whether the member's reading portfolio is publicly accessible.
     PortfolioBook:
       type: object
       additionalProperties: false
@@ -2920,6 +3486,22 @@ components:
           type: string
           format: uri-reference
           description: Share this URL once. The invitation token is in its fragment.
+    InvitePreview:
+      type: object
+      additionalProperties: false
+      required: [space_name, valid, expires_at]
+      properties:
+        space_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        valid:
+          type: boolean
+        expires_at:
+          type: string
+          format: date-time
+          pattern: Z$
     Cover:
       type: object
       additionalProperties: false
@@ -3009,7 +3591,7 @@ components:
           $ref: '#/components/schemas/Decision'
     ChapterInput:
       type: object
-      description: Use an active chapter ID to retain it. Omit the ID to create a chapter.
+      description: Use an active chapter ID to retain it. Omit the ID to create a chapter. Omit start_page or end_page on an existing chapter to keep its value, or send null to clear it.
       additionalProperties: false
       required: [title]
       properties:
@@ -3025,6 +3607,12 @@ components:
           type: [integer, 'null']
           minimum: 1
           maximum: 100000
+          description: Optional first page of the chapter.
+        end_page:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
+          description: Optional last page of the chapter. Must be greater than or equal to start_page when both are set.
     NewChapterInput:
       type: object
       additionalProperties: false
@@ -3035,6 +3623,16 @@ components:
           minLength: 1
           maxLength: 500
           pattern: \S
+        start_page:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
+          description: Optional first page of the chapter.
+        end_page:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
+          description: Optional last page of the chapter. Must be greater than or equal to start_page when both are set.
     Chapter:
       type: object
       additionalProperties: false
@@ -3056,6 +3654,12 @@ components:
           type: [integer, 'null']
           minimum: 1
           maximum: 100000
+          description: Optional first page of the chapter.
+        end_page:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
+          description: Optional last page of the chapter.
     EditionDraft:
       type: object
       additionalProperties: false
@@ -3368,6 +3972,10 @@ components:
           type: integer
           minimum: -1000
           maximum: 10000
+    ReadingStatus:
+      type: string
+      enum: [want_to_read, reading, paused, finished, dnf]
+      description: Per-reader explicit reading status for a tracked book.
     Reader:
       type: object
       additionalProperties: false
@@ -3379,6 +3987,8 @@ components:
         edition_id:
           type: string
           format: uuid
+        status:
+          $ref: '#/components/schemas/ReadingStatus'
         done:
           type: integer
           minimum: 0
@@ -3391,7 +4001,7 @@ components:
           type: [integer, 'null']
           minimum: 0
           maximum: 100
-          description: Floor of 100 times done divided by total. Null when total is zero.
+          description: Floor of 100 times done divided by total (interpolated smoothly when the current chapter has a page range and current_page is set). When total is zero and the edition has pages > 0, returns 100 when finished, floor of 100 times current_page divided by pages when a page is saved, or null otherwise.
         current_chapter_id:
           type: string
           format: uuid
@@ -3411,7 +4021,7 @@ components:
           type: integer
           minimum: 1
           maximum: 100000
-          description: Page bookmark for the current chapter, when set. Visible to members of the space.
+          description: Page bookmark for the current chapter, or for the edition when it has no chapters and pages > 0. Visible to members of the space.
     Mine:
       type: object
       additionalProperties: false
@@ -3423,6 +4033,8 @@ components:
         edition_id:
           type: string
           format: uuid
+        status:
+          $ref: '#/components/schemas/ReadingStatus'
         done:
           type: integer
           minimum: 0
@@ -3435,7 +4047,7 @@ components:
           type: [integer, 'null']
           minimum: 0
           maximum: 100
-          description: Floor of 100 times done divided by total. Null when total is zero.
+          description: Floor of 100 times done divided by total (interpolated smoothly when the current chapter has a page range and current_page is set). When total is zero and the edition has pages > 0, returns 100 when finished, floor of 100 times current_page divided by pages when a page is saved, or null otherwise.
         current_chapter_id:
           type: string
           format: uuid
@@ -3455,7 +4067,7 @@ components:
           type: integer
           minimum: 1
           maximum: 100000
-          description: Page bookmark for the current chapter, when set. Visible to members of the space.
+          description: Page bookmark for the current chapter, or for the edition when it has no chapters and pages > 0. Visible to members of the space.
         version:
           $ref: '#/components/schemas/Version'
         checked_chapter_ids:
@@ -3506,6 +4118,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Reader'
+        has_chapters:
+          type: boolean
     DeletedCard:
       type: object
       additionalProperties: false
@@ -3718,7 +4332,7 @@ components:
     PageDeletedCard:
       type: object
       additionalProperties: false
-      required: [items, next_cursor]
+      required: [items, next_cursor, total_count, revision]
       properties:
         items:
           type: array
@@ -3728,6 +4342,12 @@ components:
           type: [string, 'null']
           minLength: 1
           description: Opaque cursor bound to the space and query.
+        total_count:
+          type: integer
+          minimum: 0
+          description: Total number of deleted books in the space regardless of search query.
+        revision:
+          $ref: '#/components/schemas/Version'
     PageHit:
       type: object
       additionalProperties: false
@@ -3763,6 +4383,33 @@ components:
           pattern: \S
         revision:
           $ref: '#/components/schemas/Version'
+    TransferOwnership:
+      type: object
+      additionalProperties: false
+      required: [revision, target_user_id, target_version, previous_owner_action]
+      properties:
+        revision:
+          $ref: '#/components/schemas/Version'
+        target_user_id:
+          type: string
+          minLength: 1
+          pattern: \S
+        target_version:
+          $ref: '#/components/schemas/Version'
+        previous_owner_action:
+          type: string
+          enum: [reader, leave, stay_owner]
+    TransferOwnershipResult:
+      type: object
+      additionalProperties: false
+      required: [space, successor]
+      properties:
+        space:
+          oneOf:
+            - $ref: '#/components/schemas/Space'
+            - type: 'null'
+        successor:
+          $ref: '#/components/schemas/Member'
     UpdateMember:
       type: object
       description: An owner has all flags enabled. Demotion supplies explicit replacement flags.
@@ -3889,6 +4536,60 @@ components:
           type: string
           minLength: 1
           description: Opaque server-issued confirmation digest.
+    CreateChapter:
+      type: object
+      additionalProperties: false
+      required: [version, title]
+      properties:
+        version:
+          $ref: '#/components/schemas/Version'
+        title:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        position:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 999
+          description: Optional zero-based insert position. Omit or pass null to append at the end.
+        start_page:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
+          description: Optional first page of the chapter.
+        end_page:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
+          description: Optional last page of the chapter. Must be greater than or equal to start_page when both are set.
+    UpdateChapter:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version:
+          $ref: '#/components/schemas/Version'
+        title:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: \S
+        position:
+          type: integer
+          minimum: 0
+          maximum: 999
+          description: Optional new zero-based position for the chapter.
+        start_page:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
+          description: Optional first page of the chapter. Omit to preserve, send null to clear.
+        end_page:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
+          description: Optional last page of the chapter. Omit to preserve, send null to clear.
     SelectEdition:
       type: object
       additionalProperties: false
@@ -3901,6 +4602,8 @@ components:
           type: string
           pattern: ^(0|[1-9][0-9]{0,18})$
           description: Decimal bigint string. Use "0" to start tracking when no personal tracking row exists.
+        status:
+          $ref: '#/components/schemas/ReadingStatus'
     SetChapterCheck:
       type: object
       additionalProperties: false
@@ -3923,7 +4626,7 @@ components:
         chapter_id:
           type: [string, 'null']
           format: uuid
-          description: Required for current and page modes. In page mode, it must match the tracked current chapter. Must be null or omitted for finished and reset.
+          description: Required for current mode. In page mode, must match the tracked current chapter when the edition has chapters, or be null/omitted when the edition has no chapters and pages > 0. Must be null or omitted for finished and reset.
         page:
           type: [integer, 'null']
           minimum: 1
@@ -3943,6 +4646,21 @@ components:
         status:
           type: string
           const: ok
+    CoverInUseError:
+      type: object
+      description: The cover is attached to an active or trashed book and cannot be discarded.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: cover_in_use
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
     MalformedError:
       type: object
       description: The request could not be parsed.
@@ -4276,6 +4994,39 @@ components:
         request_id:
           type: string
           minLength: 1
+        details:
+          type: object
+          additionalProperties: false
+          properties:
+            spaces:
+              type: array
+              description: Spaces solely owned by the user that block account deletion.
+              items:
+                type: object
+                additionalProperties: false
+                required: [id, name]
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  name:
+                    type: string
+                    minLength: 1
+    LastEditionError:
+      type: object
+      description: A book must retain at least one edition.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: last_edition
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
     StaleVersionError:
       type: object
       description: The resource changed since it was read.
@@ -4438,6 +5189,7 @@ components:
             - $ref: '#/components/schemas/RestoreConflictError'
             - $ref: '#/components/schemas/ConfirmationRequiredError'
             - $ref: '#/components/schemas/LastOwnerError'
+            - $ref: '#/components/schemas/LastEditionError'
             - $ref: '#/components/schemas/StaleVersionError'
             - $ref: '#/components/schemas/TooLargeError'
             - $ref: '#/components/schemas/UnsupportedMediaError'

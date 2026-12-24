@@ -70,34 +70,35 @@ func pdfIntegrationDB(t *testing.T) pdfTestFixture {
 		}
 	}
 
-	execSQL("0001_shelf.up.sql")
-	execSQL("0004_reading_page.up.sql")
-	execSQL("0007_edition_pdfs.up.sql")
-	execSQL("0008_pdf_annotations.up.sql")
+	versions := []string{
+		"0001_shelf",
+		"0002_cover_attempts",
+		"0003_reader_portfolio",
+		"0004_reading_page",
+		"0005_profile_identity",
+		"0006_indexes_and_handle_fix",
+		"0007_edition_pdfs",
+		"0008_reading_status",
+		"0009_page_tracking",
+		"0010_pdf_annotations",
+	}
+	for _, version := range versions {
+		execSQL(version + ".up.sql")
+	}
 	t.Cleanup(func() {
-		downAnn, err := migrations.Migrations.ReadFile("migrations/0008_pdf_annotations.down.sql")
-		if err == nil {
-			_, _ = database.Exec(context.Background(), string(downAnn))
-		}
-		downPDF, err := migrations.Migrations.ReadFile("migrations/0007_edition_pdfs.down.sql")
-		if err == nil {
-			_, _ = database.Exec(context.Background(), string(downPDF))
-		}
-		downPage, err := migrations.Migrations.ReadFile("migrations/0004_reading_page.down.sql")
-		if err == nil {
-			_, _ = database.Exec(context.Background(), string(downPage))
-		}
-		downBase, err := migrations.Migrations.ReadFile("migrations/0001_shelf.down.sql")
-		if err == nil {
-			_, _ = database.Exec(context.Background(), string(downBase))
+		for i := len(versions) - 1; i >= 0; i-- {
+			downScript, err := migrations.Migrations.ReadFile("migrations/" + versions[i] + ".down.sql")
+			if err == nil {
+				_, _ = database.Exec(context.Background(), string(downScript))
+			}
 		}
 	})
 
-	// Rehearse 0008 and 0007 down -> up on the live database before seeding rows.
-	execSQL("0008_pdf_annotations.down.sql")
+	// Rehearse 0010 and 0007 down -> up on the live database before seeding rows.
+	execSQL("0010_pdf_annotations.down.sql")
 	execSQL("0007_edition_pdfs.down.sql")
 	execSQL("0007_edition_pdfs.up.sql")
-	execSQL("0008_pdf_annotations.up.sql")
+	execSQL("0010_pdf_annotations.up.sql")
 
 	spaceID := uuid.New()
 	bookID := uuid.New()

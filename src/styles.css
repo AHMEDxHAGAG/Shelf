@@ -1,6 +1,7 @@
 @import "tailwindcss" source(none);
 @source "./";
 @source "../index.html";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 @theme inline {
   --font-sans: "Plus Jakarta Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -11,6 +12,17 @@
   --color-muted: var(--shelf-muted);
   --color-line: var(--shelf-line);
   --color-accent: var(--shelf-accent);
+  --color-accent-hover: var(--shelf-accent-hover);
+  --color-danger: var(--shelf-danger);
+  --color-danger-ink: var(--shelf-danger-ink);
+  --color-danger-text: var(--shelf-danger-text);
+  --color-danger-soft: var(--shelf-danger-soft);
+  --color-danger-border: var(--shelf-danger-border);
+  --color-warning-text: var(--shelf-warning-text);
+  --color-warning-soft: var(--shelf-warning-soft);
+  --color-warning-border: var(--shelf-warning-border);
+  --color-gold: var(--shelf-gold);
+  --color-gold-text: var(--shelf-gold-text);
 }
 
 :root {
@@ -21,6 +33,271 @@
   --shelf-muted: #66655c;
   --shelf-line: #e2dfd5;
   --shelf-accent: #1f4734;
+  --shelf-accent-hover: #193b2b;
+
+  --shelf-bg-glow: rgba(255, 253, 245, 0.9);
+  --shelf-bg-wash: rgba(226, 223, 213, 0.16);
+  --shelf-heading-rule: #b9b7a7;
+  --shelf-switch-track: #e8e7dd;
+  --shelf-switch-thumb-shadow: 0 1px 4px rgba(39, 31, 17, 0.13);
+  --shelf-google-hover: #ffffff;
+  --shelf-overlay-scrim: rgba(30, 26, 21, 0.4);
+
+  --shelf-shadow-sm: 0 1px 2px rgba(34, 37, 29, 0.04);
+  --shelf-shadow-md: 0 2px 10px -6px rgba(36, 40, 30, 0.12);
+  --shelf-shadow-menu: 0 14px 32px -12px rgba(24, 20, 14, 0.22);
+  --shelf-shadow-popover: 0 18px 40px -14px rgba(24, 20, 14, 0.24);
+  --shelf-shadow-dialog: 0 24px 64px -16px rgba(24, 20, 14, 0.38);
+  --shelf-shadow-book:
+    -1px 0 0 rgba(255, 255, 255, 0.25) inset,
+    0 1px 0 rgba(255, 255, 255, 0.3) inset,
+    0 20px 36px -14px rgba(24, 18, 12, 0.42),
+    0 6px 14px -4px rgba(24, 18, 12, 0.24);
+  --shelf-shadow-book-pages:
+    inset 2px 0 3px rgba(36, 26, 16, 0.24),
+    2px 2px 0 #3a2e25,
+    4px 10px 18px -6px rgba(24, 18, 12, 0.35);
+  --shelf-shadow-bookcase:
+    inset 0 1px 0 rgba(232, 184, 128, 0.42),
+    inset 0 -1px 0 #1f0e07,
+    0 2px 4px rgba(34, 20, 12, 0.16),
+    0 22px 44px -22px rgba(32, 18, 10, 0.56);
+
+  --shelf-danger: #a23225;
+  --shelf-danger-ink: #fff9f5;
+  --shelf-danger-hover: #8d2a1f;
+  --shelf-danger-text: #7d2218;
+  --shelf-danger-soft: rgba(162, 50, 37, 0.08);
+  --shelf-danger-border: rgba(162, 50, 37, 0.35);
+
+  --shelf-warning: #8a4b14;
+  --shelf-warning-text: #8a4b14;
+  --shelf-warning-soft: rgba(124, 92, 47, 0.1);
+  --shelf-warning-border: rgba(124, 92, 47, 0.4);
+
+  --shelf-gold: #9a7234;
+  --shelf-gold-text: #7c5922;
+  --shelf-gold-soft: rgba(154, 114, 52, 0.08);
+  --shelf-gold-border: rgba(154, 114, 52, 0.38);
+
+  --shelf-plinth: rgba(239, 234, 224, 0.7);
+  --shelf-plinth-hover: rgba(239, 234, 224, 0.85);
+  --shelf-plinth-shadow: rgba(34, 25, 14, 0.18);
+
+  --shelf-avatar-self-bg: #e7e9dd;
+  --shelf-avatar-self-text: #23382c;
+
+  --shelf-reader-self-ring: #1f4734;
+  --shelf-reader-self-soft: rgba(31, 71, 52, 0.14);
+  --shelf-reader-self-text: #1f4734;
+
+  --shelf-reader-0-ring: #8c3c29;
+  --shelf-reader-0-soft: rgba(140, 60, 41, 0.14);
+  --shelf-reader-0-text: #6b2b1c;
+
+  --shelf-reader-1-ring: #3b5678;
+  --shelf-reader-1-soft: rgba(59, 86, 120, 0.14);
+  --shelf-reader-1-text: #2a3e59;
+
+  --shelf-reader-2-ring: #8a6328;
+  --shelf-reader-2-soft: rgba(138, 99, 40, 0.15);
+  --shelf-reader-2-text: #634519;
+
+  --shelf-reader-3-ring: #6d4567;
+  --shelf-reader-3-soft: rgba(109, 69, 103, 0.14);
+  --shelf-reader-3-text: #4f2e4b;
+
+  --shelf-reader-4-ring: #2f6b64;
+  --shelf-reader-4-soft: rgba(47, 107, 100, 0.14);
+  --shelf-reader-4-text: #1f4d48;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --shelf-canvas: #171512;
+  --shelf-surface: #211e1a;
+  --shelf-ink: #f1ece2;
+  --shelf-muted: #b5ae9f;
+  --shelf-line: #38332c;
+  --shelf-accent: #82c4a0;
+  --shelf-accent-hover: #95d1b0;
+
+  --shelf-bg-glow: rgba(74, 58, 40, 0.22);
+  --shelf-bg-wash: rgba(10, 8, 6, 0.35);
+  --shelf-heading-rule: #4f483d;
+  --shelf-switch-track: #2a2620;
+  --shelf-switch-thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.48);
+  --shelf-google-hover: #2c2822;
+  --shelf-overlay-scrim: rgba(6, 5, 4, 0.7);
+
+  --shelf-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shelf-shadow-md: 0 4px 16px -8px rgba(0, 0, 0, 0.52);
+  --shelf-shadow-menu: 0 16px 36px -12px rgba(0, 0, 0, 0.65);
+  --shelf-shadow-popover: 0 20px 44px -14px rgba(0, 0, 0, 0.7);
+  --shelf-shadow-dialog: 0 26px 68px -16px rgba(0, 0, 0, 0.76);
+  --shelf-shadow-book:
+    -1px 0 0 rgba(255, 248, 232, 0.16) inset,
+    0 1px 0 rgba(255, 248, 232, 0.2) inset,
+    0 22px 42px -12px rgba(0, 0, 0, 0.72),
+    0 8px 18px -4px rgba(0, 0, 0, 0.5);
+  --shelf-shadow-book-pages:
+    inset 2px 0 3px rgba(36, 26, 16, 0.32),
+    2px 2px 0 #1b1510,
+    4px 12px 22px -6px rgba(0, 0, 0, 0.68);
+  --shelf-shadow-bookcase:
+    inset 0 1px 0 rgba(232, 184, 128, 0.28),
+    inset 0 -1px 0 #120905,
+    0 4px 8px rgba(0, 0, 0, 0.38),
+    0 24px 52px -20px rgba(0, 0, 0, 0.78);
+
+  --shelf-danger: #e38174;
+  --shelf-danger-ink: #24100d;
+  --shelf-danger-hover: #ec968b;
+  --shelf-danger-text: #f2a296;
+  --shelf-danger-soft: rgba(227, 129, 116, 0.14);
+  --shelf-danger-border: rgba(227, 129, 116, 0.42);
+
+  --shelf-warning: #e5b067;
+  --shelf-warning-text: #ecc184;
+  --shelf-warning-soft: rgba(229, 176, 103, 0.14);
+  --shelf-warning-border: rgba(229, 176, 103, 0.42);
+
+  --shelf-gold: #cfa25b;
+  --shelf-gold-text: #e0be80;
+  --shelf-gold-soft: rgba(207, 162, 91, 0.12);
+  --shelf-gold-border: rgba(207, 162, 91, 0.4);
+
+  --shelf-plinth: rgba(46, 41, 34, 0.78);
+  --shelf-plinth-hover: rgba(56, 50, 42, 0.94);
+  --shelf-plinth-shadow: rgba(0, 0, 0, 0.48);
+
+  --shelf-avatar-self-bg: #2b3d33;
+  --shelf-avatar-self-text: #c1e3cf;
+
+  --shelf-reader-self-ring: #82c4a0;
+  --shelf-reader-self-soft: rgba(130, 196, 160, 0.18);
+  --shelf-reader-self-text: #a5d8bc;
+
+  --shelf-reader-0-ring: #df8e7c;
+  --shelf-reader-0-soft: rgba(223, 142, 124, 0.18);
+  --shelf-reader-0-text: #efab9b;
+
+  --shelf-reader-1-ring: #8daed9;
+  --shelf-reader-1-soft: rgba(141, 174, 217, 0.18);
+  --shelf-reader-1-text: #b2c9e8;
+
+  --shelf-reader-2-ring: #d6aa63;
+  --shelf-reader-2-soft: rgba(214, 170, 99, 0.18);
+  --shelf-reader-2-text: #e7c384;
+
+  --shelf-reader-3-ring: #c894bf;
+  --shelf-reader-3-soft: rgba(200, 148, 191, 0.18);
+  --shelf-reader-3-text: #dfb5d8;
+
+  --shelf-reader-4-ring: #72bdb4;
+  --shelf-reader-4-soft: rgba(114, 189, 180, 0.18);
+  --shelf-reader-4-text: #97d5cd;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --shelf-canvas: #171512;
+    --shelf-surface: #211e1a;
+    --shelf-ink: #f1ece2;
+    --shelf-muted: #b5ae9f;
+    --shelf-line: #38332c;
+    --shelf-accent: #82c4a0;
+    --shelf-accent-hover: #95d1b0;
+    --shelf-bg-glow: rgba(74, 58, 40, 0.22);
+    --shelf-bg-wash: rgba(10, 8, 6, 0.35);
+    --shelf-heading-rule: #4f483d;
+    --shelf-switch-track: #2a2620;
+    --shelf-switch-thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.48);
+    --shelf-google-hover: #2c2822;
+    --shelf-overlay-scrim: rgba(6, 5, 4, 0.7);
+    --shelf-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shelf-shadow-md: 0 4px 16px -8px rgba(0, 0, 0, 0.52);
+    --shelf-shadow-menu: 0 16px 36px -12px rgba(0, 0, 0, 0.65);
+    --shelf-shadow-popover: 0 20px 44px -14px rgba(0, 0, 0, 0.7);
+    --shelf-shadow-dialog: 0 26px 68px -16px rgba(0, 0, 0, 0.76);
+    --shelf-danger: #e38174;
+    --shelf-danger-ink: #24100d;
+    --shelf-danger-hover: #ec968b;
+    --shelf-danger-text: #f2a296;
+    --shelf-danger-soft: rgba(227, 129, 116, 0.14);
+    --shelf-danger-border: rgba(227, 129, 116, 0.42);
+    --shelf-warning: #e5b067;
+    --shelf-warning-text: #ecc184;
+    --shelf-warning-soft: rgba(229, 176, 103, 0.14);
+    --shelf-warning-border: rgba(229, 176, 103, 0.42);
+    --shelf-gold: #cfa25b;
+    --shelf-gold-text: #e0be80;
+    --shelf-gold-soft: rgba(207, 162, 91, 0.12);
+    --shelf-gold-border: rgba(207, 162, 91, 0.4);
+    --shelf-plinth: rgba(46, 41, 34, 0.78);
+    --shelf-plinth-hover: rgba(56, 50, 42, 0.94);
+    --shelf-plinth-shadow: rgba(0, 0, 0, 0.48);
+    --shelf-avatar-self-bg: #2b3d33;
+    --shelf-avatar-self-text: #c1e3cf;
+    --shelf-reader-self-ring: #82c4a0;
+    --shelf-reader-self-soft: rgba(130, 196, 160, 0.18);
+    --shelf-reader-self-text: #a5d8bc;
+    --shelf-reader-0-ring: #df8e7c;
+    --shelf-reader-0-soft: rgba(223, 142, 124, 0.18);
+    --shelf-reader-0-text: #efab9b;
+    --shelf-reader-1-ring: #8daed9;
+    --shelf-reader-1-soft: rgba(141, 174, 217, 0.18);
+    --shelf-reader-1-text: #b2c9e8;
+    --shelf-reader-2-ring: #d6aa63;
+    --shelf-reader-2-soft: rgba(214, 170, 99, 0.18);
+    --shelf-reader-2-text: #e7c384;
+    --shelf-reader-3-ring: #c894bf;
+    --shelf-reader-3-soft: rgba(200, 148, 191, 0.18);
+    --shelf-reader-3-text: #dfb5d8;
+    --shelf-reader-4-ring: #72bdb4;
+    --shelf-reader-4-soft: rgba(114, 189, 180, 0.18);
+    --shelf-reader-4-text: #97d5cd;
+  }
+}
+
+/* Dark-mode contrast overrides for shared panels owned by other branches */
+:root[data-theme="dark"] .text-\[\#294035\] {
+  color: #a5d3b9;
+}
+:root[data-theme="dark"] .text-\[\#2d3b55\] {
+  color: #aec4e6;
+}
+:root[data-theme="dark"] .text-\[\#573f1c\] {
+  color: #e2be88;
+}
+:root[data-theme="dark"] .text-\[\#8a4b14\] {
+  color: var(--shelf-warning-text);
+}
+:root[data-theme="dark"] .border-\[\#3d5a4c\]\/40 {
+  border-color: rgba(130, 196, 160, 0.42);
+}
+:root[data-theme="dark"] .bg-\[\#3d5a4c\]\/15 {
+  background-color: rgba(130, 196, 160, 0.16);
+}
+:root[data-theme="dark"] .border-\[\#47597a\]\/40 {
+  border-color: rgba(141, 174, 217, 0.42);
+}
+:root[data-theme="dark"] .bg-\[\#47597a\]\/15 {
+  background-color: rgba(141, 174, 217, 0.16);
+}
+:root[data-theme="dark"] .border-\[\#7c5c2f\]\/40 {
+  border-color: var(--shelf-warning-border);
+}
+:root[data-theme="dark"] .bg-\[\#7c5c2f\]\/15,
+:root[data-theme="dark"] .bg-\[\#7c5c2f\]\/10 {
+  background-color: var(--shelf-warning-soft);
+}
+:root[data-theme="dark"] .border-\[\#8a4b14\]\/40 {
+  border-color: var(--shelf-warning-border);
+}
+:root[data-theme="dark"] .bg-\[\#8a4b14\]\/10 {
+  background-color: var(--shelf-warning-soft);
 }
 
 .reading-page:has(~ .reading-page) {
@@ -55,8 +332,8 @@ button:not(:disabled) {
     min-height: 100dvh;
     background-color: var(--shelf-canvas);
     background-image:
-      radial-gradient(ellipse 90% 420px at 50% -120px, rgba(255, 253, 245, 0.9), transparent 72%),
-      linear-gradient(180deg, rgba(226, 223, 213, 0.16) 0%, transparent 180px);
+      radial-gradient(ellipse 90% 420px at 50% -120px, var(--shelf-bg-glow), transparent 72%),
+      linear-gradient(180deg, var(--shelf-bg-wash) 0%, transparent 180px);
     color: var(--shelf-ink);
   }
 
@@ -93,11 +370,7 @@ button:not(:disabled) {
   display: block;
   overflow: hidden;
   border-radius: 3px 6px 6px 3px;
-  box-shadow:
-    -1px 0 0 rgba(255, 255, 255, 0.25) inset,
-    0 1px 0 rgba(255, 255, 255, 0.3) inset,
-    0 20px 36px -14px rgba(24, 18, 12, 0.42),
-    0 6px 14px -4px rgba(24, 18, 12, 0.24);
+  box-shadow: var(--shelf-shadow-book);
 }
 
 .book-stage-face::after {
@@ -128,10 +401,7 @@ button:not(:disabled) {
   background:
     linear-gradient(180deg, rgba(0, 0, 0, 0.16), transparent 12%, transparent 88%, rgba(0, 0, 0, 0.2)),
     repeating-linear-gradient(90deg, #ede4d1 0 1px, #d9cdb4 1px 2px, #f7f1e3 2px 3px);
-  box-shadow:
-    inset 2px 0 3px rgba(36, 26, 16, 0.24),
-    2px 2px 0 #3a2e25,
-    4px 10px 18px -6px rgba(24, 18, 12, 0.35);
+  box-shadow: var(--shelf-shadow-book-pages);
   pointer-events: none;
 }
 
@@ -234,10 +504,8 @@ button:not(:disabled) {
 
 .login-shell {
   display: grid;
-  height: 100dvh;
-  min-height: 600px;
+  min-height: 100dvh;
   grid-template-columns: minmax(0, 1fr) minmax(460px, 47%);
-  overflow: hidden;
   background: var(--shelf-canvas);
   color: var(--shelf-ink);
 }
@@ -246,15 +514,15 @@ button:not(:disabled) {
   display: grid;
   grid-template-rows: auto 1fr auto;
   min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  padding: clamp(1.5rem, 3.2vw, 2.75rem) clamp(1.75rem, 6vw, 5.5rem);
-  background: var(--shelf-canvas);
+  padding: max(1.5rem, env(safe-area-inset-top)) clamp(1.75rem, 6vw, 6.5rem) max(1.75rem, env(safe-area-inset-bottom));
+  background: radial-gradient(ellipse at 0 35%, var(--shelf-surface), transparent 75%), var(--shelf-canvas);
 }
 
 .login-header {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
   min-height: 2.5rem;
 }
 
@@ -263,20 +531,104 @@ button:not(:disabled) {
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
-  max-width: 34rem;
-  padding-block: clamp(1.5rem, 4vh, 3.5rem);
+  width: 100%;
+  max-width: 35rem;
+  min-width: 0;
+  padding-block: clamp(3rem, 8vh, 6rem);
+}
+
+.login-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1.5rem;
+  color: var(--shelf-accent);
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.login-eyebrow::before {
+  width: 1.5rem;
+  height: 1px;
+  flex-shrink: 0;
+  background: currentColor;
+  content: "";
+}
+
+.login-title {
+  font: 400 clamp(2.65rem, 4.4vw, 4.5rem)/1.06 var(--font-serif);
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+.login-title em {
+  color: var(--shelf-accent);
+}
+
+.login-description {
+  max-width: 39ch;
+  margin-top: 1.5rem;
+  color: var(--shelf-muted);
+  font-size: 0.95rem;
+  line-height: 1.8;
+}
+
+.login-action {
+  display: flex;
+  width: 100%;
+  max-width: 21rem;
+  flex-direction: column;
+  gap: 0.875rem;
+  margin-top: 2rem;
+}
+
+.login-google-button {
+  width: 100%;
+  min-height: 3.5rem;
+  gap: 0.875rem;
+  border-color: color-mix(in srgb, var(--shelf-ink) 23%, transparent);
+  border-radius: 0.5rem;
+  background: var(--shelf-surface);
+  font-size: 0.9rem;
+  box-shadow: var(--shelf-shadow-sm);
+}
+
+.login-google-button:hover:not(:disabled) {
+  border-color: var(--shelf-accent);
+  background: var(--shelf-google-hover);
+  box-shadow: var(--shelf-shadow-md);
+}
+
+.login-google-hint {
+  color: var(--shelf-muted);
+  font-size: 0.72rem;
+  line-height: 1.6;
+  text-align: center;
 }
 
 .login-footer {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.375rem;
   padding-top: 1.25rem;
   border-top: 1px solid var(--shelf-line);
   color: var(--shelf-muted);
-  font-size: 0.78rem;
+  font-size: 0.7rem;
   letter-spacing: 0.01em;
+}
+
+.login-footer-label {
+  color: var(--shelf-ink);
+  font: italic 400 1.05rem/1.5 var(--font-serif);
+}
+
+.login-shell > .login-wall {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
 }
 
 .login-wall {
@@ -512,12 +864,22 @@ button:not(:disabled) {
   }
 
   .login-pane {
-    padding: 1.5rem 1.5rem 2rem;
+    padding: max(1.5rem, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-right)) 1.5rem max(1.5rem, env(safe-area-inset-left));
   }
 
   .login-main {
-    max-width: 30rem;
-    padding-block: 2.75rem 2.25rem;
+    max-width: 35rem;
+    padding-block: clamp(2.75rem, 8vh, 5rem);
+    margin-inline: auto;
+  }
+
+  .login-action {
+    max-width: 22rem;
+  }
+
+  .login-shell > .login-wall {
+    position: relative;
+    height: auto;
   }
 
   .login-wall {
@@ -548,6 +910,17 @@ button:not(:disabled) {
   }
 }
 
+@media (max-width: 480px) {
+  .login-eyebrow {
+    font-size: 0.6rem;
+    letter-spacing: 0.1em;
+  }
+
+  .login-description {
+    font-size: 0.9rem;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .login-main {
     animation: paper-rise 320ms ease-out backwards;
@@ -563,7 +936,7 @@ button:not(:disabled) {
 .shelf-heading {
   margin: clamp(1rem, 3vw, 3rem) 0 1rem;
   padding-bottom: 1.25rem;
-  border-bottom: 3px double #b9b7a7;
+  border-bottom: 3px double var(--shelf-heading-rule);
 }
 
 .view-switch {
@@ -572,7 +945,7 @@ button:not(:disabled) {
   isolation: isolate;
   flex: none;
   padding: 3px;
-  background: #e8e7dd;
+  background: var(--shelf-switch-track);
   border-radius: 8px;
 }
 
@@ -606,7 +979,7 @@ button:not(:disabled) {
   width: calc(50% - 3px);
   background: var(--shelf-surface);
   border-radius: 6px;
-  box-shadow: 0 1px 4px #271f1121;
+  box-shadow: var(--shelf-switch-thumb-shadow);
 }
 
 .view-switch[data-index="true"]::before { transform: translateX(100%); }

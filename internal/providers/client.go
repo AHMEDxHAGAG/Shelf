@@ -116,7 +116,7 @@ type upstreamError struct {
 func (e *upstreamError) Error() string { return "book provider request failed" }
 
 func cacheKey(path string, params url.Values) string {
-	return "v1:en:" + (&url.URL{Path: path, RawQuery: params.Encode()}).RequestURI()
+	return "v2:" + (&url.URL{Path: path, RawQuery: params.Encode()}).RequestURI()
 }
 
 func get[T any](ctx context.Context, c *Client, provider, path string, params url.Values, ttl time.Duration) (T, bool, error) {
