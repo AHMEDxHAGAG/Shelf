@@ -34,6 +34,8 @@ tags:
     description: Replace and reorder an edition's chapter list.
   - name: progress
     description: Read shared progress and update personal tracking.
+  - name: pdfs
+    description: Manage private user-uploaded PDFs attached to an edition for active space members.
   - name: trash
     description: Soft-delete and restore books.
 x-shelf-permissions:
@@ -1559,6 +1561,211 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+      - $ref: '#/components/parameters/EditionId'
+    get:
+      tags: [pdfs]
+      summary: Get private edition PDF metadata
+      operationId: getEditionPdf
+      x-shelf-permission: M
+      description: Returns metadata for the private PDF attached to an active book edition. Never exposed on public portfolios.
+      responses:
+        '200':
+          description: Private PDF metadata for this edition.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EditionPDF'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [pdfs]
+      summary: Delete private edition PDF
+      operationId: deleteEditionPdf
+      x-shelf-permission: (M & uploader) | E | D | O
+      description: Immediately retires the attached private PDF and queues asynchronous object deletion. Allowed for the uploader, editors, deleters, or space owners.
+      responses:
+        '204':
+          description: The private PDF was retired and queued for storage deletion.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/upload-intent:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+      - $ref: '#/components/parameters/EditionId'
+    post:
+      tags: [pdfs]
+      summary: Create a presigned private PDF upload intent
+      operationId: createEditionPdfUploadIntent
+      x-shelf-permission: A|E
+      description: Validates legal-rights attestation, file size, filename, SHA-256, and quotas, records a durable attempt, and returns a 5-minute presigned PUT request.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PDFUploadIntentInput'
+      responses:
+        '201':
+          description: Presigned upload intent created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PDFUploadIntent'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/complete:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+      - $ref: '#/components/parameters/EditionId'
+    post:
+      tags: [pdfs]
+      summary: Verify and attach an uploaded private PDF
+      operationId: completeEditionPdfUpload
+      x-shelf-permission: A|E
+      description: Verifies the uploaded object via HEAD metadata and 5-byte %PDF- magic outside any DB transaction, then commits the attachment atomically.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PDFCompleteInput'
+      responses:
+        '200':
+          description: Verified and attached private PDF metadata.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EditionPDF'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/content:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+      - $ref: '#/components/parameters/EditionId'
+    get:
+      tags: [pdfs]
+      summary: Stream an authenticated byte range of a private edition PDF
+      operationId: getEditionPdfContent
+      x-shelf-permission: M
+      description: Rechecks active space membership on every request for immediate revocation and bounds each Range response to 2 MiB to stay below serverless response limits.
+      parameters:
+        - name: Range
+          in: header
+          required: false
+          schema:
+            type: string
+            pattern: ^bytes=\d*-\d*$
+        - name: pdf_id
+          in: query
+          required: false
+          description: Expected EditionPDF UUID; returns 409 stale_version if the edition's live PDF was replaced mid-read.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Full private PDF bytes (when total size is within the chunk ceiling).
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Bounded partial byte range of the private PDF.
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '416':
+          description: Requested byte range is not satisfiable.
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /auth/sign-in/social:
     servers:
       - url: /api
@@ -2863,6 +3070,120 @@ components:
           items:
             $ref: '#/components/schemas/Chapter'
           maxItems: 1000
+    EditionPDF:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - edition_id
+        - original_filename
+        - byte_size
+        - page_count
+        - printed_page_offset
+        - sha256
+        - uploaded_by
+        - created_at
+        - max_chunk_bytes
+      properties:
+        id:
+          type: string
+          format: uuid
+        edition_id:
+          type: string
+          format: uuid
+        original_filename:
+          type: string
+          minLength: 1
+          maxLength: 255
+        byte_size:
+          type: integer
+          minimum: 5
+          maximum: 52428800
+        page_count:
+          type: integer
+          minimum: 1
+          maximum: 100000
+        printed_page_offset:
+          type: integer
+          minimum: -1000
+          maximum: 10000
+        sha256:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        uploaded_by:
+          type: string
+          minLength: 1
+        created_at:
+          type: string
+          format: date-time
+        max_chunk_bytes:
+          type: integer
+          minimum: 1
+    PDFUploadIntentInput:
+      type: object
+      additionalProperties: false
+      required: [original_filename, byte_size, sha256, legal_attestation]
+      properties:
+        original_filename:
+          type: string
+          minLength: 1
+          maxLength: 255
+        byte_size:
+          type: integer
+          minimum: 5
+          maximum: 52428800
+        sha256:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        legal_attestation:
+          type: boolean
+          const: true
+    PDFSignedRequest:
+      type: object
+      additionalProperties: false
+      required: [url, required_headers, expires_at]
+      properties:
+        url:
+          type: string
+          format: uri
+        required_headers:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        expires_at:
+          type: string
+          format: date-time
+    PDFUploadIntent:
+      type: object
+      additionalProperties: false
+      required: [attempt_id, expires_at, upload]
+      properties:
+        attempt_id:
+          type: string
+          format: uuid
+        expires_at:
+          type: string
+          format: date-time
+        upload:
+          $ref: '#/components/schemas/PDFSignedRequest'
+    PDFCompleteInput:
+      type: object
+      additionalProperties: false
+      required: [attempt_id, page_count, printed_page_offset]
+      properties:
+        attempt_id:
+          type: string
+          format: uuid
+        page_count:
+          type: integer
+          minimum: 1
+          maximum: 100000
+        printed_page_offset:
+          type: integer
+          minimum: -1000
+          maximum: 10000
     Reader:
       type: object
       additionalProperties: false

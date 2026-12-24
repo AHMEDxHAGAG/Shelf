@@ -14,6 +14,7 @@ import (
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/AHMEDxHAGAG/Shelf/internal/invites"
+	"github.com/AHMEDxHAGAG/Shelf/internal/pdfs"
 	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
 	"github.com/AHMEDxHAGAG/Shelf/internal/portfolio"
 	"github.com/AHMEDxHAGAG/Shelf/internal/progress"
@@ -28,6 +29,7 @@ func (f verifyFunc) Verify(ctx context.Context, raw string) (string, error) { re
 type Handlers struct {
 	ProvidersHandler http.Handler
 	CoversHandler    http.Handler
+	PDFsHandler      http.Handler
 }
 
 type verifierLoader struct {
@@ -204,6 +206,25 @@ func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *htt
 		} else {
 			router.HandleFunc("POST /api/v1/spaces/{spaceId}/covers/upload", handlers.CoversHandler.ServeHTTP)
 			router.HandleFunc("POST /api/v1/spaces/{spaceId}/covers/copy", handlers.CoversHandler.ServeHTTP)
+		}
+		if handlers.PDFsHandler == nil {
+			var pdfObjects pdfs.ObjectStore
+			if cfg, configured := pdfs.StorageConfigFromEnv(); configured {
+				storage, err := pdfs.NewStorage(cfg)
+				if err != nil {
+					log.Printf("Private PDF storage configuration is invalid: %v", err)
+				} else {
+					pdfObjects = storage
+				}
+			}
+			pdfs.Register(router, pdfs.New(database, pdfObjects))
+		} else {
+			const pdfBase = "/api/v1/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf"
+			router.HandleFunc("GET "+pdfBase, handlers.PDFsHandler.ServeHTTP)
+			router.HandleFunc("POST "+pdfBase+"/upload-intent", handlers.PDFsHandler.ServeHTTP)
+			router.HandleFunc("POST "+pdfBase+"/complete", handlers.PDFsHandler.ServeHTTP)
+			router.HandleFunc("GET "+pdfBase+"/content", handlers.PDFsHandler.ServeHTTP)
+			router.HandleFunc("DELETE "+pdfBase, handlers.PDFsHandler.ServeHTTP)
 		}
 	}
 	api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

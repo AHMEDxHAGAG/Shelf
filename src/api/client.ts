@@ -347,3 +347,75 @@ export async function getShelfSnapshot(
   }
   return { status: 200, etag: response.headers.get("ETag"), snapshot: data };
 }
+
+export interface PdfRangeChunk {
+  start: number;
+  end: number;
+  data: Uint8Array;
+}
+
+export async function fetchPrivatePdfRange(params: {
+  spaceId: string;
+  bookId: string;
+  editionId: string;
+  pdfId: string;
+  start: number;
+  end: number;
+  expectedTotalSize: number;
+  signal?: AbortSignal;
+}): Promise<PdfRangeChunk> {
+  const { spaceId, bookId, editionId, pdfId, start, end, expectedTotalSize, signal } = params;
+  const path =
+    `/api/v1/spaces/${encodeURIComponent(spaceId)}/books/${encodeURIComponent(bookId)}` +
+    `/editions/${encodeURIComponent(editionId)}/pdf/content?pdf_id=${encodeURIComponent(pdfId)}`;
+  const request = new Request(`${origin}${path}`, {
+    method: "GET",
+    headers: {
+      Range: `bytes=${start}-${end}`,
+    },
+    credentials: "same-origin",
+    cache: "no-store",
+    redirect: "error",
+    referrerPolicy: "no-referrer",
+    signal,
+  });
+  const response = await fetchShelf(request);
+
+  const servedPdfId = response.headers.get("X-Shelf-Pdf-Id");
+  if (servedPdfId !== pdfId) {
+    throw new Error("Private PDF identity changed while reading. Reopen the reader.");
+  }
+
+  const data = new Uint8Array(await response.arrayBuffer());
+
+  if (response.status === 206) {
+    const contentRange = response.headers.get("Content-Range") ?? "";
+    const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(contentRange.trim());
+    if (!match) {
+      throw new Error("Malformed Content-Range header on private PDF response.");
+    }
+    const rangeStart = Number(match[1]);
+    const rangeEnd = Number(match[2]);
+    const total = Number(match[3]);
+    const expectedLen = rangeEnd - rangeStart + 1;
+    if (
+      rangeStart !== start ||
+      rangeEnd < rangeStart ||
+      rangeEnd > end ||
+      total !== expectedTotalSize ||
+      data.byteLength !== expectedLen
+    ) {
+      throw new Error("Truncated or mismatched byte range returned for private PDF.");
+    }
+    return { start: rangeStart, end: rangeEnd, data };
+  }
+
+  if (response.status === 200) {
+    if (start !== 0 || data.byteLength !== expectedTotalSize) {
+      throw new Error("Unexpected full-body response length for private PDF.");
+    }
+    return { start: 0, end: expectedTotalSize - 1, data };
+  }
+
+  throw new Error(`Unexpected private PDF response status (HTTP ${response.status}).`);
+}

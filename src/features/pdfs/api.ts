@@ -1,0 +1,222 @@
+import { ApiError, api } from "@/api/client";
+import type { components } from "@/api/generated/schema";
+
+export type EditionPDF = components["schemas"]["EditionPDF"];
+
+export const MAX_PDF_BYTES = 50 * 1024 * 1024;
+const FORBIDDEN_UPLOAD_HEADERS = new Set(["content-length", "host"]);
+
+// Self-hosted PDF.js v6 document options: pdfjs-dist v6 permanently removed eval()
+// font/function compilation, so no external CDN/font/WASM fetches are needed.
+export const PDFJS_DOCUMENT_OPTIONS = {
+  cMapUrl: "/pdfjs/cmaps/",
+  cMapPacked: true,
+  standardFontDataUrl: "/pdfjs/standard_fonts/",
+  wasmUrl: "/pdfjs/wasm/",
+  enableXfa: false,
+  disableAutoFetch: true,
+  disableStream: true,
+  useSystemFonts: false,
+} as const;
+
+export interface ValidatedPdfFile {
+  originalFilename: string;
+  byteSize: number;
+  sha256: string;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += bytes[i]!.toString(16).padStart(2, "0");
+  }
+  return out;
+}
+
+export async function validatePdfFile(file: File): Promise<ValidatedPdfFile> {
+  const name = file.name.trim();
+  if (!name || name.length > 255 || !name.toLowerCase().endsWith(".pdf") || /[/\\]/.test(name)) {
+    throw new Error("Choose a valid .pdf file.");
+  }
+  if (file.size < 5 || file.size > MAX_PDF_BYTES) {
+    throw new Error("PDF files must be between 5 bytes and 50 MiB.");
+  }
+  const buffer = await file.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  const header = String.fromCharCode(
+    bytes[0] ?? 0,
+    bytes[1] ?? 0,
+    bytes[2] ?? 0,
+    bytes[3] ?? 0,
+    bytes[4] ?? 0,
+  );
+  if (header !== "%PDF-") {
+    throw new Error("The selected file does not start with a valid %PDF- header.");
+  }
+  const digest = await crypto.subtle.digest("SHA-256", buffer);
+  return {
+    originalFilename: name,
+    byteSize: file.size,
+    sha256: bytesToHex(new Uint8Array(digest)),
+  };
+}
+
+export async function inspectPdfPageCount(
+  file: File,
+  signal?: AbortSignal,
+): Promise<number | null> {
+  if (signal?.aborted) return null;
+  let task: { promise: Promise<{ numPages: number }>; destroy: () => Promise<void> } | null = null;
+  const onAbort = () => {
+    if (task) void task.destroy();
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    const [pdfjsLib, workerMod] = await Promise.all([
+      import("pdfjs-dist"),
+      import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
+    ]);
+    if (signal?.aborted) return null;
+    pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
+    const data = new Uint8Array(await file.arrayBuffer());
+    if (signal?.aborted) return null;
+    task = pdfjsLib.getDocument({
+      data,
+      ...PDFJS_DOCUMENT_OPTIONS,
+    });
+    const doc = await task.promise;
+    if (signal?.aborted) return null;
+    return doc.numPages >= 1 ? doc.numPages : null;
+  } catch {
+    return null;
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    if (task) {
+      await task.destroy().catch(() => {});
+    }
+  }
+}
+
+export async function getEditionPdf(
+  spaceId: string,
+  bookId: string,
+  editionId: string,
+  signal?: AbortSignal,
+): Promise<EditionPDF | null> {
+  try {
+    const { data } = await api.GET(
+      "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf",
+      {
+        params: { path: { spaceId, bookId, editionId } },
+        signal,
+      },
+    );
+    return data ?? null;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+export async function uploadEditionPdf(params: {
+  spaceId: string;
+  bookId: string;
+  editionId: string;
+  file: File;
+  legalAttestation: boolean;
+  pageCount: number;
+  printedPageOffset?: number;
+  signal?: AbortSignal;
+}): Promise<EditionPDF> {
+  if (!params.legalAttestation) {
+    throw new Error("You must confirm your legal right to upload this PDF.");
+  }
+  const validated = await validatePdfFile(params.file);
+  const { data: intent } = await api.POST(
+    "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/upload-intent",
+    {
+      params: {
+        path: {
+          spaceId: params.spaceId,
+          bookId: params.bookId,
+          editionId: params.editionId,
+        },
+      },
+      body: {
+        original_filename: validated.originalFilename,
+        byte_size: validated.byteSize,
+        sha256: validated.sha256,
+        legal_attestation: true,
+      },
+      signal: params.signal,
+    },
+  );
+  if (!intent) {
+    throw new Error("Could not initialize private PDF upload.");
+  }
+
+  const headers = new Headers();
+  for (const [key, values] of Object.entries(intent.upload.required_headers)) {
+    if (FORBIDDEN_UPLOAD_HEADERS.has(key.toLowerCase())) continue;
+    for (const value of values) {
+      headers.append(key, value);
+    }
+  }
+  if (!headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/pdf");
+  }
+
+  const putResponse = await fetch(intent.upload.url, {
+    method: "PUT",
+    headers,
+    body: params.file,
+    mode: "cors",
+    credentials: "omit",
+    cache: "no-store",
+    referrerPolicy: "no-referrer",
+    signal: params.signal,
+  });
+  if (!putResponse.ok) {
+    throw new Error(`Private storage upload failed (HTTP ${putResponse.status}).`);
+  }
+
+  const { data: completed } = await api.POST(
+    "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/complete",
+    {
+      params: {
+        path: {
+          spaceId: params.spaceId,
+          bookId: params.bookId,
+          editionId: params.editionId,
+        },
+      },
+      body: {
+        attempt_id: intent.attempt_id,
+        page_count: Math.max(1, Math.min(100000, Math.round(params.pageCount))),
+        printed_page_offset: Math.round(params.printedPageOffset ?? 0),
+      },
+      signal: params.signal,
+    },
+  );
+  if (!completed) {
+    throw new Error("Could not finalize private PDF upload.");
+  }
+  return completed;
+}
+
+export async function deleteEditionPdf(
+  spaceId: string,
+  bookId: string,
+  editionId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await api.DELETE(
+    "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf",
+    {
+      params: { path: { spaceId, bookId, editionId } },
+      signal,
+    },
+  );
+}

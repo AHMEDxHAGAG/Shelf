@@ -12,6 +12,7 @@ import (
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/covers"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
+	"github.com/AHMEDxHAGAG/Shelf/internal/pdfs"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -40,8 +41,20 @@ func run(ctx context.Context) error {
 	}
 	reconciled, reconcileErr := cleanCoverAttempts(ctx, database, blob.DeletePath)
 	removed, orphanErr := cleanOrphanCovers(ctx, database, blob)
-	log.Printf("Reconciled %d cover upload intent(s) and removed %d orphaned cover(s)", reconciled, removed)
-	return errors.Join(reconcileErr, orphanErr)
+
+	var pdfCleaned int
+	var pdfErr error
+	if pdfCfg, configured := pdfs.StorageConfigFromEnv(); configured {
+		pdfStorage, err := pdfs.NewStorage(pdfCfg)
+		if err != nil {
+			pdfErr = fmt.Errorf("private PDF storage config: %w", err)
+		} else {
+			pdfCleaned, pdfErr = pdfs.CleanExpired(ctx, database, pdfStorage.Delete)
+		}
+	}
+	log.Printf("Reconciled %d cover upload intent(s), removed %d orphaned cover(s), and cleaned %d private PDF attempt(s)",
+		reconciled, removed, pdfCleaned)
+	return errors.Join(reconcileErr, orphanErr, pdfErr)
 }
 
 type blobDeleter interface {

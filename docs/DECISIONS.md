@@ -164,3 +164,11 @@
 - **Cover cleanup:** Maintenance claims expired intents, checks for committed cover and book references including trash, and retries deletion by exact key. Ambiguous uploads get the remaining lease as a grace period before deletion. Failed deletions keep their reservation. Settled attempts expire from accounting after 30 days.
 - **Invites:** The client consumes the tab-stored token on OAuth return and clears it on cancellation, terminal errors, and invite settlement. Revocation uses the same creator visibility rule as invite listing for members with invite permission. Owners retain space-wide invite access.
 - **Release gate:** The version-scoped Preview rehearsal preserved `0001_shelf`. Production still requires deployment evidence for the managed OAuth challenge, one-time verifier redemption, Safari support, and credential redaction in application and platform logs. HEAD routing parity is deferred.
+
+---
+
+## ADR-014: Private PDF Reader Foundation
+
+- **Status:** Accepted for the initial implementation of issue #54; delivery remains pending.
+- **Decision:** Build the reader using the permissively licensed Three.js, PDF.js and pdf-lib libraries directly. Do not copy Folio code or assets without a separate license grant. Store PDFs in dedicated private object storage using the AWS SDK for signing. Bind uploads to a size and SHA-256, prohibit overwrites, and pin reads to the verified object ETag. Retain a durable cleanup ledger beyond attachment deletion.
+- **Consequences:** The first slice supplies validation, storage operations and migration `0007_edition_pdfs` without exposing any HTTP routes. Bucket setup, policy/quota enforcement, cleanup execution and reader UI follow as described in [the implementation tracker](./PDF-READER.md). Immediate revocation requires a delivery design beyond issuing signed URLs alone.

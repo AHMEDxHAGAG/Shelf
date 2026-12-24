@@ -115,6 +115,11 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
         return Response.json(book);
       case "GET /api/v1/spaces/s1/books/b1/editions/e1":
         return Response.json(edition);
+      case "GET /api/v1/spaces/s1/books/b1/editions/e1/pdf":
+        return Response.json(
+          { error: { code: "unavailable", message: "Not found", request_id: "req-pdf-404" } },
+          { status: 404 },
+        );
       case "GET /api/v1/spaces/s1/books/b1/progress":
         return Response.json({ mine, readers: book?.readers ?? [] });
       case "PUT /api/v1/spaces/s1/books/b1/progress/me":

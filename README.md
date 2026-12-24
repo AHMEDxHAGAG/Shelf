@@ -94,6 +94,7 @@ Four Go integration test suites run when given their own **empty local PostgreSQ
 - `SHELF_TEST_COVERS_DATABASE_URL` (`internal/covers`)
 - `SHELF_TEST_PROVIDERS_DATABASE_URL` (`internal/providers`)
 - `SHELF_TEST_MAINTENANCE_DATABASE_URL` (`cmd/maintenance`)
+- `SHELF_TEST_PDFS_DATABASE_URL` (`internal/pdfs`)
 
 ### 6. Orphan Cover Cleanup
 
@@ -117,6 +118,11 @@ Configure these in **Vercel Project Settings** (scoped separately for Preview vs
 | `ALLOWED_ORIGINS` | Yes | Yes (exact preview origin) | Yes (exact prod origin) | **Required** | Comma-separated exact HTTPS origins (or HTTP loopback origins such as `http://localhost:5173`) accepted by the `/api/auth/*` reverse proxy (`internal/auth/proxy.go`). No wildcards. |
 | `BLOB_READ_WRITE_TOKEN` | Optional | Yes (preview store) | Yes (prod store) | Required for covers & maintenance | Server-only read/write token for the public Vercel Blob cover store. |
 | `BLOB_PUBLIC_HOST` | Optional | Recommended | Recommended | Optional | Expected `*.public.blob.vercel-storage.com` hostname used to validate Blob responses in `internal/covers`. |
+| `PDF_STORAGE_BUCKET` | Optional | Optional (private bucket) | Optional (private bucket) | Required for private PDFs | Dedicated private S3-compatible bucket for user-uploaded PDFs (public access blocked; never reuse Vercel Blob). |
+| `PDF_STORAGE_REGION` | Optional | Optional | Optional | Required for private PDFs | Region for the private PDF S3-compatible bucket. |
+| `PDF_STORAGE_ENDPOINT` | Optional | Optional | Optional | Optional | Optional HTTPS origin for S3-compatible providers (leave blank for AWS S3). |
+| `PDF_STORAGE_ACCESS_KEY_ID` | Optional | Optional | Optional | Required for private PDFs | Scoped access key ID for `pdfs/*` object operations in the private PDF bucket. |
+| `PDF_STORAGE_SECRET_ACCESS_KEY` | Optional | Optional | Optional | Required for private PDFs | Scoped secret access key for the private PDF bucket. |
 | `OPENLIBRARY_CONTACT_EMAIL` | Recommended | Recommended | Recommended | Recommended | Contact email or URL sent in the Open Library `User-Agent` header. |
 | `GOOGLE_BOOKS_API_KEY` | Optional | Optional | Optional | Optional | Enables Google Books fallback lookups when Open Library lacks metadata or covers. Leave empty to disable Google Books entirely. |
 | `PORT` | Optional | Managed by Vercel | Managed by Vercel | Optional | Port or `:port` read by `cmd/dev/main.go` (defaults to `:8080`). |
@@ -166,5 +172,7 @@ Astra Call #2 covered account changes during token refresh, cover admission and 
 Migration `0002_cover_attempts` passed an up, down, and up rehearsal on Neon `preview-dev`. Before production, verify the managed OAuth callback and challenge handling on Preview and in a restricted production smoke test. Include Safari and confirm the callback verifier, cookies, and tokens are absent from application and ingress logs. See [the Astra Call ledger](./docs/PLAN.md#11-astra-call-ledger) and [ADR-013](./docs/DECISIONS.md#adr-013-phase-5-session-binding-cover-admission-and-invite-lifecycle).
 
 ## Third-Party Notices
+
+Private PDF reader implementation and deployment requirements are documented in [docs/PDF-READER.md](./docs/PDF-READER.md). Private PDF uploads and reading remain disabled (HTTP 503) unless dedicated `PDF_STORAGE_*` credentials are configured.
 
 See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for license texts and attribution for adapted bookshelf references and bundled frontend dependencies.

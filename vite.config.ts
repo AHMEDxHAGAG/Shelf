@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -25,6 +26,44 @@ export default defineConfig({
         const fileName = "THIRD_PARTY_NOTICES.md";
         const source = readFileSync(new URL(fileName, import.meta.url), "utf8");
         this.emitFile({ type: "asset", fileName, source });
+      },
+    },
+    {
+      name: "shelf-pdfjs-assets",
+      configureServer(server) {
+        const root = fileURLToPath(new URL("./node_modules/pdfjs-dist", import.meta.url));
+        server.middlewares.use("/pdfjs", (req, res, next) => {
+          const rawPath = (req.url ?? "").split("?")[0] ?? "";
+          if (!/^\/(cmaps|standard_fonts|wasm)\/[A-Za-z0-9._-]+$/.test(rawPath)) {
+            next();
+            return;
+          }
+          const target = join(root, rawPath.slice(1));
+          if (!existsSync(target) || !statSync(target).isFile()) {
+            next();
+            return;
+          }
+          if (target.endsWith(".wasm")) res.setHeader("Content-Type", "application/wasm");
+          else if (target.endsWith(".mjs") || target.endsWith(".js")) res.setHeader("Content-Type", "application/javascript");
+          else res.setHeader("Content-Type", "application/octet-stream");
+          res.end(readFileSync(target));
+        });
+      },
+      generateBundle() {
+        const root = fileURLToPath(new URL("./node_modules/pdfjs-dist", import.meta.url));
+        for (const dir of ["cmaps", "standard_fonts", "wasm"]) {
+          const fullDir = join(root, dir);
+          if (!existsSync(fullDir)) continue;
+          for (const entry of readdirSync(fullDir)) {
+            const fullPath = join(fullDir, entry);
+            if (!statSync(fullPath).isFile()) continue;
+            this.emitFile({
+              type: "asset",
+              fileName: `pdfjs/${dir}/${entry}`,
+              source: readFileSync(fullPath),
+            });
+          }
+        }
       },
     },
   ],

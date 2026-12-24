@@ -45,6 +45,7 @@ import {
 import { handleTabKeys } from "@/ui/tabKeys";
 
 import { PageBookmark } from "./PageBookmark";
+import { PrivatePdfPanel } from "@/features/pdfs";
 
 type Book = components["schemas"]["Book"];
 type Chapter = components["schemas"]["Chapter"];
@@ -1756,6 +1757,37 @@ export function BookDetailDialog({
                     </button>
                   ) : null}
                 </div>
+              ) : null}
+
+              {spaceId && book && edition ? (
+                <PrivatePdfPanel
+                  spaceId={spaceId}
+                  bookId={book.id}
+                  editionId={edition.id}
+                  bookTitle={book.title}
+                  currentUserId={currentUserId}
+                  canUpload={Boolean(canAddBooks || canEditBooks)}
+                  canManageAnyPdf={Boolean(
+                    canEditBooks ||
+                      canDeleteBooks ||
+                      (currentUserId && membersById[currentUserId]?.is_owner),
+                  )}
+                  initialPage={progress?.mine?.edition_id === edition.id ? progress.mine.current_page ?? null : null}
+                  onSyncPage={
+                    canTrackProgress &&
+                    onSetPageBookmark &&
+                    progress?.mine?.edition_id === edition.id &&
+                    progress.mine.current_chapter_id
+                      ? (page) => {
+                          const chapterId = progress.mine?.current_chapter_id;
+                          if (chapterId && progress.mine?.edition_id === edition.id) {
+                            return onSetPageBookmark(chapterId, page);
+                          }
+                          return false;
+                        }
+                      : undefined
+                  }
+                />
               ) : null}
 
               {/* Quiet Manage Book Popover Menu */}
