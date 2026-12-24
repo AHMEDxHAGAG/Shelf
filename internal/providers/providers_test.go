@@ -252,6 +252,10 @@ func TestProviderSearchPrefillAndDisabledGoogle(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := "/api/v1/spaces/" + space.ID.String()
+	shortSearch := request("GET", root+"/search?q=du", "", http.StatusBadRequest)
+	if !strings.Contains(shortSearch.Body.String(), "query_too_short") {
+		t.Fatalf("short search response = %s", shortSearch.Body)
+	}
 	searchResponse := request("GET", root+"/search?q=A+book", "", http.StatusOK)
 	var hits PageHit
 	if err := json.Unmarshal(searchResponse.Body.Bytes(), &hits); err != nil ||

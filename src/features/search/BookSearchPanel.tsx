@@ -17,6 +17,9 @@ export interface BookSearchPanelProps {
 }
 
 const MAX_QUERY_LENGTH = 200;
+/** Live search waits for this many characters: Open Library rejects shorter
+ * queries with HTTP 422, which used to surface as a generic "Search failed". */
+const MIN_SEARCH_LENGTH = 4;
 
 function providerLabel(provider: Hit["provider"]): string {
   return provider === "ol" ? "Open Library" : "Google Books";
@@ -84,8 +87,10 @@ export function BookSearchPanel({
   const runSearch = useCallback(
     async (rawQuery: string, cursor?: string) => {
       const q = rawQuery.trim();
-      if (!q) {
-        setSearchError("Enter a title, author, or ISBN to search.");
+      if (q.length < MIN_SEARCH_LENGTH) {
+        setSearchError(
+          `Type at least ${MIN_SEARCH_LENGTH} characters to search — try a longer title, author, or ISBN.`,
+        );
         return;
       }
       if (q.length > MAX_QUERY_LENGTH) {
@@ -160,7 +165,14 @@ export function BookSearchPanel({
       setIsSearching(false);
       return;
     }
-    if (q.length < 2 || q.length > MAX_QUERY_LENGTH) return;
+    if (q.length < MIN_SEARCH_LENGTH || q.length > MAX_QUERY_LENGTH) {
+      // Too short to search yet: drop stale results quietly; the hint under
+      // the input explains, instead of firing a request the provider rejects.
+      setHits([]);
+      setNextCursor(null);
+      setSearchError(null);
+      return;
+    }
     if (q === lastSearchedQueryRef.current) return;
     const timer = window.setTimeout(() => {
       void runSearch(q);
@@ -221,6 +233,9 @@ export function BookSearchPanel({
   const showEmptyResults =
     activeQuery !== null && !isSearching && !searchError && hits.length === 0;
 
+  const trimmedQueryLength = queryInput.trim().length;
+  const showShortQueryHint = trimmedQueryLength > 0 && trimmedQueryLength < MIN_SEARCH_LENGTH;
+
   return (
     <section aria-label="Search for a book" className={cx("space-y-5", className)}>
       <form onSubmit={handleSubmit}>
@@ -241,6 +256,7 @@ export function BookSearchPanel({
             maxLength={MAX_QUERY_LENGTH}
             autoComplete="off"
             aria-busy={isSearching}
+            aria-describedby={showShortQueryHint ? "book-search-hint" : undefined}
             className="min-h-11 w-full rounded-lg border border-line bg-surface py-2 pr-10 pl-10 text-sm text-ink shadow-[0_1px_2px_rgba(36,40,30,0.04)] placeholder:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           />
           {isSearching ? (
@@ -251,6 +267,12 @@ export function BookSearchPanel({
           ) : null}
         </div>
       </form>
+
+      {showShortQueryHint ? (
+        <p id="book-search-hint" className="-mt-3 text-xs text-muted">
+          Keep typing — search needs at least {MIN_SEARCH_LENGTH} characters.
+        </p>
+      ) : null}
 
       {prefillError ? (
         <ErrorBanner

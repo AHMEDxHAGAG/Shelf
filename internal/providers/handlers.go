@@ -54,6 +54,17 @@ func (c *Client) HandleSearch(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.Invalid("q"))
 		return
 	}
+	// Open Library rejects queries under 3 characters with HTTP 422, which
+	// would otherwise surface as a cryptic provider failure. Fail fast with
+	// a clear client error instead (ISBN lookups are exempt).
+	if code == "" && utf8.RuneCountInString(query) < 3 {
+		httpx.WriteError(w, r, &httpx.Error{
+			Status:  http.StatusBadRequest,
+			Code:    "query_too_short",
+			Message: "Search queries need at least 3 characters. Try a longer title, author, or ISBN.",
+		})
+		return
+	}
 	if code != "" {
 		query = "isbn:" + code
 	}

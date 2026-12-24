@@ -219,7 +219,9 @@
   align-items: flex-start;
   justify-content: center;
   gap: 5px;
-  padding: 22px 6px 22px;
+  /* Vertical text runs along the spine height, so top/bottom padding directly
+     eats title length — keep it lean or short titles truncate with "...". */
+  padding: 12px 6px 12px;
   overflow: hidden;
   color: var(--shelf-ink);
   background:
@@ -333,7 +335,7 @@
 }
 
 .shelf3d-slot[data-binding="4"] .shelf3d-spine {
-  padding-top: 26px;
+  padding-top: 14px;
   background:
     linear-gradient(
       90deg,
@@ -354,10 +356,10 @@
 .shelf3d-spine-emblem {
   position: absolute;
   left: 50%;
-  bottom: 24px;
+  bottom: 12px;
   display: block;
-  width: 26px;
-  height: 34px;
+  width: 24px;
+  height: 30px;
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--shelf-foil, currentColor) 70%, transparent);
   border-radius: 2px;
@@ -380,7 +382,8 @@
 }
 
 .shelf3d-slot[data-has-emblem] .shelf3d-spine {
-  padding-bottom: 66px;
+  /* Emblem now occupies 12–42px from the foot; reserve just clears it. */
+  padding-bottom: 48px;
 }
 
 .shelf3d-cover,
@@ -676,18 +679,18 @@
 }
 
 .shelf3d[data-compact] .shelf3d-spine {
-  padding: 18px 5px 18px;
+  padding: 10px 5px 10px;
   gap: 4px;
 }
 
 .shelf3d[data-compact] .shelf3d-spine-emblem {
-  bottom: 19px;
-  width: 20px;
-  height: 26px;
+  bottom: 10px;
+  width: 19px;
+  height: 24px;
 }
 
 .shelf3d[data-compact] .shelf3d-slot[data-has-emblem] .shelf3d-spine {
-  padding-bottom: 52px;
+  padding-bottom: 40px;
 }
 
 .shelf3d[data-compact] .shelf3d-slot[data-binding="1"] .shelf3d-spine {

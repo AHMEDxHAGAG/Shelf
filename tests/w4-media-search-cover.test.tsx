@@ -170,6 +170,50 @@ describe("BookSearchPanel", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it("does not search under 4 characters and shows guidance instead of a failure", async () => {
+    let searchCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const request = input instanceof Request ? input : new Request(String(input));
+      const url = new URL(request.url);
+      if (url.pathname === `/api/v1/spaces/${spaceId}/search`) {
+        searchCalls += 1;
+        return jsonResponse({
+          items: [
+            {
+              provider: "ol",
+              provider_id: "OL893415W",
+              title: "Dune",
+              author: "Frank Herbert",
+              ol_work_id: "OL893415W",
+              isbn13: "9780441172719",
+              cover_ref: "12345",
+              pages: 658,
+            },
+          ],
+          next_cursor: null,
+        });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    render(
+      <BookSearchPanel spaceId={spaceId} onSelectPrefill={() => {}} onManualEntry={() => {}} />,
+    );
+
+    const input = screen.getByLabelText(/search by title, author, or isbn/i);
+    fireEvent.change(input, { target: { value: "Du" } });
+    expect(await screen.findByText(/keep typing — search needs at least 4 characters/i)).toBeInTheDocument();
+    expect(screen.queryByText(/search failed/i)).not.toBeInTheDocument();
+
+    // Past the debounce window, still no request fired for the short query.
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(searchCalls).toBe(0);
+
+    fireEvent.change(input, { target: { value: "Dune" } });
+    expect(await screen.findByText("Dune")).toBeInTheDocument();
+    expect(searchCalls).toBe(1);
+  });
+
   it("shows empty state and search/prefill errors with retry actions", async () => {
     let searchAttempts = 0;
     let prefillAttempts = 0;
