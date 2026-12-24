@@ -33,28 +33,37 @@ func (c *Client) reserveOpenLibrary(ctx context.Context) (time.Time, error) {
 }
 
 func (c *Client) waitForOpenLibrary(ctx context.Context) error {
+	parentCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, gateMaxWait+time.Second)
 	defer cancel()
+	mapTimeout := func(err error) error {
+		if errors.Is(err, context.DeadlineExceeded) && parentCtx.Err() == nil {
+			return &upstreamError{provider: openLibrary, reason: "gate_timeout", transient: true}
+		}
+		return err
+	}
 	start, err := c.reserveOpenLibrary(ctx)
 	if err != nil {
-		return err
+		return mapTimeout(err)
 	}
 	var remaining float64
 	if err := c.database.QueryRow(ctx, `SELECT extract(epoch FROM ($1::timestamptz-clock_timestamp()))::float8`, start).Scan(&remaining); err != nil {
-		return err
+		return mapTimeout(err)
 	}
-	timer := time.NewTimer(time.Duration(remaining * float64(time.Second)))
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
+	if remaining > 0 {
+		timer := time.NewTimer(time.Duration(remaining * float64(time.Second)))
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return mapTimeout(ctx.Err())
+		case <-timer.C:
+		}
 	}
 
 	// A response may announce a cooldown after another instance already reserved a slot.
 	delay, err := c.openLibraryPause(ctx)
 	if err != nil {
-		return err
+		return mapTimeout(err)
 	}
 	if delay > 0 {
 		return &upstreamError{retryAfter: delay, rateLimited: true, transient: true}

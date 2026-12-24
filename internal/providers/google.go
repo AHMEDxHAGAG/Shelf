@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/url"
 	"strconv"
 	"strings"
@@ -124,8 +125,9 @@ func (c *Client) googlePrefill(ctx context.Context, id string) (Prefill, error) 
 		Editions: []EditionDraft{}, Warnings: []string{}}
 	if stale {
 		prefill.Warnings = append(prefill.Warnings, "Google Books is temporarily unavailable. Some details are from a recent cached result.")
-	} else if err := c.rememberGoogleCovers(ctx, []googleVolume{volume}); err != nil {
-		return Prefill{}, err
+	}
+	if err := c.rememberGoogleCovers(ctx, []googleVolume{volume}); err != nil {
+		slog.WarnContext(ctx, "failed to cache Google Books thumbnail", "stale", stale, "err", err)
 	}
 	authorName := ""
 	if prefill.Author != nil {

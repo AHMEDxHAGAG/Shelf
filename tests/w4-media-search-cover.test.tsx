@@ -560,6 +560,8 @@ describe("CoverPicker", () => {
     );
 
     const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(fileInput).toHaveAttribute("tabindex", "-1");
+    expect(fileInput).toHaveAttribute("aria-hidden", "true");
     const file = new File([new Uint8Array(2048)], "my-cover.png", { type: "image/png" });
     fireEvent.change(fileInput, { target: { files: [file] } });
 

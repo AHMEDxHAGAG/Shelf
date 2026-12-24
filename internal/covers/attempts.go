@@ -96,11 +96,17 @@ func admit(ctx context.Context, database *db.DB, spaceID uuid.UUID, subject stri
 			return &admissionLimit{retryAfter: int64(math.Ceil(wait))}
 		}
 
-		return tx.QueryRow(ctx, `INSERT INTO shelf.cover_attempts
+		var remaining float64
+		err = tx.QueryRow(ctx, `INSERT INTO shelf.cover_attempts
 			(id,subject,space_id,started_at,lease_expires_at,blob_path,reserved_bytes,state)
 			VALUES ($1,$2,$3,statement_timestamp(),statement_timestamp()+make_interval(secs=>$4),$5,$6,'pending')
-			RETURNING lease_expires_at-make_interval(secs=>$7)`, a.id, subject, spaceID, coverLease.Seconds(),
-			a.path, maxJPEGBytes, (coverLease - coverWork).Seconds()).Scan(&a.workUntil)
+			RETURNING greatest(0,extract(epoch FROM (lease_expires_at-make_interval(secs=>$7)-clock_timestamp())))::float8`,
+			a.id, subject, spaceID, coverLease.Seconds(), a.path, maxJPEGBytes, (coverLease - coverWork).Seconds()).Scan(&remaining)
+		if err != nil {
+			return err
+		}
+		a.workUntil = time.Now().Add(time.Duration(min(remaining, coverWork.Seconds()) * float64(time.Second)))
+		return nil
 	})
 	return a, err
 }

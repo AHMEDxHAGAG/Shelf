@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -98,7 +99,16 @@ func editionMarker(title string) string {
 }
 
 func authorLastName(author string) string {
-	parts := normalizeTokens(author)
+	first := strings.TrimSpace(author)
+	for _, sep := range []string{";", " & ", " and ", "/"} {
+		if idx := strings.Index(strings.ToLower(first), sep); idx >= 0 {
+			first = first[:idx]
+		}
+	}
+	if idx := strings.Index(first, ","); idx >= 0 {
+		first = first[:idx]
+	}
+	parts := normalizeTokens(first)
 	if len(parts) == 0 {
 		return ""
 	}
@@ -134,17 +144,22 @@ func selectAudibleMatch(products []audibleProduct, title, author string) string 
 		if len(candTokens) == 0 {
 			continue
 		}
-		overlap := 0
+		candSet := make(map[string]bool, len(candTokens))
 		for _, tok := range candTokens {
+			candSet[tok] = true
+		}
+		overlap := 0
+		for tok := range candSet {
 			if wantSet[tok] {
 				overlap++
 			}
 		}
-		minLen := min(len(wantTokens), len(candTokens))
-		if minLen == 0 || overlap*100 < len(wantTokens)*60 {
+		// Require both recall and precision so short titles do not match sequels
+		// (e.g., "Dune" must not match "Dune Messiah").
+		if overlap*100 < len(wantSet)*60 || overlap*100 < len(candSet)*60 {
 			continue
 		}
-		if wantSurname != "" && len(product.Authors) > 0 {
+		if wantSurname != "" {
 			authorMatch := false
 			for _, a := range product.Authors {
 				for _, tok := range normalizeTokens(a.Name) {
@@ -237,6 +252,7 @@ func (c *Client) fetchJSON(ctx context.Context, endpoint string) ([]byte, int, e
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 16<<10))
 		return nil, res.StatusCode, nil
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxJSON+1))
@@ -250,91 +266,128 @@ func (c *Client) fetchJSON(ctx context.Context, endpoint string) ([]byte, int, e
 func (c *Client) fetchAudibleChapters(ctx context.Context, title, author string) []Chapter {
 	title = textValue(title, 300)
 	author = textValue(author, 300)
-	if title == "" || c.audibleURL == "" || c.audnexURL == "" {
+	if title == "" || c.audibleURL == "" || c.audnexURL == "" || ctx.Err() != nil {
 		return nil
 	}
 	key := chapterCacheKey(title, author)
-	if c.database != nil {
-		var status int
-		var payload json.RawMessage
-		err := c.database.QueryRow(ctx, `SELECT status, payload FROM shelf.provider_cache
-			WHERE provider = 'ol' AND cache_key = $1 AND expires_at > now()`, key).Scan(&status, &payload)
-		if err == nil {
+	ch := c.flights.DoChan("toc:"+key, func() (any, error) {
+		flightCtx, flightCancel := context.WithTimeout(context.WithoutCancel(ctx), chapterFallbackTimeout+db.Timeout)
+		defer flightCancel()
+
+		if c.database != nil {
+			readCtx, readCancel := context.WithTimeout(flightCtx, db.Timeout)
+			var status int
+			var payload json.RawMessage
+			err := c.database.QueryRow(readCtx, `SELECT status, payload FROM shelf.provider_cache
+				WHERE provider = 'ol' AND cache_key = $1 AND expires_at > now()`, key).Scan(&status, &payload)
+			readCancel()
+			if err == nil {
+				if status != http.StatusOK {
+					return ([]Chapter)(nil), nil
+				}
+				var cached []Chapter
+				if json.Unmarshal(payload, &cached) == nil {
+					return cached, nil
+				}
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return ([]Chapter)(nil), nil
+			}
+		}
+
+		subCtx, cancel := context.WithTimeout(flightCtx, chapterFallbackTimeout)
+		defer cancel()
+
+		hadTransientError := false
+		queryAudible := func(params url.Values) string {
+			params.Set("num_results", "6")
+			params.Set("response_groups", "contributors,product_desc,product_attrs")
+			endpoint := c.audibleURL + "/1.0/catalog/products?" + params.Encode()
+			body, status, err := c.fetchJSON(subCtx, endpoint)
+			if err != nil {
+				hadTransientError = true
+				return ""
+			}
 			if status != http.StatusOK {
-				return nil
+				if status != http.StatusNotFound {
+					hadTransientError = true
+				}
+				return ""
 			}
-			var cached []Chapter
-			if json.Unmarshal(payload, &cached) == nil {
-				return cached
+			var result audibleSearchResponse
+			if json.Unmarshal(body, &result) != nil {
+				hadTransientError = true
+				return ""
 			}
-		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return selectAudibleMatch(result.Products, title, author)
+		}
+
+		primary := primaryTitle(title)
+		params := url.Values{"title": {title}}
+		if author != "" {
+			params.Set("author", author)
+		}
+		asin := queryAudible(params)
+		if asin == "" && author != "" {
+			asin = queryAudible(url.Values{"keywords": {primary + " " + author}})
+		}
+		if asin == "" && (author != "" || primary != title) {
+			asin = queryAudible(url.Values{"title": {primary}})
+		}
+
+		var chapters []Chapter
+		if asin != "" {
+			body, status, err := c.fetchJSON(subCtx, c.audnexURL+"/books/"+asin+"/chapters")
+			if err != nil {
+				hadTransientError = true
+			} else if status != http.StatusOK {
+				if status != http.StatusNotFound {
+					hadTransientError = true
+				}
+			} else {
+				var decoded audnexChaptersResponse
+				if json.Unmarshal(body, &decoded) != nil {
+					hadTransientError = true
+				} else {
+					rawTitles := make([]string, 0, len(decoded.Chapters))
+					for _, item := range decoded.Chapters {
+						rawTitles = append(rawTitles, item.Title)
+					}
+					chapters = cleanAudibleChapters(rawTitles)
+				}
+			}
+		}
+
+		// Only cache positive results or confirmed empty/not-found responses.
+		if c.database != nil && (len(chapters) > 0 || (!hadTransientError && subCtx.Err() == nil)) {
+			status := http.StatusNotFound
+			ttl := missTTL
+			payload := json.RawMessage("[]")
+			if len(chapters) > 0 {
+				if encoded, err := json.Marshal(chapters); err == nil {
+					status = http.StatusOK
+					ttl = detailTTL
+					payload = encoded
+				}
+			}
+			writeCtx, writeCancel := context.WithTimeout(context.WithoutCancel(flightCtx), db.Timeout)
+			_, _ = c.database.Exec(writeCtx, `INSERT INTO shelf.provider_cache (provider, cache_key, status, payload, fetched_at, expires_at)
+				VALUES ('ol', $1, $2, $3, now(), now()+$4::interval)
+				ON CONFLICT (provider, cache_key) DO UPDATE
+				SET status=EXCLUDED.status, payload=EXCLUDED.payload, fetched_at=EXCLUDED.fetched_at, expires_at=EXCLUDED.expires_at`,
+				key, status, payload, ttl)
+			writeCancel()
+		}
+		return chapters, nil
+	})
+	select {
+	case <-ctx.Done():
+		return nil
+	case result := <-ch:
+		if result.Err != nil || result.Val == nil {
 			return nil
 		}
+		return result.Val.([]Chapter)
 	}
-
-	subCtx, cancel := context.WithTimeout(ctx, chapterFallbackTimeout)
-	defer cancel()
-
-	queryAudible := func(params url.Values) string {
-		params.Set("num_results", "6")
-		params.Set("response_groups", "contributors,product_desc,product_attrs")
-		endpoint := c.audibleURL + "/1.0/catalog/products?" + params.Encode()
-		body, status, err := c.fetchJSON(subCtx, endpoint)
-		if err != nil || status != http.StatusOK {
-			return ""
-		}
-		var result audibleSearchResponse
-		if json.Unmarshal(body, &result) != nil {
-			return ""
-		}
-		return selectAudibleMatch(result.Products, title, author)
-	}
-
-	params := url.Values{"title": {title}}
-	if author != "" {
-		params.Set("author", author)
-	}
-	asin := queryAudible(params)
-	if asin == "" && author != "" {
-		asin = queryAudible(url.Values{"keywords": {primaryTitle(title) + " " + author}})
-	}
-	if asin == "" {
-		asin = queryAudible(url.Values{"title": {primaryTitle(title)}})
-	}
-
-	var chapters []Chapter
-	if asin != "" {
-		body, status, err := c.fetchJSON(subCtx, c.audnexURL+"/books/"+asin+"/chapters")
-		if err == nil && status == http.StatusOK {
-			var decoded audnexChaptersResponse
-			if json.Unmarshal(body, &decoded) == nil {
-				rawTitles := make([]string, 0, len(decoded.Chapters))
-				for _, item := range decoded.Chapters {
-					rawTitles = append(rawTitles, item.Title)
-				}
-				chapters = cleanAudibleChapters(rawTitles)
-			}
-		}
-	}
-
-	if c.database != nil {
-		status := http.StatusNotFound
-		ttl := missTTL
-		payload := json.RawMessage("[]")
-		if len(chapters) > 0 {
-			if encoded, err := json.Marshal(chapters); err == nil {
-				status = http.StatusOK
-				ttl = detailTTL
-				payload = encoded
-			}
-		}
-		_, _ = c.database.Exec(context.WithoutCancel(ctx), `INSERT INTO shelf.provider_cache (provider, cache_key, status, payload, fetched_at, expires_at)
-			VALUES ('ol', $1, $2, $3, now(), now()+$4::interval)
-			ON CONFLICT (provider, cache_key) DO UPDATE
-			SET status=EXCLUDED.status, payload=EXCLUDED.payload, fetched_at=EXCLUDED.fetched_at, expires_at=EXCLUDED.expires_at`,
-			key, status, payload, ttl)
-	}
-	return chapters
 }
 
 func (c *Client) suggestChapters(ctx context.Context, title, author, workID string) ChapterSuggestion {

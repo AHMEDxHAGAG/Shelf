@@ -261,7 +261,16 @@ func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefi
 	}
 	allEntries := list.Entries[:min(len(list.Entries), 100)]
 	bestWorkTOC, extraAudio := bestOpenLibraryTOC(allEntries)
-	list.Entries = allEntries[:min(len(allEntries), 20)]
+	englishEntries := make([]olEdition, 0, min(len(allEntries), 20))
+	for _, edition := range allEntries {
+		if edition.english() {
+			englishEntries = append(englishEntries, edition)
+			if len(englishEntries) == 20 {
+				break
+			}
+		}
+	}
+	list.Entries = englishEntries
 	linked := make(map[string]bool, len(allEntries))
 	for _, edition := range allEntries {
 		linked[olID(edition.Key, "/books/", editionIDPattern)] = true

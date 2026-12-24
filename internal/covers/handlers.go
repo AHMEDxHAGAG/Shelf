@@ -2,6 +2,7 @@ package covers
 
 import (
 	"context"
+	"errors"
 	"mime"
 	"net/http"
 	"regexp"
@@ -27,9 +28,17 @@ type Handler struct {
 	userAgent string
 }
 
+func buildUserAgent(contact string) string {
+	contact = strings.TrimSpace(contact)
+	if contact == "" {
+		return "Shelf/1.0"
+	}
+	return "Shelf/1.0 (" + contact + ")"
+}
+
 func New(database *db.DB, blob *BlobClient, google ThumbnailCache, openLibraryContact string) *Handler {
 	return &Handler{database: database, blob: blob, google: google, download: newCoverDownloader(),
-		userAgent: "Shelf/1.0 (" + strings.TrimSpace(openLibraryContact) + ")"}
+		userAgent: buildUserAgent(openLibraryContact)}
 }
 
 func Register(mux policy.Registrar, handler *Handler) {
@@ -64,8 +73,11 @@ func (h *Handler) HandleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := coverWorkContext(w, r, a)
 	defer cancel()
-	jpeg, err := processImage(r.Body, mediaType, maxUploadBytes)
+	jpeg, err := processImage(http.MaxBytesReader(w, r.Body, maxUploadBytes), mediaType, maxUploadBytes)
 	if err != nil {
+		if errors.Is(err, unsupportedImage) {
+			err = unsupportedUploadImage
+		}
 		_, _ = finishAttempt(ctx, h.database, a, "", false)
 		httpx.WriteError(w, r, err)
 		return
@@ -137,6 +149,14 @@ func (h *Handler) HandleCopy(w http.ResponseWriter, r *http.Request) {
 	}
 	jpeg, err := h.downloadImage(ctx, source, input.Provider == "ol")
 	if err != nil {
+		var rl *upstreamRateLimitError
+		if errors.As(err, &rl) {
+			if rl.retryAfter != "" {
+				w.Header().Set("Retry-After", rl.retryAfter)
+			}
+			err = &httpx.Error{Status: http.StatusTooManyRequests, Code: "rate_limited",
+				Message: "The cover provider is busy. Try again shortly."}
+		}
 		httpx.WriteError(w, r, err)
 		return
 	}
