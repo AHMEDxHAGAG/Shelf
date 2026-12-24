@@ -370,41 +370,54 @@ func (s *pgStore) SaveAnnotations(ctx context.Context, spaceID, bookID, editionI
 			return err
 		}
 
-		var currentVersion int64
-		err = tx.QueryRow(ctx, `
-			SELECT version
-			FROM shelf.pdf_annotations
-			WHERE pdf_id = $1 AND user_id = $2
-			FOR UPDATE`,
-			livePDFID, sub).Scan(&currentVersion)
-
 		var savedVersion int64
 		var updatedAt time.Time
-		if errors.Is(err, pgx.ErrNoRows) {
-			if norm.Version != 0 {
-				return httpx.Stale(0)
-			}
-			if err := tx.QueryRow(ctx, `
+		if norm.Version == 0 {
+			err = tx.QueryRow(ctx, `
 				INSERT INTO shelf.pdf_annotations (pdf_id, space_id, user_id, version, bookmarks, pages, updated_at)
 				VALUES ($1, $2, $3, 1, $4::jsonb, $5::jsonb, now())
+				ON CONFLICT (pdf_id, user_id) DO NOTHING
 				RETURNING version, updated_at`,
 				livePDFID, spaceID, sub, string(bookmarksJSON), string(pagesJSON)).
-				Scan(&savedVersion, &updatedAt); err != nil {
-				return err
-			}
-		} else if err != nil {
-			return err
-		} else {
-			if currentVersion != norm.Version {
+				Scan(&savedVersion, &updatedAt)
+			if errors.Is(err, pgx.ErrNoRows) {
+				var currentVersion int64
+				if qErr := tx.QueryRow(ctx, `
+					SELECT version
+					FROM shelf.pdf_annotations
+					WHERE pdf_id = $1 AND user_id = $2`,
+					livePDFID, sub).Scan(&currentVersion); qErr != nil {
+					return qErr
+				}
 				return httpx.Stale(currentVersion)
 			}
-			if err := tx.QueryRow(ctx, `
+			if err != nil {
+				return err
+			}
+		} else {
+			err = tx.QueryRow(ctx, `
 				UPDATE shelf.pdf_annotations
 				SET version = version + 1, bookmarks = $3::jsonb, pages = $4::jsonb, updated_at = now()
-				WHERE pdf_id = $1 AND user_id = $2
+				WHERE pdf_id = $1 AND user_id = $2 AND version = $5
 				RETURNING version, updated_at`,
-				livePDFID, sub, string(bookmarksJSON), string(pagesJSON)).
-				Scan(&savedVersion, &updatedAt); err != nil {
+				livePDFID, sub, string(bookmarksJSON), string(pagesJSON), norm.Version).
+				Scan(&savedVersion, &updatedAt)
+			if errors.Is(err, pgx.ErrNoRows) {
+				var currentVersion int64
+				qErr := tx.QueryRow(ctx, `
+					SELECT version
+					FROM shelf.pdf_annotations
+					WHERE pdf_id = $1 AND user_id = $2`,
+					livePDFID, sub).Scan(&currentVersion)
+				if errors.Is(qErr, pgx.ErrNoRows) {
+					return httpx.Stale(0)
+				}
+				if qErr != nil {
+					return qErr
+				}
+				return httpx.Stale(currentVersion)
+			}
+			if err != nil {
 				return err
 			}
 		}

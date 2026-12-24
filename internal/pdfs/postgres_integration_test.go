@@ -16,6 +16,7 @@ import (
 
 	migrations "github.com/AHMEDxHAGAG/Shelf/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
+	"github.com/AHMEDxHAGAG/Shelf/internal/books"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
@@ -70,6 +71,7 @@ func pdfIntegrationDB(t *testing.T) pdfTestFixture {
 	}
 
 	execSQL("0001_shelf.up.sql")
+	execSQL("0004_reading_page.up.sql")
 	execSQL("0007_edition_pdfs.up.sql")
 	execSQL("0008_pdf_annotations.up.sql")
 	t.Cleanup(func() {
@@ -80,6 +82,10 @@ func pdfIntegrationDB(t *testing.T) pdfTestFixture {
 		downPDF, err := migrations.Migrations.ReadFile("migrations/0007_edition_pdfs.down.sql")
 		if err == nil {
 			_, _ = database.Exec(context.Background(), string(downPDF))
+		}
+		downPage, err := migrations.Migrations.ReadFile("migrations/0004_reading_page.down.sql")
+		if err == nil {
+			_, _ = database.Exec(context.Background(), string(downPage))
 		}
 		downBase, err := migrations.Migrations.ReadFile("migrations/0001_shelf.down.sql")
 		if err == nil {
@@ -516,5 +522,168 @@ func TestPostgresPersonalAnnotationsIsolationAndVersioning(t *testing.T) {
 	}
 	if got.PDFID != pdf2.ID || got.Version != "0" || len(got.Bookmarks) != 0 {
 		t.Fatalf("new PDF must start with clean annotations, got %+v", got)
+	}
+}
+
+func TestPostgresConcurrentAnnotationWritesReturn409Not500(t *testing.T) {
+	f := pdfIntegrationDB(t)
+	ctx := t.Context()
+
+	in := makeTestUploadInput("concurrent-ann.pdf", 1<<20)
+	attempt, err := f.store.AdmitUpload(ctx, f.spaceID, f.bookID, f.editionID, "owner", in)
+	if err != nil {
+		t.Fatalf("admit: %v", err)
+	}
+	pdf, err := f.store.CommitUpload(ctx, attempt, `"etag-conc-1"`, 30, 0)
+	if err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	mux := http.NewServeMux()
+	router := policy.Router{Mux: mux, DB: f.database, Subject: auth.Subject}
+	Register(router, New(f.database, nil))
+	handler := auth.Authenticate(staticVerifier{}, mux)
+	annPath := "/api/v1/spaces/" + f.spaceID.String() + "/books/" + f.bookID.String() + "/editions/" + f.editionID.String() + "/pdf/annotations"
+
+	runConcurrent := func(version string) (okCount, conflictCount, winnerPage int) {
+		const workers = 6
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		for i := range workers {
+			pageNum := i + 1
+			wg.Go(func() {
+				<-start
+				payload := PutAnnotationsInput{
+					PDFID:     pdf.ID.String(),
+					Version:   version,
+					Bookmarks: []AnnotationBookmark{{Page: pageNum, Label: "worker"}},
+					Pages:     map[string][]AnnotationStroke{},
+				}
+				raw, _ := json.Marshal(payload)
+				req := httptest.NewRequest(http.MethodPut, annPath, bytes.NewReader(raw))
+				req.Header.Set("Authorization", "Bearer owner")
+				req.Header.Set("Content-Type", "application/json")
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+
+				mu.Lock()
+				defer mu.Unlock()
+				switch rec.Code {
+				case http.StatusOK:
+					okCount++
+					winnerPage = pageNum
+				case http.StatusConflict:
+					conflictCount++
+					if !strings.Contains(rec.Body.String(), `"stale_version"`) {
+						t.Errorf("409 response missing stale_version: %s", rec.Body.String())
+					}
+				default:
+					t.Errorf("unexpected HTTP %d on concurrent version=%s write: %s", rec.Code, version, rec.Body.String())
+				}
+			})
+		}
+		close(start)
+		wg.Wait()
+		return
+	}
+
+	// Concurrent first writes (version=0): exactly 1 wins (200), 5 get 409 stale_version (never 500).
+	ok1, conflict1, winner1 := runConcurrent("0")
+	if ok1 != 1 || conflict1 != 5 {
+		t.Fatalf("concurrent v0: ok=%d conflict=%d, want 1 and 5", ok1, conflict1)
+	}
+	got, err := f.store.GetAnnotations(ctx, f.spaceID, f.bookID, f.editionID, pdf.ID, "owner")
+	if err != nil || got.Version != "1" || len(got.Bookmarks) != 1 || got.Bookmarks[0].Page != winner1 {
+		t.Fatalf("winner v0 not preserved: got=%+v err=%v wantPage=%d", got, err, winner1)
+	}
+
+	// Concurrent stale writes on existing row (version=1): exactly 1 wins (200 -> v2), 5 get 409.
+	ok2, conflict2, winner2 := runConcurrent("1")
+	if ok2 != 1 || conflict2 != 5 {
+		t.Fatalf("concurrent v1: ok=%d conflict=%d, want 1 and 5", ok2, conflict2)
+	}
+	got2, err := f.store.GetAnnotations(ctx, f.spaceID, f.bookID, f.editionID, pdf.ID, "owner")
+	if err != nil || got2.Version != "2" || len(got2.Bookmarks) != 1 || got2.Bookmarks[0].Page != winner2 {
+		t.Fatalf("winner v1 not preserved: got=%+v err=%v wantPage=%d", got2, err, winner2)
+	}
+}
+
+func TestPostgresChapterStartPagePreservation(t *testing.T) {
+	f := pdfIntegrationDB(t)
+
+	mux := http.NewServeMux()
+	router := policy.Router{Mux: mux, DB: f.database, Subject: auth.Subject}
+	books.Register(router, f.database)
+	handler := auth.Authenticate(staticVerifier{}, mux)
+
+	chaptersPath := "/api/v1/spaces/" + f.spaceID.String() + "/books/" + f.bookID.String() + "/editions/" + f.editionID.String() + "/chapters"
+	putChapters := func(body string) books.Edition {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPut, chaptersPath, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer owner")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("PUT chapters got %d: %s", rec.Code, rec.Body.String())
+		}
+		var ed books.Edition
+		if err := json.Unmarshal(rec.Body.Bytes(), &ed); err != nil {
+			t.Fatal(err)
+		}
+		return ed
+	}
+
+	// 1. Seed chapters with PDF-imported start_page boundaries.
+	ed1 := putChapters(`{
+		"version": "1",
+		"toc_source": "manual",
+		"chapters": [
+			{"title": "Prologue", "start_page": 1},
+			{"title": "Chapter 1", "start_page": 15},
+			{"title": "Chapter 2", "start_page": 40}
+		]
+	}`)
+	if len(ed1.Chapters) != 3 || ed1.Chapters[0].StartPage == nil || *ed1.Chapters[0].StartPage != 1 ||
+		ed1.Chapters[1].StartPage == nil || *ed1.Chapters[1].StartPage != 15 ||
+		ed1.Chapters[2].StartPage == nil || *ed1.Chapters[2].StartPage != 40 {
+		t.Fatalf("unexpected initial chapters: %+v", ed1.Chapters)
+	}
+
+	// 2. Rename and reorder retained chapters WITHOUT start_page in payload -> must preserve start_page!
+	ed2 := putChapters(`{
+		"version": "` + ed1.Version + `",
+		"toc_source": "manual",
+		"chapters": [
+			{"id": "` + ed1.Chapters[1].ID.String() + `", "title": "Chapter One (Renamed)"},
+			{"id": "` + ed1.Chapters[0].ID.String() + `", "title": "Prologue"},
+			{"id": "` + ed1.Chapters[2].ID.String() + `", "title": "Chapter 2"}
+		]
+	}`)
+	if len(ed2.Chapters) != 3 ||
+		ed2.Chapters[0].StartPage == nil || *ed2.Chapters[0].StartPage != 15 ||
+		ed2.Chapters[1].StartPage == nil || *ed2.Chapters[1].StartPage != 1 ||
+		ed2.Chapters[2].StartPage == nil || *ed2.Chapters[2].StartPage != 40 {
+		t.Fatalf("rename/reorder without start_page cleared mappings: %+v", ed2.Chapters)
+	}
+
+	// 3. Explicit null clears start_page, explicit integer updates it, and new chapter defaults to nil.
+	ed3 := putChapters(`{
+		"version": "` + ed2.Version + `",
+		"toc_source": "manual",
+		"chapters": [
+			{"id": "` + ed2.Chapters[0].ID.String() + `", "title": "Chapter One (Renamed)", "start_page": null},
+			{"id": "` + ed2.Chapters[1].ID.String() + `", "title": "Prologue", "start_page": 3},
+			{"id": "` + ed2.Chapters[2].ID.String() + `", "title": "Chapter 2"},
+			{"title": "Epilogue"}
+		]
+	}`)
+	if len(ed3.Chapters) != 4 ||
+		ed3.Chapters[0].StartPage != nil ||
+		ed3.Chapters[1].StartPage == nil || *ed3.Chapters[1].StartPage != 3 ||
+		ed3.Chapters[2].StartPage == nil || *ed3.Chapters[2].StartPage != 40 ||
+		ed3.Chapters[3].StartPage != nil {
+		t.Fatalf("explicit clear/update/new chapter mismatch: %+v", ed3.Chapters)
 	}
 }

@@ -17,6 +17,7 @@ export interface ChapterEditorRow {
   key: string;
   id?: string;
   title: string;
+  start_page?: number | null;
 }
 
 export interface ChapterEditorProps {
@@ -34,22 +35,39 @@ type EditorTab = "manual" | "paste" | "ol";
 
 let localRowCounter = 0;
 
-export function createChapterRow(title = "", id?: string): ChapterEditorRow {
+export function createChapterRow(
+  title = "",
+  id?: string,
+  startPage?: number | null,
+): ChapterEditorRow {
   localRowCounter += 1;
-  return id !== undefined
-    ? { key: `chapter-row-${localRowCounter}`, id, title }
-    : { key: `chapter-row-${localRowCounter}`, title };
+  const row: ChapterEditorRow =
+    id !== undefined
+      ? { key: `chapter-row-${localRowCounter}`, id, title }
+      : { key: `chapter-row-${localRowCounter}`, title };
+  if (startPage !== undefined) {
+    row.start_page = startPage;
+  }
+  return row;
 }
 
 export function chaptersToRows(chapters: readonly ChapterInput[]): ChapterEditorRow[] {
-  return chapters.map((chapter) => createChapterRow(chapter.title, chapter.id));
+  return chapters.map((chapter) => createChapterRow(chapter.title, chapter.id, chapter.start_page));
 }
 
 export function rowsToChapterInputs(rows: readonly ChapterEditorRow[]): ChapterInput[] {
   return rows
-    .map((row) => ({ id: row.id, title: row.title.trim() }))
+    .map((row) => ({ id: row.id, title: row.title.trim(), start_page: row.start_page }))
     .filter((chapter) => chapter.title.length > 0)
-    .map((chapter) => (chapter.id ? { id: chapter.id, title: chapter.title } : { title: chapter.title }));
+    .map((chapter) => {
+      const out: ChapterInput = chapter.id
+        ? { id: chapter.id, title: chapter.title }
+        : { title: chapter.title };
+      if (chapter.start_page !== undefined) {
+        out.start_page = chapter.start_page;
+      }
+      return out;
+    });
 }
 
 function normalizeOlLabel(entry: OpenLibraryTocEntry): string {
@@ -97,7 +115,7 @@ export function buildReplacedChapterRows(
     const matched = bucket?.shift();
     if (matched?.id) {
       preservedCount += 1;
-      return createChapterRow(trimmed, matched.id);
+      return createChapterRow(trimmed, matched.id, matched.start_page);
     }
     return createChapterRow(trimmed);
   });

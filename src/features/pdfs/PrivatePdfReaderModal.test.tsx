@@ -211,6 +211,7 @@ vi.mock("pdfjs-dist", () => {
   };
 });
 
+import { ApiError } from "@/api/client";
 import PrivatePdfReaderModal, { computeCappedScale } from "./PrivatePdfReaderModal";
 
 const samplePdf: EditionPDF = {
@@ -651,5 +652,307 @@ describe("PrivatePdfReaderModal", () => {
     fireEvent.pointerUp(stage, { pointerId: 1, clientX: 600, clientY: 300 });
 
     await waitFor(() => expect(screen.getByText(/page 3 of 10/i)).toBeInTheDocument());
+  });
+
+  it("flushes pending annotation edits immediately on Close/Escape instead of losing them", async () => {
+    const onClose = vi.fn();
+    render(
+      <PrivatePdfReaderModal
+        spaceId="s1"
+        bookId="b1"
+        editionId="e1"
+        bookTitle="Dune"
+        pdf={samplePdf}
+        onClose={onClose}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /bookmark this page/i })).not.toBeDisabled(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /bookmark this page/i }));
+    // Close immediately without waiting for debounce timer.
+    fireEvent.click(screen.getByRole("button", { name: /close reader/i }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(apiMock.putAnnotations).toHaveBeenCalledTimes(1);
+    expect(apiMock.putAnnotations.mock.calls[0]?.[3]).toMatchObject({
+      pdf_id: samplePdf.id,
+      version: "0",
+      bookmarks: [expect.objectContaining({ page: 1 })],
+    });
+  });
+
+  it("serializes edits during an in-flight save and awaits save completion on close", async () => {
+    const onClose = vi.fn();
+    let resolveFirst!: (val: unknown) => void;
+    let resolveSecond!: (val: unknown) => void;
+    let callCount = 0;
+    apiMock.putAnnotations.mockImplementation((_s, _b, _e, body) => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      return new Promise((resolve) => {
+        resolveSecond = resolve;
+      });
+    });
+
+    render(
+      <PrivatePdfReaderModal
+        spaceId="s1"
+        bookId="b1"
+        editionId="e1"
+        bookTitle="Dune"
+        pdf={samplePdf}
+        onClose={onClose}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /bookmark this page/i })).not.toBeDisabled(),
+    );
+
+    // Edit 1 -> trigger immediate flush via Close while PUT #1 stays in flight.
+    fireEvent.click(screen.getByRole("button", { name: /bookmark this page/i }));
+    fireEvent.click(screen.getByRole("button", { name: /close reader/i }));
+
+    await waitFor(() => expect(apiMock.putAnnotations).toHaveBeenCalledTimes(1));
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Edit 2 while PUT #1 is still in flight: must NOT abort PUT #1 or send a duplicate v0 PUT.
+    fireEvent.click(screen.getByRole("button", { name: /remove page bookmark/i }));
+    expect(apiMock.putAnnotations).toHaveBeenCalledTimes(1);
+
+    // Acknowledge PUT #1 with version "1" -> controller must automatically send PUT #2 with version "1".
+    await act(async () => {
+      resolveFirst({
+        pdf_id: samplePdf.id,
+        version: "1",
+        bookmarks: [{ page: 1, label: "Page 1", created_at: "2026-12-24T00:00:00Z" }],
+        pages: {},
+      });
+    });
+
+    await waitFor(() => expect(apiMock.putAnnotations).toHaveBeenCalledTimes(2));
+    expect(apiMock.putAnnotations.mock.calls[1]?.[3]).toMatchObject({
+      version: "1",
+      bookmarks: [],
+    });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Acknowledge PUT #2 -> pending Close now completes cleanly.
+    await act(async () => {
+      resolveSecond({
+        pdf_id: samplePdf.id,
+        version: "2",
+        bookmarks: [],
+        pages: {},
+      });
+    });
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("gates annotation editing during late initial load and surfaces retry on failed initial load", async () => {
+    let rejectLoad!: (err: Error) => void;
+    apiMock.getAnnotations.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectLoad = reject;
+        }),
+    );
+
+    render(
+      <PrivatePdfReaderModal
+        spaceId="s1"
+        bookId="b1"
+        editionId="e1"
+        bookTitle="Dune"
+        pdf={samplePdf}
+        onClose={vi.fn()}
+      />,
+    );
+
+    // While initial GET is in flight, annotation tools are gated (disabled).
+    expect(screen.getByRole("button", { name: /bookmark this page/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /pen tool/i })).toBeDisabled();
+
+    // Initial GET fails -> surfaces visible error + Retry button, keeps editing gated.
+    await act(async () => {
+      rejectLoad(new Error("network down"));
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(/could not load your private annotations/i),
+    );
+    expect(screen.getByRole("button", { name: /bookmark this page/i })).toBeDisabled();
+
+    // Clicking Retry reloads annotations and unlocks editing.
+    apiMock.getAnnotations.mockResolvedValueOnce({
+      pdf_id: samplePdf.id,
+      version: "3",
+      bookmarks: [{ page: 4, label: "Saved", created_at: "2026-12-24T00:00:00Z" }],
+      pages: {},
+    });
+    fireEvent.click(screen.getByRole("button", { name: /retry loading marks/i }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /bookmark this page/i })).not.toBeDisabled(),
+    );
+    expect(screen.getByRole("button", { name: /personal bookmarks/i })).toHaveTextContent("Bookmarks (1)");
+  });
+
+  it("preserves local work on true other-tab 409 conflict and prompts Reload or Discard on close", async () => {
+    const onClose = vi.fn();
+    apiMock.putAnnotations.mockRejectedValueOnce(
+      new ApiError(new Response(null, { status: 409 }), {
+        code: "stale_version",
+        message: "Stale version",
+        request_id: "req-1",
+      } as never),
+    );
+
+    render(
+      <PrivatePdfReaderModal
+        spaceId="s1"
+        bookId="b1"
+        editionId="e1"
+        bookTitle="Dune"
+        pdf={samplePdf}
+        onClose={onClose}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /bookmark this page/i })).not.toBeDisabled(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /bookmark this page/i }));
+    fireEvent.click(screen.getByRole("button", { name: /close reader/i }));
+
+    // 409 conflict must NOT close silently; local bookmark is preserved and close prompt is shown.
+    await waitFor(() =>
+      expect(screen.getByText(/unsaved private marks could not be saved/i)).toBeInTheDocument(),
+    );
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /personal bookmarks/i })).toHaveTextContent("Bookmarks (1)");
+
+    // Explicit "Discard and close" closes cleanly.
+    fireEvent.click(screen.getByRole("button", { name: /discard and close/i }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("syncs forward chapter boundaries and requests confirmation on backward chapter jumps", async () => {
+    vi.useFakeTimers();
+    const onSyncPage = vi.fn(
+      async (pageNum: number, opts?: { targetChapterId?: string | null; allowBackward?: boolean }) => {
+        if (opts?.targetChapterId === "ch-1" && !opts.allowBackward) {
+          return {
+            status: "confirm_backward" as const,
+            chapterId: "ch-1",
+            chapterTitle: "Chapter 1",
+            uncheckCount: 1,
+            page: pageNum,
+          };
+        }
+        return { status: "saved" as const };
+      },
+    );
+
+    render(
+      <PrivatePdfReaderModal
+        spaceId="s1"
+        bookId="b1"
+        editionId="e1"
+        bookTitle="Dune"
+        pdf={samplePdf}
+        edition={{
+          id: "e1",
+          label: "Hardcover",
+          isbn13: null,
+          ol_edition_id: null,
+          pages: 10,
+          toc_source: "manual",
+          version: "1",
+          total: 2,
+          chapters: [
+            { id: "ch-1", title: "Chapter 1", position: 0, start_page: 1 },
+            { id: "ch-2", title: "Chapter 2", position: 1, start_page: 3 },
+          ],
+        }}
+        onSyncPage={onSyncPage}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Navigate forward across boundary into Chapter 2 (page 3).
+    fireEvent.click(screen.getByRole("button", { name: /next/i }));
+    await act(async () => {
+      vi.advanceTimersByTime(850);
+      await Promise.resolve();
+    });
+    expect(onSyncPage).toHaveBeenCalledWith(3, { targetChapterId: "ch-2" });
+
+    // Navigate backward into Chapter 1 (page 1) -> surfaces confirmation instead of silently unchecking.
+    fireEvent.click(screen.getByRole("button", { name: /previous/i }));
+    await act(async () => {
+      vi.advanceTimersByTime(850);
+      await Promise.resolve();
+    });
+    expect(onSyncPage).toHaveBeenLastCalledWith(1, { targetChapterId: "ch-1" });
+    expect(screen.getByText(/would be unchecked/i)).toBeInTheDocument();
+
+    // Confirming "Move progress back" sends allowBackward: true.
+    fireEvent.click(screen.getByRole("button", { name: /move progress back/i }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onSyncPage).toHaveBeenLastCalledWith(1, { targetChapterId: "ch-1", allowBackward: true });
+  });
+
+  it("purges annotation, search, and outline UI state on fatal revocation or PDF mismatch", async () => {
+    apiMock.getAnnotations.mockResolvedValueOnce({
+      pdf_id: samplePdf.id,
+      version: "1",
+      bookmarks: [{ page: 2, label: "Private mark", created_at: "2026-12-24T00:00:00Z" }],
+      pages: {},
+    });
+
+    render(
+      <PrivatePdfReaderModal
+        spaceId="s1"
+        bookId="b1"
+        editionId="e1"
+        bookTitle="Dune"
+        pdf={samplePdf}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /personal bookmarks/i })).toHaveTextContent("Bookmarks (1)"),
+    );
+
+    // Open search and populate matches before revocation.
+    fireEvent.click(screen.getByRole("button", { name: /search in book/i }));
+    fireEvent.change(screen.getByLabelText(/search text in pdf/i), { target: { value: "keyword" } });
+    fireEvent.click(screen.getByRole("button", { name: /^find$/i }));
+    await waitFor(() => expect(screen.getByText(/match 1 of 1/i)).toBeInTheDocument());
+
+    // Trigger fatal revocation/mismatch.
+    await act(async () => {
+      pdfMock.triggerFatalRange?.(new Error("Membership revoked"));
+    });
+
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/membership revoked/i));
+    // All annotation/search/outline UI state is purged.
+    expect(screen.getByRole("button", { name: /personal bookmarks/i })).toHaveTextContent("Bookmarks (0)");
+    expect(screen.queryByText(/match 1 of 1/i)).not.toBeInTheDocument();
   });
 });

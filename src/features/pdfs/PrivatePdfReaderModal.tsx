@@ -60,6 +60,11 @@ import {
   type AnnotationTool,
   type DrawingTool,
 } from "./annotations";
+import {
+  createAnnotationPersistenceController,
+  type AnnotationPersistenceController,
+  type AnnotationPersistenceState,
+} from "./annotationPersistence";
 import { createBoundedRangeScheduler, createEditionPdfFetcher } from "./rangeTransport";
 import {
   extractPdfOutline,
@@ -74,6 +79,24 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 type LightingPreset = "daylight" | "lamp" | "candle" | "dark";
 type SidePanel = "none" | "search" | "outline" | "bookmarks";
 
+export type PageSyncResult =
+  | boolean
+  | void
+  | { status: "saved" }
+  | { status: "error"; message?: string }
+  | {
+      status: "confirm_backward";
+      chapterId: string;
+      chapterTitle: string;
+      uncheckCount: number;
+      page: number;
+    };
+
+export interface PageSyncOptions {
+  targetChapterId?: string | null;
+  allowBackward?: boolean;
+}
+
 export interface PrivatePdfReaderModalProps {
   spaceId: string;
   bookId: string;
@@ -81,9 +104,13 @@ export interface PrivatePdfReaderModalProps {
   bookTitle: string;
   pdf: EditionPDF;
   edition?: Edition | null;
+  currentUserId?: string | null;
   canEditBooks?: boolean;
   initialPage?: number | null;
-  onSyncPage?: (page: number) => Promise<boolean | void> | boolean | void;
+  onSyncPage?: (
+    page: number,
+    options?: PageSyncOptions,
+  ) => Promise<PageSyncResult> | PageSyncResult;
   onEditionUpdated?: (edition: Edition) => void;
   onClose: () => void;
 }
@@ -204,6 +231,7 @@ export default function PrivatePdfReaderModal({
   bookTitle,
   pdf,
   edition = null,
+  currentUserId = null,
   canEditBooks = false,
   initialPage,
   onSyncPage,
@@ -239,11 +267,23 @@ export default function PrivatePdfReaderModal({
   const [tool, setTool] = useState<AnnotationTool>("read");
   const [inkColor, setInkColor] = useState<string>(TOOL_DEFAULTS.pen.color);
   const [annHistory, setAnnHistory] = useState<AnnotationHistory>(() => createAnnotationHistory());
-  const [annLoaded, setAnnLoaded] = useState(false);
-  const [annSaving, setAnnSaving] = useState(false);
-  const [annError, setAnnError] = useState<string | null>(null);
-  const [annConflict, setAnnConflict] = useState(false);
+  const [annPersist, setAnnPersist] = useState<AnnotationPersistenceState>({
+    status: "loading",
+    saving: false,
+    dirty: false,
+    conflict: false,
+    error: null,
+    serverVersion: "0",
+  });
+  const [closingFlush, setClosingFlush] = useState(false);
+  const [closePrompt, setClosePrompt] = useState(false);
   const [activeStroke, setActiveStroke] = useState<PDFAnnotationStroke | null>(null);
+  const [pendingBackwardSync, setPendingBackwardSync] = useState<{
+    chapterId: string;
+    chapterTitle: string;
+    uncheckCount: number;
+    page: number;
+  } | null>(null);
 
   // In-book search
   const [searchQuery, setSearchQuery] = useState("");
@@ -287,8 +327,7 @@ export default function PrivatePdfReaderModal({
   const outlineControllerRef = useRef<AbortController | null>(null);
   const exportControllerRef = useRef<AbortController | null>(null);
 
-  const annVersionRef = useRef<string>("0");
-  const annDirtyRef = useRef<boolean>(false);
+  const persistenceRef = useRef<AnnotationPersistenceController | null>(null);
   const drawingPointerRef = useRef<number | null>(null);
   const activeStrokeRef = useRef<PDFAnnotationStroke | null>(null);
 
@@ -333,11 +372,16 @@ export default function PrivatePdfReaderModal({
   } | null>(null);
 
   const annotations = annHistory.present;
+  const annHistoryRef = useRef(annHistory);
+  annHistoryRef.current = annHistory;
+  const canEditAnnotations = annPersist.status === "ready" && !error;
   const logicalPage = Math.max(1, page - pdf.printed_page_offset);
   const activeChapter = useMemo(
     () => findChapterForPage(edition?.chapters, logicalPage),
     [edition?.chapters, logicalPage],
   );
+  const activeChapterRef = useRef(activeChapter);
+  activeChapterRef.current = activeChapter;
   const isCurrentPageBookmarked = useMemo(
     () => annotations.bookmarks.some((bm) => bm.page === page),
     [annotations.bookmarks, page],
@@ -390,90 +434,85 @@ export default function PrivatePdfReaderModal({
   }, []);
 
   // Close and purge memory immediately if the Shelf session changes or expires.
-  useEffect(() => onSessionInvalidated(() => onCloseRef.current()), []);
-
-  // Load personal private annotations for this user & live PDF ID.
-  const reloadAnnotations = useCallback(
-    async (signal?: AbortSignal) => {
-      try {
-        const data = await getEditionPdfAnnotations(spaceId, bookId, editionId, pdf.id, signal);
-        if (signal?.aborted) return;
-        annVersionRef.current = data.version;
-        annDirtyRef.current = false;
-        setAnnHistory(
-          createAnnotationHistory({
-            bookmarks: data.bookmarks ?? [],
-            pages: data.pages ?? {},
-          }),
-        );
-        setAnnConflict(false);
-        setAnnError(null);
-        setAnnLoaded(true);
-      } catch (cause) {
-        if (signal?.aborted) return;
-        setAnnLoaded(true);
-        // Do not block reading if annotations fail to load.
-        if (cause instanceof ApiError && cause.status === 409) {
-          setAnnError("This PDF was replaced. Reopen the reader to load the latest file.");
-        }
-      }
-    },
-    [spaceId, bookId, editionId, pdf.id],
+  useEffect(
+    () =>
+      onSessionInvalidated(() => {
+        persistenceRef.current?.purge();
+        onCloseRef.current();
+      }),
+    [],
   );
 
+  // Single serialized annotation persistence controller scoped to (pdf.id, currentUserId).
   useEffect(() => {
-    const controller = new AbortController();
-    setAnnLoaded(false);
-    void reloadAnnotations(controller.signal);
-    return () => controller.abort();
-  }, [reloadAnnotations]);
+    setAnnHistory(createAnnotationHistory());
+    setClosePrompt(false);
+    setClosingFlush(false);
 
-  // Debounced auto-save of personal annotations with optimistic version check.
-  useEffect(() => {
-    if (!annLoaded || !annDirtyRef.current || error) return;
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      if (!annDirtyRef.current || controller.signal.aborted) return;
-      setAnnSaving(true);
-      void putEditionPdfAnnotations(
-        spaceId,
-        bookId,
-        editionId,
-        {
-          pdf_id: pdf.id,
-          version: annVersionRef.current,
-          bookmarks: annotations.bookmarks,
-          pages: annotations.pages,
-        },
-        controller.signal,
-      )
-        .then((saved) => {
-          if (controller.signal.aborted) return;
-          annVersionRef.current = saved.version;
-          annDirtyRef.current = false;
-          setAnnConflict(false);
-          setAnnError(null);
-        })
-        .catch((cause: unknown) => {
-          if (controller.signal.aborted) return;
-          if (cause instanceof ApiError && cause.status === 409) {
-            setAnnConflict(true);
-            setAnnError("Your annotations were updated in another tab. Reload before saving.");
-          } else {
-            setAnnError("Could not save your private annotations.");
-          }
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) {
-            setAnnSaving(false);
-          }
-        });
-    }, 700);
+    const ctrl = createAnnotationPersistenceController({
+      pdfId: pdf.id,
+      loadAnnotations: (signal) =>
+        getEditionPdfAnnotations(spaceId, bookId, editionId, pdf.id, signal),
+      saveAnnotations: (body, signal) =>
+        putEditionPdfAnnotations(spaceId, bookId, editionId, body, signal),
+      onLoaded: (snapshot) => {
+        setAnnHistory(createAnnotationHistory(snapshot));
+      },
+      onStateChange: (next) => {
+        setAnnPersist(next);
+      },
+    });
+    persistenceRef.current = ctrl;
+    void ctrl.load();
+
     return () => {
-      controller.abort();
-      window.clearTimeout(timer);
+      ctrl.purge();
+      if (persistenceRef.current === ctrl) {
+        persistenceRef.current = null;
+      }
     };
-  }, [annotations, annLoaded, error, spaceId, bookId, editionId, pdf.id]);
+  }, [spaceId, bookId, editionId, pdf.id, currentUserId]);
+
+  const reloadAnnotations = useCallback(async () => {
+    setClosePrompt(false);
+    await persistenceRef.current?.load();
+  }, []);
+
+  const requestClose = useCallback(() => {
+    const ctrl = persistenceRef.current;
+    if (!ctrl || error) {
+      ctrl?.purge();
+      onCloseRef.current();
+      return;
+    }
+    const st = ctrl.getState();
+    if (!st.dirty && !st.saving && !st.conflict) {
+      onCloseRef.current();
+      return;
+    }
+    if (st.conflict) {
+      setClosePrompt(true);
+      return;
+    }
+    setClosingFlush(true);
+    void ctrl
+      .flush()
+      .then((ok) => {
+        setClosingFlush(false);
+        if (ok) {
+          onCloseRef.current();
+        } else {
+          setClosePrompt(true);
+        }
+      })
+      .catch(() => {
+        setClosingFlush(false);
+        setClosePrompt(true);
+      });
+  }, [error]);
+
+  const requestCloseRef = useRef(requestClose);
+  requestCloseRef.current = requestClose;
 
   // Load PDF document via authenticated bounded Range transport pinned to pdf.id.
   useEffect(() => {
@@ -498,7 +537,28 @@ export default function PrivatePdfReaderModal({
       docRef.current = null;
       if (doc) void doc.cleanup();
       if (loadingTask) void loadingTask.destroy().catch(() => {});
+      persistenceRef.current?.purge();
       purgeVisualResources();
+      // Purge all sensitive annotation, search, and outline UI state immediately.
+      setAnnHistory(createAnnotationHistory());
+      activeStrokeRef.current = null;
+      setActiveStroke(null);
+      setSearchQuery("");
+      setSearchMatches([]);
+      setSearchIndex(0);
+      setSearching(false);
+      setSearchProgress(null);
+      setOutlineEntries(null);
+      setOutlineLoading(false);
+      setImportDrafts(null);
+      setImportConfirm(null);
+      setImportError(null);
+      setImportSuccess(null);
+      setPanel("none");
+      setLoupeEnabled(false);
+      setLoupePos(null);
+      setPendingBackwardSync(null);
+      setClosePrompt(false);
       setLoading(false);
       setError(cause.message || "Your access to this private PDF ended or the stream was interrupted.");
     };
@@ -577,14 +637,35 @@ export default function PrivatePdfReaderModal({
     const timer = window.setTimeout(() => {
       const activeSync = onSyncPageRef.current;
       if (!activeSync || cancelled) return;
-      void Promise.resolve(activeSync(nextLogical))
+      const chapter = activeChapterRef.current;
+      const call = chapter
+        ? activeSync(nextLogical, { targetChapterId: chapter.id })
+        : activeSync(nextLogical);
+      void Promise.resolve(call)
         .then((result) => {
           if (cancelled) return;
           if (result === false) {
             setSyncError("Could not save your reading page.");
             return;
           }
+          if (result && typeof result === "object") {
+            if (result.status === "error") {
+              setSyncError(result.message ?? "Could not save your reading page.");
+              return;
+            }
+            if (result.status === "confirm_backward") {
+              setPendingBackwardSync({
+                chapterId: result.chapterId,
+                chapterTitle: result.chapterTitle,
+                uncheckCount: result.uncheckCount,
+                page: result.page,
+              });
+              setSyncError(null);
+              return;
+            }
+          }
           lastSyncedRef.current = { pdfId: pdf.id, page: nextLogical };
+          setPendingBackwardSync(null);
           setSyncError(null);
         })
         .catch(() => {
@@ -641,7 +722,7 @@ export default function PrivatePdfReaderModal({
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
-        onCloseRef.current();
+        requestCloseRef.current();
         return;
       }
       if (isEditableTarget(event.target)) return;
@@ -1064,14 +1145,18 @@ export default function PrivatePdfReaderModal({
 
   const applyAnnotationMutation = useCallback(
     (updater: (prev: typeof annotations) => typeof annotations) => {
-      annDirtyRef.current = true;
-      setAnnHistory((prev) => pushAnnotationHistory(prev, updater(prev.present)));
+      const ctrl = persistenceRef.current;
+      if (!ctrl || ctrl.getState().status !== "ready") return;
+      const next = pushAnnotationHistory(annHistoryRef.current, updater(annHistoryRef.current.present));
+      annHistoryRef.current = next;
+      setAnnHistory(next);
+      ctrl.enqueueEdit(next.present);
     },
     [],
   );
 
   const handleOverlayPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (tool === "read" || error || loading) return;
+    if (tool === "read" || error || loading || !canEditAnnotations) return;
     event.stopPropagation();
     const pt = getNormalizedPoint(event);
 
@@ -1146,15 +1231,21 @@ export default function PrivatePdfReaderModal({
   };
 
   const handleUndo = () => {
-    if (annHistory.past.length === 0) return;
-    annDirtyRef.current = true;
-    setAnnHistory((prev) => undoAnnotationHistory(prev));
+    const ctrl = persistenceRef.current;
+    if (!ctrl || ctrl.getState().status !== "ready" || annHistoryRef.current.past.length === 0) return;
+    const next = undoAnnotationHistory(annHistoryRef.current);
+    annHistoryRef.current = next;
+    setAnnHistory(next);
+    ctrl.enqueueEdit(next.present);
   };
 
   const handleRedo = () => {
-    if (annHistory.future.length === 0) return;
-    annDirtyRef.current = true;
-    setAnnHistory((prev) => redoAnnotationHistory(prev));
+    const ctrl = persistenceRef.current;
+    if (!ctrl || ctrl.getState().status !== "ready" || annHistoryRef.current.future.length === 0) return;
+    const next = redoAnnotationHistory(annHistoryRef.current);
+    annHistoryRef.current = next;
+    setAnnHistory(next);
+    ctrl.enqueueEdit(next.present);
   };
 
   const handleToggleBookmark = () => {
@@ -1432,11 +1523,12 @@ export default function PrivatePdfReaderModal({
             <button
               key={id}
               type="button"
+              disabled={!canEditAnnotations}
               onClick={() => selectTool(tool === id ? "read" : id)}
               aria-label={label}
               aria-pressed={tool === id}
               title={label}
-              className={`rounded-lg p-1.5 text-xs transition ${
+              className={`rounded-lg p-1.5 text-xs transition disabled:opacity-35 ${
                 tool === id ? "bg-amber-400/25 text-amber-200" : "text-white/65 hover:bg-white/10"
               }`}
             >
@@ -1465,7 +1557,7 @@ export default function PrivatePdfReaderModal({
           <button
             type="button"
             onClick={handleUndo}
-            disabled={annHistory.past.length === 0}
+            disabled={!canEditAnnotations || annHistory.past.length === 0}
             aria-label="Undo annotation"
             title="Undo"
             className="rounded-lg p-1.5 text-white/65 hover:bg-white/10 disabled:opacity-35"
@@ -1475,7 +1567,7 @@ export default function PrivatePdfReaderModal({
           <button
             type="button"
             onClick={handleRedo}
-            disabled={annHistory.future.length === 0}
+            disabled={!canEditAnnotations || annHistory.future.length === 0}
             aria-label="Redo annotation"
             title="Redo"
             className="rounded-lg p-1.5 text-white/65 hover:bg-white/10 disabled:opacity-35"
@@ -1485,10 +1577,11 @@ export default function PrivatePdfReaderModal({
           <button
             type="button"
             onClick={handleToggleBookmark}
+            disabled={!canEditAnnotations}
             aria-label={isCurrentPageBookmarked ? "Remove page bookmark" : "Bookmark this page"}
             aria-pressed={isCurrentPageBookmarked}
             title="Bookmark page"
-            className={`rounded-lg p-1.5 text-xs transition ${
+            className={`rounded-lg p-1.5 text-xs transition disabled:opacity-35 ${
               isCurrentPageBookmarked ? "bg-amber-400/25 text-amber-200" : "text-white/65 hover:bg-white/10"
             }`}
           >
@@ -1632,9 +1725,10 @@ export default function PrivatePdfReaderModal({
           <button
             ref={closeButtonRef}
             type="button"
-            onClick={() => onCloseRef.current()}
+            disabled={closingFlush}
+            onClick={() => requestClose()}
             aria-label="Close reader"
-            className="rounded-lg p-1.5 text-white/80 hover:bg-white/10"
+            className="rounded-lg p-1.5 text-white/80 hover:bg-white/10 disabled:opacity-40"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -2006,11 +2100,25 @@ export default function PrivatePdfReaderModal({
           <span>Next</span>
           <ChevronRight className="h-4 w-4" aria-hidden="true" />
         </Button>
-        {annSaving ? <span className="text-white/55">Saving marks…</span> : null}
-        {annError ? (
+        {closingFlush || annPersist.saving ? (
+          <span className="text-white/55">Saving marks…</span>
+        ) : null}
+        {annPersist.status === "load_error" && annPersist.error ? (
+          <span role="alert" className="flex items-center gap-2 text-amber-300">
+            <span>{annPersist.error}</span>
+            <button
+              type="button"
+              onClick={() => void reloadAnnotations()}
+              className="underline hover:text-white"
+            >
+              Retry loading marks
+            </button>
+          </span>
+        ) : null}
+        {annPersist.status !== "load_error" && annPersist.error ? (
           <span role="status" className="flex items-center gap-2 text-amber-300">
-            <span>{annError}</span>
-            {annConflict ? (
+            <span>{annPersist.error}</span>
+            {annPersist.conflict ? (
               <button
                 type="button"
                 onClick={() => void reloadAnnotations()}
@@ -2018,7 +2126,97 @@ export default function PrivatePdfReaderModal({
               >
                 Reload
               </button>
-            ) : null}
+            ) : (
+              <button
+                type="button"
+                onClick={() => void persistenceRef.current?.retrySave()}
+                className="underline hover:text-white"
+              >
+                Retry save
+              </button>
+            )}
+          </span>
+        ) : null}
+        {closePrompt ? (
+          <span role="alert" className="flex items-center gap-2 rounded bg-amber-950/90 px-2.5 py-1 text-amber-100">
+            <span>Unsaved private marks could not be saved.</span>
+            {!annPersist.conflict ? (
+              <button
+                type="button"
+                onClick={() => requestClose()}
+                className="underline hover:text-white"
+              >
+                Retry save
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void reloadAnnotations()}
+                className="underline hover:text-white"
+              >
+                Reload server marks
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                persistenceRef.current?.purge();
+                setClosePrompt(false);
+                onCloseRef.current();
+              }}
+              className="underline hover:text-white"
+            >
+              Discard and close
+            </button>
+          </span>
+        ) : null}
+        {pendingBackwardSync ? (
+          <span role="status" className="flex items-center gap-2 rounded bg-amber-950/80 px-2.5 py-1 text-amber-100">
+            <span>
+              Page {pendingBackwardSync.page} is in {pendingBackwardSync.chapterTitle} (
+              {pendingBackwardSync.uncheckCount} completed{" "}
+              {pendingBackwardSync.uncheckCount === 1 ? "chapter" : "chapters"} would be unchecked).
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                const pending = pendingBackwardSync;
+                const activeSync = onSyncPageRef.current;
+                if (!activeSync) return;
+                void Promise.resolve(
+                  activeSync(pending.page, {
+                    targetChapterId: pending.chapterId,
+                    allowBackward: true,
+                  }),
+                )
+                  .then((result) => {
+                    if (result === false || (result && typeof result === "object" && result.status === "error")) {
+                      setSyncError(
+                        result && typeof result === "object" && result.message
+                          ? result.message
+                          : "Could not save your reading page.",
+                      );
+                      return;
+                    }
+                    lastSyncedRef.current = { pdfId: pdf.id, page: pending.page };
+                    setPendingBackwardSync(null);
+                    setSyncError(null);
+                  })
+                  .catch(() => {
+                    setSyncError("Could not save your reading page.");
+                  });
+              }}
+              className="underline hover:text-white"
+            >
+              Move progress back
+            </button>
+            <button
+              type="button"
+              onClick={() => setPendingBackwardSync(null)}
+              className="underline hover:text-white"
+            >
+              Keep current chapter
+            </button>
           </span>
         ) : null}
         {exportStatus ? (

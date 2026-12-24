@@ -49,6 +49,7 @@ func (r routes) replaceChapters(w http.ResponseWriter, req *http.Request) {
 	ids := make([]uuid.UUID, len(input.Chapters))
 	titles := make([]string, len(input.Chapters))
 	startPages := make([]*int, len(input.Chapters))
+	hasStartPage := make([]bool, len(input.Chapters))
 	retain := make(map[uuid.UUID]bool)
 	survivors := make([]uuid.UUID, 0, len(input.Chapters))
 	for i, chapter := range input.Chapters {
@@ -62,6 +63,7 @@ func (r routes) replaceChapters(w http.ResponseWriter, req *http.Request) {
 		}
 		titles[i] = strings.TrimSpace(chapter.Title)
 		startPages[i] = chapter.StartPage.value
+		hasStartPage[i] = chapter.StartPage.present
 		if !chapter.ID.present {
 			ids[i] = uuid.New()
 			continue
@@ -87,9 +89,11 @@ func (r routes) replaceChapters(w http.ResponseWriter, req *http.Request) {
 		if err != nil {
 			return err
 		}
+		existingStartPages := make(map[uuid.UUID]*int, len(existing.Chapters))
 		omitted := make([]uuid.UUID, 0, len(existing.Chapters))
 		maxPosition, retained := -1, 0
 		for _, chapter := range existing.Chapters {
+			existingStartPages[chapter.ID] = chapter.StartPage
 			maxPosition = max(maxPosition, chapter.Position)
 			if retain[chapter.ID] {
 				retained++
@@ -99,6 +103,13 @@ func (r routes) replaceChapters(w http.ResponseWriter, req *http.Request) {
 		}
 		if retained != len(survivors) {
 			return httpx.Invalid("chapters")
+		}
+		for i, id := range ids {
+			if !hasStartPage[i] {
+				if prev, ok := existingStartPages[id]; ok {
+					startPages[i] = prev
+				}
+			}
 		}
 		if len(omitted) > 0 {
 			if err := confirmChapterRemoval(ctx, tx, spaceID, bookID, editionID, version, omitted, input.Confirm); err != nil {

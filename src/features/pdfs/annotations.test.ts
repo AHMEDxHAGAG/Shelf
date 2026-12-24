@@ -12,6 +12,11 @@ import {
   findChapterForPage,
   searchPdfDocument,
 } from "./searchAndOutline";
+import {
+  buildReplacedChapterRows,
+  chaptersToRows,
+  rowsToChapterInputs,
+} from "@/features/chapters/ChapterEditor";
 import type { Chapter, PDFAnnotationStroke } from "./api";
 
 describe("annotation history and hit-testing", () => {
@@ -163,5 +168,32 @@ describe("searchPdfDocument, extractPdfOutline, and findChapterForPage", () => {
     expect(findChapterForPage(chapters, 12)?.id).toBe("c2");
     expect(findChapterForPage(chapters, 30)?.id).toBe("c3");
     expect(findChapterForPage([{ id: "c0", title: "No pages", position: 0 }], 5)).toBeNull();
+  });
+
+  it("preserves imported start_page boundaries through ChapterEditor row conversions", () => {
+    const initial = [
+      { id: "c1", title: "Chapter 1", start_page: 1 },
+      { id: "c2", title: "Chapter 2", start_page: 18 },
+      { id: "c3", title: "Chapter 3" },
+    ];
+    const rows = chaptersToRows(initial);
+    // Simulate rename and reorder in ChapterEditor.
+    const reordered = [
+      { ...rows[1]!, title: "Chapter Two" },
+      rows[0]!,
+      rows[2]!,
+    ];
+    const inputs = rowsToChapterInputs(reordered);
+    expect(inputs).toEqual([
+      { id: "c2", title: "Chapter Two", start_page: 18 },
+      { id: "c1", title: "Chapter 1", start_page: 1 },
+      { id: "c3", title: "Chapter 3" },
+    ]);
+
+    const replaced = buildReplacedChapterRows(rows, ["Chapter 1", "New Chapter"]);
+    expect(rowsToChapterInputs(replaced.rows)).toEqual([
+      { id: "c1", title: "Chapter 1", start_page: 1 },
+      { title: "New Chapter" },
+    ]);
   });
 });

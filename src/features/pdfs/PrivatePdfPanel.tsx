@@ -11,6 +11,10 @@ import {
   type EditionPDF,
 } from "./api";
 
+import type { PageSyncOptions, PageSyncResult } from "./PrivatePdfReaderModal";
+
+export type { PageSyncOptions, PageSyncResult };
+
 const LazyPrivatePdfReaderModal = lazy(() => import("./PrivatePdfReaderModal"));
 
 export interface PrivatePdfPanelProps {
@@ -24,7 +28,10 @@ export interface PrivatePdfPanelProps {
   canEditBooks?: boolean;
   canManageAnyPdf: boolean;
   initialPage?: number | null;
-  onSyncPage?: (page: number) => Promise<boolean | void> | boolean | void;
+  onSyncPage?: (
+    page: number,
+    options?: PageSyncOptions,
+  ) => Promise<PageSyncResult> | PageSyncResult;
   onEditionUpdated?: (edition: Edition) => void;
 }
 
@@ -318,6 +325,7 @@ export function PrivatePdfPanel({
             bookTitle={bookTitle}
             pdf={pdf}
             edition={edition}
+            currentUserId={currentUserId}
             canEditBooks={canEditBooks}
             initialPage={initialPage}
             onSyncPage={onSyncPage}

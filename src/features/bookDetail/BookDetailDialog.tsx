@@ -45,7 +45,9 @@ import {
 import { handleTabKeys } from "@/ui/tabKeys";
 
 import { PageBookmark } from "./PageBookmark";
-import { PrivatePdfPanel } from "@/features/pdfs";
+import { PrivatePdfPanel, type PageSyncOptions, type PageSyncResult } from "@/features/pdfs";
+
+export type { PageSyncOptions, PageSyncResult };
 
 type Book = components["schemas"]["Book"];
 type Chapter = components["schemas"]["Chapter"];
@@ -81,6 +83,7 @@ export interface BookDetailDialogProps {
     chapterId?: string | null,
   ) => Promise<boolean | void> | boolean | void;
   onSetPageBookmark?: (chapterId: string, page: number | null) => Promise<boolean>;
+  onSyncReadingPage?: (page: number, options?: PageSyncOptions) => Promise<PageSyncResult>;
   onSelectEdition?: (editionId: string) => Promise<void> | void;
   onEditMetadata?: () => void;
   onEditChapters?: () => void;
@@ -624,6 +627,7 @@ export function BookDetailDialog({
   onToggleChapter,
   onSetPosition,
   onSetPageBookmark,
+  onSyncReadingPage,
   onSelectEdition,
   onEditMetadata,
   onEditChapters,
@@ -1779,17 +1783,20 @@ export function BookDetailDialog({
                   initialPage={progress?.mine?.edition_id === edition.id ? progress.mine.current_page ?? null : null}
                   onEditionUpdated={onEditionUpdated}
                   onSyncPage={
-                    canTrackProgress &&
-                    onSetPageBookmark &&
-                    progress?.mine?.edition_id === edition.id &&
-                    progress.mine.current_chapter_id
-                      ? (page) => {
-                          const chapterId = progress.mine?.current_chapter_id;
-                          if (chapterId && progress.mine?.edition_id === edition.id) {
-                            return onSetPageBookmark(chapterId, page);
-                          }
-                          return false;
-                        }
+                    canTrackProgress
+                      ? onSyncReadingPage
+                        ? (page, options) => onSyncReadingPage(page, options)
+                        : onSetPageBookmark &&
+                            progress?.mine?.edition_id === edition.id &&
+                            progress.mine.current_chapter_id
+                          ? (page) => {
+                              const chapterId = progress.mine?.current_chapter_id;
+                              if (chapterId && progress.mine?.edition_id === edition.id) {
+                                return onSetPageBookmark(chapterId, page);
+                              }
+                              return false;
+                            }
+                          : undefined
                       : undefined
                   }
                 />
