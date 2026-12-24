@@ -189,6 +189,100 @@ describe("Shelf3D vertical scrolling and fluid layout", () => {
     expect(screen.getAllByRole("button", { name: /Book Title/ })).toHaveLength(60);
   });
 
+  it("does not oscillate data-compact between 620px and 627px when compact padding shifts (#16)", () => {
+    const resizeObserver = stubResizeObserver();
+    const realGetComputedStyle = window.getComputedStyle.bind(window);
+
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+      const style = realGetComputedStyle(el, pseudo);
+      if (el instanceof HTMLElement && el.classList.contains("shelf3d")) {
+        const frame = el.hasAttribute("data-compact") ? "10px" : "14px";
+        return new Proxy(style, {
+          get(target, prop) {
+            if (prop === "paddingLeft" || prop === "paddingRight") return frame;
+            const value = Reflect.get(target, prop, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+      }
+      return style;
+    });
+
+    const books = makeBooks(20);
+    const { container } = render(<Shelf3D books={books} onSelectBook={vi.fn()} />);
+    const shelfEl = container.querySelector<HTMLElement>(".shelf3d")!;
+
+    const contentBoxWidth = () => {
+      const { paddingLeft, paddingRight } = getComputedStyle(shelfEl);
+      return shelfEl.clientWidth - (parseFloat(paddingLeft) + parseFloat(paddingRight));
+    };
+
+    const resizeAndSettle = (nextClientWidth: number) => {
+      const maxIterations = 10;
+      let transitions = 0;
+      let lastCompact = shelfEl.hasAttribute("data-compact");
+      let lastContentWidth = contentBoxWidth();
+
+      setShelfClientWidth(shelfEl, nextClientWidth);
+      act(() => resizeObserver.trigger());
+
+      let iterations = 1;
+      while (iterations < maxIterations) {
+        const currentCompact = shelfEl.hasAttribute("data-compact");
+        if (currentCompact !== lastCompact) {
+          transitions += 1;
+          lastCompact = currentCompact;
+        }
+        const currentContentWidth = contentBoxWidth();
+        if (currentContentWidth === lastContentWidth) break;
+        lastContentWidth = currentContentWidth;
+        act(() => resizeObserver.trigger());
+        iterations += 1;
+      }
+
+      return { iterations, transitions, contentWidth: contentBoxWidth() };
+    };
+
+    // Every width in the former 620-627px oscillation band stays stably non-compact
+    // and packs books using desktop metrics (usable 544-551px -> 9 spines/row).
+    for (const width of [620, 621, 622, 623, 624, 625, 626, 627]) {
+      const result = resizeAndSettle(width);
+      expect(result.iterations).toBeLessThan(10);
+      expect(result.transitions).toBe(0);
+      expect(result.contentWidth).toBe(width - 28);
+      expect(shelfEl).not.toHaveAttribute("data-compact");
+      expect(screen.getByText("Shelf 01 · 9 books")).toBeInTheDocument();
+      expect(screen.getByText("Shelf 02 · 9 books")).toBeInTheDocument();
+      expect(screen.getByText("Shelf 03 · 2 books")).toBeInTheDocument();
+    }
+
+    // Crossing down into compact mode (599px) settles once padding drops 14px -> 10px
+    // (content 579px, inset 14px, usable 551px -> 11 spines/row).
+    const enteredCompact = resizeAndSettle(599);
+    expect(enteredCompact.iterations).toBeLessThan(10);
+    expect(enteredCompact.transitions).toBe(1);
+    expect(enteredCompact.contentWidth).toBe(579);
+    expect(shelfEl).toHaveAttribute("data-compact", "true");
+    expect(screen.getByText("Shelf 01 · 11 books")).toBeInTheDocument();
+    expect(screen.getByText("Shelf 02 · 9 books")).toBeInTheDocument();
+
+    // Crossing back up to the former oscillation band (624px) settles stably non-compact.
+    const returnedToBand = resizeAndSettle(624);
+    expect(returnedToBand.iterations).toBeLessThan(10);
+    expect(returnedToBand.transitions).toBe(1);
+    expect(returnedToBand.contentWidth).toBe(596);
+    expect(shelfEl).not.toHaveAttribute("data-compact");
+    expect(screen.getByText("Shelf 01 · 9 books")).toBeInTheDocument();
+
+    // Right at the 600px boundary (non-compact, content 572px, usable 524px -> 9 spines/row).
+    const atBoundary = resizeAndSettle(600);
+    expect(atBoundary.iterations).toBeLessThan(10);
+    expect(atBoundary.transitions).toBe(0);
+    expect(atBoundary.contentWidth).toBe(572);
+    expect(shelfEl).not.toHaveAttribute("data-compact");
+    expect(screen.getByText("Shelf 01 · 9 books")).toBeInTheDocument();
+  });
+
   it("marks only the first shelf row (row 0) and its slots with data-first-row", () => {
     const books = makeBooks(51);
     const { container } = render(<Shelf3D books={books} onSelectBook={vi.fn()} />);
