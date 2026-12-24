@@ -235,8 +235,10 @@ describe("TrashPanel permanent deletion (#48)", () => {
     const { onTrashCountChange } = renderPanel();
 
     await screen.findByRole("button", { name: /restore dune/i });
+    await waitFor(() => {
+      expect(onTrashCountChange).toHaveBeenCalledWith(1);
+    });
     expect(onTrashCountChange).not.toHaveBeenCalledWith(null);
-    expect(onTrashCountChange).toHaveBeenCalledWith(1);
   });
 
   it("searches trash via q while total_count still reports the entire trash", async () => {
@@ -297,7 +299,9 @@ describe("TrashPanel permanent deletion (#48)", () => {
     const dialog = await screen.findByRole("alertdialog", { name: /delete dune permanently\?/i });
     expect(within(dialog).getByText(/only this book/i)).toBeInTheDocument();
     // Opening confirmation focuses the non-destructive Cancel button.
-    expect(within(dialog).getByRole("button", { name: /^cancel$/i })).toHaveFocus();
+    await waitFor(() => {
+      expect(within(dialog).getByRole("button", { name: /^cancel$/i })).toHaveFocus();
+    });
 
     fireEvent.click(within(dialog).getByRole("button", { name: /^cancel$/i }));
     expect(fake.deleteCalls).toHaveLength(0);
