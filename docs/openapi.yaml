@@ -371,6 +371,52 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/transfer-ownership:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    post:
+      tags: [spaces]
+      summary: Transfer space ownership
+      operationId: transferSpaceOwnership
+      x-shelf-permission: O
+      description: Atomically promotes an active recipient to owner, updates the active owner witness, bumps the space revision, and applies previous_owner_action to the actor.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferOwnership'
+      responses:
+        '200':
+          description: Ownership transferred. space is null when previous_owner_action is leave.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferOwnershipResult'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /spaces/{spaceId}/members:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
@@ -3579,6 +3625,33 @@ components:
           pattern: \S
         revision:
           $ref: '#/components/schemas/Version'
+    TransferOwnership:
+      type: object
+      additionalProperties: false
+      required: [revision, target_user_id, target_version, previous_owner_action]
+      properties:
+        revision:
+          $ref: '#/components/schemas/Version'
+        target_user_id:
+          type: string
+          minLength: 1
+          pattern: \S
+        target_version:
+          $ref: '#/components/schemas/Version'
+        previous_owner_action:
+          type: string
+          enum: [reader, leave, stay_owner]
+    TransferOwnershipResult:
+      type: object
+      additionalProperties: false
+      required: [space, successor]
+      properties:
+        space:
+          oneOf:
+            - $ref: '#/components/schemas/Space'
+            - type: 'null'
+        successor:
+          $ref: '#/components/schemas/Member'
     UpdateMember:
       type: object
       description: An owner has all flags enabled. Demotion supplies explicit replacement flags.

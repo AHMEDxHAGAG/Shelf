@@ -1,4 +1,8 @@
-export { MembersPanel, type MembersPanelProps } from "./MembersPanel";
+export {
+  MembersPanel,
+  type MembersPanelProps,
+  type OwnershipTransferResult,
+} from "./MembersPanel";
 export {
   FLAG_DESCRIPTORS,
   MEMBER_PRESETS,
