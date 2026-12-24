@@ -128,6 +128,45 @@ describe("Shelf API client", () => {
     expect(transport).toHaveBeenCalledTimes(2);
   });
 
+  it("follows next_cursor across shelf snapshot pages and drops ETag if revision changes", async () => {
+    confirmSession("reader", setAccessToken(token("reader", 600), "reader"));
+    const etag = 'W/"shelf-10"';
+    const book1 = { id: "b1", title: "First", author: "A", cover: null, version: "1", readers: [] };
+    const book2 = { id: "b2", title: "Second", author: "B", cover: null, version: "1", readers: [] };
+
+    const matchingTransport = vi.fn(async (request: Request) => {
+      const url = new URL(request.url);
+      if (!url.searchParams.has("cursor")) {
+        return Response.json({ books: [book1], revision: "10", next_cursor: "c1" }, { headers: { ETag: etag } });
+      }
+      expect(url.searchParams.get("cursor")).toBe("c1");
+      return Response.json({ books: [book2], revision: "10" }, { headers: { ETag: 'W/"shelf-10-p2"' } });
+    });
+    vi.stubGlobal("fetch", matchingTransport);
+
+    await expect(getShelfSnapshot("space-1")).resolves.toEqual({
+      status: 200,
+      etag,
+      snapshot: { revision: "10", books: [book1, book2] },
+    });
+    expect(matchingTransport).toHaveBeenCalledTimes(2);
+
+    const tornTransport = vi.fn(async (request: Request) => {
+      const url = new URL(request.url);
+      if (!url.searchParams.has("cursor")) {
+        return Response.json({ books: [book1], revision: "10", next_cursor: "c1" }, { headers: { ETag: etag } });
+      }
+      return Response.json({ books: [book2], revision: "11" }, { headers: { ETag: 'W/"shelf-11-p2"' } });
+    });
+    vi.stubGlobal("fetch", tornTransport);
+
+    await expect(getShelfSnapshot("space-1")).resolves.toEqual({
+      status: 200,
+      etag: null,
+      snapshot: { revision: "11", books: [book1, book2] },
+    });
+  });
+
   it("wraps non-JSON errors on the public health route without refreshing", async () => {
     const transport = vi.fn(async (request: Request) => {
       expect(request.url).toMatch(/\/api\/v1\/health$/);

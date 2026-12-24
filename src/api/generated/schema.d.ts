@@ -1446,6 +1446,8 @@ export interface components {
         Snapshot: {
             revision: components["schemas"]["Version"];
             books: components["schemas"]["Card"][];
+            /** @description Opaque cursor to fetch the next shelf snapshot page when capped. */
+            next_cursor?: string | null;
         };
         Hit: {
             /** @enum {string} */
@@ -2301,6 +2303,10 @@ export interface components {
         Cursor: string;
         /** @description Maximum items per page. */
         Limit: number;
+        /** @description Maximum items per page for list endpoints. */
+        ListLimit: number;
+        /** @description Maximum books returned in a shelf snapshot page. */
+        ShelfLimit: number;
         /** @description Title, author, ISBN or general search text. */
         SearchQuery: string;
         /** @description Optional ISO 639 language code (2-3 letters) or "all" to filter search results. Defaults to unrestricted/all languages. */
@@ -2326,6 +2332,8 @@ export interface components {
         AuthCacheControl: "no-store";
         /** @description Each updated first-party cookie is sent as its own Set-Cookie header. */
         AuthSetCookie: string;
+        /** @description Opaque keyset cursor for fetching the next page when more items remain. */
+        NextCursor: string;
     };
     pathItems: never;
 }
@@ -2553,7 +2561,12 @@ export interface operations {
     };
     listSpaces: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Cursor returned by the corresponding page. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Maximum items per page for list endpoints. */
+                limit?: components["parameters"]["ListLimit"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2563,13 +2576,16 @@ export interface operations {
             /** @description Spaces where the actor is an active member. */
             200: {
                 headers: {
+                    "X-Next-Cursor": components["headers"]["NextCursor"];
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["Space"][];
                 };
             };
+            400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];
+            422: components["responses"]["InvalidInput"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
@@ -2759,7 +2775,12 @@ export interface operations {
     };
     listMembers: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Cursor returned by the corresponding page. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Maximum items per page for list endpoints. */
+                limit?: components["parameters"]["ListLimit"];
+            };
             header?: never;
             path: {
                 /** @description Space UUID. */
@@ -2772,6 +2793,7 @@ export interface operations {
             /** @description Active members and their flags. */
             200: {
                 headers: {
+                    "X-Next-Cursor": components["headers"]["NextCursor"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -2781,6 +2803,7 @@ export interface operations {
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
@@ -2895,7 +2918,12 @@ export interface operations {
     };
     listInvites: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Cursor returned by the corresponding page. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Maximum items per page for list endpoints. */
+                limit?: components["parameters"]["ListLimit"];
+            };
             header?: never;
             path: {
                 /** @description Space UUID. */
@@ -2908,6 +2936,7 @@ export interface operations {
             /** @description Invitations visible to the actor. */
             200: {
                 headers: {
+                    "X-Next-Cursor": components["headers"]["NextCursor"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -2918,6 +2947,7 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
@@ -3289,7 +3319,12 @@ export interface operations {
     };
     getShelf: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Cursor returned by the corresponding page. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Maximum books returned in a shelf snapshot page. */
+                limit?: components["parameters"]["ShelfLimit"];
+            };
             header?: {
                 /** @description Previously returned shelf ETag. */
                 "If-None-Match"?: components["parameters"]["IfNoneMatch"];
@@ -3342,6 +3377,7 @@ export interface operations {
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];

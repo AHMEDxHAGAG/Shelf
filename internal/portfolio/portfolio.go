@@ -27,11 +27,13 @@ import (
 )
 
 const (
-	maxHandleLength     = 40
-	maxBioRunes         = 280
-	maxCurrentlyReading = 12
-	maxPinnedBooks      = 24
-	maxHiddenIDs        = 500
+	maxHandleLength      = 40
+	maxBioRunes          = 280
+	maxCurrentlyReading  = 12
+	maxFinishedBooks     = 100
+	maxTrackedBooksQuery = 2000
+	maxPinnedBooks       = 24
+	maxHiddenIDs         = 500
 )
 
 var (
@@ -667,7 +669,9 @@ func loadTrackedBooks(ctx context.Context, q db.Queryer, userID string) ([]track
 			t.status
 		FROM active_tracking t
 		LEFT JOIN totals tot USING (edition_id)
-		LEFT JOIN checked chk USING (space_id, book_id)`, userID)
+		LEFT JOIN checked chk USING (space_id, book_id)
+		ORDER BY t.updated_at DESC, t.space_id, t.book_id
+		LIMIT $2`, userID, maxTrackedBooksQuery)
 	if err != nil {
 		return nil, err
 	}
@@ -918,9 +922,13 @@ func buildPortfolioWithPrefs(profile profileRow, rows []trackedBookRow, prefs po
 			pagesRead += *book.Pages
 		}
 	}
+	booksFinishedCount := len(finished)
+	if len(finished) > maxFinishedBooks {
+		finished = finished[:maxFinishedBooks]
+	}
 
 	stats := PortfolioStats{
-		BooksFinished:    len(finished),
+		BooksFinished:    booksFinishedCount,
 		CurrentlyReading: currentlyReadingCount,
 		ChaptersRead:     chaptersRead,
 		PagesRead:        pagesRead,

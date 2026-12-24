@@ -20,4 +20,5 @@ export interface Shelf3DProps {
   onSelectBook: (id: string, origin?: BookLaunchOrigin) => void;
   onBookSound?: () => void;
   membersById?: Readonly<Record<string, Member>>;
+  resetKey?: string;
 }

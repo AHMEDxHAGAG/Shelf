@@ -287,17 +287,27 @@ paths:
       summary: List my spaces
       operationId: listSpaces
       x-shelf-permission: U
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/ListLimit'
       responses:
         '200':
           description: Spaces where the actor is an active member.
+          headers:
+            X-Next-Cursor:
+              $ref: '#/components/headers/NextCursor'
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: '#/components/schemas/Space'
+        '400':
+          $ref: '#/components/responses/Malformed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -502,9 +512,15 @@ paths:
       summary: List space members
       operationId: listMembers
       x-shelf-permission: M
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/ListLimit'
       responses:
         '200':
           description: Active members and their flags.
+          headers:
+            X-Next-Cursor:
+              $ref: '#/components/headers/NextCursor'
           content:
             application/json:
               schema:
@@ -517,6 +533,8 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '404':
           $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -637,9 +655,15 @@ paths:
       operationId: listInvites
       x-shelf-permission: I (own) | O
       description: Owners can see all invitations. Other inviters can see invitations they created.
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/ListLimit'
       responses:
         '200':
           description: Invitations visible to the actor.
+          headers:
+            X-Next-Cursor:
+              $ref: '#/components/headers/NextCursor'
           content:
             application/json:
               schema:
@@ -654,6 +678,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -1082,6 +1108,8 @@ paths:
       description: Membership is validated before evaluating the conditional request.
       parameters:
         - $ref: '#/components/parameters/IfNoneMatch'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/ShelfLimit'
       responses:
         '200':
           description: The current shelf snapshot.
@@ -1120,6 +1148,8 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '404':
           $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -2626,6 +2656,26 @@ components:
         minimum: 1
         maximum: 100
         default: 40
+    ListLimit:
+      name: limit
+      in: query
+      required: false
+      description: Maximum items per page for list endpoints.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 100
+    ShelfLimit:
+      name: limit
+      in: query
+      required: false
+      description: Maximum books returned in a shelf snapshot page.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 500
     SearchQuery:
       name: q
       in: query
@@ -2705,6 +2755,11 @@ components:
       description: Each updated first-party cookie is sent as its own Set-Cookie header.
       schema:
         type: string
+    NextCursor:
+      description: Opaque keyset cursor for fetching the next page when more items remain.
+      schema:
+        type: string
+        minLength: 1
   responses:
     Malformed:
       description: The request could not be parsed.
@@ -4128,6 +4183,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Card'
+        next_cursor:
+          type: [string, 'null']
+          minLength: 1
+          description: Opaque cursor to fetch the next shelf snapshot page when capped.
     Hit:
       type: object
       additionalProperties: false

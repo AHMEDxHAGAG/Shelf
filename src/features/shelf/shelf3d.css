@@ -138,7 +138,7 @@
     0 5px 10px rgba(14, 7, 4, 0.5);
 }
 
-.shelf3d-bay:last-child .shelf3d-plank {
+.shelf3d-bay:last-of-type .shelf3d-plank {
   border-radius: 0 0 5px 5px;
   box-shadow: inset 0 -1px 0 #26130a;
 }
@@ -788,6 +788,96 @@
 
 .shelf3d-readers > * + * {
   margin-left: -3px;
+}
+
+.shelf3d[data-paginated] {
+  border-bottom: 0;
+  border-radius: 6px 6px 0 0;
+  box-shadow: none;
+}
+
+.shelf3d-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin: 0 calc(-1 * var(--shelf-frame) - 1px);
+  padding: 12px 4px 2px;
+  background: var(--shelf-canvas);
+  color: var(--shelf-muted);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.shelf3d-footer-summary {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.shelf3d-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.shelf3d-pager-sep {
+  margin-inline: 2px;
+  color: var(--shelf-line);
+  user-select: none;
+}
+
+.shelf3d-page-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 32px;
+  padding-inline: 9px;
+  border: 1px solid var(--shelf-line);
+  border-radius: 7px;
+  background: var(--shelf-surface);
+  color: var(--shelf-ink);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.shelf3d-page-btn:hover:not(:disabled):not([aria-current="page"]) {
+  border-color: var(--shelf-accent);
+  color: var(--shelf-accent);
+}
+
+.shelf3d-page-btn[aria-current="page"] {
+  border-color: var(--shelf-accent);
+  background: var(--shelf-accent);
+  color: var(--shelf-surface);
+  font-weight: 600;
+}
+
+.shelf3d-page-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.shelf3d-page-btn:focus-visible {
+  outline: 2px solid var(--shelf-accent);
+  outline-offset: 2px;
+}
+
+.shelf3d-page-ellipsis {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 32px;
+  color: var(--shelf-muted);
+  user-select: none;
 }
 
 .shelf3d-reader-summary {

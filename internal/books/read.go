@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
@@ -62,9 +64,15 @@ type Edition struct {
 }
 
 type Snapshot struct {
-	Revision string `json:"revision"`
-	Books    []Card `json:"books"`
+	Revision   string  `json:"revision"`
+	Books      []Card  `json:"books"`
+	NextCursor *string `json:"next_cursor,omitempty"`
 }
+
+const (
+	defaultShelfLimit = 500
+	maxShelfLimit     = 500
+)
 
 type routes struct{ database *db.DB }
 
@@ -154,6 +162,7 @@ func (r routes) shelf(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	sub := auth.Subject(req.Context())
+	scope := httpx.CursorScope("shelf", spaceID)
 	var result Snapshot
 	var tag string
 	var unchanged bool
@@ -161,31 +170,81 @@ func (r routes) shelf(w http.ResponseWriter, req *http.Request) {
 		if _, err := policy.RequireRoute(ctx, tx, spaceID, sub, req); err != nil {
 			return err
 		}
+		limit, after, hasLimit, hasCursor, err := httpx.ParsePageQuery(req.URL.RawQuery, defaultShelfLimit, maxShelfLimit, scope)
+		if err != nil {
+			return err
+		}
+		var afterAt *time.Time
+		afterID := uuid.Nil
+		if hasCursor {
+			parsedID, ok := httpx.ParseUUID(after.ID)
+			if !ok {
+				return httpx.Invalid("cursor")
+			}
+			at := after.At
+			afterAt = &at
+			afterID = parsedID
+		}
 		if err := tx.QueryRow(ctx, "SELECT revision::text FROM shelf.spaces WHERE id = $1", spaceID).
 			Scan(&result.Revision); err != nil {
 			return err
 		}
-		tag = `W/"v1:` + spaceID.String() + ":" + url.QueryEscape(sub) + ":" + result.Revision + `"`
+		tag = `W/"v1:` + spaceID.String() + ":" + url.QueryEscape(sub) + ":" + result.Revision
+		if hasLimit || hasCursor {
+			cursorKey := ""
+			if hasCursor {
+				cursorKey = after.At.Format(time.RFC3339Nano) + ":" + after.ID
+			}
+			tag += ":" + strconv.Itoa(limit) + ":" + httpx.CursorScope(cursorKey)
+		}
+		tag += `"`
 		unchanged = matchesETag(req.Header.Values("If-None-Match"), tag)
 		if unchanged {
 			return nil
 		}
-		rows, err := tx.Query(ctx, "SELECT "+cardColumns+", "+hasChaptersExpr+" FROM shelf.books b"+coverJoin+
-			" WHERE b.space_id = $1 AND b.active ORDER BY b.created_at, b.id", spaceID)
+		rows, err := tx.Query(ctx, "SELECT "+cardColumns+", "+hasChaptersExpr+", b.created_at FROM shelf.books b"+coverJoin+`
+			WHERE b.space_id = $1 AND b.active
+				AND ($2::timestamptz IS NULL OR (b.created_at, b.id) > ($2, $3))
+			ORDER BY b.created_at, b.id
+			LIMIT $4`, spaceID, afterAt, afterID, limit+1)
 		if err != nil {
 			return err
 		}
-		result.Books, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Card, error) {
-			var card Card
+		type shelfRow struct {
+			card      Card
+			createdAt time.Time
+		}
+		collected, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (shelfRow, error) {
+			var entry shelfRow
 			var hasChapters bool
-			err := scanCard(row, &card, &hasChapters)
-			card.HasChapters = &hasChapters
-			return card, err
+			err := scanCard(row, &entry.card, &hasChapters, &entry.createdAt)
+			entry.card.HasChapters = &hasChapters
+			entry.createdAt = entry.createdAt.UTC()
+			return entry, err
 		})
-		if err != nil || len(result.Books) == 0 {
+		if err != nil {
 			return err
 		}
-		readers, err := progress.ListReaders(ctx, tx, spaceID, nil)
+		if len(collected) > limit {
+			collected = collected[:limit]
+			last := collected[len(collected)-1]
+			next := httpx.EncodeCursor(httpx.PageCursor{
+				Scope: scope,
+				At:    last.createdAt,
+				ID:    last.card.ID.String(),
+			})
+			result.NextCursor = &next
+		}
+		result.Books = make([]Card, len(collected))
+		ids := make([]uuid.UUID, len(collected))
+		for i, entry := range collected {
+			result.Books[i] = entry.card
+			ids[i] = entry.card.ID
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		readers, err := progress.ListReadersForBooks(ctx, tx, spaceID, ids)
 		for i := range result.Books {
 			if list := readers[result.Books[i].ID]; list != nil {
 				result.Books[i].Readers = list
