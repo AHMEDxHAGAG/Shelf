@@ -260,3 +260,157 @@ func TestMaintenanceRechecksCoverAttemptsAfterGrace(t *testing.T) {
 	sweep("cleaned", 2, 2, 0)
 	sweep("cleaned", 0, 2, 0)
 }
+
+func TestMaintenanceTrashRetentionOptInAndCleanup(t *testing.T) {
+	// Env parsing checks (disabled by default).
+	for _, tc := range []struct {
+		raw     string
+		want    time.Duration
+		wantErr bool
+	}{
+		{"", 0, false},
+		{"   ", 0, false},
+		{"0", 0, false},
+		{"30", 30 * 24 * time.Hour, false},
+		{"-1", 0, true},
+		{"abc", 0, true},
+		{"36501", 0, true},
+	} {
+		t.Setenv("TRASH_RETENTION_DAYS", tc.raw)
+		got, err := trashRetentionFromEnv()
+		if (err != nil) != tc.wantErr || got != tc.want {
+			t.Fatalf("trashRetentionFromEnv(%q) = (%v, %v), want (%v, err=%v)", tc.raw, got, err, tc.want, tc.wantErr)
+		}
+	}
+
+	database, space := maintenanceDatabase(t)
+	ctx := t.Context()
+	upPDF, err := migrations.Migrations.ReadFile("migrations/0007_edition_pdfs.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(ctx, string(upPDF)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		downPDF, err := migrations.Migrations.ReadFile("migrations/0007_edition_pdfs.down.sql")
+		if err == nil {
+			_, _ = database.Exec(context.Background(), string(downPDF))
+		}
+	})
+
+	exclusiveCover, exclusiveURL := insertCover(t, database, space, time.Hour)
+	sharedCover, _ := insertCover(t, database, space, time.Hour)
+	recentCover, _ := insertCover(t, database, space, time.Hour)
+
+	insertBook := func(title string, cover uuid.UUID, deletedAge *time.Duration) (uuid.UUID, uuid.UUID) {
+		t.Helper()
+		bookID, edID := uuid.New(), uuid.New()
+		var err error
+		if deletedAge == nil {
+			_, err = database.Exec(ctx, `INSERT INTO shelf.books
+				(id, space_id, title, author, norm_title, norm_author, cover_id, created_by)
+				VALUES ($1, $2, $3, 'Author', $4, 'author', $5, 'owner')`,
+				bookID, space, title, strings.ToLower(title), cover)
+		} else {
+			_, err = database.Exec(ctx, `INSERT INTO shelf.books
+				(id, space_id, title, author, norm_title, norm_author, cover_id, created_by, deleted_at, deleted_by)
+				VALUES ($1, $2, $3, 'Author', $4, 'author', $5, 'owner', now()-$6::interval, 'owner')`,
+				bookID, space, title, strings.ToLower(title), cover, *deletedAge)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := database.Exec(ctx, `INSERT INTO shelf.editions (id, space_id, book_id, book_active, label, toc_source)
+			VALUES ($1, $2, $3, $4, 'Paperback', 'manual')`, edID, space, bookID, deletedAge == nil); err != nil {
+			t.Fatal(err)
+		}
+		return bookID, edID
+	}
+
+	recentAge := 24 * time.Hour
+	expiredAge := 40 * 24 * time.Hour
+	activeID, _ := insertBook("Active Shared", sharedCover, nil)
+	recentID, _ := insertBook("Recent Trash", recentCover, &recentAge)
+	expiredID, expiredEdID := insertBook("Expired Exclusive", exclusiveCover, &expiredAge)
+	expiredSharedID, _ := insertBook("Expired Shared", sharedCover, &expiredAge)
+
+	attemptID := uuid.New()
+	key := "pdfs/" + space.String() + "/" + attemptID.String() + ".pdf"
+	sha := strings.Repeat("a", 64)
+	attestedAt := time.Now().UTC().Truncate(time.Microsecond)
+	if _, err := database.Exec(ctx, `INSERT INTO shelf.pdf_upload_attempts
+		(id, space_id, book_id, edition_id, uploaded_by, storage_key, sha256, byte_size,
+		 original_filename, legal_attested_at, created_at, expires_at, state, finished_at)
+		VALUES ($1, $2, $3, $4, 'owner', $5, $6, 512, 'exp.pdf', $7::timestamptz, $7::timestamptz, $7::timestamptz+interval '10 minutes', 'committed', $7::timestamptz)`,
+		attemptID, space, expiredID, expiredEdID, key, sha, attestedAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(ctx, `INSERT INTO shelf.edition_pdfs
+		(space_id, book_id, edition_id, attempt_id, storage_key, storage_etag, sha256,
+		 byte_size, page_count, original_filename, uploaded_by, legal_attested_at)
+		VALUES ($1, $2, $3, $4, $5, 'etag-1', $6, 512, 5, 'exp.pdf', 'owner', $7)`,
+		space, expiredID, expiredEdID, attemptID, key, sha, attestedAt); err != nil {
+		t.Fatal(err)
+	}
+
+	// Disabled (0) does nothing.
+	var revBefore int64
+	if err := database.QueryRow(ctx, `SELECT revision FROM shelf.spaces WHERE id=$1`, space).Scan(&revBefore); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := purgeExpiredTrash(ctx, database, 0); err != nil || count != 0 {
+		t.Fatalf("disabled purgeExpiredTrash = %d, %v", count, err)
+	}
+
+	// Enabled (30 days) purges only the two expired books, bumps revision, queues PDF, retires exclusive cover.
+	if count, err := purgeExpiredTrash(ctx, database, 30*24*time.Hour); err != nil || count != 2 {
+		t.Fatalf("purgeExpiredTrash(30d) = %d, %v; want 2", count, err)
+	}
+	var revAfter int64
+	if err := database.QueryRow(ctx, `SELECT revision FROM shelf.spaces WHERE id=$1`, space).Scan(&revAfter); err != nil || revAfter <= revBefore {
+		t.Fatalf("revision did not bump on retention purge: %d -> %d (%v)", revBefore, revAfter, err)
+	}
+	for _, tc := range []struct {
+		id   uuid.UUID
+		want bool
+	}{
+		{activeID, true},
+		{recentID, true},
+		{expiredID, false},
+		{expiredSharedID, false},
+	} {
+		var exists bool
+		if err := database.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM shelf.books WHERE id=$1)`, tc.id).Scan(&exists); err != nil || exists != tc.want {
+			t.Errorf("book %s exists=%v, want %v (err=%v)", tc.id, exists, tc.want, err)
+		}
+	}
+	var pdfState string
+	if err := database.QueryRow(ctx, `SELECT state FROM shelf.pdf_upload_attempts WHERE id=$1`, attemptID).Scan(&pdfState); err != nil || pdfState != "cleanup_needed" {
+		t.Fatalf("expired book PDF attempt state = %q, %v; want cleanup_needed", pdfState, err)
+	}
+
+	// cleanOrphanCovers immediately deletes the <24h old exclusive cover marked retiring_at,
+	// while keeping sharedCover and recentCover untouched.
+	var deletedURLs []string
+	removed, err := cleanOrphanCovers(ctx, database, deleteBlobFunc(func(_ context.Context, url string) error {
+		deletedURLs = append(deletedURLs, url)
+		return nil
+	}))
+	if err != nil || removed != 1 || len(deletedURLs) != 1 || deletedURLs[0] != exclusiveURL {
+		t.Fatalf("cleanOrphanCovers = %d, urls=%v, err=%v; want [%s]", removed, deletedURLs, err, exclusiveURL)
+	}
+	for _, tc := range []struct {
+		id   uuid.UUID
+		want bool
+	}{
+		{exclusiveCover, false},
+		{sharedCover, true},
+		{recentCover, true},
+	} {
+		var exists bool
+		if err := database.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM shelf.covers WHERE id=$1)`, tc.id).Scan(&exists); err != nil || exists != tc.want {
+			t.Errorf("cover %s exists=%v, want %v (err=%v)", tc.id, exists, tc.want, err)
+		}
+	}
+}

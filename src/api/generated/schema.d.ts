@@ -480,7 +480,36 @@ export interface paths {
         get: operations["listTrash"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Empty trash
+         * @description Permanently deletes all trashed books in the space regardless of any search filter, guarded by the reviewed space revision.
+         */
+        delete: operations["emptyTrash"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/trash/{bookId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Permanently delete a trashed book
+         * @description Permanently deletes a single soft-deleted book, its editions, chapters, progress, and queued PDF attachments, and marks newly unreferenced covers for cleanup.
+         */
+        delete: operations["permanentlyDeleteBook"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1252,6 +1281,9 @@ export interface components {
             items: components["schemas"]["DeletedCard"][];
             /** @description Opaque cursor bound to the space and query. */
             next_cursor: string | null;
+            /** @description Total number of deleted books in the space regardless of search query. */
+            total_count: number;
+            revision: components["schemas"]["Version"];
         };
         PageHit: {
             items: components["schemas"]["Hit"][];
@@ -1962,6 +1994,10 @@ export interface components {
         ProviderEditionId: string;
         /** @description Current membership version. */
         Version: components["schemas"]["Version"];
+        /** @description Current version of the deleted book. */
+        BookVersion: components["schemas"]["Version"];
+        /** @description Reviewed space revision returned by the trash snapshot. */
+        SpaceRevision: components["schemas"]["Version"];
         /** @description Cursor returned by the corresponding page. */
         Cursor: string;
         /** @description Maximum items per page. */
@@ -3040,6 +3076,8 @@ export interface operations {
     listTrash: {
         parameters: {
             query?: {
+                /** @description Filter books by title or author. */
+                q?: components["parameters"]["BookQuery"];
                 /** @description Cursor returned by the corresponding page. */
                 cursor?: components["parameters"]["Cursor"];
                 /** @description Maximum items per page. */
@@ -3054,7 +3092,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A page of deleted books. */
+            /** @description A page of deleted books with unfiltered total count and snapshot revision. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3067,6 +3105,76 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    emptyTrash: {
+        parameters: {
+            query: {
+                /** @description Reviewed space revision returned by the trash snapshot. */
+                revision: components["parameters"]["SpaceRevision"];
+            };
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Trash was emptied (or was already empty at the reviewed revision). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    permanentlyDeleteBook: {
+        parameters: {
+            query: {
+                /** @description Current version of the deleted book. */
+                version: components["parameters"]["BookVersion"];
+            };
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The trashed book was permanently deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
             422: components["responses"]["InvalidInput"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];

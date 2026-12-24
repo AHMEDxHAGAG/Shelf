@@ -7,9 +7,12 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/AHMEDxHAGAG/Shelf/internal/books"
 	"github.com/AHMEDxHAGAG/Shelf/internal/covers"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/pdfs"
@@ -26,6 +29,10 @@ func main() {
 }
 
 func run(ctx context.Context) error {
+	trashRetention, err := trashRetentionFromEnv()
+	if err != nil {
+		return err
+	}
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
 		dsn = os.Getenv("DATABASE_URL_DIRECT")
@@ -39,6 +46,7 @@ func run(ctx context.Context) error {
 	if !blob.Ready() {
 		return errors.New("configure BLOB_READ_WRITE_TOKEN and a valid BLOB_PUBLIC_HOST if specified")
 	}
+	purgedTrash, trashErr := purgeExpiredTrash(ctx, database, trashRetention)
 	reconciled, reconcileErr := cleanCoverAttempts(ctx, database, blob.DeletePath)
 	removed, orphanErr := cleanOrphanCovers(ctx, database, blob)
 
@@ -52,9 +60,102 @@ func run(ctx context.Context) error {
 			pdfCleaned, pdfErr = pdfs.CleanExpired(ctx, database, pdfStorage.Delete)
 		}
 	}
-	log.Printf("Reconciled %d cover upload intent(s), removed %d orphaned cover(s), and cleaned %d private PDF attempt(s)",
-		reconciled, removed, pdfCleaned)
-	return errors.Join(reconcileErr, orphanErr, pdfErr)
+	log.Printf("Purged %d expired trashed book(s), reconciled %d cover upload intent(s), removed %d orphaned cover(s), and cleaned %d private PDF attempt(s)",
+		purgedTrash, reconciled, removed, pdfCleaned)
+	return errors.Join(trashErr, reconcileErr, orphanErr, pdfErr)
+}
+
+func trashRetentionFromEnv() (time.Duration, error) {
+	raw := strings.TrimSpace(os.Getenv("TRASH_RETENTION_DAYS"))
+	if raw == "" || raw == "0" {
+		return 0, nil
+	}
+	days, err := strconv.Atoi(raw)
+	if err != nil || days < 0 || days > 36500 {
+		return 0, errors.New("TRASH_RETENTION_DAYS must be 0 (disabled) or an integer between 1 and 36500")
+	}
+	if days == 0 {
+		return 0, nil
+	}
+	return time.Duration(days) * 24 * time.Hour, nil
+}
+
+func purgeExpiredTrash(ctx context.Context, database *db.DB, retention time.Duration) (int64, error) {
+	if retention <= 0 {
+		return 0, nil
+	}
+	var cursor uuid.UUID
+	var purged int64
+	var failures error
+	secs := retention.Seconds()
+	for {
+		spaceIDs, err := expiredTrashSpaces(ctx, database, secs, cursor)
+		if err != nil {
+			return purged, errors.Join(failures, err)
+		}
+		for _, spaceID := range spaceIDs {
+			count, err := purgeSpaceExpiredTrash(ctx, database, spaceID, secs)
+			purged += count
+			if err != nil {
+				failures = errors.Join(failures, fmt.Errorf("space %s expired trash: %w", spaceID, err))
+			}
+			if ctx.Err() != nil {
+				return purged, errors.Join(failures, ctx.Err())
+			}
+			cursor = spaceID
+		}
+		if len(spaceIDs) < candidatePageSize {
+			return purged, failures
+		}
+	}
+}
+
+func expiredTrashSpaces(ctx context.Context, database *db.DB, secs float64, cursor uuid.UUID) ([]uuid.UUID, error) {
+	ctx, cancel := context.WithTimeout(ctx, db.Timeout)
+	defer cancel()
+	rows, err := database.Query(ctx, `SELECT DISTINCT space_id FROM shelf.books
+		WHERE NOT active
+		  AND deleted_at <= clock_timestamp() - make_interval(secs => $1)
+		  AND space_id > $2
+		ORDER BY space_id LIMIT $3`, secs, cursor, candidatePageSize)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+}
+
+func purgeSpaceExpiredTrash(ctx context.Context, database *db.DB, spaceID uuid.UUID, secs float64) (int64, error) {
+	var total int64
+	for {
+		var deleted int64
+		var more bool
+		err := database.WithSpaceLock(ctx, spaceID, func(ctx context.Context, tx pgx.Tx, _ int64) error {
+			rows, err := tx.Query(ctx, `SELECT id FROM shelf.books
+				WHERE space_id=$1 AND NOT active
+				  AND deleted_at <= clock_timestamp() - make_interval(secs => $2)
+				ORDER BY deleted_at, id LIMIT $3 FOR UPDATE`, spaceID, secs, candidatePageSize)
+			if err != nil {
+				return err
+			}
+			ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+			if err != nil || len(ids) == 0 {
+				return err
+			}
+			more = len(ids) == candidatePageSize
+			deleted, err = books.PurgeTrashedBooks(ctx, tx, spaceID, ids)
+			if err != nil || deleted == 0 {
+				return err
+			}
+			return db.BumpRevision(ctx, tx, spaceID)
+		})
+		if err != nil {
+			return total, err
+		}
+		total += deleted
+		if !more || ctx.Err() != nil {
+			return total, ctx.Err()
+		}
+	}
 }
 
 type blobDeleter interface {
@@ -160,7 +261,8 @@ func orphanPage(ctx context.Context, database *db.DB, cursor orphanCover) ([]orp
 	ctx, cancel := context.WithTimeout(ctx, db.Timeout)
 	defer cancel()
 	rows, err := database.Query(ctx, `SELECT id,space_id,created_at FROM shelf.covers c
-		WHERE c.created_at < now()-interval '24 hours' AND (c.created_at,c.id)>($1,$2)
+		WHERE (c.created_at < now()-interval '24 hours' OR c.retiring_at IS NOT NULL)
+		  AND (c.created_at,c.id)>($1,$2)
 		  AND NOT EXISTS (SELECT 1 FROM shelf.books b WHERE b.space_id=c.space_id AND b.cover_id=c.id)
 		ORDER BY c.created_at,c.id LIMIT $3`, cursor.createdAt, cursor.id, candidatePageSize)
 	if err != nil {
@@ -179,7 +281,8 @@ func markRetiring(ctx context.Context, database *db.DB, cover orphanCover) (bool
 	err := database.WithSpaceLock(ctx, cover.spaceID, func(ctx context.Context, tx pgx.Tx, _ int64) error {
 		var locked uuid.UUID
 		err := tx.QueryRow(ctx, `SELECT id FROM shelf.covers WHERE space_id=$1 AND id=$2
-			AND created_at < now()-interval '24 hours' FOR UPDATE SKIP LOCKED`, cover.spaceID, cover.id).Scan(&locked)
+			AND (created_at < now()-interval '24 hours' OR retiring_at IS NOT NULL)
+			FOR UPDATE SKIP LOCKED`, cover.spaceID, cover.id).Scan(&locked)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

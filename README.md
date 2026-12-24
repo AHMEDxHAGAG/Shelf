@@ -96,9 +96,9 @@ Four Go integration test suites run when given their own **empty local PostgreSQ
 - `SHELF_TEST_MAINTENANCE_DATABASE_URL` (`cmd/maintenance`)
 - `SHELF_TEST_PDFS_DATABASE_URL` (`internal/pdfs`)
 
-### 6. Orphan Cover Cleanup
+### 6. Orphan Cover Cleanup & Optional Trash Retention
 
-Run maintenance to retry Blob deletion for expired cover upload intents and retire staged covers that have been unattached for more than 24 hours. Books in trash still hold their cover references. Failed deletions remain queued for the next run.
+Run maintenance to retry Blob deletion for expired cover upload intents, retire staged covers that have been unattached for more than 24 hours, and clean up covers orphaned by permanently deleted books. Books remaining in trash still hold their cover references unless `TRASH_RETENTION_DAYS` is explicitly enabled (`1`–`36500`; unset or `0` disables automatic trash purge). Failed deletions remain queued for the next run.
 
 ```sh
 go run ./cmd/maintenance
@@ -125,6 +125,7 @@ Configure these in **Vercel Project Settings** (scoped separately for Preview vs
 | `PDF_STORAGE_SECRET_ACCESS_KEY` | Optional | Optional | Optional | Required for private PDFs | Scoped secret access key for the private PDF bucket. |
 | `OPENLIBRARY_CONTACT_EMAIL` | Recommended | Recommended | Recommended | Recommended | Contact email or URL sent in the Open Library `User-Agent` header. |
 | `GOOGLE_BOOKS_API_KEY` | Optional | Optional | Optional | Optional | Enables Google Books fallback lookups when Open Library lacks metadata or covers. Leave empty to disable Google Books entirely. |
+| `TRASH_RETENTION_DAYS` | Optional | Optional | Optional | Disabled by default | Opt-in trash retention TTL in days for `cmd/maintenance` (`1`–`36500`). Unset or `0` disables automatic purging of soft-deleted books. |
 | `PORT` | Optional | Managed by Vercel | Managed by Vercel | Optional | Port or `:port` read by `cmd/dev/main.go` (defaults to `:8080`). |
 
 ## Deployment Guide

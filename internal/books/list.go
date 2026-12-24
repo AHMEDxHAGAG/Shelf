@@ -23,6 +23,13 @@ type page[T any] struct {
 	Next  *string `json:"next_cursor"`
 }
 
+type trashPage struct {
+	Items      []deletedCard `json:"items"`
+	Next       *string       `json:"next_cursor"`
+	TotalCount int           `json:"total_count"`
+	Revision   string        `json:"revision"`
+}
+
 type deletedCard struct {
 	Card
 	At time.Time `json:"deleted_at"`
@@ -47,7 +54,7 @@ func readPageParams(raw string, spaceID uuid.UUID, trash bool) (limit int, query
 			return 0, "", after, httpx.Invalid("limit")
 		}
 	}
-	if !trash && values.Has("q") {
+	if values.Has("q") {
 		query = identityKey(values.Get("q"))
 		if len(values["q"]) != 1 || !httpx.ValidText(values.Get("q"), 200) {
 			return 0, "", after, httpx.Invalid("q")
@@ -91,6 +98,8 @@ func (r routes) listPage(w http.ResponseWriter, req *http.Request, trash bool) {
 	}
 	var rows []pageRow
 	var next *string
+	var totalCount int
+	var revision string
 	err = r.database.Snapshot(req.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := policy.RequireRoute(ctx, tx, id, auth.Subject(ctx), req); err != nil {
 			return err
@@ -98,6 +107,14 @@ func (r routes) listPage(w http.ResponseWriter, req *http.Request, trash bool) {
 		limit, query, after, err := readPageParams(req.URL.RawQuery, id, trash)
 		if err != nil {
 			return err
+		}
+		if trash {
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM shelf.books WHERE space_id=$1 AND NOT active`, id).Scan(&totalCount); err != nil {
+				return err
+			}
+			if err := tx.QueryRow(ctx, `SELECT revision::text FROM shelf.spaces WHERE id=$1`, id).Scan(&revision); err != nil {
+				return err
+			}
 		}
 		rows, err = queryPage(ctx, tx, id, trash, query, limit+1, after)
 		if err != nil {
@@ -136,7 +153,7 @@ func (r routes) listPage(w http.ResponseWriter, req *http.Request, trash bool) {
 		for i, row := range rows {
 			items[i] = row.deletedCard
 		}
-		httpx.JSON(w, http.StatusOK, page[deletedCard]{items, next})
+		httpx.JSON(w, http.StatusOK, trashPage{Items: items, Next: next, TotalCount: totalCount, Revision: revision})
 		return
 	}
 	items := make([]Card, len(rows))
@@ -156,14 +173,14 @@ func queryPage(ctx context.Context, tx pgx.Tx, spaceID uuid.UUID, trash bool, qu
 		AND ($5='' OR strpos(b.norm_title,$5)>0 OR strpos(b.norm_author,$5)>0
 			OR strpos(lower(b.title),$5)>0 OR strpos(lower(b.author),$5)>0)
 		ORDER BY b.created_at,b.id LIMIT $4`
-	args := []any{spaceID, at, after.ID, limit}
 	if trash {
 		sql = "SELECT " + cardColumns + ", b.deleted_at, b.deleted_by FROM shelf.books b" + coverJoin + `
 			WHERE b.space_id=$1 AND NOT b.active AND ($2::timestamptz IS NULL OR (b.deleted_at,b.id)<($2,$3))
+			AND ($5='' OR strpos(b.norm_title,$5)>0 OR strpos(b.norm_author,$5)>0
+				OR strpos(lower(b.title),$5)>0 OR strpos(lower(b.author),$5)>0)
 			ORDER BY b.deleted_at DESC,b.id DESC LIMIT $4`
-	} else {
-		args = append(args, query)
 	}
+	args := []any{spaceID, at, after.ID, limit, query}
 	rows, err := tx.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
