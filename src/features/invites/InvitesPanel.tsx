@@ -7,16 +7,26 @@ import { extractTokenFromHash } from "./inviteStorage";
 
 type CreatedInvite = components["schemas"]["CreatedInvite"];
 type Invite = components["schemas"]["Invite"];
+type Member = components["schemas"]["Member"];
 
 export interface InvitesPanelProps {
   spaceId: string;
   invites: readonly Invite[];
+  membersById?: Readonly<Record<string, Member>>;
   canInvite?: boolean;
   hideHeading?: boolean;
   onInviteCreated?: (created: CreatedInvite) => void;
   onInviteRevoked?: (inviteId: string) => void;
   className?: string;
 }
+
+const INVITE_PRESETS = [
+  { label: "Single use · 3 days", maxUses: 1, hours: 72 },
+  { label: "Group · 10 uses · 7 days", maxUses: 10, hours: 168 },
+  { label: "Open · 25 uses · 30 days", maxUses: 25, hours: 720 },
+] as const;
+
+const COPY_FEEDBACK_MS = 2500;
 
 type InviteStatus = "Active" | "Expired" | "Exhausted" | "Revoked";
 
@@ -82,9 +92,19 @@ const DEFAULT_HOURS = 72;
 const MIN_HOURS = 1;
 const MAX_HOURS = 720;
 
+function formatCreatorName(
+  creatorId: string | undefined,
+  membersById?: Readonly<Record<string, Member>>,
+): string | null {
+  if (!creatorId) return null;
+  if (!membersById) return null;
+  return membersById[creatorId]?.profile.display_name ?? "Former member";
+}
+
 export function InvitesPanel({
   spaceId,
   invites,
+  membersById,
   canInvite = true,
   hideHeading = false,
   onInviteCreated,
@@ -93,15 +113,19 @@ export function InvitesPanel({
 }: InvitesPanelProps) {
   const maxUsesId = useId();
   const hoursId = useId();
+  const activeOnlyId = useId();
   const [maxUses, setMaxUses] = useState(String(DEFAULT_MAX_USES));
   const [hours, setHours] = useState(String(DEFAULT_HOURS));
   const [creating, setCreating] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
+  const [activeOnly, setActiveOnly] = useState(false);
   const [createdInvite, setCreatedInvite] = useState<{
     id: string;
     url: string;
   } | null>(null);
   const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
+  const [copyAnnouncement, setCopyAnnouncement] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const createdInviteEntry = createdInvite
@@ -115,11 +139,34 @@ export function InvitesPanel({
   const copied =
     activeCreatedInvite !== null && copiedInviteId === activeCreatedInvite.id;
 
+  const activeCount = invites.filter((invite) => getInviteStatus(invite) === "Active").length;
+  const visibleInvites = activeOnly
+    ? invites.filter((invite) => getInviteStatus(invite) === "Active")
+    : invites;
+
   useEffect(() => {
     if (!isCreatedInviteInactive) return;
     setCreatedInvite(null);
     setCopiedInviteId(null);
+    setCopyAnnouncement("");
   }, [isCreatedInviteInactive]);
+
+  useEffect(() => {
+    if (!confirmRevokeId) return;
+    const target = invites.find((invite) => invite.id === confirmRevokeId);
+    if (!target || getInviteStatus(target) !== "Active") {
+      setConfirmRevokeId(null);
+    }
+  }, [confirmRevokeId, invites]);
+
+  useEffect(() => {
+    if (!copiedInviteId) return;
+    const timer = window.setTimeout(() => {
+      setCopiedInviteId(null);
+      setCopyAnnouncement("");
+    }, COPY_FEEDBACK_MS);
+    return () => window.clearTimeout(timer);
+  }, [copiedInviteId]);
 
   async function handleCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -161,9 +208,14 @@ export function InvitesPanel({
   async function handleCopy() {
     if (!activeCreatedInvite) return;
     try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard unavailable");
+      }
       await navigator.clipboard.writeText(activeCreatedInvite.url);
       setCopiedInviteId(activeCreatedInvite.id);
+      setCopyAnnouncement("Invite link copied to clipboard.");
     } catch {
+      setCopyAnnouncement("");
       setError("Could not copy automatically. Select and copy the link manually.");
     }
   }
@@ -176,8 +228,10 @@ export function InvitesPanel({
       await api.DELETE("/spaces/{spaceId}/invites/{inviteId}", {
         params: { path: { spaceId, inviteId } },
       });
+      setConfirmRevokeId((current) => (current === inviteId ? null : current));
       setCreatedInvite((current) => (current?.id === inviteId ? null : current));
       setCopiedInviteId((current) => (current === inviteId ? null : current));
+      setCopyAnnouncement("");
       onInviteRevoked?.(inviteId);
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : "Could not revoke invite.");
@@ -204,6 +258,36 @@ export function InvitesPanel({
         noValidate
         className="space-y-4 rounded-xl border border-line bg-surface p-4"
       >
+        <div>
+          <p className="mb-2 text-xs font-medium tracking-wide text-muted uppercase">
+            Quick presets
+          </p>
+          <div role="group" aria-label="Invite presets" className="flex flex-wrap gap-1.5">
+            {INVITE_PRESETS.map((preset) => {
+              const active =
+                maxUses.trim() === String(preset.maxUses) &&
+                hours.trim() === String(preset.hours);
+              return (
+                <Button
+                  key={preset.label}
+                  type="button"
+                  size="sm"
+                  variant={active ? "primary" : "secondary"}
+                  aria-pressed={active}
+                  disabled={creating}
+                  onClick={() => {
+                    setMaxUses(String(preset.maxUses));
+                    setHours(String(preset.hours));
+                    if (error) setError(null);
+                  }}
+                >
+                  {preset.label}
+                </Button>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label htmlFor={maxUsesId} className="block text-sm font-medium text-ink">
@@ -299,18 +383,48 @@ export function InvitesPanel({
         </div>
       ) : null}
 
+      <span role="status" aria-live="polite" className="sr-only">
+        {copyAnnouncement}
+      </span>
+
       <div className="space-y-2.5">
-        <h3 className="text-sm font-semibold text-ink">Existing invites</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-ink">Existing invites</h3>
+          {invites.length > 0 ? (
+            <label
+              htmlFor={activeOnlyId}
+              className="inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink"
+            >
+              <input
+                id={activeOnlyId}
+                type="checkbox"
+                checked={activeOnly}
+                onChange={(event) => setActiveOnly(event.target.checked)}
+                className="h-4 w-4 rounded accent-accent"
+              />
+              <span>Active only ({activeCount})</span>
+            </label>
+          ) : null}
+        </div>
         {invites.length === 0 ? (
           <p className="rounded-lg border border-dashed border-line px-4 py-6 text-center text-sm text-muted">
             No invite links yet.
           </p>
+        ) : visibleInvites.length === 0 ? (
+          <div className="space-y-2 rounded-lg border border-dashed border-line px-4 py-6 text-center text-sm text-muted">
+            <p>No active invite links.</p>
+            <Button variant="ghost" size="sm" onClick={() => setActiveOnly(false)}>
+              Show all invites
+            </Button>
+          </div>
         ) : (
           <ul className="space-y-2">
-            {invites.map((invite) => {
+            {visibleInvites.map((invite) => {
               const status = getInviteStatus(invite);
               const isActive = status === "Active";
               const isRevoking = revokingId === invite.id;
+              const isConfirming = confirmRevokeId === invite.id;
+              const creatorName = formatCreatorName(invite.creator, membersById);
 
               return (
                 <li
@@ -330,24 +444,60 @@ export function InvitesPanel({
                       <span className="text-sm font-medium text-ink tabular-nums">
                         {invite.uses} / {invite.max_uses} uses
                       </span>
+                      {creatorName ? (
+                        <span className="text-xs text-muted">by {creatorName}</span>
+                      ) : null}
                     </div>
                     <p className="text-xs text-muted">
-                      {formatInviteTimestamp(invite, status)}
+                      <span>{formatInviteTimestamp(invite, status)}</span>
+                      <span aria-hidden="true"> · </span>
+                      <span>Created {formatExpiry(invite.created_at)}</span>
                     </p>
                   </div>
 
                   {isActive ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={revokingId !== null}
-                      onClick={() => void handleRevoke(invite.id)}
-                      aria-label={`Revoke invite (${invite.uses}/${invite.max_uses} uses)`}
-                      className="text-muted hover:text-accent"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                      <span>{isRevoking ? "Revoking..." : "Revoke"}</span>
-                    </Button>
+                    isConfirming ? (
+                      <div
+                        role="group"
+                        aria-label={`Confirm revoke invite (${invite.uses}/${invite.max_uses} uses)`}
+                        className="flex flex-wrap items-center gap-2"
+                      >
+                        <span className="text-xs font-medium text-muted">
+                          Revoke this invite?
+                        </span>
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          disabled={revokingId !== null}
+                          onClick={() => void handleRevoke(invite.id)}
+                        >
+                          {isRevoking ? "Revoking..." : "Confirm revoke"}
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={revokingId !== null}
+                          onClick={() => setConfirmRevokeId(null)}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={revokingId !== null}
+                        onClick={() => {
+                          setError(null);
+                          setConfirmRevokeId(invite.id);
+                        }}
+                        aria-label={`Revoke invite (${invite.uses}/${invite.max_uses} uses)`}
+                        className="text-muted hover:text-accent"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        <span>Revoke</span>
+                      </Button>
+                    )
                   ) : null}
                 </li>
               );

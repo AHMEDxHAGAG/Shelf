@@ -29,6 +29,7 @@ interface SelectedBookProps {
   shelfRevision?: string;
   onClose: (deleted?: boolean) => void;
   onChanged: () => void;
+  onOpenPortfolio?: (handle: string) => void;
 }
 
 function fetchEdition(spaceId: string, bookId: string, editionId: string, signal: AbortSignal) {
@@ -99,7 +100,7 @@ function applyEdition(prev: Detail, nextEdition: Edition): Detail {
 
 export function SelectedBook({
   bookId, spaceId, userId, membersById, canTrackProgress,
-  canAddBooks, canEditBooks, canDeleteBooks, shelfRevision, onClose, onChanged,
+  canAddBooks, canEditBooks, canDeleteBooks, shelfRevision, onClose, onChanged, onOpenPortfolio,
 }: SelectedBookProps) {
   const [detail, setDetail] = useState<Detail>();
   const [loading, setLoading] = useState(true);
@@ -471,6 +472,7 @@ export function SelectedBook({
         membersById={membersById}
         currentUserId={userId}
         spaceId={spaceId}
+        onOpenPortfolio={onOpenPortfolio}
         canTrackProgress={canTrackProgress}
         canAddBooks={canAddBooks}
         canEditBooks={canEditBooks}

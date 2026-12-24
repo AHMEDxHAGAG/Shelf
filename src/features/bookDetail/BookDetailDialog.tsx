@@ -76,6 +76,7 @@ export interface BookDetailDialogProps {
   currentUserId: string | null;
   canTrackProgress: boolean;
   spaceId?: string;
+  onOpenPortfolio?: (handle: string) => void;
   canAddBooks?: boolean;
   canEditBooks?: boolean;
   canDeleteBooks?: boolean;
@@ -171,6 +172,7 @@ interface ResolvedReader {
   displayName: string;
   shortName: string;
   avatarUrl: string | null;
+  portfolioHandle: string | null;
   editionLabel: string;
   isYou: boolean;
   hasChapters: boolean;
@@ -686,6 +688,7 @@ export function BookDetailDialog({
   currentUserId,
   canTrackProgress,
   spaceId,
+  onOpenPortfolio,
   canAddBooks = false,
   canEditBooks = false,
   canDeleteBooks = false,
@@ -986,6 +989,10 @@ export function BookDetailDialog({
       const member = membersById[rawReader.user_id];
       const displayName = member?.profile.display_name ?? "Reader";
       const avatarUrl = member?.profile.avatar_url ?? null;
+      const portfolioHandle =
+        member?.profile.portfolio_public && member.profile.handle
+          ? member.profile.handle
+          : null;
       const editionLabel = cleanEditionLabel(
         editionLabelsById.get(rawReader.edition_id) ?? "Edition",
         book?.title,
@@ -1025,6 +1032,7 @@ export function BookDetailDialog({
         displayName,
         shortName: firstName(displayName),
         avatarUrl,
+        portfolioHandle,
         editionLabel,
         isYou,
         hasChapters,
@@ -2370,6 +2378,7 @@ export function BookDetailDialog({
 
                   return (
                     <li key={reader.user_id} className="min-w-0">
+                      <div className="flex min-w-0 flex-col">
                       <button
                         type="button"
                         aria-pressed={!item.isYou ? isPreviewed : undefined}
@@ -2482,6 +2491,31 @@ export function BookDetailDialog({
                           </div>
                         ) : null}
                       </button>
+                      {item.portfolioHandle ? (
+                        <div className="-mt-1.5 px-2 pb-2 pl-11">
+                          <a
+                            href={`/u/${encodeURIComponent(item.portfolioHandle.toLowerCase())}`}
+                            aria-label={`View ${item.displayName}'s reading portfolio`}
+                            onClick={(event) => {
+                              if (
+                                onOpenPortfolio &&
+                                !event.metaKey &&
+                                !event.ctrlKey &&
+                                !event.shiftKey &&
+                                !event.altKey &&
+                                event.button === 0
+                              ) {
+                                event.preventDefault();
+                                onOpenPortfolio(item.portfolioHandle!);
+                              }
+                            }}
+                            className="inline-flex items-center text-[11px] font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                          >
+                            @{item.portfolioHandle}
+                          </a>
+                        </div>
+                      ) : null}
+                      </div>
                     </li>
                   );
                 })}

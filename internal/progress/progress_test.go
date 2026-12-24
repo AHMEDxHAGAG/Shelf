@@ -756,6 +756,13 @@ func testIntegrationDB(t *testing.T) *db.DB {
 			t.Error(err)
 		}
 	})
+	portfolioMigration, err := migrations.Migrations.ReadFile("migrations/0003_reader_portfolio.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(portfolioMigration)); err != nil {
+		t.Fatal(err)
+	}
 	pageMigration, err := migrations.Migrations.ReadFile("migrations/0004_reading_page.up.sql")
 	if err != nil {
 		t.Fatal(err)

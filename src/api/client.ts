@@ -240,7 +240,7 @@ async function fetchShelf(request: Request): Promise<Response> {
   if (url.origin !== origin || !url.pathname.startsWith("/api/v1/")) {
     throw new Error("Shelf API requests must use the same-origin API");
   }
-  if (url.pathname === "/api/v1/health") {
+  if (url.pathname === "/api/v1/health" || url.pathname === "/api/v1/invites/preview") {
     return checkedResponse(await fetch(request));
   }
 
@@ -312,10 +312,10 @@ export const api = new Proxy(shelfClient, {
       const path = args[method === "request" ? 1 : 0];
       try {
         const result: unknown = await Reflect.apply(call, client, args);
-        if (path !== "/health") expected.controller.signal.throwIfAborted();
+        if (path !== "/health" && path !== "/invites/preview") expected.controller.signal.throwIfAborted();
         return result;
       } catch (error) {
-        if (path !== "/health" && !(error instanceof ApiError && error.status === 401)) {
+        if (path !== "/health" && path !== "/invites/preview" && !(error instanceof ApiError && error.status === 401)) {
           expected.controller.signal.throwIfAborted();
         }
         throw error;
