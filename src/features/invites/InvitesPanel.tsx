@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import { Check, Copy, Link2, Trash2 } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
-import { Button, ErrorBanner, cx } from "@/ui";
+import { Button, ErrorBanner, cx, useToast } from "@/ui";
 import { extractTokenFromHash } from "./inviteStorage";
 
 type CreatedInvite = components["schemas"]["CreatedInvite"];
@@ -111,6 +111,7 @@ export function InvitesPanel({
   onInviteRevoked,
   className,
 }: InvitesPanelProps) {
+  const { showToast } = useToast();
   const maxUsesId = useId();
   const hoursId = useId();
   const activeOnlyId = useId();
@@ -214,6 +215,7 @@ export function InvitesPanel({
       await navigator.clipboard.writeText(activeCreatedInvite.url);
       setCopiedInviteId(activeCreatedInvite.id);
       setCopyAnnouncement("Invite link copied to clipboard.");
+      showToast("Invite link copied");
     } catch {
       setCopyAnnouncement("");
       setError("Could not copy automatically. Select and copy the link manually.");

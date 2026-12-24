@@ -1,6 +1,25 @@
 import { useCallback, useEffect, useState } from "react";
 
-function readRoute() {
+export type RoutePanel = "add" | "members" | "invites" | "trash";
+
+const VALID_ROUTE_PANELS = new Set<string>(["add", "members", "invites", "trash"]);
+
+export function parseRoutePanel(value: string | null): RoutePanel | null {
+  if (!value || !VALID_ROUTE_PANELS.has(value)) return null;
+  return value as RoutePanel;
+}
+
+export interface ShelfRoute {
+  join: boolean;
+  profile: boolean;
+  notFound: boolean;
+  portfolioHandle: string | null;
+  spaceId: string | null;
+  bookId: string | null;
+  panel: RoutePanel | null;
+}
+
+function readRoute(): ShelfRoute {
   const { pathname, search } = window.location;
   const query = new URLSearchParams(search);
   const isRoot = pathname === "/";
@@ -18,14 +37,32 @@ function readRoute() {
     profile ||
     Boolean(spacePath) ||
     Boolean(portfolioPath);
+  const bookId = query.get("book");
   return {
     join,
     profile,
     notFound: !known,
     portfolioHandle: portfolioPath?.[1]?.toLowerCase() ?? null,
     spaceId: spacePath?.[1] ?? (isRoot || isSpacesRoot ? query.get("space") : null),
-    bookId: query.get("book"),
+    bookId,
+    panel: bookId ? null : parseRoutePanel(query.get("panel")),
   };
+}
+
+export function buildSpaceHref(
+  spaceId?: string,
+  bookId?: string | null,
+  panel?: RoutePanel | null,
+): string {
+  const path = spaceId ? `/spaces/${encodeURIComponent(spaceId)}` : "/";
+  const params = new URLSearchParams();
+  if (bookId) {
+    params.set("book", bookId);
+  } else if (panel) {
+    params.set("panel", panel);
+  }
+  const search = params.toString();
+  return search ? `${path}?${search}` : path;
 }
 
 export function useShelfRoute() {
@@ -44,11 +81,30 @@ export function useShelfRoute() {
     setRoute(readRoute());
   }, []);
 
-  const navigate = useCallback((spaceId?: string, bookId?: string, replace = false, state: unknown = null) => {
-    const path = spaceId ? `/spaces/${encodeURIComponent(spaceId)}` : "/";
-    const query = bookId ? `?${new URLSearchParams({ book: bookId })}` : "";
-    pushHref(path + query, replace, state);
-  }, [pushHref]);
+  const navigate = useCallback(
+    (
+      spaceId?: string,
+      bookId?: string,
+      replace = false,
+      state: unknown = null,
+      panel?: RoutePanel | null,
+    ) => {
+      pushHref(buildSpaceHref(spaceId, bookId, panel), replace, state);
+    },
+    [pushHref],
+  );
+
+  const navigateToPanel = useCallback(
+    (
+      spaceId: string,
+      panel: RoutePanel | null,
+      replace = false,
+      state: unknown = null,
+    ) => {
+      pushHref(buildSpaceHref(spaceId, null, panel), replace, state);
+    },
+    [pushHref],
+  );
 
   const navigateToProfile = useCallback((replace = false) => {
     pushHref("/profile", replace);
@@ -58,5 +114,5 @@ export function useShelfRoute() {
     pushHref(`/u/${encodeURIComponent(handle.toLowerCase())}`, replace);
   }, [pushHref]);
 
-  return { route, navigate, navigateToProfile, navigateToPortfolio };
+  return { route, navigate, navigateToPanel, navigateToProfile, navigateToPortfolio };
 }

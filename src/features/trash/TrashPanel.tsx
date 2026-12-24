@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { RotateCcw, Search, Trash2 } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
-import { BookCover, Button, EmptyState, ErrorBanner, LoadingState, cx } from "@/ui";
+import { BookCover, Button, EmptyState, ErrorBanner, LoadingState, cx, useToast } from "@/ui";
 
 type Book = components["schemas"]["Book"];
 type Candidate = components["schemas"]["Candidate"];
@@ -89,6 +89,7 @@ export function TrashPanel({
   onTrashCountChange,
   className,
 }: TrashPanelProps) {
+  const { showToast } = useToast();
   const [items, setItems] = useState<DeletedCard[]>([]);
   const [loading, setLoading] = useState(true);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -372,6 +373,7 @@ export function TrashPanel({
       setItems((current) => current.filter((item) => item.id !== book.id));
       setTotalCount((current) => (current === null ? current : Math.max(0, current - 1)));
       if (candidate?.id === book.id) setHiddenFeaturedId(book.id);
+      showToast(`Deleted "${book.title}" permanently`);
       void refreshSnapshot();
     } catch (cause) {
       setPendingDelete(null);
@@ -408,6 +410,7 @@ export function TrashPanel({
       setNextCursor(null);
       setTotalCount(0);
       if (candidate) setHiddenFeaturedId(candidate.id);
+      showToast("Trash emptied");
     } catch (cause) {
       setPendingEmpty(null);
       if (cause instanceof ApiError && cause.code === "stale_version") {

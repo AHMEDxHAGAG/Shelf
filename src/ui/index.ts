@@ -3,6 +3,7 @@ export { BookCover, getBookSwatch, type BookCoverProps } from "./BookCover";
 export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from "./Button";
 export { cx } from "./cx";
 export { Dialog, type DialogProps } from "./Dialog";
+export { ErrorBoundary, type ErrorBoundaryProps } from "./ErrorBoundary";
 export {
   EmptyState,
   ErrorBanner,
@@ -11,4 +12,13 @@ export {
   type ErrorBannerProps,
   type LoadingStateProps,
 } from "./Feedback";
+export { OfflineBanner, useOnlineStatus } from "./OfflineBanner";
 export { ThemeSwitcher, type ThemeSwitcherProps } from "./ThemeSwitcher";
+export {
+  ToastProvider,
+  useToast,
+  type ToastContextValue,
+  type ToastItem,
+  type ToastOptions,
+  type ToastTone,
+} from "./Toast";

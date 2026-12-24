@@ -6,3 +6,10 @@ export {
 } from "./CreateSpaceDialog";
 export { DeleteSpaceDialog, type DeleteSpaceDialogProps } from "./DeleteSpaceDialog";
 export { SpaceSwitcher, type SpaceSwitcherProps } from "./SpaceSwitcher";
+export {
+  ShelfBookplate,
+  ShelfBrand,
+  ShelfBrandNavigationProvider,
+  type ShelfBrandNavigation,
+  type ShelfBrandProps,
+} from "./ShelfBookplate";
