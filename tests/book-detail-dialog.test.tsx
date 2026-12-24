@@ -235,9 +235,13 @@ describe("BookDetailDialog", () => {
     ).toBeInTheDocument();
 
     expect(screen.getByText("1/2")).toBeInTheDocument();
-    // Solo readers still get an always-visible progress summary in the book column.
+    // Solo readers still get an always-visible progress summary: pinned card at
+    // the top of the book column plus a mini bar in the pinned chapters header.
     expect(screen.getByText("Your progress")).toBeInTheDocument();
-    expect(screen.getByText("50%")).toBeInTheDocument();
+    expect(
+      screen.getByRole("region", { name: "Your reading progress" }),
+    ).toHaveClass("sticky");
+    expect(screen.getAllByText("50%").length).toBeGreaterThan(0);
     expect(screen.getByRole("progressbar", { name: "Your reading progress" })).toHaveAttribute(
       "aria-valuenow",
       "50",

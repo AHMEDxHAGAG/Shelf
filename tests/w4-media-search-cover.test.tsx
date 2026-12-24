@@ -144,12 +144,13 @@ describe("BookSearchPanel", () => {
 
     expect(screen.getByRole("button", { name: /enter book manually/i })).toBeInTheDocument();
 
+    // Live search: results appear from typing alone, no Search button click.
     fireEvent.change(screen.getByLabelText(/search by title, author, or isbn/i), {
       target: { value: "Dune" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /^search$/i }));
 
     expect(await screen.findByText("Dune")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^search$/i })).not.toBeInTheDocument();
     expect(screen.getByText("Open Library")).toBeInTheDocument();
     expect(screen.getByText("ISBN 9780441172719")).toBeInTheDocument();
     expect(screen.getByText("658 pages")).toBeInTheDocument();
@@ -236,7 +237,6 @@ describe("BookSearchPanel", () => {
 
     const input = screen.getByLabelText(/search by title, author, or isbn/i);
     fireEvent.change(input, { target: { value: "Foundation" } });
-    fireEvent.click(screen.getByRole("button", { name: /^search$/i }));
 
     expect(await screen.findByText(/catalog timed out/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /enter book manually/i })).toBeInTheDocument();
@@ -251,7 +251,6 @@ describe("BookSearchPanel", () => {
     await waitFor(() => expect(onSelectPrefill).toHaveBeenCalledOnce());
 
     fireEvent.change(input, { target: { value: "missing-book" } });
-    fireEvent.click(screen.getByRole("button", { name: /^search$/i }));
     expect(await screen.findByText(/no books found/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /enter book manually/i })).toBeInTheDocument();
   });

@@ -1433,6 +1433,48 @@ export function BookDetailDialog({
                   : "lg:order-2 lg:min-h-0 lg:overflow-y-auto lg:border-b-0 lg:border-l lg:border-line/80 lg:py-5 lg:pl-6 lg:pr-0",
               )}
             >
+              {/* Solo progress — FIRST in the column and sticky, so it stays
+                  pinned at the top of the viewport while chapters/page scroll.
+                  (Solo books have no Reading Circle column to pin.) */}
+              {!hasReadingCircle && trackingViewedEdition && sortedChapters.length > 0 ? (
+                <section
+                  aria-label="Your reading progress"
+                  className="sticky top-0 z-10 -mt-1 border-b border-line/70 bg-canvas pt-1 pb-3.5 lg:-mt-2"
+                >
+                  <div className="flex items-baseline justify-between gap-3">
+                    <h3 className="text-[10px] font-semibold tracking-[0.14em] text-muted uppercase">
+                      Your progress
+                    </h3>
+                    <span className="text-xs font-semibold text-accent tabular-nums">
+                      {Math.round((effectiveDoneCount / sortedChapters.length) * 100)}%
+                    </span>
+                  </div>
+                  <div
+                    role="progressbar"
+                    aria-label="Your reading progress"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round((effectiveDoneCount / sortedChapters.length) * 100)}
+                    className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-line/80"
+                  >
+                    <div
+                      className="h-full rounded-full bg-accent transition-[width] duration-300 reduce-motion"
+                      style={{
+                        width: `${Math.round((effectiveDoneCount / sortedChapters.length) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                  <p className="mt-2 text-xs text-muted tabular-nums">
+                    {effectiveDoneCount}/{sortedChapters.length} chapters
+                    {myFinished
+                      ? " · Finished"
+                      : myCurrentChapter
+                        ? ` · Ch. ${myCurrentChapter.position + 1} of ${sortedChapters.length}`
+                        : " · Not started"}
+                  </p>
+                </section>
+              ) : null}
+
               <div
                 className={cx(
                   "flex min-w-0 flex-row items-start gap-4",
@@ -1661,44 +1703,6 @@ export function BookDetailDialog({
                     </div>
                   </details>
                 </div>
-              ) : null}
-
-              {/* Solo progress — keeps reading progress always visible when
-                  there is no Reading Circle column to pin. */}
-              {!hasReadingCircle && trackingViewedEdition && sortedChapters.length > 0 ? (
-                <section aria-label="Your reading progress" className="mt-5 border-t border-line/70 pt-4">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <h3 className="text-[10px] font-semibold tracking-[0.14em] text-muted uppercase">
-                      Your progress
-                    </h3>
-                    <span className="text-xs font-semibold text-accent tabular-nums">
-                      {Math.round((effectiveDoneCount / sortedChapters.length) * 100)}%
-                    </span>
-                  </div>
-                  <div
-                    role="progressbar"
-                    aria-label="Your reading progress"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={Math.round((effectiveDoneCount / sortedChapters.length) * 100)}
-                    className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-line/80"
-                  >
-                    <div
-                      className="h-full rounded-full bg-accent transition-[width] duration-300 reduce-motion"
-                      style={{
-                        width: `${Math.round((effectiveDoneCount / sortedChapters.length) * 100)}%`,
-                      }}
-                    />
-                  </div>
-                  <p className="mt-2 text-xs text-muted tabular-nums">
-                    {effectiveDoneCount}/{sortedChapters.length} chapters
-                    {myFinished
-                      ? " · Finished"
-                      : myCurrentChapter
-                        ? ` · Ch. ${myCurrentChapter.position + 1} of ${sortedChapters.length}`
-                        : " · Not started"}
-                  </p>
-                </section>
               ) : null}
             </aside>
 
@@ -2213,6 +2217,28 @@ export function BookDetailDialog({
                     ) : null}
                   </div>
                 </div>
+
+                {/* Solo progress bar inside the pinned chapters header — the
+                    header never scrolls away (desk) / sticks (mobile), so the
+                    tracker stays visible even when the book column is below
+                    the fold in page-scroll layouts. Decorative: the count and
+                    % text sit beside it and the book-column card carries the
+                    progressbar role. */}
+                {!hasReadingCircle && trackingViewedEdition && sortedChapters.length > 0 ? (
+                  <div aria-hidden="true" className="mt-2.5 flex items-center gap-2.5">
+                    <div className="h-1 flex-1 overflow-hidden rounded-full bg-line/80">
+                      <div
+                        className="h-full rounded-full bg-accent transition-[width] duration-300 reduce-motion"
+                        style={{
+                          width: `${Math.round((effectiveDoneCount / sortedChapters.length) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                    <span className="text-[11px] font-medium text-muted tabular-nums">
+                      {Math.round((effectiveDoneCount / sortedChapters.length) * 100)}%
+                    </span>
+                  </div>
+                ) : null}
 
                 {/* Inline Track Prompt When Untracked or Viewing Another Edition */}
                 {canTrackProgress && !trackingViewedEdition && trackTargetEditionId ? (

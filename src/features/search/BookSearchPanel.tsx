@@ -72,6 +72,7 @@ export function BookSearchPanel({
 
   const searchAbortRef = useRef<AbortController | null>(null);
   const prefillAbortRef = useRef<AbortController | null>(null);
+  const lastSearchedQueryRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -106,11 +107,11 @@ export function BookSearchPanel({
         setIsLoadingMore(true);
         setLoadMoreError(null);
       } else {
+        lastSearchedQueryRef.current = q;
         setActiveQuery(q);
         setIsSearching(true);
         setSearchError(null);
         setLoadMoreError(null);
-        setHits([]);
         setNextCursor(null);
       }
 
@@ -144,6 +145,28 @@ export function BookSearchPanel({
     },
     [spaceId],
   );
+
+  // Live search: debounce typing (~300ms, min 2 chars) instead of requiring
+  // the Search button/Enter. Clearing the input clears stale results quietly.
+  useEffect(() => {
+    const q = queryInput.trim();
+    if (q.length === 0) {
+      searchAbortRef.current?.abort();
+      lastSearchedQueryRef.current = null;
+      setActiveQuery(null);
+      setHits([]);
+      setNextCursor(null);
+      setSearchError(null);
+      setIsSearching(false);
+      return;
+    }
+    if (q.length < 2 || q.length > MAX_QUERY_LENGTH) return;
+    if (q === lastSearchedQueryRef.current) return;
+    const timer = window.setTimeout(() => {
+      void runSearch(q);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [queryInput, runSearch]);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -200,8 +223,8 @@ export function BookSearchPanel({
 
   return (
     <section aria-label="Search for a book" className={cx("space-y-5", className)}>
-      <form onSubmit={handleSubmit} className="flex flex-col gap-2.5 sm:flex-row">
-        <div className="relative flex-1">
+      <form onSubmit={handleSubmit}>
+        <div className="relative">
           <label htmlFor="book-search-input" className="sr-only">
             Search by title, author, or ISBN
           </label>
@@ -217,19 +240,16 @@ export function BookSearchPanel({
             placeholder="Search by title, author, or ISBN"
             maxLength={MAX_QUERY_LENGTH}
             autoComplete="off"
-            className="min-h-11 w-full rounded-lg border border-line bg-surface py-2 pr-3.5 pl-10 text-sm text-ink shadow-[0_1px_2px_rgba(36,40,30,0.04)] placeholder:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            aria-busy={isSearching}
+            className="min-h-11 w-full rounded-lg border border-line bg-surface py-2 pr-10 pl-10 text-sm text-ink shadow-[0_1px_2px_rgba(36,40,30,0.04)] placeholder:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           />
-        </div>
-        <Button type="submit" variant="primary" disabled={isSearching} className="shrink-0 px-5">
           {isSearching ? (
-            <>
-              <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" />
-              Searching...
-            </>
-          ) : (
-            "Search"
-          )}
-        </Button>
+            <Loader2
+              className="pointer-events-none absolute top-1/2 right-3.5 h-4 w-4 -translate-y-1/2 text-accent motion-safe:animate-spin"
+              aria-hidden="true"
+            />
+          ) : null}
+        </div>
       </form>
 
       {prefillError ? (
