@@ -255,8 +255,7 @@ export function BookLaunchOverlay({ origin, reducedMotion, onDone }: BookLaunchO
             borderRadius: "3px 6px 6px 3px",
             color: origin.ink,
             background: `repeating-linear-gradient(0deg, rgba(255,255,255,0.045) 0 1px, transparent 1px 3px), linear-gradient(100deg, rgba(16,9,6,0.32), transparent 28%, rgba(255,255,255,0.08)), ${origin.cloth}`,
-            boxShadow:
-              "inset -1px 0 0 rgba(255,255,255,0.22), inset 0 1px 0 rgba(255,255,255,0.3), 0 24px 44px -14px rgba(24,18,12,0.44), 0 8px 18px -6px rgba(24,18,12,0.28)",
+            boxShadow: "var(--shelf-shadow-book)",
           }}
         >
           <span
@@ -342,8 +341,7 @@ export function BookLaunchOverlay({ origin, reducedMotion, onDone }: BookLaunchO
             borderRadius: "0 3px 3px 0",
             background:
               "linear-gradient(180deg, rgba(0,0,0,0.16), transparent 12%, transparent 88%, rgba(0,0,0,0.2)), repeating-linear-gradient(90deg, #ede4d1 0 1px, #d9cdb4 1px 2px, #f7f1e3 2px 3px)",
-            boxShadow:
-              "inset 2px 0 3px rgba(36,26,16,0.24), 2px 1px 0 #3a2e25, 4px 10px 18px -6px rgba(24,18,12,0.35)",
+            boxShadow: "var(--shelf-shadow-book-pages)",
           }}
         />
       </div>

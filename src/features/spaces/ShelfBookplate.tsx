@@ -13,9 +13,9 @@ export function ShelfBrand() {
 
 export function ShelfBookplate({ className }: { className?: string }) {
   return (
-    <div className={cx("relative overflow-hidden border border-line bg-[#ece7d7]", className)} aria-hidden="true">
-      <img src={bookplate} alt="" width={1000} height={1000} className="block h-auto w-full" />
-      <span className="pointer-events-none absolute inset-2.5 border border-[#6b6948]/25 sm:inset-3.5" />
+    <div className={cx("relative overflow-hidden border border-line bg-[var(--shelf-plinth)]", className)} aria-hidden="true">
+      <img src={bookplate} alt="" width={1000} height={1000} className="block h-auto w-full dark:brightness-90 dark:contrast-105" />
+      <span className="pointer-events-none absolute inset-2.5 border border-[var(--shelf-gold-border)] sm:inset-3.5" />
     </div>
   );
 }

@@ -28,7 +28,7 @@ export const READING_STATUS_META: Readonly<Record<ReadingStatus, ReadingStatusMe
     value: "paused",
     label: "Paused",
     shortLabel: "Paused",
-    badgeClass: "border-[#8a6328]/30 bg-[#8a6328]/[0.09] text-[#634519]",
+    badgeClass: "border-[var(--shelf-reader-2-ring)]/30 bg-[var(--shelf-reader-2-soft)] text-[var(--shelf-reader-2-text)]",
   },
   finished: {
     value: "finished",
@@ -40,7 +40,7 @@ export const READING_STATUS_META: Readonly<Record<ReadingStatus, ReadingStatusMe
     value: "dnf",
     label: "Did not finish",
     shortLabel: "DNF",
-    badgeClass: "border-[#8c3c29]/30 bg-[#8c3c29]/[0.08] text-[#6b2b1c]",
+    badgeClass: "border-[var(--shelf-reader-0-ring)]/30 bg-[var(--shelf-reader-0-soft)] text-[var(--shelf-reader-0-text)]",
   },
 };
 

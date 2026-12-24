@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent
 import { Check, ChevronDown, Library, LogOut, Plus } from "lucide-react";
 import type { components } from "@/api/generated/schema";
 import { LoginShelfWall } from "@/auth/LoginShelfWall";
-import { Avatar, Button, cx } from "@/ui";
+import { Avatar, Button, ThemeSwitcher, cx } from "@/ui";
 import { CreateSpaceDialog } from "./CreateSpaceDialog";
 import { ShelfBrand } from "./ShelfBookplate";
 
@@ -212,7 +212,7 @@ export function SpaceSwitcher({
 
                 {menuOpen ? (
                   <div
-                    className="shelf-menu absolute top-full -left-20 z-40 mt-2 w-64 sm:left-0 origin-top-left overflow-hidden rounded-xl border border-line bg-surface shadow-[0_18px_40px_-14px_rgba(24,20,14,0.24)] ring-1 ring-ink/5"
+                    className="shelf-menu absolute top-full -left-20 z-40 mt-2 w-64 sm:left-0 origin-top-left overflow-hidden rounded-xl border border-line bg-surface shadow-[var(--shelf-shadow-popover)] ring-1 ring-ink/5"
                   >
                     <div className="px-3 pt-2.5 pb-1.5">
                       <p className="text-[10px] font-semibold tracking-[0.14em] text-muted uppercase">
@@ -317,7 +317,7 @@ export function SpaceSwitcher({
                     name={profile.display_name}
                     avatarUrl={profile.avatar_url}
                     size="sm"
-                    className="bg-[#e7e9dd] text-[#23382c]"
+                    className="bg-[var(--shelf-avatar-self-bg)] text-[var(--shelf-avatar-self-text)]"
                   />
                   <span aria-hidden="true" className="hidden max-w-28 truncate text-xs font-medium md:inline" dir="auto">
                     {profile.display_name}
@@ -329,7 +329,7 @@ export function SpaceSwitcher({
                     name={profile.display_name}
                     avatarUrl={profile.avatar_url}
                     size="sm"
-                    className="bg-[#e7e9dd] text-[#23382c]"
+                    className="bg-[var(--shelf-avatar-self-bg)] text-[var(--shelf-avatar-self-text)]"
                   />
                   <span aria-hidden="true" className="hidden max-w-28 truncate text-xs font-medium text-ink/80 md:inline" dir="auto">
                     {profile.display_name}
@@ -337,6 +337,7 @@ export function SpaceSwitcher({
                 </div>
               )
             ) : null}
+            <ThemeSwitcher />
             <Button
               variant="ghost"
               size="sm"
@@ -401,7 +402,7 @@ export function SpaceSwitcher({
             </div>
             <div
               aria-hidden="true"
-              className="w-full max-w-md justify-self-center overflow-hidden rounded-2xl border border-[#2b170e]/35 shadow-[0_24px_56px_-24px_rgba(24,14,8,0.45)] sm:h-[400px] md:justify-self-end"
+              className="w-full max-w-md justify-self-center overflow-hidden rounded-2xl border border-[#2b170e]/35 shadow-[var(--shelf-shadow-dialog)] sm:h-[400px] md:justify-self-end"
             >
               <LoginShelfWall />
             </div>

@@ -240,7 +240,7 @@ export function BookSearchPanel({
             autoComplete="off"
             aria-busy={isSearching}
             aria-describedby={showShortQueryHint ? "book-search-hint" : undefined}
-            className="min-h-11 w-full rounded-lg border border-line bg-surface py-2 pr-10 pl-10 text-sm text-ink shadow-[0_1px_2px_rgba(36,40,30,0.04)] placeholder:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            className="min-h-11 w-full rounded-lg border border-line bg-surface py-2 pr-10 pl-10 text-sm text-ink shadow-[var(--shelf-shadow-sm)] placeholder:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           />
         </div>
         <Button
@@ -289,7 +289,7 @@ export function BookSearchPanel({
         <div className="space-y-3">
           <ul
             aria-label="Search results"
-            className="divide-y divide-line/80 overflow-hidden rounded-xl border border-line bg-surface shadow-[0_2px_10px_-6px_rgba(36,40,30,0.12)]"
+            className="divide-y divide-line/80 overflow-hidden rounded-xl border border-line bg-surface shadow-[var(--shelf-shadow-md)]"
           >
             {hits.map((hit) => {
               const key = hitKey(hit);
@@ -312,7 +312,7 @@ export function BookSearchPanel({
                       cover={previewUrl ? { id: key, public_url: previewUrl } : null}
                       size="sm"
                       decorative
-                      className="h-16 w-11 rounded-[3px] shadow-[1px_2px_6px_rgba(24,20,14,0.2)] transition-transform duration-200 reduce-motion group-hover:-translate-y-0.5"
+                      className="h-16 w-11 rounded-[3px] shadow-[var(--shelf-shadow-md)] transition-transform duration-200 reduce-motion group-hover:-translate-y-0.5"
                     />
 
                     <div className="min-w-0 flex-1">

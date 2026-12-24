@@ -46,11 +46,7 @@
       rgba(22, 10, 5, 0.2) 5px 6px
     ),
     linear-gradient(108deg, #653d24, #492817 44%, #6e4328);
-  box-shadow:
-    inset 0 1px 0 rgba(232, 184, 128, 0.42),
-    inset 0 -1px 0 #1f0e07,
-    0 2px 4px rgba(34, 20, 12, 0.16),
-    0 22px 44px -22px rgba(32, 18, 10, 0.56);
+  box-shadow: var(--shelf-shadow-bookcase);
 }
 
 /* Sculpted top walnut crown edge */
@@ -519,13 +515,11 @@
   min-width: 144px;
   max-width: 230px;
   padding: 6px 11px;
-  border: 1px solid #e2dfd5;
+  border: 1px solid var(--shelf-line);
   border-radius: 7px;
-  background: #fffdf8;
-  color: #22251d;
-  box-shadow:
-    0 12px 28px -8px rgba(24, 18, 12, 0.38),
-    0 2px 6px rgba(24, 18, 12, 0.14);
+  background: var(--shelf-surface);
+  color: var(--shelf-ink);
+  box-shadow: var(--shelf-shadow-popover);
   opacity: 0;
   pointer-events: none;
   transform: translate(-50%, 6px);
@@ -575,7 +569,7 @@
 
 .shelf3d-tooltip > span {
   overflow: hidden;
-  color: #66655c;
+  color: var(--shelf-muted);
   font-family: var(--font-sans);
   font-size: 10.5px;
   line-height: 1.25;

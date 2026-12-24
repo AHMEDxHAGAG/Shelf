@@ -12,7 +12,7 @@ import { ApiError, api, clearAccessToken, confirmSession, onSessionInvalidated, 
 import type { components } from "@/api/generated/schema";
 import { clearInviteToken } from "@/features/invites/inviteStorage";
 import { ShelfBrand } from "@/features/spaces/ShelfBookplate";
-import { Button, ErrorBanner, cx } from "@/ui";
+import { Button, ErrorBanner, ThemeSwitcher, cx } from "@/ui";
 import { Loader2 } from "lucide-react";
 import { LoginShelfWall } from "./LoginShelfWall";
 import { useAuth } from "./useAuth";
@@ -572,6 +572,7 @@ export function SignInScreen({ callbackURL, className }: SignInScreenProps) {
       <div className="login-pane">
         <header className="login-header">
           <ShelfBrand />
+          <ThemeSwitcher />
         </header>
 
         <main className="login-main">
