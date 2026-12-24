@@ -1766,6 +1766,85 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/annotations:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+      - $ref: '#/components/parameters/EditionId'
+    get:
+      tags: [pdfs]
+      summary: Get personal private PDF annotations, highlights, and bookmarks
+      operationId: getEditionPdfAnnotations
+      x-shelf-permission: M
+      description: Returns only the authenticated member's own private marks scoped to the edition's live PDF ID. Never exposes another member's annotations.
+      parameters:
+        - name: pdf_id
+          in: query
+          required: false
+          description: Expected EditionPDF UUID; returns 409 stale_version if the edition's live PDF was replaced.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Personal annotations and bookmarks for the authenticated member.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PDFAnnotations'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      tags: [pdfs]
+      summary: Save personal private PDF annotations, highlights, and bookmarks
+      operationId: putEditionPdfAnnotations
+      x-shelf-permission: M
+      description: Replaces the authenticated member's own private marks for the live PDF ID using optimistic versioning.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PutPDFAnnotationsInput'
+      responses:
+        '200':
+          description: Saved personal annotations with incremented version.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PDFAnnotations'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
   /auth/sign-in/social:
     servers:
       - url: /api
@@ -2942,6 +3021,10 @@ components:
           minLength: 1
           maxLength: 500
           pattern: \S
+        start_page:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
     NewChapterInput:
       type: object
       additionalProperties: false
@@ -2969,6 +3052,10 @@ components:
           type: integer
           minimum: 0
           maximum: 999
+        start_page:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
     EditionDraft:
       type: object
       additionalProperties: false
@@ -3168,6 +3255,103 @@ components:
           format: date-time
         upload:
           $ref: '#/components/schemas/PDFSignedRequest'
+    PDFAnnotationBookmark:
+      type: object
+      additionalProperties: false
+      required: [page, created_at]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+          maximum: 100000
+        label:
+          type: string
+          maxLength: 120
+        created_at:
+          type: string
+          format: date-time
+    PDFAnnotationStroke:
+      type: object
+      additionalProperties: false
+      required: [id, tool, color, width, opacity, points]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+        tool:
+          type: string
+          enum: [pen, pencil, highlighter]
+        color:
+          type: string
+          pattern: ^#[0-9a-fA-F]{6}$
+        width:
+          type: number
+          minimum: 0.0005
+          maximum: 0.08
+        opacity:
+          type: number
+          minimum: 0.05
+          maximum: 1
+        points:
+          type: array
+          minItems: 2
+          maxItems: 500
+          items:
+            type: array
+            minItems: 2
+            maxItems: 2
+            items:
+              type: number
+              minimum: 0
+              maximum: 1
+    PDFAnnotations:
+      type: object
+      additionalProperties: false
+      required: [pdf_id, version, bookmarks, pages]
+      properties:
+        pdf_id:
+          type: string
+          format: uuid
+        version:
+          $ref: '#/components/schemas/Version'
+        bookmarks:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/PDFAnnotationBookmark'
+        pages:
+          type: object
+          additionalProperties:
+            type: array
+            maxItems: 200
+            items:
+              $ref: '#/components/schemas/PDFAnnotationStroke'
+        updated_at:
+          type: string
+          format: date-time
+    PutPDFAnnotationsInput:
+      type: object
+      additionalProperties: false
+      required: [pdf_id, version, bookmarks, pages]
+      properties:
+        pdf_id:
+          type: string
+          format: uuid
+        version:
+          $ref: '#/components/schemas/Version'
+        bookmarks:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/PDFAnnotationBookmark'
+        pages:
+          type: object
+          additionalProperties:
+            type: array
+            maxItems: 200
+            items:
+              $ref: '#/components/schemas/PDFAnnotationStroke'
     PDFCompleteInput:
       type: object
       additionalProperties: false

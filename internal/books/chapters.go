@@ -14,8 +14,9 @@ import (
 )
 
 type chapterReplacement struct {
-	ID    nullable[string] `json:"id"`
-	Title string           `json:"title"`
+	ID        nullable[string] `json:"id"`
+	Title     string           `json:"title"`
+	StartPage nullable[int]    `json:"start_page"`
 }
 
 type chapterCheck struct {
@@ -47,6 +48,7 @@ func (r routes) replaceChapters(w http.ResponseWriter, req *http.Request) {
 	}
 	ids := make([]uuid.UUID, len(input.Chapters))
 	titles := make([]string, len(input.Chapters))
+	startPages := make([]*int, len(input.Chapters))
 	retain := make(map[uuid.UUID]bool)
 	survivors := make([]uuid.UUID, 0, len(input.Chapters))
 	for i, chapter := range input.Chapters {
@@ -54,7 +56,12 @@ func (r routes) replaceChapters(w http.ResponseWriter, req *http.Request) {
 			httpx.WriteError(w, req, httpx.Invalid("chapters"))
 			return
 		}
+		if chapter.StartPage.value != nil && (*chapter.StartPage.value < 1 || *chapter.StartPage.value > 100000) {
+			httpx.WriteError(w, req, httpx.Invalid("chapters"))
+			return
+		}
 		titles[i] = strings.TrimSpace(chapter.Title)
+		startPages[i] = chapter.StartPage.value
 		if !chapter.ID.present {
 			ids[i] = uuid.New()
 			continue
@@ -116,9 +123,10 @@ func (r routes) replaceChapters(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 		if len(ids) > 0 {
-			_, err := tx.Exec(ctx, `INSERT INTO shelf.chapters (id, edition_id, title, position)
-				SELECT id,$1,title,position-1 FROM unnest($2::uuid[],$3::text[]) WITH ORDINALITY AS val(id,title,position)
-				ON CONFLICT (edition_id,id) DO UPDATE SET title=EXCLUDED.title, position=EXCLUDED.position`, editionID, db.UUIDArray(ids), titles)
+			_, err := tx.Exec(ctx, `INSERT INTO shelf.chapters (id, edition_id, title, position, start_page)
+				SELECT id,$1,title,position-1,start_page FROM unnest($2::uuid[],$3::text[],$4::integer[]) WITH ORDINALITY AS val(id,title,start_page,position)
+				ON CONFLICT (edition_id,id) DO UPDATE SET title=EXCLUDED.title, position=EXCLUDED.position, start_page=EXCLUDED.start_page`,
+				editionID, db.UUIDArray(ids), titles, startPages)
 			if err != nil {
 				return err
 			}

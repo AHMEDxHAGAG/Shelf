@@ -37,6 +37,8 @@ func Register(mux policy.Registrar, h *Handler) {
 	mux.HandleFunc("POST "+base+"/complete", h.HandleComplete)
 	mux.HandleFunc("GET "+base+"/content", h.HandleContent)
 	mux.HandleFunc("DELETE "+base, h.HandleDelete)
+	mux.HandleFunc("GET "+base+"/annotations", h.HandleGetAnnotations)
+	mux.HandleFunc("PUT "+base+"/annotations", h.HandlePutAnnotations)
 }
 
 type UploadIntentResponse struct {
@@ -111,7 +113,7 @@ func (h *Handler) HandleUploadIntent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.objects == nil {
-		httpx.WriteError(w, r, httpx.Temporary)
+		httpx.WriteError(w, r, ErrStorageUnavailable)
 		return
 	}
 	var input UploadInput
@@ -159,7 +161,7 @@ func (h *Handler) HandleComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.objects == nil {
-		httpx.WriteError(w, r, httpx.Temporary)
+		httpx.WriteError(w, r, ErrStorageUnavailable)
 		return
 	}
 	var input CompleteInput
@@ -217,7 +219,7 @@ func (h *Handler) HandleContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.objects == nil {
-		httpx.WriteError(w, r, httpx.Temporary)
+		httpx.WriteError(w, r, ErrStorageUnavailable)
 		return
 	}
 	var expectedPDFID uuid.UUID

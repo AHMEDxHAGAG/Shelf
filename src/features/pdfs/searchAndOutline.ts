@@ -1,0 +1,208 @@
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { Chapter } from "./api";
+
+export interface PdfSearchMatch {
+  page: number;
+  matchIndex: number;
+  snippet: string;
+}
+
+export interface PdfOutlineEntry {
+  id: string;
+  title: string;
+  startPage: number;
+  endPage: number;
+  depth: number;
+}
+
+export const MAX_TEXT_CACHE_PAGES = 300;
+export const MAX_SEARCH_MATCHES = 500;
+
+function yieldToMain(): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, 0);
+  });
+}
+
+function buildSnippet(text: string, index: number, queryLen: number): string {
+  const start = Math.max(0, index - 36);
+  const end = Math.min(text.length, index + queryLen + 48);
+  const prefix = start > 0 ? "…" : "";
+  const suffix = end < text.length ? "…" : "";
+  return `${prefix}${text.slice(start, end).replace(/\s+/g, " ").trim()}${suffix}`;
+}
+
+/**
+ * Lazily extracts text page-by-page with bounded cache, cleanup(), and
+ * AbortSignal cancellation.
+ */
+export async function searchPdfDocument(params: {
+  doc: PDFDocumentProxy;
+  query: string;
+  textCache: Map<number, string>;
+  signal: AbortSignal;
+  onProgress?: (scannedPages: number, totalPages: number) => void;
+}): Promise<PdfSearchMatch[]> {
+  const { doc, textCache, signal, onProgress } = params;
+  const normalizedQuery = params.query.trim().toLowerCase();
+  if (!normalizedQuery || signal.aborted) {
+    return [];
+  }
+
+  const matches: PdfSearchMatch[] = [];
+  const totalPages = doc.numPages;
+
+  for (let pageNum = 1; pageNum <= totalPages; pageNum += 1) {
+    if (signal.aborted) return [];
+
+    let pageText = textCache.get(pageNum);
+    if (pageText === undefined) {
+      const pdfPage = await doc.getPage(pageNum);
+      try {
+        if (signal.aborted) return [];
+        const content = await pdfPage.getTextContent();
+        if (signal.aborted) return [];
+        pageText = content.items
+          .map((item) => ("str" in item && typeof item.str === "string" ? item.str : ""))
+          .join(" ")
+          .replace(/\s+/g, " ")
+          .trim();
+      } finally {
+        pdfPage.cleanup();
+      }
+
+      if (textCache.size >= MAX_TEXT_CACHE_PAGES) {
+        const oldestKey = textCache.keys().next().value;
+        if (oldestKey !== undefined) {
+          textCache.delete(oldestKey);
+        }
+      }
+      textCache.set(pageNum, pageText);
+    }
+
+    const lower = pageText.toLowerCase();
+    let offset = 0;
+    let matchIndex = 0;
+    while (offset < lower.length && matches.length < MAX_SEARCH_MATCHES) {
+      const found = lower.indexOf(normalizedQuery, offset);
+      if (found < 0) break;
+      matches.push({
+        page: pageNum,
+        matchIndex,
+        snippet: buildSnippet(pageText, found, normalizedQuery.length),
+      });
+      matchIndex += 1;
+      offset = found + Math.max(1, normalizedQuery.length);
+    }
+
+    onProgress?.(pageNum, totalPages);
+    if (matches.length >= MAX_SEARCH_MATCHES) {
+      break;
+    }
+    if (pageNum % 4 === 0) {
+      await yieldToMain();
+    }
+  }
+
+  return signal.aborted ? [] : matches;
+}
+
+interface RawOutlineNode {
+  title: string;
+  dest: string | unknown[] | null;
+  items?: RawOutlineNode[];
+}
+
+/**
+ * Extracts a flat list of PDF outline entries with resolved 1-based start/end
+ * page boundaries.
+ */
+export async function extractPdfOutline(
+  doc: PDFDocumentProxy,
+  signal?: AbortSignal,
+): Promise<PdfOutlineEntry[]> {
+  if (signal?.aborted) return [];
+  const raw = (await doc.getOutline()) as RawOutlineNode[] | null;
+  if (!raw || raw.length === 0 || signal?.aborted) return [];
+
+  const flat: Array<{ title: string; dest: string | unknown[] | null; depth: number }> = [];
+  const walk = (nodes: RawOutlineNode[], depth: number) => {
+    for (const node of nodes) {
+      if (flat.length >= 1000) return;
+      const title = (node.title ?? "").replace(/\s+/g, " ").trim();
+      if (title) {
+        flat.push({ title, dest: node.dest, depth });
+      }
+      if (Array.isArray(node.items) && node.items.length > 0) {
+        walk(node.items, depth + 1);
+      }
+    }
+  };
+  walk(raw, 0);
+
+  const resolved: Array<{ title: string; startPage: number; depth: number }> = [];
+  for (const item of flat) {
+    if (signal?.aborted) return [];
+    try {
+      let dest = item.dest;
+      if (typeof dest === "string") {
+        dest = (await doc.getDestination(dest)) as unknown[] | null;
+      }
+      if (Array.isArray(dest) && dest.length > 0 && dest[0] !== null && dest[0] !== undefined) {
+        const ref = dest[0];
+        let pageIndex: number | null = null;
+        if (typeof ref === "number" && Number.isInteger(ref)) {
+          pageIndex = ref;
+        } else if (typeof ref === "object") {
+          pageIndex = await doc.getPageIndex(ref as Parameters<PDFDocumentProxy["getPageIndex"]>[0]);
+        }
+        if (pageIndex !== null && pageIndex >= 0 && pageIndex < doc.numPages) {
+          resolved.push({
+            title: item.title.slice(0, 500),
+            startPage: pageIndex + 1,
+            depth: item.depth,
+          });
+        }
+      }
+    } catch {
+      // Ignore malformed or external outline destinations.
+    }
+  }
+
+  return resolved.map((entry, idx) => {
+    const next = resolved[idx + 1];
+    const endPage = next && next.startPage > entry.startPage ? next.startPage - 1 : doc.numPages;
+    return {
+      id: `outline-${idx}-${entry.startPage}`,
+      title: entry.title,
+      startPage: entry.startPage,
+      endPage: Math.max(entry.startPage, Math.min(doc.numPages, endPage)),
+      depth: entry.depth,
+    };
+  });
+}
+
+/**
+ * Finds the edition chapter matching logicalPage based on chapter start_page
+ * boundaries (sorted by position). Returns null if no chapter has start_page.
+ */
+export function findChapterForPage(
+  chapters: readonly Chapter[] | undefined,
+  logicalPage: number,
+): Chapter | null {
+  if (!chapters || chapters.length === 0 || logicalPage < 1) return null;
+  const bounded = chapters
+    .filter((ch): ch is Chapter & { start_page: number } => typeof ch.start_page === "number" && ch.start_page >= 1)
+    .sort((a, b) => a.start_page - b.start_page || a.position - b.position);
+  if (bounded.length === 0) return null;
+
+  let match: Chapter | null = null;
+  for (const ch of bounded) {
+    if (ch.start_page <= logicalPage) {
+      match = ch;
+    } else {
+      break;
+    }
+  }
+  return match;
+}

@@ -7,6 +7,7 @@ import {
   getEditionPdf,
   inspectPdfPageCount,
   uploadEditionPdf,
+  type Edition,
   type EditionPDF,
 } from "./api";
 
@@ -17,11 +18,14 @@ export interface PrivatePdfPanelProps {
   bookId: string;
   editionId: string;
   bookTitle: string;
+  edition?: Edition | null;
   currentUserId: string | null;
   canUpload: boolean;
+  canEditBooks?: boolean;
   canManageAnyPdf: boolean;
   initialPage?: number | null;
   onSyncPage?: (page: number) => Promise<boolean | void> | boolean | void;
+  onEditionUpdated?: (edition: Edition) => void;
 }
 
 function formatSize(bytes: number): string {
@@ -34,11 +38,14 @@ export function PrivatePdfPanel({
   bookId,
   editionId,
   bookTitle,
+  edition = null,
   currentUserId,
   canUpload,
+  canEditBooks = false,
   canManageAnyPdf,
   initialPage,
   onSyncPage,
+  onEditionUpdated,
 }: PrivatePdfPanelProps) {
   const attestationId = useId();
   const [pdf, setPdf] = useState<EditionPDF | null>(null);
@@ -310,8 +317,11 @@ export function PrivatePdfPanel({
             editionId={editionId}
             bookTitle={bookTitle}
             pdf={pdf}
+            edition={edition}
+            canEditBooks={canEditBooks}
             initialPage={initialPage}
             onSyncPage={onSyncPage}
+            onEditionUpdated={onEditionUpdated}
             onClose={() => setReaderOpen(false)}
           />
         </Suspense>

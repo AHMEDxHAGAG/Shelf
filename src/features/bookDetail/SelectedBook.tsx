@@ -397,6 +397,10 @@ export function SelectedBook({
           setDetail((prev) => (prev ? applyEdition(prev, createdEdition) : prev));
           changed();
         }}
+        onEditionUpdated={(updatedEdition) => {
+          setDetail((prev) => (prev ? applyEdition(prev, updatedEdition) : prev));
+          changed();
+        }}
         onDeleted={() => {
           onChanged();
           onClose(true);

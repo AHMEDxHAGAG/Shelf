@@ -225,6 +225,8 @@ func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *htt
 			router.HandleFunc("POST "+pdfBase+"/complete", handlers.PDFsHandler.ServeHTTP)
 			router.HandleFunc("GET "+pdfBase+"/content", handlers.PDFsHandler.ServeHTTP)
 			router.HandleFunc("DELETE "+pdfBase, handlers.PDFsHandler.ServeHTTP)
+			router.HandleFunc("GET "+pdfBase+"/annotations", handlers.PDFsHandler.ServeHTTP)
+			router.HandleFunc("PUT "+pdfBase+"/annotations", handlers.PDFsHandler.ServeHTTP)
 		}
 	}
 	api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

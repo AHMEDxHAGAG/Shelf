@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -20,11 +21,21 @@ import (
 const UploadLifetime = 5 * time.Minute
 const ReadLifetime = time.Minute
 
+// DefaultNeonPrivateBucket matches the private bucket declared in neon.ts.
+// Override with PDF_STORAGE_BUCKET when using a different bucket name.
+const DefaultNeonPrivateBucket = "shelf-private-pdfs"
+
 // MaxDeliveryChunkBytes bounds a single authenticated Range response safely
 // below Vercel's 4.5 MB serverless response limit.
 const MaxDeliveryChunkBytes int64 = 2 << 20
 
 var ErrInvalidObject = errors.New("PDF object failed integrity validation")
+
+var ErrStorageUnavailable = &httpx.Error{
+	Status:  http.StatusServiceUnavailable,
+	Code:    "temporarily_unavailable",
+	Message: "Private PDF storage is not configured for this environment.",
+}
 
 // ObjectStore defines the private PDF object storage boundary used by HTTP
 // handlers and maintenance cleanup.
@@ -36,33 +47,90 @@ type ObjectStore interface {
 }
 
 // StorageConfig must refer to a private bucket with public access blocked.
-// Endpoint is optional for AWS S3; other S3-compatible services must support
-// SHA-256 checksums, conditional PUT, HEAD checksums and conditional Range GET.
+// Endpoint is optional for AWS S3; other S3-compatible services (such as Neon
+// Object Storage) must support SHA-256 checksums, conditional PUT, HEAD
+// checksums and conditional Range GET.
 type StorageConfig struct {
-	Bucket, Region, Endpoint, AccessKeyID, SecretAccessKey string
+	Bucket          string
+	Region          string
+	Endpoint        string
+	AccessKeyID     string
+	SecretAccessKey string
+	SessionToken    string
 }
 
 // StorageConfigFromEnv reads dedicated private PDF storage settings from the
-// environment. It never reads or falls back to public cover Blob variables.
-// Returns configured=false only when all five variables are unset.
+// environment.
+//
+// Resolution rules:
+//   - Explicit PDF_STORAGE_* variables always take precedence.
+//   - Neon S3 variables (AWS_ENDPOINT_URL_S3, AWS_REGION, AWS_ACCESS_KEY_ID,
+//     AWS_SECRET_ACCESS_KEY, and optional AWS_SESSION_TOKEN) are used ONLY when
+//     a private S3 endpoint is explicitly configured via PDF_STORAGE_ENDPOINT
+//     or AWS_ENDPOINT_URL_S3. When using Neon S3 without PDF_STORAGE_BUCKET,
+//     Bucket defaults to DefaultNeonPrivateBucket ("shelf-private-pdfs").
+//   - Never infers credentials from DATABASE_URL, never reads or falls back to
+//     public cover Blob variables, and never falls through to unrelated default
+//     AWS credentials or profiles.
+//   - Returns configured=false only when neither PDF_STORAGE_* nor an explicit
+//     S3 endpoint (AWS_ENDPOINT_URL_S3) is set.
 func StorageConfigFromEnv() (StorageConfig, bool) {
-	cfg := StorageConfig{
-		Bucket:          strings.TrimSpace(os.Getenv("PDF_STORAGE_BUCKET")),
-		Region:          strings.TrimSpace(os.Getenv("PDF_STORAGE_REGION")),
-		Endpoint:        strings.TrimSpace(os.Getenv("PDF_STORAGE_ENDPOINT")),
-		AccessKeyID:     strings.TrimSpace(os.Getenv("PDF_STORAGE_ACCESS_KEY_ID")),
-		SecretAccessKey: strings.TrimSpace(os.Getenv("PDF_STORAGE_SECRET_ACCESS_KEY")),
-	}
-	if cfg.Bucket == "" && cfg.Region == "" && cfg.Endpoint == "" && cfg.AccessKeyID == "" && cfg.SecretAccessKey == "" {
+	pdfBucket := strings.TrimSpace(os.Getenv("PDF_STORAGE_BUCKET"))
+	pdfRegion := strings.TrimSpace(os.Getenv("PDF_STORAGE_REGION"))
+	pdfEndpoint := strings.TrimSpace(os.Getenv("PDF_STORAGE_ENDPOINT"))
+	pdfAccessKey := strings.TrimSpace(os.Getenv("PDF_STORAGE_ACCESS_KEY_ID"))
+	pdfSecretKey := strings.TrimSpace(os.Getenv("PDF_STORAGE_SECRET_ACCESS_KEY"))
+	pdfSessionToken := strings.TrimSpace(os.Getenv("PDF_STORAGE_SESSION_TOKEN"))
+	neonEndpoint := strings.TrimSpace(os.Getenv("AWS_ENDPOINT_URL_S3"))
+
+	hasExplicitPDF := pdfBucket != "" || pdfRegion != "" || pdfEndpoint != "" ||
+		pdfAccessKey != "" || pdfSecretKey != "" || pdfSessionToken != ""
+	hasExplicitEndpoint := pdfEndpoint != "" || neonEndpoint != ""
+
+	if !hasExplicitPDF && !hasExplicitEndpoint {
 		return StorageConfig{}, false
 	}
+
+	cfg := StorageConfig{
+		Bucket:          pdfBucket,
+		Region:          pdfRegion,
+		Endpoint:        pdfEndpoint,
+		AccessKeyID:     pdfAccessKey,
+		SecretAccessKey: pdfSecretKey,
+		SessionToken:    pdfSessionToken,
+	}
+
+	if hasExplicitEndpoint {
+		if cfg.Endpoint == "" {
+			cfg.Endpoint = neonEndpoint
+		}
+		if cfg.Bucket == "" {
+			cfg.Bucket = DefaultNeonPrivateBucket
+		}
+		if cfg.Region == "" {
+			cfg.Region = strings.TrimSpace(os.Getenv("AWS_REGION"))
+		}
+		explicitStaticCreds := pdfAccessKey != "" || pdfSecretKey != ""
+		if cfg.AccessKeyID == "" {
+			cfg.AccessKeyID = strings.TrimSpace(os.Getenv("AWS_ACCESS_KEY_ID"))
+		}
+		if cfg.SecretAccessKey == "" {
+			cfg.SecretAccessKey = strings.TrimSpace(os.Getenv("AWS_SECRET_ACCESS_KEY"))
+		}
+		if cfg.SessionToken == "" && !explicitStaticCreds {
+			cfg.SessionToken = strings.TrimSpace(os.Getenv("AWS_SESSION_TOKEN"))
+		}
+	}
+
 	return cfg, true
 }
 
 type Storage struct {
-	client    *s3.Client
-	presigner *s3.PresignClient
-	bucket    string
+	client     *s3.Client
+	presigner  *s3.PresignClient
+	httpClient *http.Client
+	bucket     string
+	endpoint   string
 }
 
 func NewStorage(config StorageConfig) (*Storage, error) {
@@ -77,17 +145,29 @@ func NewStorage(config StorageConfig) (*Storage, error) {
 			return nil, errors.New("PDF storage endpoint must be an HTTPS origin")
 		}
 	}
+	httpClient := &http.Client{
+		Timeout: 20 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	client := s3.NewFromConfig(aws.Config{
 		Region:      config.Region,
-		Credentials: credentials.NewStaticCredentialsProvider(config.AccessKeyID, config.SecretAccessKey, ""),
-		HTTPClient:  &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		Credentials: credentials.NewStaticCredentialsProvider(config.AccessKeyID, config.SecretAccessKey, config.SessionToken),
+		HTTPClient:  httpClient,
 	}, func(o *s3.Options) {
 		if config.Endpoint != "" {
 			o.BaseEndpoint = aws.String(config.Endpoint)
 			o.UsePathStyle = true
 		}
 	})
-	return &Storage{client: client, presigner: s3.NewPresignClient(client), bucket: config.Bucket}, nil
+	return &Storage{
+		client:     client,
+		presigner:  s3.NewPresignClient(client),
+		httpClient: httpClient,
+		bucket:     config.Bucket,
+		endpoint:   strings.TrimRight(config.Endpoint, "/"),
+	}, nil
 }
 
 // SignedRequest is a bearer capability: never log, persist in browser storage,

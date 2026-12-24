@@ -85,6 +85,7 @@ export interface BookDetailDialogProps {
   onEditMetadata?: () => void;
   onEditChapters?: () => void;
   onEditionCreated?: (edition: Edition) => void;
+  onEditionUpdated?: (edition: Edition) => void;
   onDeleted?: (bookId: string) => void;
   pendingChapterIds?: ReadonlySet<string> | readonly string[];
   isTrackingPending?: boolean;
@@ -627,6 +628,7 @@ export function BookDetailDialog({
   onEditMetadata,
   onEditChapters,
   onEditionCreated,
+  onEditionUpdated,
   onDeleted,
   pendingChapterIds,
   isTrackingPending = false,
@@ -1765,14 +1767,17 @@ export function BookDetailDialog({
                   bookId={book.id}
                   editionId={edition.id}
                   bookTitle={book.title}
+                  edition={edition}
                   currentUserId={currentUserId}
                   canUpload={Boolean(canAddBooks || canEditBooks)}
+                  canEditBooks={Boolean(canEditBooks)}
                   canManageAnyPdf={Boolean(
                     canEditBooks ||
                       canDeleteBooks ||
                       (currentUserId && membersById[currentUserId]?.is_owner),
                   )}
                   initialPage={progress?.mine?.edition_id === edition.id ? progress.mine.current_page ?? null : null}
+                  onEditionUpdated={onEditionUpdated}
                   onSyncPage={
                     canTrackProgress &&
                     onSetPageBookmark &&

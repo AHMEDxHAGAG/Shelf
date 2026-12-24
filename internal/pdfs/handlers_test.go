@@ -28,8 +28,12 @@ type stubStore struct {
 	commitPDF     EditionPDF
 	commitErr     error
 	commitCalled  bool
-	retireErr     error
-	retireCalled  bool
+	retireErr         error
+	retireCalled      bool
+	annotations       PDFAnnotations
+	annotationsErr    error
+	savedAnnotations  PDFAnnotations
+	saveAnnotationsEr error
 }
 
 func (s *stubStore) GetLivePDF(_ context.Context, _, _, _ uuid.UUID, _ string) (storedPDF, error) {
@@ -58,6 +62,14 @@ func (s *stubStore) CommitUpload(_ context.Context, _ uploadAttempt, _ string, _
 func (s *stubStore) RetirePDF(_ context.Context, _, _, _ uuid.UUID, _ string) error {
 	s.retireCalled = true
 	return s.retireErr
+}
+
+func (s *stubStore) GetAnnotations(_ context.Context, _, _, _, _ uuid.UUID, _ string) (PDFAnnotations, error) {
+	return s.annotations, s.annotationsErr
+}
+
+func (s *stubStore) SaveAnnotations(_ context.Context, _, _, _ uuid.UUID, _ string, _ PutAnnotationsInput) (PDFAnnotations, error) {
+	return s.savedAnnotations, s.saveAnnotationsEr
 }
 
 type stubObjects struct {
@@ -369,4 +381,115 @@ func TestHandleCompleteAndContentRevocation(t *testing.T) {
 			t.Fatalf("got %d, want 204", rec2.Code)
 		}
 	})
+}
+
+func TestAnnotationsValidationAndHandlers(t *testing.T) {
+	pdfID := uuid.New()
+	validInput := func() PutAnnotationsInput {
+		return PutAnnotationsInput{
+			PDFID:   pdfID.String(),
+			Version: "0",
+			Bookmarks: []AnnotationBookmark{
+				{Page: 3, Label: "Key theorem"},
+				{Page: 1, Label: "Start"},
+			},
+			Pages: map[string][]AnnotationStroke{
+				"2": {
+					{
+						ID:      "stroke-1",
+						Tool:    "highlighter",
+						Color:   "#FDE047",
+						Width:   0.025,
+						Opacity: 0.4,
+						Points:  [][2]float64{{0.1, 0.2}, {0.5, 0.25}},
+					},
+				},
+			},
+		}
+	}
+
+	norm, err := validInput().validate(10)
+	if err != nil {
+		t.Fatalf("valid annotations rejected: %v", err)
+	}
+	if len(norm.Bookmarks) != 2 || norm.Bookmarks[0].Page != 1 || norm.Bookmarks[1].Page != 3 {
+		t.Fatalf("expected bookmarks sorted by page, got %+v", norm.Bookmarks)
+	}
+	if norm.Pages["2"][0].Color != "#fde047" {
+		t.Fatalf("expected lowercase hex color, got %q", norm.Pages["2"][0].Color)
+	}
+
+	for name, mutate := range map[string]func(*PutAnnotationsInput){
+		"bad pdf_id":        func(in *PutAnnotationsInput) { in.PDFID = "not-a-uuid" },
+		"bad version":       func(in *PutAnnotationsInput) { in.Version = "-1" },
+		"bookmark page OOB": func(in *PutAnnotationsInput) { in.Bookmarks[0].Page = 11 },
+		"dup bookmark page": func(in *PutAnnotationsInput) { in.Bookmarks[1].Page = 3 },
+		"bad page key":      func(in *PutAnnotationsInput) { in.Pages["02"] = in.Pages["2"] },
+		"page key OOB":      func(in *PutAnnotationsInput) { in.Pages["11"] = in.Pages["2"] },
+		"invalid tool":      func(in *PutAnnotationsInput) { in.Pages["2"][0].Tool = "spray" },
+		"invalid color":     func(in *PutAnnotationsInput) { in.Pages["2"][0].Color = "yellow" },
+		"width too large":   func(in *PutAnnotationsInput) { in.Pages["2"][0].Width = 0.5 },
+		"opacity too low":   func(in *PutAnnotationsInput) { in.Pages["2"][0].Opacity = 0.01 },
+		"too few points":    func(in *PutAnnotationsInput) { in.Pages["2"][0].Points = [][2]float64{{0.1, 0.1}} },
+		"point OOB":         func(in *PutAnnotationsInput) { in.Pages["2"][0].Points = [][2]float64{{0.1, 0.1}, {1.2, 0.5}} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := validInput()
+			mutate(&in)
+			if _, err := in.validate(10); err == nil {
+				t.Fatalf("accepted invalid annotations case %q", name)
+			}
+		})
+	}
+
+	spaceID, bookID, editionID := uuid.New(), uuid.New(), uuid.New()
+	store := &stubStore{
+		annotations: PDFAnnotations{
+			PDFID:     pdfID,
+			Version:   "0",
+			Bookmarks: []AnnotationBookmark{},
+			Pages:     map[string][]AnnotationStroke{},
+		},
+		savedAnnotations: PDFAnnotations{
+			PDFID:     pdfID,
+			Version:   "1",
+			Bookmarks: []AnnotationBookmark{{Page: 1}},
+			Pages:     map[string][]AnnotationStroke{},
+		},
+	}
+	h := newWithStore(store, nil)
+
+	// GET annotations sets privacy headers and rejects malformed pdf_id.
+	reqBad := setPathIDs(httptest.NewRequest(http.MethodGet, "/pdf/annotations?pdf_id=bad", nil), spaceID, bookID, editionID)
+	recBad := httptest.NewRecorder()
+	h.HandleGetAnnotations(recBad, reqBad)
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("bad pdf_id got %d, want 400", recBad.Code)
+	}
+
+	reqGet := setPathIDs(httptest.NewRequest(http.MethodGet, "/pdf/annotations?pdf_id="+pdfID.String(), nil), spaceID, bookID, editionID)
+	recGet := httptest.NewRecorder()
+	h.HandleGetAnnotations(recGet, reqGet)
+	if recGet.Code != http.StatusOK || recGet.Header().Get("Cache-Control") != "private, no-store" || recGet.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Fatalf("GET annotations got %d headers=%v", recGet.Code, recGet.Header())
+	}
+
+	// PUT annotations works and returns 409 on stale version.
+	raw, _ := json.Marshal(validInput())
+	reqPut := setPathIDs(httptest.NewRequest(http.MethodPut, "/pdf/annotations", bytes.NewReader(raw)), spaceID, bookID, editionID)
+	reqPut.Header.Set("Content-Type", "application/json")
+	recPut := httptest.NewRecorder()
+	h.HandlePutAnnotations(recPut, reqPut)
+	if recPut.Code != http.StatusOK {
+		t.Fatalf("PUT annotations got %d: %s", recPut.Code, recPut.Body.String())
+	}
+
+	store.saveAnnotationsEr = httpx.Stale(2)
+	reqStale := setPathIDs(httptest.NewRequest(http.MethodPut, "/pdf/annotations", bytes.NewReader(raw)), spaceID, bookID, editionID)
+	reqStale.Header.Set("Content-Type", "application/json")
+	recStale := httptest.NewRecorder()
+	h.HandlePutAnnotations(recStale, reqStale)
+	if recStale.Code != http.StatusConflict {
+		t.Fatalf("stale PUT got %d, want 409", recStale.Code)
+	}
 }

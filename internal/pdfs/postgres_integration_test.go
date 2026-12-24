@@ -1,18 +1,24 @@
 package pdfs
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 
 	migrations "github.com/AHMEDxHAGAG/Shelf/db"
+	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
+	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -65,7 +71,12 @@ func pdfIntegrationDB(t *testing.T) pdfTestFixture {
 
 	execSQL("0001_shelf.up.sql")
 	execSQL("0007_edition_pdfs.up.sql")
+	execSQL("0008_pdf_annotations.up.sql")
 	t.Cleanup(func() {
+		downAnn, err := migrations.Migrations.ReadFile("migrations/0008_pdf_annotations.down.sql")
+		if err == nil {
+			_, _ = database.Exec(context.Background(), string(downAnn))
+		}
 		downPDF, err := migrations.Migrations.ReadFile("migrations/0007_edition_pdfs.down.sql")
 		if err == nil {
 			_, _ = database.Exec(context.Background(), string(downPDF))
@@ -76,9 +87,11 @@ func pdfIntegrationDB(t *testing.T) pdfTestFixture {
 		}
 	})
 
-	// Rehearse 0007 down -> up on the live database before seeding rows.
+	// Rehearse 0008 and 0007 down -> up on the live database before seeding rows.
+	execSQL("0008_pdf_annotations.down.sql")
 	execSQL("0007_edition_pdfs.down.sql")
 	execSQL("0007_edition_pdfs.up.sql")
+	execSQL("0008_pdf_annotations.up.sql")
 
 	spaceID := uuid.New()
 	bookID := uuid.New()
@@ -302,5 +315,206 @@ func TestPostgresConcurrentAdmissionRespectsPhysicalQuota(t *testing.T) {
 
 	if admitted != 1 || limited != 3 {
 		t.Fatalf("concurrent admissions: admitted=%d limited=%d, want 1 and 3", admitted, limited)
+	}
+}
+
+type staticVerifier struct{}
+
+func (staticVerifier) Verify(_ context.Context, token string) (string, error) {
+	if token == "" {
+		return "", httpx.Unauthenticated
+	}
+	return token, nil
+}
+
+func TestPostgresPersonalAnnotationsIsolationAndVersioning(t *testing.T) {
+	f := pdfIntegrationDB(t)
+	ctx := t.Context()
+
+	// Commit a live PDF on the edition.
+	in := makeTestUploadInput("annotated.pdf", 1<<20)
+	attempt, err := f.store.AdmitUpload(ctx, f.spaceID, f.bookID, f.editionID, "owner", in)
+	if err != nil {
+		t.Fatalf("admit: %v", err)
+	}
+	pdf1, err := f.store.CommitUpload(ctx, attempt, `"etag-ann-1"`, 40, 0)
+	if err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	mux := http.NewServeMux()
+	router := policy.Router{Mux: mux, DB: f.database, Subject: auth.Subject}
+	Register(router, New(f.database, nil))
+	handler := auth.Authenticate(staticVerifier{}, mux)
+
+	annPath := "/api/v1/spaces/" + f.spaceID.String() + "/books/" + f.bookID.String() + "/editions/" + f.editionID.String() + "/pdf/annotations"
+	doReq := func(method, target, sub string, body any) *httptest.ResponseRecorder {
+		var rdr *bytes.Reader
+		if body != nil {
+			raw, _ := json.Marshal(body)
+			rdr = bytes.NewReader(raw)
+		} else {
+			rdr = bytes.NewReader(nil)
+		}
+		req := httptest.NewRequest(method, target, rdr)
+		req.Header.Set("Authorization", "Bearer "+sub)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Owner initially gets empty annotations at version "0".
+	rec := doReq(http.MethodGet, annPath+"?pdf_id="+pdf1.ID.String(), "owner", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("owner initial GET got %d: %s", rec.Code, rec.Body.String())
+	}
+	var got PDFAnnotations
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Version != "0" || len(got.Bookmarks) != 0 || len(got.Pages) != 0 || got.PDFID != pdf1.ID {
+		t.Fatalf("unexpected initial annotations: %+v", got)
+	}
+
+	// Owner saves a personal bookmark and highlighter stroke -> version "1".
+	ownerSave := PutAnnotationsInput{
+		PDFID:   pdf1.ID.String(),
+		Version: "0",
+		Bookmarks: []AnnotationBookmark{
+			{Page: 5, Label: "Owner private note"},
+		},
+		Pages: map[string][]AnnotationStroke{
+			"5": {
+				{
+					ID:      "own-1",
+					Tool:    "highlighter",
+					Color:   "#fde047",
+					Width:   0.03,
+					Opacity: 0.35,
+					Points:  [][2]float64{{0.1, 0.2}, {0.6, 0.2}},
+				},
+			},
+		},
+	}
+	rec = doReq(http.MethodPut, annPath, "owner", ownerSave)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("owner PUT v0 got %d: %s", rec.Code, rec.Body.String())
+	}
+	var savedOwner PDFAnnotations
+	if err := json.Unmarshal(rec.Body.Bytes(), &savedOwner); err != nil {
+		t.Fatal(err)
+	}
+	if savedOwner.Version != "1" || len(savedOwner.Bookmarks) != 1 || len(savedOwner.Pages["5"]) != 1 {
+		t.Fatalf("unexpected saved owner annotations: %+v", savedOwner)
+	}
+
+	// Stale version conflict: re-submitting version "0" fails with 409 stale_version.
+	rec = doReq(http.MethodPut, annPath, "owner", ownerSave)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("stale PUT got %d, want 409: %s", rec.Code, rec.Body.String())
+	}
+
+	// Cross-member privacy isolation: another active member ("reader") sees EMPTY
+	// annotations, never owner's marks, and writes their own independent row.
+	rec = doReq(http.MethodGet, annPath, "reader", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reader GET got %d: %s", rec.Code, rec.Body.String())
+	}
+	var readerGot PDFAnnotations
+	if err := json.Unmarshal(rec.Body.Bytes(), &readerGot); err != nil {
+		t.Fatal(err)
+	}
+	if readerGot.Version != "0" || len(readerGot.Bookmarks) != 0 || len(readerGot.Pages) != 0 {
+		t.Fatalf("cross-member leak! reader saw %+v", readerGot)
+	}
+
+	readerSave := PutAnnotationsInput{
+		PDFID:   pdf1.ID.String(),
+		Version: "0",
+		Bookmarks: []AnnotationBookmark{
+			{Page: 12, Label: "Reader private bookmark"},
+		},
+		Pages: map[string][]AnnotationStroke{
+			"12": {
+				{
+					ID:      "rdr-1",
+					Tool:    "pen",
+					Color:   "#1d4ed8",
+					Width:   0.004,
+					Opacity: 1.0,
+					Points:  [][2]float64{{0.2, 0.3}, {0.4, 0.5}},
+				},
+			},
+		},
+	}
+	rec = doReq(http.MethodPut, annPath, "reader", readerSave)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reader PUT got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Verify owner's marks are completely untouched by reader's write.
+	rec = doReq(http.MethodGet, annPath, "owner", nil)
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Version != "1" || len(got.Bookmarks) != 1 || got.Bookmarks[0].Page != 5 || len(got.Pages["12"]) != 0 {
+		t.Fatalf("owner annotations mutated by reader: %+v", got)
+	}
+
+	// Outsider is denied GET and PUT.
+	if rec := doReq(http.MethodGet, annPath, "outsider", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("outsider GET got %d, want 404", rec.Code)
+	}
+	if rec := doReq(http.MethodPut, annPath, "outsider", readerSave); rec.Code != http.StatusNotFound {
+		t.Fatalf("outsider PUT got %d, want 404", rec.Code)
+	}
+
+	// Revoked member is immediately denied GET and PUT.
+	if _, err := f.database.Exec(ctx, `UPDATE shelf.members SET left_at = now() WHERE space_id=$1 AND user_id='reader'`, f.spaceID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := doReq(http.MethodGet, annPath, "reader", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("revoked reader GET got %d, want 404", rec.Code)
+	}
+	if rec := doReq(http.MethodPut, annPath, "reader", readerSave); rec.Code != http.StatusNotFound {
+		t.Fatalf("revoked reader PUT got %d, want 404", rec.Code)
+	}
+
+	// Out-of-bounds page fails validation with 422.
+	badSave := ownerSave
+	badSave.Version = "1"
+	badSave.Bookmarks = []AnnotationBookmark{{Page: 999}}
+	if rec := doReq(http.MethodPut, annPath, "owner", badSave); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("OOB page PUT got %d, want 422", rec.Code)
+	}
+
+	// PDF replacement scopes annotations to the new PDF ID (old pdf_id returns 409).
+	in2 := makeTestUploadInput("annotated-v2.pdf", 1<<20)
+	attempt2, err := f.store.AdmitUpload(ctx, f.spaceID, f.bookID, f.editionID, "owner", in2)
+	if err != nil {
+		t.Fatalf("admit 2: %v", err)
+	}
+	pdf2, err := f.store.CommitUpload(ctx, attempt2, `"etag-ann-2"`, 50, 0)
+	if err != nil {
+		t.Fatalf("commit 2: %v", err)
+	}
+	if rec := doReq(http.MethodGet, annPath+"?pdf_id="+pdf1.ID.String(), "owner", nil); rec.Code != http.StatusConflict {
+		t.Fatalf("GET with replaced pdf_id got %d, want 409", rec.Code)
+	}
+	if rec := doReq(http.MethodPut, annPath, "owner", PutAnnotationsInput{PDFID: pdf1.ID.String(), Version: "1"}); rec.Code != http.StatusConflict {
+		t.Fatalf("PUT with replaced pdf_id got %d, want 409", rec.Code)
+	}
+	rec = doReq(http.MethodGet, annPath+"?pdf_id="+pdf2.ID.String(), "owner", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET for new pdf2 got %d", rec.Code)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.PDFID != pdf2.ID || got.Version != "0" || len(got.Bookmarks) != 0 {
+		t.Fatalf("new PDF must start with clean annotations, got %+v", got)
 	}
 }

@@ -57,6 +57,7 @@ vi.mock("three", () => {
       position: {
         count: 4,
         getX: () => 0,
+        setX: () => {},
         setZ: () => {},
         needsUpdate: false,
       },
@@ -86,7 +87,9 @@ vi.mock("three", () => {
     updateProjectionMatrix() {}
   }
   class MockGroup {
-    rotation = { x: 0 };
+    rotation = { x: 0, y: 0 };
+    position = { set() {} };
+    visible = true;
     add() {}
   }
   class MockMesh {
@@ -96,6 +99,7 @@ vi.mock("three", () => {
     WebGLRenderer: MockWebGLRenderer,
     CanvasTexture: MockCanvasTexture,
     SRGBColorSpace: "srgb",
+    DoubleSide: 2,
     Scene: MockScene,
     PerspectiveCamera: MockCamera,
     Color: MockColor,
@@ -106,6 +110,22 @@ vi.mock("three", () => {
     PlaneGeometry: MockGeometry,
     MeshStandardMaterial: MockMaterial,
     Mesh: MockMesh,
+  };
+});
+
+const apiMock = vi.hoisted(() => ({
+  getAnnotations: vi.fn(),
+  putAnnotations: vi.fn(),
+  replaceChapters: vi.fn(),
+}));
+
+vi.mock("./api", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("./api")>();
+  return {
+    ...orig,
+    getEditionPdfAnnotations: (...args: unknown[]) => apiMock.getAnnotations(...args),
+    putEditionPdfAnnotations: (...args: unknown[]) => apiMock.putAnnotations(...args),
+    replaceEditionChapters: (...args: unknown[]) => apiMock.replaceChapters(...args),
   };
 });
 
@@ -128,7 +148,16 @@ vi.mock("pdfjs-dist", () => {
   const makeDoc = () => ({
     numPages: pdfMock.numPages,
     cleanup: vi.fn(async () => {}),
+    getOutline: vi.fn(async () => [
+      { title: "Chapter 1", dest: [0] },
+      { title: "Chapter 2", dest: [4] },
+    ]),
+    getDestination: vi.fn(async () => null),
+    getPageIndex: vi.fn(async () => 0),
     getPage: vi.fn(async (pageNum: number) => ({
+      getTextContent: vi.fn(async () => ({
+        items: [{ str: pageNum === 3 ? "Secret keyword on page three" : `Page ${pageNum} body` }],
+      })),
       getViewport: ({ scale }: { scale: number }) => {
         const baseW = pdfMock.hugePage ? 8000 : 600;
         const baseH = pdfMock.hugePage ? 10000 : 800;
@@ -213,10 +242,38 @@ beforeEach(() => {
   pdfMock.resolveDoc = null;
   pdfMock.triggerFatalRange = null;
 
+  apiMock.getAnnotations.mockReset();
+  apiMock.putAnnotations.mockReset();
+  apiMock.replaceChapters.mockReset();
+  apiMock.getAnnotations.mockResolvedValue({
+    pdf_id: samplePdf.id,
+    version: "0",
+    bookmarks: [],
+    pages: {},
+  });
+  apiMock.putAnnotations.mockImplementation(async (_s, _b, _e, body: { bookmarks: unknown[]; pages: Record<string, unknown[]> }) => ({
+    pdf_id: samplePdf.id,
+    version: "1",
+    bookmarks: body.bookmarks,
+    pages: body.pages,
+  }));
+
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
     fillStyle: "",
+    strokeStyle: "",
+    lineCap: "round",
+    lineJoin: "round",
+    lineWidth: 1,
+    globalAlpha: 1,
     globalCompositeOperation: "source-over",
     fillRect: vi.fn(),
+    clearRect: vi.fn(),
+    beginPath: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    stroke: vi.fn(),
+    setLineDash: vi.fn(),
+    drawImage: vi.fn(),
     save: vi.fn(),
     restore: vi.fn(),
   } as unknown as CanvasRenderingContext2D);
@@ -456,5 +513,143 @@ describe("PrivatePdfReaderModal", () => {
       window.removeEventListener("keydown", parentEscape);
       trigger.remove();
     }
+  });
+
+  it("supports personal bookmarks, undo/redo, and debounced private server persistence", async () => {
+    render(
+      <PrivatePdfReaderModal
+        spaceId="s1"
+        bookId="b1"
+        editionId="e1"
+        bookTitle="Dune"
+        pdf={samplePdf}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(apiMock.getAnnotations).toHaveBeenCalledTimes(1));
+
+    const bookmarkBtn = screen.getByRole("button", { name: /bookmark this page/i });
+    fireEvent.click(bookmarkBtn);
+    expect(screen.getByRole("button", { name: /personal bookmarks/i })).toHaveTextContent("Bookmarks (1)");
+
+    // Undo removes the bookmark, Redo restores it.
+    fireEvent.click(screen.getByRole("button", { name: /undo annotation/i }));
+    expect(screen.getByRole("button", { name: /personal bookmarks/i })).toHaveTextContent("Bookmarks (0)");
+    fireEvent.click(screen.getByRole("button", { name: /redo annotation/i }));
+    expect(screen.getByRole("button", { name: /personal bookmarks/i })).toHaveTextContent("Bookmarks (1)");
+
+    await waitFor(
+      () => {
+        expect(apiMock.putAnnotations).toHaveBeenCalledTimes(1);
+      },
+      { timeout: 2500 },
+    );
+  });
+
+  it("supports in-book text search, reading loupe/zoom, and outline import with explicit user review", async () => {
+    const onEditionUpdated = vi.fn();
+    apiMock.replaceChapters.mockResolvedValue({
+      id: "e1",
+      label: "Hardcover",
+      isbn13: null,
+      ol_edition_id: null,
+      pages: 10,
+      toc_source: "manual",
+      version: "2",
+      total: 2,
+      chapters: [
+        { id: "c1", title: "Chapter 1", position: 0, start_page: 1 },
+        { id: "c2", title: "Chapter 2", position: 1, start_page: 5 },
+      ],
+    });
+
+    render(
+      <PrivatePdfReaderModal
+        spaceId="s1"
+        bookId="b1"
+        editionId="e1"
+        bookTitle="Dune"
+        pdf={samplePdf}
+        edition={{
+          id: "e1",
+          label: "Hardcover",
+          isbn13: null,
+          ol_edition_id: null,
+          pages: 10,
+          toc_source: "manual",
+          version: "1",
+          total: 0,
+          chapters: [],
+        }}
+        canEditBooks
+        onEditionUpdated={onEditionUpdated}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(screen.queryByText(/streaming private pdf/i)).not.toBeInTheDocument());
+
+    // In-book search finds keyword on page 3 and jumps to it.
+    fireEvent.click(screen.getByRole("button", { name: /search in book/i }));
+    fireEvent.change(screen.getByLabelText(/search text in pdf/i), { target: { value: "keyword" } });
+    fireEvent.click(screen.getByRole("button", { name: /^find$/i }));
+    await waitFor(() => expect(screen.getByText(/match 1 of 1/i)).toBeInTheDocument());
+    expect(screen.getByText(/page 3 of 10/i)).toBeInTheDocument();
+
+    // Zoom in and toggle reading loupe (auto-switches to 2D).
+    fireEvent.click(screen.getByRole("button", { name: /zoom in/i }));
+    expect(screen.getByText("125%")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /toggle reading loupe/i }));
+    expect(screen.getByTestId("pdf-reader-2d-canvas")).toBeInTheDocument();
+
+    // Outline opens without automatically modifying chapters; user must review and confirm.
+    fireEvent.click(screen.getByRole("button", { name: /pdf outline/i }));
+    await waitFor(() => expect(screen.getByText("Chapter 1")).toBeInTheDocument());
+    expect(apiMock.replaceChapters).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /import to chapters/i }));
+    expect(screen.getByText(/review chapters and page boundaries before saving/i)).toBeInTheDocument();
+    expect(apiMock.replaceChapters).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /save chapters/i }));
+    await waitFor(() => expect(apiMock.replaceChapters).toHaveBeenCalledTimes(1));
+    expect(onEditionUpdated).toHaveBeenCalledTimes(1);
+  });
+
+  it("turns pages via interactive right-margin pointer drag", async () => {
+    render(
+      <PrivatePdfReaderModal
+        spaceId="s1"
+        bookId="b1"
+        editionId="e1"
+        bookTitle="Dune"
+        pdf={samplePdf}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(screen.queryByText(/streaming private pdf/i)).not.toBeInTheDocument());
+    expect(screen.getByText(/page 1 of 10/i)).toBeInTheDocument();
+
+    const mount3d = screen.getByTestId("pdf-reader-3d-mount");
+    const stage = mount3d.parentElement!;
+    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 1000,
+      height: 600,
+      right: 1000,
+      bottom: 600,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    fireEvent.pointerDown(stage, { pointerId: 1, clientX: 900, clientY: 300 });
+    fireEvent.pointerMove(stage, { pointerId: 1, clientX: 600, clientY: 300 });
+    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 600, clientY: 300 });
+
+    await waitFor(() => expect(screen.getByText(/page 3 of 10/i)).toBeInTheDocument());
   });
 });
