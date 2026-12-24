@@ -74,7 +74,7 @@ func integrationDB(t *testing.T) *db.DB {
 			t.Error(err)
 		}
 	})
-	for _, version := range []string{"0003_reader_portfolio", "0004_reading_page", "0005_profile_identity"} {
+	for _, version := range []string{"0003_reader_portfolio", "0004_reading_page", "0005_profile_identity", "0007_edition_pdfs", "0008_pdf_annotations"} {
 		script, err := migrations.Migrations.ReadFile("migrations/" + version + ".up.sql")
 		if err != nil {
 			t.Fatal(err)
