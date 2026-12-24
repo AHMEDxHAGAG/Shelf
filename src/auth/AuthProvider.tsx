@@ -13,6 +13,7 @@ import type { components } from "@/api/generated/schema";
 import { clearInviteToken } from "@/features/invites/inviteStorage";
 import { ShelfBrand } from "@/features/spaces/ShelfBookplate";
 import { Button, ErrorBanner, cx } from "@/ui";
+import { Loader2 } from "lucide-react";
 import { LoginShelfWall } from "./LoginShelfWall";
 import { useAuth } from "./useAuth";
 
@@ -547,10 +548,11 @@ export function SignInScreen({ callbackURL, className }: SignInScreenProps) {
         </header>
 
         <main className="login-main">
-          <h1 className="font-serif text-[clamp(2.5rem,4.4vw,4rem)] leading-[1.03] font-normal tracking-[-0.035em] text-ink">
-            Shared shelves for reading together.
+          <p className="login-eyebrow">A place for your reading life</p>
+          <h1 className="login-title">
+            Shared shelves for <em>reading together.</em>
           </h1>
-          <p className="mt-5 max-w-[38ch] text-[1.02rem] leading-[1.6] text-muted">
+          <p className="login-description">
             Collect books with friends, bookmark your chapter, and see where everyone is without losing your place.
           </p>
 
@@ -559,31 +561,34 @@ export function SignInScreen({ callbackURL, className }: SignInScreenProps) {
               message={error}
               onRetry={() => void retryAuth()}
               onDismiss={clearError}
-              className="mt-7 w-full max-w-sm"
+              className="mt-7 w-full"
             />
           ) : null}
 
-          <div className="mt-9 flex w-full max-w-sm flex-col items-start gap-3">
+          <div className="login-action">
             <Button
               variant="secondary"
               size="lg"
               onClick={() => void signInWithGoogle(callbackURL)}
               disabled={isSigningIn || isSigningOut}
-              className="w-full justify-center gap-3 rounded-lg border-ink/20 bg-surface px-5 text-[0.95rem] font-medium text-ink shadow-[0_1px_2px_rgba(34,37,29,0.06)] hover:border-ink/40 hover:bg-white sm:w-auto sm:min-w-[264px]"
+              aria-busy={isSigningIn || isSigningOut}
+              aria-describedby="login-google-hint"
+              className="login-google-button"
             >
-              <GoogleMark />
-              <span>{isSigningIn ? "Redirecting to Google…" : isSigningOut ? "Signing out…" : "Continue with Google"}</span>
+              {isSigningIn || isSigningOut ? (
+                <Loader2 className="h-[18px] w-[18px] shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+              ) : <GoogleMark />}
+              <span aria-live="polite">{isSigningIn ? "Redirecting to Google…" : isSigningOut ? "Signing out…" : "Continue with Google"}</span>
             </Button>
-            <p className="text-xs text-muted/90">
-              Sign in with Google. No separate password required.
+            <p id="login-google-hint" className="login-google-hint">
+              Your Google account is all you need.
             </p>
           </div>
         </main>
 
         <footer className="login-footer">
-          <span>Invite-only spaces</span>
-          <span aria-hidden="true">·</span>
-          <span>Chapter progress &amp; reading lists</span>
+          <span className="login-footer-label">Make room for a good book.</span>
+          <span>Invite-only spaces <span aria-hidden="true">&nbsp;·&nbsp;</span> Chapter bookmarks</span>
         </footer>
       </div>
 
