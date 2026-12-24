@@ -1483,6 +1483,38 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+    delete:
+      tags: [editions]
+      summary: Delete an edition
+      operationId: deleteEdition
+      x-shelf-permission: E
+      description: Deletes an edition, its chapters, its chapter checks, and any attached PDF (queued for cleanup). Rejects deletion of the book's last remaining edition. If readers currently track this edition (including departed members), target_edition_id must specify another edition of the same active book to migrate them atomically (clearing their page bookmark).
+      parameters:
+        - $ref: '#/components/parameters/EditionVersion'
+        - $ref: '#/components/parameters/TargetEditionId'
+      responses:
+        '204':
+          description: The edition was deleted.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/DeleteEditionConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
@@ -2260,6 +2292,21 @@ components:
       description: Current version of the deleted book.
       schema:
         $ref: '#/components/schemas/Version'
+    EditionVersion:
+      name: version
+      in: query
+      required: true
+      description: Current version of the edition.
+      schema:
+        $ref: '#/components/schemas/Version'
+    TargetEditionId:
+      name: target_edition_id
+      in: query
+      required: false
+      description: Surviving edition UUID on the same active book to migrate readers tracking the deleted edition.
+      schema:
+        type: string
+        format: uuid
     SpaceRevision:
       name: revision
       in: query
@@ -2660,6 +2707,20 @@ components:
           examples:
             duplicateBook:
               $ref: '#/components/examples/duplicateBook'
+    DeleteEditionConflict:
+      description: The requested mutation conflicts with current state.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                oneOf:
+                  - $ref: '#/components/schemas/LastEditionError'
+                  - $ref: '#/components/schemas/ConfirmationRequiredError'
+                  - $ref: '#/components/schemas/StaleVersionError'
     ReplaceChaptersConflict:
       description: The requested mutation conflicts with current state.
       content:
@@ -4325,6 +4386,21 @@ components:
         request_id:
           type: string
           minLength: 1
+    LastEditionError:
+      type: object
+      description: A book must retain at least one edition.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: last_edition
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
     StaleVersionError:
       type: object
       description: The resource changed since it was read.
@@ -4487,6 +4563,7 @@ components:
             - $ref: '#/components/schemas/RestoreConflictError'
             - $ref: '#/components/schemas/ConfirmationRequiredError'
             - $ref: '#/components/schemas/LastOwnerError'
+            - $ref: '#/components/schemas/LastEditionError'
             - $ref: '#/components/schemas/StaleVersionError'
             - $ref: '#/components/schemas/TooLargeError'
             - $ref: '#/components/schemas/UnsupportedMediaError'

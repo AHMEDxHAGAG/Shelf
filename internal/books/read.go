@@ -78,6 +78,7 @@ func Register(mux policy.Registrar, database *db.DB) {
 	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/books/{bookId}/restore", r.restore)
 	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/books/{bookId}/editions", r.createEdition)
 	mux.HandleFunc("PATCH /api/v1/spaces/{spaceId}/books/{bookId}/editions/{editionId}", r.updateEdition)
+	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/books/{bookId}/editions/{editionId}", r.deleteEdition)
 	mux.HandleFunc("PUT /api/v1/spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters", r.replaceChapters)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/books/{bookId}", r.get)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/books/{bookId}/editions/{editionId}", r.getEdition)

@@ -49,8 +49,8 @@ jobs:
           go run ./cmd/migrate -dir up
           go run ./cmd/migrate -dir down
           go run ./cmd/migrate -dir up
-          go run ./cmd/migrate -dir down -version 0007_edition_pdfs
-          go run ./cmd/migrate -dir up -version 0007_edition_pdfs
+          go run ./cmd/migrate -dir down -version 0008_reading_status
+          go run ./cmd/migrate -dir up -version 0008_reading_status
 
       - name: Create isolated empty databases for Go integration tests
         env:

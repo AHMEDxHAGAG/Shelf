@@ -604,7 +604,11 @@ export interface paths {
         get: operations["getEdition"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete an edition
+         * @description Deletes an edition, its chapters, its chapter checks, and any attached PDF (queued for cleanup). Rejects deletion of the book's last remaining edition. If readers currently track this edition (including departed members), target_edition_id must specify another edition of the same active book to migrate them atomically (clearing their page bookmark).
+         */
+        delete: operations["deleteEdition"];
         options?: never;
         head?: never;
         /** Update edition metadata */
@@ -1571,6 +1575,13 @@ export interface components {
             message: string;
             request_id: string;
         };
+        /** @description A book must retain at least one edition. */
+        LastEditionError: {
+            /** @constant */
+            code: "last_edition";
+            message: string;
+            request_id: string;
+        };
         /** @description The resource changed since it was read. */
         StaleVersionError: {
             /** @constant */
@@ -1635,7 +1646,7 @@ export interface components {
             request_id: string;
         };
         ErrorResponse: {
-            error: components["schemas"]["MalformedError"] | components["schemas"]["QueryTooShortError"] | components["schemas"]["UnauthenticatedError"] | components["schemas"]["ForbiddenError"] | components["schemas"]["UnavailableError"] | components["schemas"]["NotFoundError"] | components["schemas"]["HandleTakenError"] | components["schemas"]["InviteUnavailableError"] | components["schemas"]["DuplicateBookError"] | components["schemas"]["PossibleDuplicateError"] | components["schemas"]["IdentityConflictError"] | components["schemas"]["DeletedMatchError"] | components["schemas"]["RestoreConflictError"] | components["schemas"]["ConfirmationRequiredError"] | components["schemas"]["LastOwnerError"] | components["schemas"]["StaleVersionError"] | components["schemas"]["TooLargeError"] | components["schemas"]["UnsupportedMediaError"] | components["schemas"]["InvalidInputError"] | components["schemas"]["RateLimitedError"] | components["schemas"]["ProviderFailureError"] | components["schemas"]["TemporarilyUnavailableError"] | components["schemas"]["InternalErrorError"];
+            error: components["schemas"]["MalformedError"] | components["schemas"]["QueryTooShortError"] | components["schemas"]["UnauthenticatedError"] | components["schemas"]["ForbiddenError"] | components["schemas"]["UnavailableError"] | components["schemas"]["NotFoundError"] | components["schemas"]["HandleTakenError"] | components["schemas"]["InviteUnavailableError"] | components["schemas"]["DuplicateBookError"] | components["schemas"]["PossibleDuplicateError"] | components["schemas"]["IdentityConflictError"] | components["schemas"]["DeletedMatchError"] | components["schemas"]["RestoreConflictError"] | components["schemas"]["ConfirmationRequiredError"] | components["schemas"]["LastOwnerError"] | components["schemas"]["LastEditionError"] | components["schemas"]["StaleVersionError"] | components["schemas"]["TooLargeError"] | components["schemas"]["UnsupportedMediaError"] | components["schemas"]["InvalidInputError"] | components["schemas"]["RateLimitedError"] | components["schemas"]["ProviderFailureError"] | components["schemas"]["TemporarilyUnavailableError"] | components["schemas"]["InternalErrorError"];
         };
         SocialSignIn: {
             /** @constant */
@@ -1966,6 +1977,17 @@ export interface components {
             };
         };
         /** @description The requested mutation conflicts with current state. */
+        DeleteEditionConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    error: components["schemas"]["LastEditionError"] | components["schemas"]["ConfirmationRequiredError"] | components["schemas"]["StaleVersionError"];
+                };
+            };
+        };
+        /** @description The requested mutation conflicts with current state. */
         ReplaceChaptersConflict: {
             headers: {
                 [name: string]: unknown;
@@ -2048,6 +2070,10 @@ export interface components {
         Version: components["schemas"]["Version"];
         /** @description Current version of the deleted book. */
         BookVersion: components["schemas"]["Version"];
+        /** @description Current version of the edition. */
+        EditionVersion: components["schemas"]["Version"];
+        /** @description Surviving edition UUID on the same active book to migrate readers tracking the deleted edition. */
+        TargetEditionId: string;
         /** @description Reviewed space revision returned by the trash snapshot. */
         SpaceRevision: components["schemas"]["Version"];
         /** @description Cursor returned by the corresponding page. */
@@ -3417,6 +3443,46 @@ export interface operations {
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteEdition: {
+        parameters: {
+            query: {
+                /** @description Current version of the edition. */
+                version: components["parameters"]["EditionVersion"];
+                /** @description Surviving edition UUID on the same active book to migrate readers tracking the deleted edition. */
+                target_edition_id?: components["parameters"]["TargetEditionId"];
+            };
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The edition was deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["DeleteEditionConflict"];
+            422: components["responses"]["InvalidInput"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];

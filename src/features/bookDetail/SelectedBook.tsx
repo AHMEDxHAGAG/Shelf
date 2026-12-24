@@ -453,6 +453,54 @@ export function SelectedBook({
           setDetail((prev) => (prev ? applyEdition(prev, createdEdition) : prev));
           changed();
         }}
+        onEditionUpdated={(updatedEdition) => {
+          setDetail((prev) => (prev ? applyEdition(prev, updatedEdition) : prev));
+          changed();
+        }}
+        onEditionDeleted={(deletedEditionId, migratedToEditionId) => {
+          const fallbackId =
+            migratedToEditionId ??
+            detail?.book.editions.find((item) => item.id !== deletedEditionId)?.id ??
+            null;
+          viewedEdition.current = fallbackId;
+          setDetail((prev) => {
+            if (!prev) return prev;
+            const editions = prev.book.editions.filter((item) => item.id !== deletedEditionId);
+            const targetSummary = editions.find((item) => item.id === migratedToEditionId);
+            const nextReaders = migratedToEditionId
+              ? prev.progress.readers.map((reader) =>
+                  reader.edition_id === deletedEditionId
+                    ? {
+                        user_id: reader.user_id,
+                        edition_id: migratedToEditionId,
+                        done: 0,
+                        total: targetSummary?.total ?? 0,
+                        percent: targetSummary && targetSummary.total > 0 ? 0 : null,
+                      }
+                    : reader,
+                )
+              : prev.progress.readers;
+            const nextMine =
+              migratedToEditionId && prev.progress.mine?.edition_id === deletedEditionId
+                ? {
+                    user_id: prev.progress.mine.user_id,
+                    edition_id: migratedToEditionId,
+                    done: 0,
+                    total: targetSummary?.total ?? 0,
+                    percent: targetSummary && targetSummary.total > 0 ? 0 : null,
+                    version: prev.progress.mine.version,
+                    checked_chapter_ids: [],
+                  }
+                : prev.progress.mine;
+            return {
+              ...prev,
+              book: { ...prev.book, editions, readers: nextReaders },
+              progress: { readers: nextReaders, mine: nextMine },
+              edition: prev.edition?.id === deletedEditionId ? null : prev.edition,
+            };
+          });
+          changed();
+        }}
         onDeleted={() => {
           onChanged();
           onClose(true);
