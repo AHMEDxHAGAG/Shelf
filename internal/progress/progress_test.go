@@ -685,6 +685,13 @@ func testIntegrationDB(t *testing.T) *db.DB {
 			t.Error(err)
 		}
 	})
+	pageMigration, err := migrations.Migrations.ReadFile("migrations/0004_reading_page.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(pageMigration)); err != nil {
+		t.Fatal(err)
+	}
 	return database
 }
 
@@ -896,4 +903,53 @@ func TestSetPositionAndCurrentChapterIntegration(t *testing.T) {
 		bobMine.CurrentChapterID != nil || bobMine.CurrentChapterTitle != nil || bobMine.CurrentChapterPosition != nil {
 		t.Fatalf("unexpected 0-chapter edition mine: %+v", bobMine)
 	}
+
+	if _, err := database.Exec(ctx, "UPDATE shelf.editions SET pages = 300 WHERE id = $1", edID); err != nil {
+		t.Fatal(err)
+	}
+	setPage := func(chapter uuid.UUID, page, version string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		return call("PUT", posURL, "alice", fmt.Sprintf(
+			`{"mode":"page","chapter_id":%q,"page":%s,"version":%q,"edition_version":"1"}`, chapter, page, version,
+		), status)
+	}
+	setPage(ch2, "0", "4", 422)
+	setPage(ch2, "301", "4", 422)
+	setPage(ch1, "42", "4", 409)
+
+	revBefore = spaceRev()
+	mine = decodeMine(setPage(ch2, "42", "4", 200))
+	if mine.Version != "5" || mine.CurrentPage == nil || *mine.CurrentPage != 42 ||
+		mine.Done != 2 || mine.CurrentChapterID == nil || *mine.CurrentChapterID != ch2 || spaceRev() != revBefore+1 {
+		t.Fatalf("unexpected save page response: %+v", mine)
+	}
+	setPage(ch2, "43", "4", 409)
+	mine = decodeMine(setPage(ch2, "42", "5", 200))
+	if mine.Version != "5" || spaceRev() != revBefore+1 {
+		t.Fatalf("saving the same page bumped versions: %+v", mine)
+	}
+	w = call("GET", progressURL, "bob", "", 200)
+	if err := json.Unmarshal(w.Body.Bytes(), &prog); err != nil {
+		t.Fatal(err)
+	}
+	if len(prog.Readers) != 2 || prog.Readers[0].UserID != "alice" ||
+		prog.Readers[0].CurrentPage == nil || *prog.Readers[0].CurrentPage != 42 || prog.Mine.CurrentPage != nil {
+		t.Fatalf("unexpected page visibility: %+v", prog)
+	}
+	mine = decodeMine(setPage(ch2, "null", "5", 200))
+	if mine.CurrentPage != nil || mine.Done != 2 || mine.Version != "6" {
+		t.Fatalf("clearing the page changed chapter progress: %+v", mine)
+	}
+	setPage(ch2, "43", "6", 200)
+	checkURL := fmt.Sprintf("/api/v1/spaces/%s/books/%s/editions/%s/chapters/%s/check", spaceID, bookID, edID, ch2)
+	w = call("PUT", checkURL, "alice", `{"checked":true,"version":"7","edition_version":"1"}`, 200)
+	mine = decodeMine(w)
+	if mine.CurrentPage != nil || mine.Done != 3 || mine.Version != "8" {
+		t.Fatalf("finished chapter retained its page: %+v", mine)
+	}
+	w = call("PUT", checkURL, "alice", `{"checked":false,"version":"8","edition_version":"1"}`, 200)
+	if mine := decodeMine(w); mine.CurrentPage != nil || mine.CurrentChapterID == nil || *mine.CurrentChapterID != ch2 {
+		t.Fatalf("reopening the chapter recovered an old page: %+v", mine)
+	}
+
 }

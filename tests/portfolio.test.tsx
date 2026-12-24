@@ -114,7 +114,7 @@ afterEach(() => {
 });
 
 describe("PortfolioPage — self mode", () => {
-  it("renders masthead stats, milestone seal, year-grouped 3D covers, and currently reading strip", async () => {
+  it("renders milestone and finished books while hiding in-progress books", async () => {
     authenticate();
     const portfolio = makePortfolio({
       stats: {
@@ -146,7 +146,7 @@ describe("PortfolioPage — self mode", () => {
     expect(screen.getByText("Books finished")).toBeInTheDocument();
     expect(screen.getByText("Pages read")).toBeInTheDocument();
     expect(screen.getByText("Chapters completed")).toBeInTheDocument();
-    expect(screen.getByText("1 in progress")).toBeInTheDocument();
+    expect(screen.queryByText("1 in progress")).not.toBeInTheDocument();
 
     // Trophy Shelf is the default view; switch to 3D Covers for cover assertions.
     expect(container.querySelector(".shelf3d")).toBeInTheDocument();
@@ -168,11 +168,8 @@ describe("PortfolioPage — self mode", () => {
     expect(screen.getByText("Dec 2026 · 312 pp")).toBeInTheDocument();
     expect(screen.getByText("Jul 2025 · 165 pp")).toBeInTheDocument();
 
-    // Currently reading strip ("On the Nightstand")
-    expect(screen.getByRole("heading", { level: 2, name: "On the Nightstand" })).toBeInTheDocument();
-    expect(screen.getByText("Piranesi")).toBeInTheDocument();
-    expect(screen.getByText("37%")).toBeInTheDocument();
-    expect(screen.getByText("37/100 ch.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "On the Nightstand" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Piranesi")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /back to shelf/i }));
     expect(onBack).toHaveBeenCalledTimes(1);

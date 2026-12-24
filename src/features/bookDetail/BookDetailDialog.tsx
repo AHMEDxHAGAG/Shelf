@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   Eye,
   ListOrdered,
   MoreHorizontal,
@@ -40,6 +41,8 @@ import {
   getInitials,
 } from "@/ui";
 
+import { PageBookmark } from "./PageBookmark";
+
 type Book = components["schemas"]["Book"];
 type Chapter = components["schemas"]["Chapter"];
 type Edition = components["schemas"]["Edition"];
@@ -73,6 +76,7 @@ export interface BookDetailDialogProps {
     mode: ChapterPositionMode,
     chapterId?: string | null,
   ) => Promise<boolean | void> | boolean | void;
+  onSetPageBookmark?: (chapterId: string, page: number | null) => Promise<boolean>;
   onSelectEdition?: (editionId: string) => Promise<void> | void;
   onEditMetadata?: () => void;
   onEditChapters?: () => void;
@@ -577,6 +581,7 @@ export function BookDetailDialog({
   onTrackProgress,
   onToggleChapter,
   onSetPosition,
+  onSetPageBookmark,
   onSelectEdition,
   onEditMetadata,
   onEditChapters,
@@ -866,12 +871,11 @@ export function BookDetailDialog({
     () => resolvedReaders.filter((item) => !item.isYou),
     [resolvedReaders],
   );
-  const hasReadingCircle = otherReaders.length > 0;
 
   // Resizable chapters column at xl; gridTemplateColumns is only set at xl
   // with a persisted/custom width, otherwise default grid classes apply.
   const chaptersPanelResize = useResizableChaptersPanel({
-    layout: hasReadingCircle ? "three-column" : "two-column",
+    layout: "three-column",
   });
 
   const trackReaders = useMemo(
@@ -1119,7 +1123,6 @@ export function BookDetailDialog({
   }, [readerFilter, resolvedReaders, showAllReaders]);
 
   const effectiveMobileTab: "circle" | "chapters" = useMemo(() => {
-    if (!hasReadingCircle) return "chapters";
     if (book?.id && mobileTabOverride?.bookId === book.id) {
       return mobileTabOverride.tab;
     }
@@ -1127,8 +1130,8 @@ export function BookDetailDialog({
       const remembered = mobileTabByBookId.get(book.id);
       if (remembered) return remembered;
     }
-    return "circle";
-  }, [book?.id, hasReadingCircle, mobileTabOverride]);
+    return otherReaders.length ? "circle" : "chapters";
+  }, [book?.id, otherReaders.length, mobileTabOverride]);
 
   function selectMobileTab(tab: "circle" | "chapters") {
     if (book?.id) {
@@ -1305,6 +1308,22 @@ export function BookDetailDialog({
     previewedReader && edition && previewedReader.reader.edition_id !== edition.id,
   );
 
+  const myPage = myCurrentChapter && mine?.current_chapter_id === myCurrentChapter.id
+    ? mine.current_page
+    : undefined;
+
+  const pageBookmark = edition && myCurrentChapter ? (
+    <PageBookmark
+      key={`${edition.id}:${myCurrentChapter.id}`}
+      page={myPage}
+      maxPage={edition.pages ?? 100000}
+      disabled={progressBusy || isTrackingPending}
+      onSave={canTrackProgress && onSetPageBookmark
+        ? (page) => onSetPageBookmark(myCurrentChapter.id, page)
+        : undefined}
+    />
+  ) : null;
+
   const myBookmarkSummaryText = trackingViewedEdition
     ? myFinished
       ? "Finished"
@@ -1419,82 +1438,34 @@ export function BookDetailDialog({
             }
             className={cx(
               "grid min-w-0 grid-cols-[minmax(0,1fr)] lg:min-h-0 lg:flex-1",
-              hasReadingCircle
-                ? "lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:grid-rows-[auto_minmax(0,1fr)] xl:grid-cols-[minmax(380px,1.15fr)_minmax(320px,1fr)_280px] xl:grid-rows-[minmax(0,1fr)]"
-                : "lg:grid-cols-[minmax(0,1fr)_280px] lg:grid-rows-[minmax(0,1fr)]",
+              "lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:grid-rows-[auto_minmax(0,1fr)] xl:grid-cols-[minmax(380px,1.15fr)_minmax(320px,1fr)_280px] xl:grid-rows-[minmax(0,1fr)]",
             )}
           >
             {/* ZONE 1 — Calm Right Book Dossier */}
             <aside
               className={cx(
                 "min-w-0 border-b border-line/85 py-4 editorial-scroll",
-                hasReadingCircle
-                  ? "lg:col-span-2 lg:order-1 lg:py-3.5 xl:col-span-1 xl:order-3 xl:min-h-0 xl:overflow-y-auto xl:border-b-0 xl:border-r-0 xl:py-5 xl:pl-7 xl:pr-0"
-                  : "lg:order-2 lg:min-h-0 lg:overflow-y-auto lg:border-b-0 lg:border-l lg:border-line/80 lg:py-5 lg:pl-6 lg:pr-0",
+                "lg:col-span-2 lg:order-1 lg:py-3.5 xl:col-span-1 xl:order-3 xl:min-h-0 xl:overflow-y-auto xl:border-b-0 xl:border-r-0 xl:py-5 xl:pl-7 xl:pr-0",
               )}
             >
-              {/* Solo progress — FIRST in the column and sticky, so it stays
-                  pinned at the top of the viewport while chapters/page scroll.
-                  (Solo books have no Reading Circle column to pin.) */}
-              {!hasReadingCircle && trackingViewedEdition && sortedChapters.length > 0 ? (
-                <section
-                  aria-label="Your reading progress"
-                  className="sticky top-0 z-10 -mt-1 border-b border-line/70 bg-canvas pt-1 pb-3.5 lg:-mt-2"
-                >
-                  <div className="flex items-baseline justify-between gap-3">
-                    <h3 className="text-[10px] font-semibold tracking-[0.14em] text-muted uppercase">
-                      Your progress
-                    </h3>
-                    <span className="text-xs font-semibold text-accent tabular-nums">
-                      {Math.round((effectiveDoneCount / sortedChapters.length) * 100)}%
-                    </span>
-                  </div>
-                  <div
-                    role="progressbar"
-                    aria-label="Your reading progress"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={Math.round((effectiveDoneCount / sortedChapters.length) * 100)}
-                    className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-line/80"
-                  >
-                    <div
-                      className="h-full rounded-full bg-accent transition-[width] duration-300 reduce-motion"
-                      style={{
-                        width: `${Math.round((effectiveDoneCount / sortedChapters.length) * 100)}%`,
-                      }}
-                    />
-                  </div>
-                  <p className="mt-2 text-xs text-muted tabular-nums">
-                    {effectiveDoneCount}/{sortedChapters.length} chapters
-                    {myFinished
-                      ? " · Finished"
-                      : myCurrentChapter
-                        ? ` · Ch. ${myCurrentChapter.position + 1} of ${sortedChapters.length}`
-                        : " · Not started"}
-                  </p>
-                </section>
-              ) : null}
-
               <div
                 className={cx(
                   "flex min-w-0 flex-row items-start gap-4",
-                  hasReadingCircle ? "xl:flex-col xl:items-stretch xl:gap-5" : "lg:flex-col lg:items-stretch lg:gap-5",
+                  "xl:flex-col xl:items-stretch xl:gap-5",
                 )}
               >
                 {/* Borderless Tonal Plinth + 3D Hardcover Showcase */}
                 <div
                   className={cx(
                     "relative flex shrink-0 items-center justify-center rounded-xl bg-[#efeae0]/70 px-3.5 py-3 pr-5",
-                    hasReadingCircle
-                      ? "xl:w-full xl:px-5 xl:py-6"
-                      : "lg:w-full lg:px-5 lg:py-6",
+                    "xl:w-full xl:px-5 xl:py-6",
                   )}
                 >
                   <div
                     aria-hidden="true"
                     className={cx(
                       "pointer-events-none absolute bottom-2.5 h-3.5 w-20 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(34,25,14,0.18)_0%,transparent_72%)]",
-                      hasReadingCircle ? "xl:bottom-3.5 xl:h-4 xl:w-36" : "lg:bottom-3.5 lg:h-4 lg:w-36",
+                      "xl:bottom-3.5 xl:h-4 xl:w-36",
                     )}
                   />
                   <div className="book-stage-volume" data-book-stage-target>
@@ -1506,9 +1477,7 @@ export function BookDetailDialog({
                         size="lg"
                         className={cx(
                           "h-24 w-[4.2rem] rounded-none shadow-none ring-0 sm:h-28 sm:w-[4.9rem]",
-                          hasReadingCircle
-                            ? "xl:h-52 xl:w-[9.1rem]"
-                            : "lg:h-52 lg:w-[9.1rem]",
+                          "xl:h-52 xl:w-[9.1rem]",
                         )}
                       />
                     </span>
@@ -1524,7 +1493,7 @@ export function BookDetailDialog({
                       dir="auto"
                       className={cx(
                         "font-serif text-2xl leading-[1.1] tracking-[-0.028em] text-ink wrap-anywhere",
-                        hasReadingCircle ? "xl:text-[1.75rem]" : "lg:text-[1.75rem]",
+                        "xl:text-[1.75rem]",
                       )}
                     >
                       {book.title}
@@ -1632,9 +1601,7 @@ export function BookDetailDialog({
                     <div
                       className={cx(
                         "absolute left-0 top-full z-30 mt-1.5 w-48 rounded-xl border border-line bg-surface p-1.5 shadow-[0_14px_32px_-12px_rgba(24,20,14,0.22)]",
-                        hasReadingCircle
-                          ? "xl:top-auto xl:bottom-full xl:mt-0 xl:mb-1.5"
-                          : "lg:top-auto lg:bottom-full lg:mt-0 lg:mb-1.5",
+                        "xl:top-auto xl:bottom-full xl:mt-0 xl:mb-1.5",
                       )}
                     >
                       {spaceId && (canAddBooks || canEditBooks) ? (
@@ -1707,366 +1674,367 @@ export function BookDetailDialog({
             </aside>
 
             {/* Mobile (<1024px) Pinned Bookmark Bar + Segmented Reading Circle | Chapters Switch */}
-            {hasReadingCircle ? (
-              <div className="min-w-0 lg:hidden">
-                <div className="flex items-center justify-between gap-3 border-b border-line/70 py-2.5">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Bookmark className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
-                    <span className="truncate text-xs font-medium text-ink">
-                      {myBookmarkSummaryText}
-                    </span>
-                  </div>
-                  {trackingViewedEdition && sortedChapters.length > 0 ? (
-                    <span className="shrink-0 text-xs font-semibold text-accent tabular-nums">
-                      {effectiveDoneCount}/{sortedChapters.length}
-                    </span>
-                  ) : null}
-                </div>
-
-                <div
-                  role="tablist"
-                  aria-label="Reading desk sections"
-                  onKeyDown={(event) => {
-                    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-                      event.preventDefault();
-                      selectMobileTab(effectiveMobileTab === "circle" ? "chapters" : "circle");
-                    }
-                  }}
-                  className="grid grid-cols-2 border-b border-line/85"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    id={circleTabId}
-                    aria-selected={effectiveMobileTab === "circle"}
-                    aria-controls={circlePanelId}
-                    onClick={() => selectMobileTab("circle")}
-                    className={cx(
-                      "min-h-11 border-b-2 px-3 py-2 text-xs font-semibold transition-colors",
-                      effectiveMobileTab === "circle"
-                        ? "border-accent text-ink"
-                        : "border-transparent text-muted hover:text-ink",
-                    )}
-                  >
-                    Reading Circle ({resolvedReaders.length})
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    id={chaptersTabId}
-                    aria-selected={effectiveMobileTab === "chapters"}
-                    aria-controls={chaptersPanelId}
-                    onClick={() => selectMobileTab("chapters")}
-                    className={cx(
-                      "min-h-11 border-b-2 px-3 py-2 text-xs font-semibold tabular-nums transition-colors",
-                      effectiveMobileTab === "chapters"
-                        ? "border-accent text-ink"
-                        : "border-transparent text-muted hover:text-ink",
-                    )}
-                  >
-                    Chapters (
-                    {trackingViewedEdition && sortedChapters.length > 0
-                      ? `${effectiveDoneCount}/${sortedChapters.length}`
-                      : sortedChapters.length}
-                    )
-                  </button>
-                </div>
-              </div>
-            ) : null}
-
-            {/* ZONE 2 — Middle Reading Circle (Flat Editorial Friend Ledger) */}
-            {hasReadingCircle ? (
-              <section
-                id={circlePanelId}
-                aria-labelledby={friendsHeadingId}
-                className={cx(
-                  "min-w-0 py-4 lg:order-3 lg:min-h-0 lg:sticky lg:top-0 lg:self-start lg:max-h-full lg:bg-canvas lg:overflow-y-auto lg:border-r-0 lg:py-5 lg:pl-6 lg:pr-0 xl:order-2 xl:border-r xl:border-line/80 xl:px-7 editorial-scroll",
-                  effectiveMobileTab !== "circle" && "max-lg:hidden",
-                )}
-              >
-                <div className="flex items-baseline justify-between gap-3">
-                  <div className="min-w-0">
-                    <h3
-                      id={friendsHeadingId}
-                      className="flex items-center gap-1.5 font-serif text-xl font-medium tracking-[-0.02em] text-ink"
-                    >
-                      <span>Reading Circle</span>
-                      <Pin
-                        className="hidden h-3.5 w-3.5 shrink-0 text-muted lg:inline-block"
-                        aria-hidden="true"
-                      />
-                    </h3>
-                    <p className="mt-0.5 hidden text-[11px] text-muted lg:block">
-                      Pinned — always visible while reading
-                    </p>
-                  </div>
-                  <span className="shrink-0 text-xs font-medium text-muted tabular-nums">
-                    {resolvedReaders.length}{" "}
-                    {resolvedReaders.length === 1 ? "reader" : "readers"}
+            <div className="min-w-0 lg:hidden">
+              <div className="flex items-center justify-between gap-3 border-b border-line/70 py-2.5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Bookmark className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
+                  <span className="truncate text-xs font-medium text-ink">
+                    {myBookmarkSummaryText}
                   </span>
                 </div>
+                {trackingViewedEdition && sortedChapters.length > 0 ? (
+                  <span className="shrink-0 text-xs font-semibold text-accent tabular-nums">
+                    {effectiveDoneCount}/{sortedChapters.length}
+                  </span>
+                ) : null}
+              </div>
 
-                {/* Single Crisp Horizontal Chapter Ruler */}
-                {trackReaders.length > 0 ? (
-                  <div className="mt-4 border-b border-line/75 pb-3.5">
-                    <div className="relative mx-3 flex h-8 items-center">
-                      <div className="relative h-[3px] w-full overflow-hidden rounded-full bg-line/90">
-                        <div
-                          className="h-full rounded-full bg-accent/25 transition-[width] duration-300 reduce-motion"
-                          style={{ width: `${leadingPercent}%` }}
+              {pageBookmark}
+
+              <div
+                role="tablist"
+                aria-label="Reading desk sections"
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+                    event.preventDefault();
+                    selectMobileTab(effectiveMobileTab === "circle" ? "chapters" : "circle");
+                  }
+                }}
+                className="grid grid-cols-2 border-b border-line/85"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  id={circleTabId}
+                  aria-selected={effectiveMobileTab === "circle"}
+                  aria-controls={circlePanelId}
+                  onClick={() => selectMobileTab("circle")}
+                  className={cx(
+                    "min-h-11 border-b-2 px-3 py-2 text-xs font-semibold transition-colors",
+                    effectiveMobileTab === "circle"
+                      ? "border-accent text-ink"
+                      : "border-transparent text-muted hover:text-ink",
+                  )}
+                >
+                  Reading Circle ({resolvedReaders.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id={chaptersTabId}
+                  aria-selected={effectiveMobileTab === "chapters"}
+                  aria-controls={chaptersPanelId}
+                  onClick={() => selectMobileTab("chapters")}
+                  className={cx(
+                    "min-h-11 border-b-2 px-3 py-2 text-xs font-semibold tabular-nums transition-colors",
+                    effectiveMobileTab === "chapters"
+                      ? "border-accent text-ink"
+                      : "border-transparent text-muted hover:text-ink",
+                  )}
+                >
+                  Chapters (
+                  {trackingViewedEdition && sortedChapters.length > 0
+                    ? `${effectiveDoneCount}/${sortedChapters.length}`
+                    : sortedChapters.length}
+                  )
+                </button>
+              </div>
+            </div>
+
+            {/* ZONE 2 — Middle Reading Circle (Flat Editorial Friend Ledger) */}
+            <section
+              id={circlePanelId}
+              aria-labelledby={friendsHeadingId}
+              className={cx(
+                "min-w-0 py-4 lg:order-3 lg:min-h-0 lg:sticky lg:top-0 lg:self-start lg:max-h-full lg:bg-canvas lg:overflow-y-auto lg:border-r-0 lg:py-5 lg:pl-6 lg:pr-0 xl:order-2 xl:border-r xl:border-line/80 xl:px-7 editorial-scroll",
+                effectiveMobileTab !== "circle" && "max-lg:hidden",
+              )}
+            >
+              <div className="flex items-baseline justify-between gap-3">
+                <div className="min-w-0">
+                  <h3
+                    id={friendsHeadingId}
+                    className="flex items-center gap-1.5 font-serif text-xl font-medium tracking-[-0.02em] text-ink"
+                  >
+                    <span>Reading Circle</span>
+                    <Pin
+                      className="hidden h-3.5 w-3.5 shrink-0 text-muted lg:inline-block"
+                      aria-hidden="true"
+                    />
+                  </h3>
+                </div>
+                <span className="shrink-0 text-xs font-medium text-muted tabular-nums">
+                  {resolvedReaders.length}{" "}
+                  {resolvedReaders.length === 1 ? "reader" : "readers"}
+                </span>
+              </div>
+
+              {/* Single Crisp Horizontal Chapter Ruler */}
+              {(sortedChapters.length > 0 || trackReaders.length > 0) ? (
+                <div className="mt-3 rounded-lg border border-line bg-surface/75 px-3 pt-2 pb-2.5">
+                  <div className="relative mx-3 flex h-8 items-center">
+                    <div className="relative h-[3px] w-full overflow-hidden rounded-full bg-line/90">
+                      <div
+                        className="h-full rounded-full bg-accent/25 transition-[width] duration-300 reduce-motion"
+                        style={{ width: `${leadingPercent}%` }}
+                      />
+                      {[25, 50, 75].map((mark) => (
+                        <span
+                          key={mark}
+                          aria-hidden="true"
+                          style={{ left: `${mark}%` }}
+                          className="absolute inset-y-0 w-px bg-canvas"
                         />
-                        {[25, 50, 75].map((mark) => (
-                          <span
-                            key={mark}
-                            aria-hidden="true"
-                            style={{ left: `${mark}%` }}
-                            className="absolute inset-y-0 w-px bg-canvas"
+                      ))}
+                    </div>
+
+                    {trackReaders.map((item, idx) => {
+                      const rawPct =
+                        item.reader.done >= item.reader.total
+                          ? 100
+                          : (item.reader.percent ?? 0);
+                      const pct = Math.max(0, Math.min(100, rawPct));
+                      const samePosBefore = trackReaders
+                        .slice(0, idx)
+                        .filter((prev) => {
+                          const prevPct =
+                            prev.reader.done >= prev.reader.total
+                              ? 100
+                              : (prev.reader.percent ?? 0);
+                          return Math.abs(prevPct - pct) < 4;
+                        }).length;
+                      const offsetX =
+                        samePosBefore === 0
+                          ? 0
+                          : pct < 12
+                            ? samePosBefore * 10
+                            : pct > 88
+                              ? -samePosBefore * 10
+                              : (samePosBefore % 2 === 1 ? 1 : -1) *
+                                Math.ceil(samePosBefore / 2) *
+                                10;
+                      const statusLabel =
+                        item.chapterStatus.kind === "finished"
+                          ? "Finished"
+                          : item.chapterStatus.kind === "chapter"
+                            ? `Ch. ${item.chapterStatus.number} · ${item.chapterStatus.title}`
+                            : "Not started";
+                      const isPinActive = previewedReaderId === item.reader.user_id;
+
+                      return (
+                        <button
+                          key={item.reader.user_id}
+                          type="button"
+                          title={`${item.displayName}: ${statusLabel}`}
+                          aria-label={`${item.displayName}: ${statusLabel}`}
+                          onClick={() => handleSelectReader(item)}
+                          style={{
+                            left: `${pct}%`,
+                            transform: `translate(calc(-50% + ${offsetX}px), -50%)`,
+                            zIndex: isPinActive ? 30 : item.isYou ? 20 : 10 + idx,
+                          }}
+                          className="absolute top-1/2 rounded-full p-0.5 transition-transform duration-200 hover:scale-110 focus-visible:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent reduce-motion"
+                        >
+                          <MiniReaderDot
+                            name={item.displayName}
+                            avatarUrl={item.avatarUrl}
+                            tone={item.tone}
+                            active={isPinActive}
                           />
-                        ))}
-                      </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-1 flex items-center justify-between text-[10px] font-medium tracking-[0.06em] text-muted/85 uppercase">
+                    <span>Start</span>
+                    {sortedChapters.length > 0 ? (
+                      <span className="tabular-nums">
+                        {sortedChapters.length}{" "}
+                        {sortedChapters.length === 1 ? "chapter" : "chapters"}
+                      </span>
+                    ) : null}
+                    <span>Finish</span>
+                  </div>
+                </div>
+              ) : null}
 
-                      {trackReaders.map((item, idx) => {
-                        const rawPct =
-                          item.reader.done >= item.reader.total
-                            ? 100
-                            : (item.reader.percent ?? 0);
-                        const pct = Math.max(0, Math.min(100, rawPct));
-                        const samePosBefore = trackReaders
-                          .slice(0, idx)
-                          .filter((prev) => {
-                            const prevPct =
-                              prev.reader.done >= prev.reader.total
-                                ? 100
-                                : (prev.reader.percent ?? 0);
-                            return Math.abs(prevPct - pct) < 4;
-                          }).length;
-                        const offsetX =
-                          samePosBefore === 0
-                            ? 0
-                            : pct < 12
-                              ? samePosBefore * 10
-                              : pct > 88
-                                ? -samePosBefore * 10
-                                : (samePosBefore % 2 === 1 ? 1 : -1) *
-                                  Math.ceil(samePosBefore / 2) *
-                                  10;
-                        const statusLabel =
-                          item.chapterStatus.kind === "finished"
-                            ? "Finished"
-                            : item.chapterStatus.kind === "chapter"
-                              ? `Ch. ${item.chapterStatus.number} · ${item.chapterStatus.title}`
-                              : "Not started";
-                        const isPinActive = previewedReaderId === item.reader.user_id;
+              {resolvedReaders.length === 0 && (
+                <p className="mt-3 rounded-lg border border-line/80 bg-surface/65 px-3 py-3 text-sm text-muted">
+                  No readers are tracking this book yet.
+                </p>
+              )}
 
-                        return (
-                          <button
-                            key={item.reader.user_id}
-                            type="button"
-                            title={`${item.displayName}: ${statusLabel}`}
-                            aria-label={`${item.displayName}: ${statusLabel}`}
-                            onClick={() => handleSelectReader(item)}
-                            style={{
-                              left: `${pct}%`,
-                              transform: `translate(calc(-50% + ${offsetX}px), -50%)`,
-                              zIndex: isPinActive ? 30 : item.isYou ? 20 : 10 + idx,
-                            }}
-                            className="absolute top-1/2 rounded-full p-0.5 transition-transform duration-200 hover:scale-110 focus-visible:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent reduce-motion"
+              {/* Inline Search When Expanded for Large Reading Circles (> 6 readers) */}
+              {showAllReaders && resolvedReaders.length > COLLAPSED_READER_LIMIT ? (
+                <div className="mt-3 flex items-center gap-2">
+                  <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line bg-surface/85 px-2.5 focus-within:border-accent/55">
+                    <Search className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
+                    <input
+                      type="text"
+                      aria-label="Filter readers"
+                      placeholder="Filter readers..."
+                      value={readerFilter}
+                      onChange={(event) => setReaderFilter(event.target.value)}
+                      className="h-full min-w-0 flex-1 bg-transparent text-xs text-ink placeholder:text-muted/75 focus:outline-none"
+                    />
+                    {readerFilter ? (
+                      <button
+                        type="button"
+                        aria-label="Clear reader filter"
+                        onClick={() => setReaderFilter("")}
+                        className="text-muted hover:text-ink"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAllReaders(false);
+                      setReaderFilter("");
+                    }}
+                    className="shrink-0 text-xs font-medium text-muted hover:text-ink"
+                  >
+                    Show fewer
+                  </button>
+                </div>
+              ) : null}
+
+              {/* Flat Hairline-Divided Friend Ledger */}
+              <ul
+                aria-label="Reading circle members"
+                className="mt-1 divide-y divide-line/65"
+              >
+                {visibleReaders.map((item) => {
+                  const { reader, chapterStatus } = item;
+                  const isPreviewed = previewedReaderId === reader.user_id;
+                  const isDifferentEdition = Boolean(edition && reader.edition_id !== edition.id);
+                  const delta = computeReaderDelta(
+                    item,
+                    edition,
+                    trackingViewedEdition,
+                    myCurrentChapterNumber,
+                    myFinished,
+                    effectiveDoneCount,
+                    sortedChapters.length,
+                  );
+
+                  return (
+                    <li key={reader.user_id} className="min-w-0">
+                      <button
+                        type="button"
+                        aria-pressed={!item.isYou ? isPreviewed : undefined}
+                        onClick={() => handleSelectReader(item)}
+                        className={cx(
+                          "relative flex w-full min-w-0 items-start justify-between gap-3 rounded-md px-2 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent",
+                          isPreviewed
+                            ? "bg-accent/[0.065]"
+                            : item.isYou
+                              ? "bg-accent/[0.03] hover:bg-accent/[0.055]"
+                              : "hover:bg-ink/[0.03]",
+                        )}
+                      >
+                        {isPreviewed ? (
+                          <span
+                            aria-hidden="true"
+                            style={{ backgroundColor: item.tone.ring }}
+                            className="absolute inset-y-2 left-0 w-[2.5px] rounded-full"
+                          />
+                        ) : null}
+
+                        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                          <span
+                            className="mt-0.5 inline-flex shrink-0 rounded-full"
+                            style={{ boxShadow: `0 0 0 1.5px ${item.tone.ring}` }}
                           >
-                            <MiniReaderDot
+                            <Avatar
                               name={item.displayName}
                               avatarUrl={item.avatarUrl}
-                              tone={item.tone}
-                              active={isPinActive}
+                              size="sm"
+                              className="ring-0"
                             />
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <div className="mt-1 flex items-center justify-between text-[10px] font-medium tracking-[0.06em] text-muted/85 uppercase">
-                      <span>Start</span>
-                      {sortedChapters.length > 0 ? (
-                        <span className="tabular-nums">
-                          {sortedChapters.length}{" "}
-                          {sortedChapters.length === 1 ? "chapter" : "chapters"}
-                        </span>
-                      ) : null}
-                      <span>Finish</span>
-                    </div>
-                  </div>
-                ) : null}
-
-                {/* Inline Search When Expanded for Large Reading Circles (> 6 readers) */}
-                {showAllReaders && resolvedReaders.length > COLLAPSED_READER_LIMIT ? (
-                  <div className="mt-3 flex items-center gap-2">
-                    <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line bg-surface/85 px-2.5 focus-within:border-accent/55">
-                      <Search className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
-                      <input
-                        type="text"
-                        aria-label="Filter readers"
-                        placeholder="Filter readers..."
-                        value={readerFilter}
-                        onChange={(event) => setReaderFilter(event.target.value)}
-                        className="h-full min-w-0 flex-1 bg-transparent text-xs text-ink placeholder:text-muted/75 focus:outline-none"
-                      />
-                      {readerFilter ? (
-                        <button
-                          type="button"
-                          aria-label="Clear reader filter"
-                          onClick={() => setReaderFilter("")}
-                          className="text-muted hover:text-ink"
-                        >
-                          <X className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
-                      ) : null}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowAllReaders(false);
-                        setReaderFilter("");
-                      }}
-                      className="shrink-0 text-xs font-medium text-muted hover:text-ink"
-                    >
-                      Show fewer
-                    </button>
-                  </div>
-                ) : null}
-
-                {/* Flat Hairline-Divided Friend Ledger */}
-                <ul
-                  aria-label="Reading circle members"
-                  className="mt-1 divide-y divide-line/65"
-                >
-                  {visibleReaders.map((item) => {
-                    const { reader, chapterStatus } = item;
-                    const isPreviewed = previewedReaderId === reader.user_id;
-                    const isDifferentEdition = Boolean(edition && reader.edition_id !== edition.id);
-                    const delta = computeReaderDelta(
-                      item,
-                      edition,
-                      trackingViewedEdition,
-                      myCurrentChapterNumber,
-                      myFinished,
-                      effectiveDoneCount,
-                      sortedChapters.length,
-                    );
-
-                    return (
-                      <li key={reader.user_id} className="min-w-0">
-                        <button
-                          type="button"
-                          aria-pressed={!item.isYou ? isPreviewed : undefined}
-                          onClick={() => handleSelectReader(item)}
-                          className={cx(
-                            "relative flex w-full min-w-0 items-start justify-between gap-3 rounded-md px-2 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent",
-                            isPreviewed
-                              ? "bg-accent/[0.065]"
-                              : item.isYou
-                                ? "bg-accent/[0.03] hover:bg-accent/[0.055]"
-                                : "hover:bg-ink/[0.03]",
-                          )}
-                        >
-                          {isPreviewed ? (
-                            <span
-                              aria-hidden="true"
-                              style={{ backgroundColor: item.tone.ring }}
-                              className="absolute inset-y-2 left-0 w-[2.5px] rounded-full"
-                            />
-                          ) : null}
-
-                          <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                            <span
-                              className="mt-0.5 inline-flex shrink-0 rounded-full"
-                              style={{ boxShadow: `0 0 0 1.5px ${item.tone.ring}` }}
-                            >
-                              <Avatar
-                                name={item.displayName}
-                                avatarUrl={item.avatarUrl}
-                                size="sm"
-                                className="ring-0"
-                              />
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <p className="text-sm font-medium leading-snug text-ink">
-                                <span>{item.displayName}</span>
-                                {item.isYou ? (
-                                  <span className="ml-1.5 text-xs font-normal text-muted">
-                                    you
-                                  </span>
-                                ) : null}
-                                {isDifferentEdition ? (
-                                  <span className="ml-1.5 text-[11px] font-normal text-muted">
-                                    · {item.editionLabel}
-                                  </span>
-                                ) : null}
-                              </p>
-                              <p
-                                dir="auto"
-                                className={cx(
-                                  "mt-0.5 text-[13px] leading-snug wrap-anywhere",
-                                  chapterStatus.kind === "finished"
-                                    ? "font-medium text-accent"
-                                    : chapterStatus.kind === "chapter"
-                                      ? "text-ink/85"
-                                      : "text-muted",
-                                )}
-                              >
-                                {chapterStatus.kind === "chapter"
-                                  ? `Ch. ${chapterStatus.number} · ${chapterStatus.title}`
-                                  : chapterStatus.kind === "finished"
-                                    ? "Finished"
-                                    : chapterStatus.kind === "no_chapters"
-                                      ? "No chapters yet"
-                                      : "Not started"}
-                              </p>
-                            </div>
-                          </div>
-
-                          {delta ? (
-                            <div className="shrink-0 pt-0.5 text-right tabular-nums">
-                              <span
-                                className={cx(
-                                  "block text-xs whitespace-nowrap",
-                                  delta.tone === "ahead" && "font-semibold text-[#8c3c29]",
-                                  delta.tone === "same" && "font-semibold text-accent",
-                                  delta.tone === "finished" && "font-semibold text-accent",
-                                  delta.tone === "self" && "font-semibold text-ink",
-                                  (delta.tone === "behind" || delta.tone === "muted") &&
-                                    "font-medium text-muted",
-                                )}
-                              >
-                                {delta.text}
-                              </span>
-                              {isPreviewed ? (
-                                <span className="mt-0.5 block text-[10px] font-medium text-accent">
-                                  Viewing
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-medium leading-snug text-ink">
+                              <span>{item.displayName}</span>
+                              {item.isYou ? (
+                                <span className="ml-1.5 text-xs font-normal text-muted">
+                                  you
                                 </span>
                               ) : null}
-                            </div>
-                          ) : null}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
+                              {isDifferentEdition ? (
+                                <span className="ml-1.5 text-[11px] font-normal text-muted">
+                                  · {item.editionLabel}
+                                </span>
+                              ) : null}
+                            </p>
+                            <p
+                              dir="auto"
+                              className={cx(
+                                "mt-0.5 text-[13px] leading-snug wrap-anywhere",
+                                chapterStatus.kind === "finished"
+                                  ? "font-medium text-accent"
+                                  : chapterStatus.kind === "chapter"
+                                    ? "text-ink/85"
+                                    : "text-muted",
+                              )}
+                            >
+                              {chapterStatus.kind === "chapter"
+                                ? `Ch. ${chapterStatus.number} · ${chapterStatus.title}${reader.current_page !== undefined ? ` · Page ${reader.current_page}` : ""}`
+                                : chapterStatus.kind === "finished"
+                                  ? "Finished"
+                                  : chapterStatus.kind === "no_chapters"
+                                    ? "No chapters yet"
+                                    : "Not started"}
+                            </p>
+                          </div>
+                        </div>
 
-                {!showAllReaders && resolvedReaders.length > COLLAPSED_READER_LIMIT ? (
-                  <div className="mt-2 border-t border-line/65 pt-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setShowAllReaders(true)}
-                      className="text-xs font-semibold text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                    >
-                      View all {resolvedReaders.length} readers
-                    </button>
-                  </div>
-                ) : null}
+                        {delta ? (
+                          <div className="shrink-0 pt-0.5 text-right tabular-nums">
+                            <span
+                              className={cx(
+                                "block text-xs whitespace-nowrap",
+                                delta.tone === "ahead" && "font-semibold text-[#8c3c29]",
+                                delta.tone === "same" && "font-semibold text-accent",
+                                delta.tone === "finished" && "font-semibold text-accent",
+                                delta.tone === "self" && "font-semibold text-ink",
+                                (delta.tone === "behind" || delta.tone === "muted") &&
+                                  "font-medium text-muted",
+                              )}
+                            >
+                              {delta.text}
+                            </span>
+                            {isPreviewed ? (
+                              <span className="mt-0.5 block text-[10px] font-medium text-accent">
+                                Viewing
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
 
-                {showAllReaders && visibleReaders.length === 0 ? (
-                  <p className="py-4 text-xs text-muted">No matching readers.</p>
-                ) : null}
-              </section>
-            ) : null}
+              {!showAllReaders && resolvedReaders.length > COLLAPSED_READER_LIMIT ? (
+                <div className="mt-2 border-t border-line/65 pt-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllReaders(true)}
+                    className="text-xs font-semibold text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  >
+                    View all {resolvedReaders.length} readers
+                  </button>
+                </div>
+              ) : null}
+
+              {showAllReaders && visibleReaders.length === 0 ? (
+                <p className="py-4 text-xs text-muted">No matching readers.</p>
+              ) : null}
+            </section>
 
             {/* ZONE 3 — Left Chapter Navigator & Pinned Bookmark */}
             <section
@@ -2075,10 +2043,8 @@ export function BookDetailDialog({
               aria-labelledby={chaptersHeadingId}
               className={cx(
                 "relative flex min-w-0 flex-col py-4 lg:min-h-0 lg:pt-5 lg:pb-0 lg:pl-0 lg:pr-6",
-                hasReadingCircle
-                  ? "lg:order-2 lg:border-r lg:border-line/80 xl:order-1 xl:pl-0 xl:pr-7"
-                  : "lg:order-1",
-                hasReadingCircle && effectiveMobileTab !== "chapters" && "max-lg:hidden",
+                "lg:order-2 lg:border-r lg:border-line/80 xl:order-1 xl:pl-0 xl:pr-7",
+                effectiveMobileTab !== "chapters" && "max-lg:hidden",
               )}
             >
               {/* Resize Handle — xl only; drag or use arrow keys. Hidden below xl. */}
@@ -2117,13 +2083,21 @@ export function BookDetailDialog({
               {/* Pinned Top Control Header (Never Scrolls Away on Desktop;
                   sticky in page-scroll/mobile contexts so progress stays visible) */}
               <div className="shrink-0 border-b border-line/85 pb-3 max-lg:sticky max-lg:top-0 max-lg:z-10 max-lg:bg-canvas">
-                {!hasReadingCircle ? (
-                  <p className="mb-2.5 text-xs text-muted">
-                    Reading solo — invite friends from Space settings to follow each other&apos;s
-                    chapters.
-                  </p>
-                ) : null}
-
+                <button
+                  type="button"
+                  aria-controls={circlePanelId}
+                  onClick={() => {
+                    selectMobileTab("circle");
+                    requestAnimationFrame(() => document.getElementById(circleTabId)?.focus());
+                  }}
+                  className="mb-2 inline-flex min-h-9 w-full items-center justify-between gap-2 rounded-lg border border-line bg-surface/80 px-2.5 text-xs font-semibold text-accent transition-colors hover:bg-accent/5 lg:hidden"
+                >
+                  <span>Reading Circle</span>
+                  <span className="inline-flex items-center gap-1 text-muted tabular-nums">
+                    {resolvedReaders.length} {resolvedReaders.length === 1 ? "reader" : "readers"}
+                    <ChevronRight size={14} aria-hidden="true" />
+                  </span>
+                </button>
                 {/* Line 1: Your bookmark + current chapter + tabular progress + ••• menu */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
@@ -2133,7 +2107,7 @@ export function BookDetailDialog({
                     >
                       Your bookmark
                     </h3>
-                    <div className={cx("mt-0.5 min-w-0", hasReadingCircle && "hidden lg:block")}>
+                    <div className="mt-0.5 hidden min-w-0 lg:block">
                       {trackingViewedEdition && myFinished ? (
                         <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-accent">
                           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -2218,27 +2192,12 @@ export function BookDetailDialog({
                   </div>
                 </div>
 
-                {/* Solo progress bar inside the pinned chapters header — the
-                    header never scrolls away (desk) / sticks (mobile), so the
-                    tracker stays visible even when the book column is below
-                    the fold in page-scroll layouts. Decorative: the count and
-                    % text sit beside it and the book-column card carries the
-                    progressbar role. */}
-                {!hasReadingCircle && trackingViewedEdition && sortedChapters.length > 0 ? (
-                  <div aria-hidden="true" className="mt-2.5 flex items-center gap-2.5">
-                    <div className="h-1 flex-1 overflow-hidden rounded-full bg-line/80">
-                      <div
-                        className="h-full rounded-full bg-accent transition-[width] duration-300 reduce-motion"
-                        style={{
-                          width: `${Math.round((effectiveDoneCount / sortedChapters.length) * 100)}%`,
-                        }}
-                      />
-                    </div>
-                    <span className="text-[11px] font-medium text-muted tabular-nums">
-                      {Math.round((effectiveDoneCount / sortedChapters.length) * 100)}%
-                    </span>
+                {pageBookmark && (
+                  <div className={"hidden lg:block"}>
+                    {pageBookmark}
                   </div>
-                ) : null}
+                )}
+
 
                 {/* Inline Track Prompt When Untracked or Viewing Another Edition */}
                 {canTrackProgress && !trackingViewedEdition && trackTargetEditionId ? (
@@ -2408,6 +2367,9 @@ export function BookDetailDialog({
                     />
                     <span className="truncate">
                       Viewing <strong>{previewedReader.displayName}&apos;s</strong> position
+                      {previewedReader.reader.current_page !== undefined
+                        ? ` · Page ${previewedReader.reader.current_page}`
+                        : ""}
                       {previewIsOtherEdition ? ` (${previewedReader.editionLabel})` : ""}
                     </span>
                   </div>

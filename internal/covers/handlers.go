@@ -113,7 +113,8 @@ func (h *Handler) HandleCopy(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, r, httpx.Invalid("cover_ref"))
 			return
 		}
-		source = "https://covers.openlibrary.org/b/id/" + input.CoverRef + "-L.jpg?default=false"
+		// Match the search preview size. Large covers can require an archive download.
+		source = "https://covers.openlibrary.org/b/id/" + input.CoverRef + "-M.jpg?default=false"
 	case "google":
 		if !googleCoverID.MatchString(input.CoverRef) {
 			httpx.WriteError(w, r, httpx.Invalid("cover_ref"))

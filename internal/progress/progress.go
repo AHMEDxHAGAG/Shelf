@@ -22,6 +22,7 @@ type Reader struct {
 	CurrentChapterID       *uuid.UUID `json:"current_chapter_id,omitempty"`
 	CurrentChapterTitle    *string    `json:"current_chapter_title,omitempty"`
 	CurrentChapterPosition *int       `json:"current_chapter_position,omitempty"`
+	CurrentPage            *int       `json:"current_page,omitempty"`
 }
 
 type Mine struct {
@@ -54,7 +55,7 @@ func ListReaders(ctx context.Context, q db.Queryer, spaceID uuid.UUID, bookID *u
 func ListReadersForBooks(ctx context.Context, q db.Queryer, spaceID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID][]Reader, error) {
 	rows, err := q.Query(ctx, `
 		WITH active_tracking AS (
-			SELECT t.space_id, t.book_id, t.user_id, t.edition_id
+			SELECT t.space_id, t.book_id, t.user_id, t.edition_id, t.page_chapter_id, t.current_page
 			FROM shelf.tracking t
 			JOIN shelf.members m USING (space_id, user_id)
 			JOIN shelf.books b ON (b.space_id, b.id) = (t.space_id, t.book_id)
@@ -73,7 +74,7 @@ func ListReadersForBooks(ctx context.Context, q db.Queryer, spaceID uuid.UUID, i
 			WHERE c.retired_at IS NULL GROUP BY t.book_id, t.user_id
 		)
 		SELECT t.book_id, t.user_id, t.edition_id, coalesce(k.done, 0), coalesce(c.total, 0),
-			cur.id, cur.title, cur.position
+			cur.id, cur.title, cur.position, CASE WHEN t.page_chapter_id = cur.id THEN t.current_page END
 		FROM active_tracking t LEFT JOIN totals c USING (edition_id)
 		LEFT JOIN checked k USING (book_id, user_id)
 		LEFT JOIN LATERAL (
@@ -110,6 +111,7 @@ func ListReadersForBooks(ctx context.Context, q db.Queryer, spaceID uuid.UUID, i
 			&reader.CurrentChapterID,
 			&reader.CurrentChapterTitle,
 			&reader.CurrentChapterPosition,
+			&reader.CurrentPage,
 		); err != nil {
 			return nil, err
 		}
@@ -131,7 +133,7 @@ func getMine(ctx context.Context, q db.Queryer, spaceID, bookID uuid.UUID, sub s
 					AND c.retired_at IS NULL
 				ORDER BY c.position
 			),
-			cur.id, cur.title, cur.position
+			cur.id, cur.title, cur.position, CASE WHEN t.page_chapter_id = cur.id THEN t.current_page END
 		FROM shelf.tracking t
 		LEFT JOIN LATERAL (
 			SELECT ch.id, ch.title, ch.position
@@ -158,6 +160,7 @@ func getMine(ctx context.Context, q db.Queryer, spaceID, bookID uuid.UUID, sub s
 		&mine.CurrentChapterID,
 		&mine.CurrentChapterTitle,
 		&mine.CurrentChapterPosition,
+		&mine.CurrentPage,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -275,7 +278,8 @@ func (r routes) selectEdition(w http.ResponseWriter, req *http.Request) {
 		if currentEdition == editionID {
 			return false, nil
 		}
-		_, err = tx.Exec(ctx, `UPDATE shelf.tracking SET edition_id = $4, version = version + 1, updated_at = now()
+		_, err = tx.Exec(ctx, `UPDATE shelf.tracking SET edition_id = $4, page_chapter_id = NULL, current_page = NULL,
+			version = version + 1, updated_at = now()
 			WHERE space_id = $1 AND book_id = $2 AND user_id = $3`, spaceID, bookID, sub, editionID)
 		return true, err
 	})
@@ -355,8 +359,10 @@ func (r routes) check(w http.ResponseWriter, req *http.Request) {
 		if err != nil || tag.RowsAffected() == 0 {
 			return false, err
 		}
-		_, err = tx.Exec(ctx, `UPDATE shelf.tracking SET version = version + 1, updated_at = now()
-			WHERE space_id = $1 AND book_id = $2 AND user_id = $3`, spaceID, bookID, sub)
+		_, err = tx.Exec(ctx, `UPDATE shelf.tracking SET version = version + 1, updated_at = now(),
+			page_chapter_id = CASE WHEN $5 AND page_chapter_id = $4 THEN NULL ELSE page_chapter_id END,
+			current_page = CASE WHEN $5 AND page_chapter_id = $4 THEN NULL ELSE current_page END
+			WHERE space_id = $1 AND book_id = $2 AND user_id = $3`, spaceID, bookID, sub, chapterID, *input.Checked)
 		return true, err
 	})
 }
@@ -367,9 +373,12 @@ const (
 	positionCurrent  positionMode = "current"
 	positionFinished positionMode = "finished"
 	positionReset    positionMode = "reset"
+	positionPage     positionMode = "page"
+	maxPage                       = 100000
 )
 
 type positionInput struct {
+	Page           *int    `json:"page"`
 	Mode           string  `json:"mode"`
 	ChapterID      *string `json:"chapter_id"`
 	Version        string  `json:"version"`
@@ -388,8 +397,8 @@ func parsePositionInput(input positionInput) (parsedPosition, []string) {
 	var fields []string
 
 	switch positionMode(input.Mode) {
-	case positionCurrent:
-		parsed.mode = positionCurrent
+	case positionCurrent, positionPage:
+		parsed.mode = positionMode(input.Mode)
 		if input.ChapterID == nil {
 			fields = append(fields, "chapter_id")
 		} else if id, ok := httpx.ParseUUID(*input.ChapterID); !ok {
@@ -411,7 +420,11 @@ func parsePositionInput(input positionInput) (parsedPosition, []string) {
 		}
 	}
 
-	version, validVersion := httpx.ParseVersion(input.Version, true)
+	if input.Page != nil && (parsed.mode != positionPage || *input.Page < 1 || *input.Page > maxPage) {
+		fields = append(fields, "page")
+	}
+
+	version, validVersion := httpx.ParseVersion(input.Version, parsed.mode != positionPage)
 	if !validVersion {
 		fields = append(fields, "version")
 	} else {
@@ -451,9 +464,10 @@ func (r routes) setPosition(w http.ResponseWriter, req *http.Request) {
 	}
 	r.write(w, req, spaceID, bookID, func(ctx context.Context, tx pgx.Tx, sub string) (bool, error) {
 		var currentEditionVersion int64
-		err := tx.QueryRow(ctx, `SELECT e.version FROM shelf.editions e
+		var editionPages *int
+		err := tx.QueryRow(ctx, `SELECT e.version, e.pages FROM shelf.editions e
 			WHERE e.space_id = $1 AND e.book_id = $2 AND e.id = $3 AND e.book_active FOR UPDATE`,
-			spaceID, bookID, editionID).Scan(&currentEditionVersion)
+			spaceID, bookID, editionID).Scan(&currentEditionVersion, &editionPages)
 		if err != nil {
 			return false, err
 		}
@@ -473,6 +487,26 @@ func (r routes) setPosition(w http.ResponseWriter, req *http.Request) {
 			return false, err
 		} else if currentVersion != parsed.version || selected != editionID {
 			return false, httpx.Stale(currentVersion)
+		}
+
+		if parsed.mode == positionPage {
+			if input.Page != nil && editionPages != nil && *input.Page > *editionPages {
+				return false, httpx.Invalid("page")
+			}
+			mine, err := getMine(ctx, tx, spaceID, bookID, sub)
+			if err != nil {
+				return false, err
+			}
+			if mine.CurrentChapterID == nil || *mine.CurrentChapterID != parsed.chapterID {
+				return false, httpx.Stale(currentVersion)
+			}
+			tag, err := tx.Exec(ctx, `UPDATE shelf.tracking SET version = version + 1, updated_at = now(),
+				page_chapter_id = CASE WHEN $5::integer IS NULL THEN NULL ELSE $4::uuid END,
+				current_page = $5
+				WHERE space_id = $1 AND book_id = $2 AND user_id = $3
+					AND (current_page IS DISTINCT FROM $5 OR ($5 IS NOT NULL AND page_chapter_id IS DISTINCT FROM $4))`,
+				spaceID, bookID, sub, parsed.chapterID, input.Page)
+			return tag.RowsAffected() > 0, err
 		}
 
 		var targetPos int
@@ -535,16 +569,20 @@ func (r routes) setPosition(w http.ResponseWriter, req *http.Request) {
 			checksChanged = delTag.RowsAffected() > 0
 		}
 
-		if !needInsert && !checksChanged {
-			return false, nil
+		if needInsert {
+			return true, nil
 		}
-		if !needInsert {
-			if _, err := tx.Exec(ctx, `UPDATE shelf.tracking SET version = version + 1, updated_at = now()
-				WHERE space_id = $1 AND book_id = $2 AND user_id = $3`, spaceID, bookID, sub); err != nil {
-				return false, err
-			}
+		var keepPageFor *uuid.UUID
+		if parsed.mode == positionCurrent {
+			keepPageFor = &parsed.chapterID
 		}
-		return true, nil
+		tag, err := tx.Exec(ctx, `UPDATE shelf.tracking SET version = version + 1, updated_at = now(),
+			page_chapter_id = CASE WHEN page_chapter_id = $4 THEN page_chapter_id END,
+			current_page = CASE WHEN page_chapter_id = $4 THEN current_page END
+			WHERE space_id = $1 AND book_id = $2 AND user_id = $3
+				AND ($5 OR (page_chapter_id IS NOT NULL AND page_chapter_id IS DISTINCT FROM $4))`,
+			spaceID, bookID, sub, keepPageFor, checksChanged)
+		return tag.RowsAffected() > 0, err
 	})
 }
 

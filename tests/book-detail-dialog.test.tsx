@@ -179,7 +179,7 @@ describe("BookDetailDialog", () => {
     expect(screen.getByRole("heading", { name: "Earthsea" })).toBeInTheDocument();
     expect(screen.getByText("A young wizard learns the balance of magic.")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Reading Circle" })).toBeInTheDocument();
-    expect(screen.getByText("2 readers")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Reading Circle" })).getByText("2 readers")).toBeInTheDocument();
     // Anti-slop: zero progressbars rendered on the Reading Desk
     expect(screen.queryByRole("progressbar")).toBeNull();
 
@@ -197,7 +197,7 @@ describe("BookDetailDialog", () => {
     expect(onTrackProgress).toHaveBeenCalledWith("e1");
   });
 
-  it("collapses Zone 2 for solo readers, renders chapter bookmark buttons, and calls onToggleChapter", () => {
+  it("shows the Reading Circle for a solo reader and still lets them check chapters", () => {
     const onToggleChapter = vi.fn();
     const progress: Progress = {
       readers: [{ user_id: "u1", edition_id: "e1", done: 1, total: 2, percent: 50 }],
@@ -226,27 +226,11 @@ describe("BookDetailDialog", () => {
       />,
     );
 
-    // Solo reader collapses Reading Circle column and shows concise 1-line note
-    expect(screen.queryByRole("heading", { name: "Reading Circle" })).not.toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Reading solo — invite friends from Space settings to follow each other's chapters.",
-      ),
-    ).toBeInTheDocument();
-
-    expect(screen.getByText("1/2")).toBeInTheDocument();
-    // Solo readers still get an always-visible progress summary: pinned card at
-    // the top of the book column plus a mini bar in the pinned chapters header.
-    expect(screen.getByText("Your progress")).toBeInTheDocument();
-    expect(
-      screen.getByRole("region", { name: "Your reading progress" }),
-    ).toHaveClass("sticky");
-    expect(screen.getAllByText("50%").length).toBeGreaterThan(0);
-    expect(screen.getByRole("progressbar", { name: "Your reading progress" })).toHaveAttribute(
-      "aria-valuenow",
-      "50",
-    );
-    expect(screen.getByText(/1\/2 chapters · Ch\. 2 of 2/)).toBeInTheDocument();
+    const circle = screen.getByRole("region", { name: "Reading Circle" });
+    expect(circle).toHaveClass("lg:sticky");
+    expect(within(circle).getByText("1 reader")).toBeInTheDocument();
+    expect(within(circle).getByText("1/2")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Chapters (1/2)" })).toHaveAttribute("aria-selected", "true");
     // Narrow-column regression: titles wrap by word, not character-by-character,
     // and the hover-only Set bookmark button reserves no layout width.
     expect(screen.getByText("A Warrior in the Mist")).not.toHaveClass("wrap-anywhere");

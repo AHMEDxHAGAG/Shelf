@@ -127,14 +127,26 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
           percent: 0,
           version: "1",
           checked_chapter_ids: [],
+          current_chapter_id: "c1",
         };
         if (book) book = { ...book, readers: [mine] };
         revision += 1;
         return Response.json(mine);
-      case "PUT /api/v1/spaces/s1/books/b1/editions/e1/chapters/c1/check":
-        expect(await input.json()).toEqual({ checked: true, version: "1", edition_version: "4" });
+      case "PUT /api/v1/spaces/s1/books/b1/editions/e1/progress/position":
+        expect(await input.json()).toEqual({
+          mode: "page", chapter_id: "c1", page: 42, version: "1", edition_version: "4",
+        });
         if (!mine || !book) throw new Error("Tracking should already exist");
-        mine = { ...mine, done: 1, percent: 100, version: "2", checked_chapter_ids: ["c1"] };
+        mine = { ...mine, current_page: 42, version: "2" };
+        book = { ...book, readers: [mine] };
+        revision += 1;
+        return Response.json(mine);
+      case "PUT /api/v1/spaces/s1/books/b1/editions/e1/chapters/c1/check":
+        expect(await input.json()).toEqual({ checked: true, version: "2", edition_version: "4" });
+        if (!mine || !book) throw new Error("Tracking should already exist");
+        mine = { ...mine, done: 1, percent: 100, version: "3", checked_chapter_ids: ["c1"] };
+        delete mine.current_page;
+        delete mine.current_chapter_id;
         book = { ...book, readers: [mine] };
         revision += 1;
         return Response.json(mine);
@@ -173,7 +185,19 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
   bookButton.focus();
   fireEvent.click(bookButton);
   expect(screen.queryByRole("dialog")).toBeNull();
+  expect(await screen.findByText("No readers are tracking this book yet.")).toBeInTheDocument();
   fireEvent.click(await screen.findByRole("button", { name: "Track my progress" }));
+  const chapters = within(screen.getByRole("region", { name: "Your bookmark" }));
+  fireEvent.click(await chapters.findByRole("button", { name: "Add page" }));
+  const pageInput = screen.getByRole("textbox", { name: "Current page" });
+  fireEvent.change(pageInput, { target: { value: "0" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText(/Enter a whole page number/)).toBeVisible();
+  fireEvent.change(pageInput, { target: { value: "42" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(await chapters.findByRole("button", { name: "Edit page bookmark, page 42" })).toBeVisible();
+  expect(bookButton).toHaveAccessibleDescription("Ada: 0% read");
+
   fireEvent.click(
     await screen.findByRole("button", { name: "Bookmark chapter 1: The Pond" }),
   );

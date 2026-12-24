@@ -70,6 +70,13 @@ func integrationDB(t *testing.T) *db.DB {
 			t.Error(err)
 		}
 	})
+	pageMigration, err := migrations.Migrations.ReadFile("migrations/0004_reading_page.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(pageMigration)); err != nil {
+		t.Fatal(err)
+	}
 	return database
 }
 

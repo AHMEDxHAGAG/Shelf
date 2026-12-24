@@ -18,7 +18,7 @@ import (
 var (
 	coverDownloadFailure = &httpx.Error{Status: http.StatusBadGateway, Code: "provider_failure",
 		Message: "The provider cover could not be downloaded."}
-	olCoverPath      = regexp.MustCompile(`^/b/id/[1-9][0-9]*-L\.jpg$`)
+	olCoverPath      = regexp.MustCompile(`^/b/id/[1-9][0-9]*-[ML]\.jpg$`)
 	archiveCoverPath = regexp.MustCompile(`^/download/[sml]_covers_[A-Za-z0-9_-]+/[A-Za-z0-9_./-]+\.jpe?g$`)
 	archiveCoverFile = regexp.MustCompile(`^[A-Za-z0-9_-]+-[SML]\.jpe?g$`)
 	archiveCoverZip  = regexp.MustCompile(`^(?:/[A-Za-z0-9_.-]+)*/[sml]_covers_[A-Za-z0-9_-]+\.(?:zip|tar)$`)

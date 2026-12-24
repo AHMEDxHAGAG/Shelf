@@ -651,8 +651,8 @@ export interface paths {
         };
         get?: never;
         /**
-         * Set my current chapter position
-         * @description Atomically sets chapter checks for the edition to match a target current chapter, finished state, or reset state. Use version "0" to start tracking when no personal tracking row exists.
+         * Update my chapter position or page bookmark
+         * @description Atomically sets chapter checks for the edition, or updates the bookmarked page of the current chapter without changing chapter checks. Use version "0" to start tracking with current, finished, or reset mode.
          */
         put: operations["setChapterPosition"];
         post?: never;
@@ -959,6 +959,8 @@ export interface components {
             current_chapter_title?: string;
             /** @description Zero-based position of the current active unchecked chapter. Omitted when finished or when the edition has no active chapters. */
             current_chapter_position?: number;
+            /** @description Page bookmark for the current chapter, when set. Visible to members of the space. */
+            current_page?: number;
         };
         Mine: {
             user_id: string;
@@ -977,6 +979,8 @@ export interface components {
             current_chapter_title?: string;
             /** @description Zero-based position of the current active unchecked chapter. Omitted when finished or when the edition has no active chapters. */
             current_chapter_position?: number;
+            /** @description Page bookmark for the current chapter, when set. Visible to members of the space. */
+            current_page?: number;
             version: components["schemas"]["Version"];
             checked_chapter_ids: string[];
         };
@@ -1147,12 +1151,14 @@ export interface components {
         };
         SetChapterPosition: {
             /** @enum {string} */
-            mode: "current" | "finished" | "reset";
+            mode: "current" | "finished" | "reset" | "page";
             /**
              * Format: uuid
-             * @description Active chapter UUID. Required and non-null when mode is current; must be null or omitted for finished and reset.
+             * @description Required for current and page modes. In page mode, it must match the tracked current chapter. Must be null or omitted for finished and reset.
              */
             chapter_id?: string | null;
+            /** @description Only set in page mode. Cannot exceed the page count when known. Null or omitted clears the page bookmark in page mode. */
+            page?: number | null;
             /** @description Decimal bigint string. Use "0" to start tracking when no personal tracking row exists. */
             version: string;
             edition_version: components["schemas"]["Version"];

@@ -206,7 +206,7 @@ func TestCoverHandlersCheckPermissionAndStageOrCleanUp(t *testing.T) {
 	handler := New(database, blob, nil, "covers@example.test")
 	handler.download.Transport = coverTransport(func(r *http.Request) (*http.Response, error) {
 		downloads.Add(1)
-		if r.URL.String() != "https://covers.openlibrary.org/b/id/42-L.jpg?default=false" ||
+		if r.URL.String() != "https://covers.openlibrary.org/b/id/42-M.jpg?default=false" ||
 			r.UserAgent() != "Shelf/1.0 (covers@example.test)" {
 			t.Errorf("unexpected provider request: %s, UA %q", r.URL, r.UserAgent())
 		}

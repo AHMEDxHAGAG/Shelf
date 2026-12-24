@@ -50,6 +50,7 @@ function withMine(progress: Progress, mine: Mine): Progress {
     current_chapter_id,
     current_chapter_title,
     current_chapter_position,
+    current_page,
   } = mine;
   const reader: Reader = {
     user_id,
@@ -60,6 +61,7 @@ function withMine(progress: Progress, mine: Mine): Progress {
     ...(current_chapter_id !== undefined ? { current_chapter_id } : {}),
     ...(current_chapter_title !== undefined ? { current_chapter_title } : {}),
     ...(current_chapter_position !== undefined ? { current_chapter_position } : {}),
+    ...(current_page !== undefined ? { current_page } : {}),
   };
   const hasReader = progress.readers.some((item) => item.user_id === user_id);
   return {
@@ -278,6 +280,23 @@ export function SelectedBook({
     });
   }
 
+  function setPageBookmark(chapterId: string, page: number | null): Promise<boolean> {
+    const edition = detail?.edition;
+    if (!mine || !edition || edition.id !== mine.edition_id) return Promise.resolve(false);
+    return saveProgress((signal) =>
+      api.PUT("/spaces/{spaceId}/books/{bookId}/editions/{editionId}/progress/position", {
+        params: { path: { spaceId, bookId, editionId: edition.id } },
+        body: {
+          mode: "page",
+          chapter_id: chapterId,
+          page,
+          version: mine.version,
+          edition_version: edition.version,
+        },
+        signal,
+      }).then(({ data }) => data));
+  }
+
   function changed() {
     setEditor(undefined);
     onChanged();
@@ -306,6 +325,7 @@ export function SelectedBook({
         onSelectEdition={browseEdition}
         onToggleChapter={toggleChapter}
         onSetPosition={setChapterPosition}
+        onSetPageBookmark={setPageBookmark}
         onEditMetadata={() => setEditor("metadata")}
         onEditChapters={() => setEditor("chapters")}
         onEditionCreated={(edition) => {

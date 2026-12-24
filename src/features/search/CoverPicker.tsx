@@ -61,7 +61,7 @@ export function CoverPicker({
   const autoCopiedKeyRef = useRef<string | null>(null);
 
   const [isCopying, setIsCopying] = useState(false);
-  const [copyError, setCopyError] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<{ message: string; retryable: boolean } | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
@@ -74,6 +74,8 @@ export function CoverPicker({
   const providerPreviewUrl = providerCover
     ? providerCoverPreviewUrl(providerCover.provider, providerCover.cover_ref)
     : null;
+
+  const providerName = providerCover?.provider === "google" ? "Google Books" : "Open Library";
 
   useEffect(() => {
     onBusyChange?.(isCopying || isUploading);
@@ -100,9 +102,8 @@ export function CoverPicker({
   }, [revokeLocalPreview]);
 
   const handleCopyProviderCover = useCallback(async () => {
-    if (!providerCover?.cover_ref || disabled || uploadAbortRef.current) return;
+    if (!providerCover?.cover_ref || disabled || uploadAbortRef.current || copyAbortRef.current) return;
 
-    copyAbortRef.current?.abort();
     const controller = new AbortController();
     copyAbortRef.current = controller;
     const seq = (requestSeqRef.current += 1);
@@ -131,19 +132,21 @@ export function CoverPicker({
     } catch (error) {
       if (controller.signal.aborted || isAbortError(error)) return;
       if (seq !== requestSeqRef.current) return;
-      setCopyError(
-        formatError(
-          error,
-          "Could not fetch the provider cover. Retry, upload an image, or use a text cover instead.",
-        ),
-      );
+      const missing = error instanceof ApiError && error.status === 404;
+      const retryable = !(error instanceof ApiError) || error.status === 429 || error.status >= 500;
+      setCopyError({
+        message: missing
+          ? `${providerName} has no image for this cover. You can upload one or keep the text cover.`
+          : formatError(error, "Could not save the provider cover. You can keep the text cover or upload an image."),
+        retryable,
+      });
     } finally {
       if (copyAbortRef.current === controller) {
         copyAbortRef.current = null;
         setIsCopying(false);
       }
     }
-  }, [disabled, onChange, providerCover, revokeLocalPreview, spaceId]);
+  }, [disabled, onChange, providerCover, providerName, revokeLocalPreview, spaceId]);
 
   // Automatically stage the search-result cover so real cover art is primary, not text fallback.
   useEffect(() => {
@@ -153,8 +156,11 @@ export function CoverPicker({
     }
     if (disabled || value || useTextFallback) return;
     if (autoCopiedKeyRef.current === providerKey) return;
-    autoCopiedKeyRef.current = providerKey;
-    void handleCopyProviderCover();
+    const start = window.setTimeout(() => {
+      autoCopiedKeyRef.current = providerKey;
+      void handleCopyProviderCover();
+    }, 0);
+    return () => window.clearTimeout(start);
   }, [disabled, handleCopyProviderCover, providerKey, useTextFallback, value]);
 
   const uploadFile = useCallback(
@@ -230,7 +236,9 @@ export function CoverPicker({
 
   const handleUseManualText = () => {
     copyAbortRef.current?.abort();
+    copyAbortRef.current = null;
     uploadAbortRef.current?.abort();
+    uploadAbortRef.current = null;
     requestSeqRef.current += 1;
     revokeLocalPreview();
     setLastFile(null);
@@ -255,7 +263,6 @@ export function CoverPicker({
         : null;
 
   const displayTitle = title.trim() || "Untitled book";
-  const providerName = providerCover?.provider === "google" ? "Google Books" : "Open Library";
 
   return (
     <div
@@ -346,7 +353,7 @@ export function CoverPicker({
               </Button>
             ) : null}
 
-            {providerCover?.cover_ref && (useTextFallback || copyError) ? (
+            {providerCover?.cover_ref && (copyError ? copyError.retryable : useTextFallback) ? (
               <Button
                 variant="ghost"
                 size="sm"
@@ -375,14 +382,11 @@ export function CoverPicker({
             ) : null}
           </div>
 
-          {copyError ? (
-            <ErrorBanner
-              title="Provider cover unavailable"
-              message={copyError}
-              onRetry={() => void handleCopyProviderCover()}
-              onDismiss={() => setCopyError(null)}
-            />
-          ) : null}
+          {copyError && (
+            <p role="status" className="text-xs leading-relaxed text-muted">
+              {copyError.message}
+            </p>
+          )}
 
           {uploadError ? (
             <ErrorBanner

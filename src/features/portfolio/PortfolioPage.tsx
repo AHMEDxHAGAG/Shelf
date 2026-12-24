@@ -154,11 +154,6 @@ function getReaderMilestone(booksFinished: number): string | null {
   return null;
 }
 
-function clampPercent(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.max(0, Math.min(100, Math.round(value)));
-}
-
 function isHandleTakenError(cause: unknown): boolean {
   if (cause instanceof ApiError) {
     return cause.status === 409 || cause.code === "handle_taken";
@@ -736,7 +731,6 @@ export function PortfolioPage({
   }, []);
 
   const finishedBooks = portfolio?.finished_books ?? [];
-  const currentlyReading = portfolio?.currently_reading ?? [];
 
   const yearGroups = useMemo(() => groupFinishedByYear(finishedBooks), [finishedBooks]);
 
@@ -1053,15 +1047,6 @@ export function PortfolioPage({
                   </div>
                 </dl>
 
-                {portfolio.stats.currently_reading > 0 ? (
-                  <p className="mt-3.5 inline-flex items-center gap-2 text-xs font-medium text-muted tabular-nums">
-                    <span
-                      aria-hidden="true"
-                      className="h-1.5 w-1.5 rounded-full bg-accent"
-                    />
-                    {portfolio.stats.currently_reading} in progress
-                  </p>
-                ) : null}
               </div>
             </section>
 
@@ -1300,75 +1285,6 @@ export function PortfolioPage({
                 </div>
               )}
             </section>
-
-            {/* Currently Reading Strip ("On the Nightstand") */}
-            {currentlyReading.length > 0 ? (
-              <section
-                aria-labelledby="currently-reading-heading"
-                className="mt-14 border-t border-line/85 pt-8 sm:mt-16 sm:pt-10"
-              >
-                <div className="flex flex-wrap items-baseline justify-between gap-3">
-                  <h2
-                    id="currently-reading-heading"
-                    className="font-serif text-[clamp(1.35rem,2vw,1.75rem)] leading-tight tracking-[-0.025em] text-ink"
-                  >
-                    On the Nightstand
-                  </h2>
-                  <span className="text-xs font-medium tracking-[0.06em] text-muted uppercase tabular-nums">
-                    {currentlyReading.length} currently reading
-                  </span>
-                </div>
-
-                <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                  {currentlyReading.map((book) => {
-                    const percent = clampPercent(book.percent);
-                    return (
-                      <article
-                        key={book.book_id}
-                        className="relative flex min-w-0 items-center gap-3.5 overflow-hidden rounded-lg border border-line/90 bg-surface/75 p-3.5 pb-4"
-                      >
-                        <BookCover
-                          id={book.book_id}
-                          title={book.title}
-                          cover={toCover(book)}
-                          size="sm"
-                          className="h-16 w-11 shrink-0"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <h3
-                            dir="auto"
-                            className="truncate font-serif text-[1.02rem] leading-snug text-ink"
-                          >
-                            {book.title}
-                          </h3>
-                          <p dir="auto" className="truncate text-xs text-muted">
-                            {book.author}
-                          </p>
-                          <p className="mt-2 flex items-baseline gap-1.5 text-xs tabular-nums">
-                            <span className="font-semibold text-accent">{percent}%</span>
-                            <span aria-hidden="true" className="text-muted/60">
-                              ·
-                            </span>
-                            <span className="truncate text-muted">
-                              {book.completed_chapters}/{book.total_chapters} ch.
-                            </span>
-                          </p>
-                        </div>
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-line/65"
-                        >
-                          <span
-                            className="block h-full bg-accent transition-[width] duration-300 reduce-motion"
-                            style={{ width: `${percent}%` }}
-                          />
-                        </span>
-                      </article>
-                    );
-                  })}
-                </div>
-              </section>
-            ) : null}
 
             {mode === "public" ? (
               <footer className="mt-16 flex flex-wrap items-center justify-between gap-3 border-t border-line/70 pt-6 text-xs text-muted">

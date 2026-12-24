@@ -1479,10 +1479,10 @@ paths:
       - $ref: '#/components/parameters/EditionId'
     put:
       tags: [progress]
-      summary: Set my current chapter position
+      summary: Update my chapter position or page bookmark
       operationId: setChapterPosition
       x-shelf-permission: T
-      description: Atomically sets chapter checks for the edition to match a target current chapter, finished state, or reset state. Use version "0" to start tracking when no personal tracking row exists.
+      description: Atomically sets chapter checks for the edition, or updates the bookmarked page of the current chapter without changing chapter checks. Use version "0" to start tracking with current, finished, or reset mode.
       requestBody:
         required: true
         content:
@@ -2825,6 +2825,11 @@ components:
           minimum: 0
           maximum: 999
           description: Zero-based position of the current active unchecked chapter. Omitted when finished or when the edition has no active chapters.
+        current_page:
+          type: integer
+          minimum: 1
+          maximum: 100000
+          description: Page bookmark for the current chapter, when set. Visible to members of the space.
     Mine:
       type: object
       additionalProperties: false
@@ -2864,6 +2869,11 @@ components:
           minimum: 0
           maximum: 999
           description: Zero-based position of the current active unchecked chapter. Omitted when finished or when the edition has no active chapters.
+        current_page:
+          type: integer
+          minimum: 1
+          maximum: 100000
+          description: Page bookmark for the current chapter, when set. Visible to members of the space.
         version:
           $ref: '#/components/schemas/Version'
         checked_chapter_ids:
@@ -3327,11 +3337,16 @@ components:
       properties:
         mode:
           type: string
-          enum: [current, finished, reset]
+          enum: [current, finished, reset, page]
         chapter_id:
           type: [string, 'null']
           format: uuid
-          description: Active chapter UUID. Required and non-null when mode is current; must be null or omitted for finished and reset.
+          description: Required for current and page modes. In page mode, it must match the tracked current chapter. Must be null or omitted for finished and reset.
+        page:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
+          description: Only set in page mode. Cannot exceed the page count when known. Null or omitted clears the page bookmark in page mode.
         version:
           type: string
           pattern: ^(0|[1-9][0-9]{0,18})$

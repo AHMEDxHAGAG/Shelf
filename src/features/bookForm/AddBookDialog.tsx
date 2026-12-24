@@ -144,6 +144,8 @@ export function AddBookDialog({
   const [conflict, setConflict] = useState<ConflictState | null>(null);
   const [pendingEditionBookId, setPendingEditionBookId] = useState<string | null>(null);
 
+  const conflictRef = useRef<HTMLDivElement>(null);
+  const submittingRef = useRef(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const titleId = useId();
   const authorId = useId();
@@ -282,8 +284,12 @@ export function AddBookDialog({
     };
   }
 
+  useEffect(() => {
+    if (conflict) conflictRef.current?.focus();
+  }, [conflict]);
+
   async function submitDraft(decision?: Decision) {
-    if (submitting || coverBusy) return;
+    if (submittingRef.current || coverBusy || (conflict && !decision)) return;
     const draft = buildBookDraft(decision);
     if (typeof draft === "string") {
       setError(draft);
@@ -291,7 +297,7 @@ export function AddBookDialog({
     }
 
     setError(null);
-    setConflict(null);
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const { data } = await api.POST("/spaces/{spaceId}/books", {
@@ -299,6 +305,7 @@ export function AddBookDialog({
         body: draft,
       });
       if (!data) throw new Error("Could not add book.");
+      setConflict(null);
       onCreated?.(data);
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 409) {
@@ -342,6 +349,7 @@ export function AddBookDialog({
       }
       setError(cause instanceof ApiError ? cause.message : "Could not add the book. Please try again.");
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
@@ -392,6 +400,8 @@ export function AddBookDialog({
 
         {conflict ? (
           <div
+            ref={conflictRef}
+            tabIndex={-1}
             role="region"
             aria-label="Duplicate or conflict notice"
             className="space-y-3 rounded-xl border border-accent/40 bg-accent/10 p-4"
@@ -464,6 +474,7 @@ export function AddBookDialog({
                         <Button
                           size="sm"
                           variant="primary"
+                          disabled={submitting || pendingEditionBookId !== null}
                           onClick={() => onTrackExisting(candidate.book.id)}
                         >
                           {conflict.kind === "possible_duplicate"
@@ -472,11 +483,11 @@ export function AddBookDialog({
                         </Button>
                       ) : null}
 
-                      {conflict.kind === "duplicate_book" && canAttachEdition ? (
+                      {conflict.kind === "duplicate_book" && conflict.matchedBy === "ol_work_id" && canAttachEdition ? (
                         <Button
                           size="sm"
                           variant="secondary"
-                          disabled={pendingEditionBookId !== null}
+                          disabled={submitting || pendingEditionBookId !== null}
                           onClick={() => void handleAddEditionToExisting(candidate.book.id)}
                         >
                           {pendingEditionBookId === candidate.book.id
@@ -537,7 +548,10 @@ export function AddBookDialog({
                 size="sm"
                 variant="ghost"
                 disabled={submitting}
-                onClick={() => setConflict(null)}
+                onClick={() => {
+                  setConflict(null);
+                  titleInputRef.current?.focus();
+                }}
               >
                 Edit details
               </Button>
@@ -755,7 +769,7 @@ export function AddBookDialog({
               <Button variant="secondary" onClick={onClose} disabled={submitting}>
                 Cancel
               </Button>
-              <Button type="submit" variant="primary" disabled={submitting || coverBusy}>
+              <Button type="submit" variant="primary" disabled={submitting || coverBusy || Boolean(conflict)}>
                 {submitting ? "Adding book..." : "Add book"}
               </Button>
             </div>

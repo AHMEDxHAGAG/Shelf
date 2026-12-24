@@ -1,4 +1,5 @@
 import "./setup-jest-dom";
+import { StrictMode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken, confirmSession, setAccessToken } from "../src/api/client";
@@ -334,20 +335,22 @@ describe("CoverPicker", () => {
     });
 
     const { rerender } = render(
-      <CoverPicker
-        spaceId={spaceId}
-        title="Dune"
-        value={null}
-        onChange={onChange}
-        providerCover={{ provider: "ol", cover_ref: "998877" }}
-        onSkip={onSkip}
-      />,
+      <StrictMode>
+        <CoverPicker
+          spaceId={spaceId}
+          title="Dune"
+          value={null}
+          onChange={onChange}
+          providerCover={{ provider: "ol", cover_ref: "998877" }}
+          onSkip={onSkip}
+        />
+      </StrictMode>,
     );
 
-    // Auto-fetches on mount; first attempt fails and exposes retry banner.
     expect(await screen.findByText(/open library cover timed out/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /try again/i }));
+    expect(attempts).toBe(1);
+    expect(screen.getAllByRole("button", { name: /retry open library cover/i })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: /retry open library cover/i }));
     await waitFor(() =>
       expect(onChange).toHaveBeenCalledWith({
         id: "cov-copied",
@@ -356,14 +359,16 @@ describe("CoverPicker", () => {
     );
 
     rerender(
-      <CoverPicker
-        spaceId={spaceId}
-        title="Dune"
-        value={{ id: "cov-copied", public_url: "https://blob.example/copied.webp" }}
-        onChange={onChange}
-        providerCover={{ provider: "ol", cover_ref: "998877" }}
-        onSkip={onSkip}
-      />,
+      <StrictMode>
+        <CoverPicker
+          spaceId={spaceId}
+          title="Dune"
+          value={{ id: "cov-copied", public_url: "https://blob.example/copied.webp" }}
+          onChange={onChange}
+          providerCover={{ provider: "ol", cover_ref: "998877" }}
+          onSkip={onSkip}
+        />
+      </StrictMode>,
     );
 
     // Once staged, primary options are Upload cover and Use text cover (fallback).

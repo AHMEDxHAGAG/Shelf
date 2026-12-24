@@ -359,14 +359,12 @@ describe("BookDetailDialog resize handle + sticky Reading Circle", () => {
     expect(handle).toHaveAttribute("aria-valuenow", "416");
   });
 
-  it("makes the Reading Circle sticky at lg with a pinned indicator", () => {
+  it("makes the Reading Circle sticky at lg", () => {
     renderDialog();
     const heading = screen.getByRole("heading", { name: "Reading Circle" });
     expect(heading).toBeInTheDocument();
 
-    const circleSection = screen.getByText("Pinned — always visible while reading");
-    expect(circleSection).toBeInTheDocument();
-    const section = circleSection.closest("section");
+    const section = heading.closest("section");
     expect(section).not.toBeNull();
     expect(section!.className).toContain("lg:sticky");
     expect(section!.className).toContain("lg:top-0");

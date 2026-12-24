@@ -71,10 +71,8 @@ afterEach(() => {
 });
 
 describe("AddBookDialog duplicate handling", () => {
-  it("handles 409 duplicate_book and offers Track my progress / Add another edition", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
+  it.each(["ol_work_id", "isbn13"])("guides and stops repeat submissions for a %s conflict", async (matchedBy) => {
+    const fetchMock = vi.fn(async () =>
         Response.json(
           {
             error: {
@@ -82,7 +80,7 @@ describe("AddBookDialog duplicate handling", () => {
               message: "Duplicate",
               request_id: "req-dup",
               details: {
-                matched_by: "ol_work_id",
+                matched_by: matchedBy,
                 candidates: [{ book: baseBook, editions: baseBook.editions }],
                 actions: ["track_existing", "add_edition"],
               },
@@ -90,8 +88,8 @@ describe("AddBookDialog duplicate handling", () => {
           },
           { status: 409 },
         ),
-      ),
     );
+    vi.stubGlobal("fetch", fetchMock);
 
     const onTrackExisting = vi.fn();
     render(
@@ -110,6 +108,12 @@ describe("AddBookDialog duplicate handling", () => {
     fireEvent.click(screen.getByRole("button", { name: /^add book$/i }));
 
     expect(await screen.findByText(/already on this shelf/i)).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Duplicate or conflict notice" })).toHaveFocus();
+    const addBook = screen.getByRole("button", { name: /^add book$/i });
+    expect(addBook).toBeDisabled();
+    fireEvent.submit(addBook.closest("form")!);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(Boolean(screen.queryByRole("button", { name: "Add another edition" }))).toBe(matchedBy === "ol_work_id");
     fireEvent.click(screen.getByRole("button", { name: /track my progress/i }));
     expect(onTrackExisting).toHaveBeenCalledWith("b1");
   });
