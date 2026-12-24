@@ -9,6 +9,7 @@ import {
   ListOrdered,
   MoreHorizontal,
   Pencil,
+  Pin,
   Plus,
   RotateCcw,
   Search,
@@ -24,6 +25,10 @@ import {
   rowsToChapterInputs,
   type ChapterEditorRow,
 } from "@/features/chapters";
+import {
+  CHAPTERS_PANEL_MIN_WIDTH,
+  useResizableChaptersPanel,
+} from "./useResizableChaptersPanel";
 import {
   Avatar,
   BookCover,
@@ -618,6 +623,7 @@ export function BookDetailDialog({
   const [showAllReaders, setShowAllReaders] = useState(false);
   const [readerFilter, setReaderFilter] = useState("");
   const [chapterFilter, setChapterFilter] = useState("");
+  const [chapterPill, setChapterPill] = useState<"all" | "bookmarked">("all");
   const [pendingBackwardJump, setPendingBackwardJump] =
     useState<BackwardJumpConfirmation | null>(null);
   const [bookmarkFeedback, setBookmarkFeedback] = useState<string | null>(null);
@@ -668,6 +674,7 @@ export function BookDetailDialog({
     setShowAllReaders(false);
     setReaderFilter("");
     setChapterFilter("");
+    setChapterPill("all");
     setPendingBackwardJump(null);
     setBookmarkFeedback(null);
     setManageMenuOpen(false);
@@ -678,6 +685,7 @@ export function BookDetailDialog({
   useEffect(() => {
     setPendingBackwardJump(null);
     setChapterFilter("");
+    setChapterPill("all");
   }, [edition?.id]);
 
   useEffect(() => {
@@ -860,6 +868,12 @@ export function BookDetailDialog({
   );
   const hasReadingCircle = otherReaders.length > 0;
 
+  // Resizable chapters column at xl; gridTemplateColumns is only set at xl
+  // with a persisted/custom width, otherwise default grid classes apply.
+  const chaptersPanelResize = useResizableChaptersPanel({
+    layout: hasReadingCircle ? "three-column" : "two-column",
+  });
+
   const trackReaders = useMemo(
     () => resolvedReaders.filter((item) => item.hasChapters && item.reader.percent !== null),
     [resolvedReaders],
@@ -1023,6 +1037,11 @@ export function BookDetailDialog({
 
   const normalizedChapterFilter = chapterFilter.trim().toLowerCase();
 
+  const bookmarkedCount = useMemo(
+    () => sortedChapters.filter((ch) => effectiveCheckedSet.has(ch.id)).length,
+    [effectiveCheckedSet, sortedChapters],
+  );
+
   const visibleChapterItems = useMemo(() => {
     const indexed = sortedChapters.map((chapter, index) => ({
       chapter,
@@ -1030,18 +1049,24 @@ export function BookDetailDialog({
       number: chapter.position + 1,
     }));
 
+    // Bookmarked pill ANDs with any text filter below.
+    const pool =
+      chapterPill === "bookmarked"
+        ? indexed.filter((item) => effectiveCheckedSet.has(item.chapter.id))
+        : indexed;
+
     if (normalizedChapterFilter) {
       const numericMatch = normalizedChapterFilter.match(/^(?:#|ch\.?\s*|chapter\s*)?(\d+)$/i);
       if (numericMatch) {
         const digits = numericMatch[1]!;
-        return indexed.filter(
+        return pool.filter(
           (item) =>
             String(item.number) === digits ||
             String(item.number).startsWith(digits) ||
             item.chapter.title.toLowerCase().includes(normalizedChapterFilter),
         );
       }
-      return indexed.filter((item) => {
+      return pool.filter((item) => {
         const titleLower = item.chapter.title.toLowerCase();
         return (
           titleLower.includes(normalizedChapterFilter) ||
@@ -1052,13 +1077,17 @@ export function BookDetailDialog({
       });
     }
 
+    if (chapterPill === "bookmarked") {
+      return pool;
+    }
+
     if (sortedChapters.length <= CHAPTER_RANGE_SIZE) {
       return indexed;
     }
 
     const start = safeActiveRangeIndex * CHAPTER_RANGE_SIZE;
     return indexed.slice(start, start + CHAPTER_RANGE_SIZE);
-  }, [normalizedChapterFilter, safeActiveRangeIndex, sortedChapters]);
+  }, [chapterPill, effectiveCheckedSet, normalizedChapterFilter, safeActiveRangeIndex, sortedChapters]);
 
   const visibleReaders = useMemo(() => {
     const normalized = readerFilter.trim().toLowerCase();
@@ -1140,6 +1169,7 @@ export function BookDetailDialog({
   function handleBackToMyChapter() {
     setPreviewedReaderId(null);
     setChapterFilter("");
+    setChapterPill("all");
     setActiveRangeIndex(myChapterRangeIndex);
     if (myCurrentChapter) {
       scrollChapterIntoView(myCurrentChapter.id);
@@ -1160,6 +1190,7 @@ export function BookDetailDialog({
 
     setPreviewedReaderId(item.reader.user_id);
     setChapterFilter("");
+    setChapterPill("all");
 
     const idx = getReaderChapterIndex(item, edition, sortedChapters);
     if (idx >= 0) {
@@ -1380,6 +1411,12 @@ export function BookDetailDialog({
           </div>
         ) : (
           <div
+            ref={chaptersPanelResize.containerRef}
+            style={
+              chaptersPanelResize.gridTemplateColumns
+                ? { gridTemplateColumns: chaptersPanelResize.gridTemplateColumns }
+                : undefined
+            }
             className={cx(
               "grid min-w-0 grid-cols-[minmax(0,1fr)] lg:min-h-0 lg:flex-1",
               hasReadingCircle
@@ -1701,17 +1738,26 @@ export function BookDetailDialog({
                 id={circlePanelId}
                 aria-labelledby={friendsHeadingId}
                 className={cx(
-                  "min-w-0 py-4 lg:order-3 lg:min-h-0 lg:overflow-y-auto lg:border-r-0 lg:py-5 lg:pl-6 lg:pr-0 xl:order-2 xl:border-r xl:border-line/80 xl:px-7 editorial-scroll",
+                  "min-w-0 py-4 lg:order-3 lg:min-h-0 lg:sticky lg:top-0 lg:self-start lg:max-h-full lg:bg-canvas lg:overflow-y-auto lg:border-r-0 lg:py-5 lg:pl-6 lg:pr-0 xl:order-2 xl:border-r xl:border-line/80 xl:px-7 editorial-scroll",
                   effectiveMobileTab !== "circle" && "max-lg:hidden",
                 )}
               >
                 <div className="flex items-baseline justify-between gap-3">
-                  <h3
-                    id={friendsHeadingId}
-                    className="font-serif text-xl font-medium tracking-[-0.02em] text-ink"
-                  >
-                    Reading Circle
-                  </h3>
+                  <div className="min-w-0">
+                    <h3
+                      id={friendsHeadingId}
+                      className="flex items-center gap-1.5 font-serif text-xl font-medium tracking-[-0.02em] text-ink"
+                    >
+                      <span>Reading Circle</span>
+                      <Pin
+                        className="hidden h-3.5 w-3.5 shrink-0 text-muted lg:inline-block"
+                        aria-hidden="true"
+                      />
+                    </h3>
+                    <p className="mt-0.5 hidden text-[11px] text-muted lg:block">
+                      Pinned — always visible while reading
+                    </p>
+                  </div>
                   <span className="shrink-0 text-xs font-medium text-muted tabular-nums">
                     {resolvedReaders.length}{" "}
                     {resolvedReaders.length === 1 ? "reader" : "readers"}
@@ -1982,16 +2028,50 @@ export function BookDetailDialog({
 
             {/* ZONE 3 — Left Chapter Navigator & Pinned Bookmark */}
             <section
+              ref={chaptersPanelResize.panelRef}
               id={chaptersPanelId}
               aria-labelledby={chaptersHeadingId}
               className={cx(
-                "flex min-w-0 flex-col py-4 lg:min-h-0 lg:pt-5 lg:pb-0 lg:pl-0 lg:pr-6",
+                "relative flex min-w-0 flex-col py-4 lg:min-h-0 lg:pt-5 lg:pb-0 lg:pl-0 lg:pr-6",
                 hasReadingCircle
                   ? "lg:order-2 lg:border-r lg:border-line/80 xl:order-1 xl:pl-0 xl:pr-7"
                   : "lg:order-1",
                 hasReadingCircle && effectiveMobileTab !== "chapters" && "max-lg:hidden",
               )}
             >
+              {/* Resize Handle — xl only; drag or use arrow keys. Hidden below xl. */}
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize chapters panel"
+                aria-valuemin={CHAPTERS_PANEL_MIN_WIDTH}
+                aria-valuemax={chaptersPanelResize.maxWidth}
+                aria-valuenow={chaptersPanelResize.ariaValueNow}
+                tabIndex={0}
+                data-testid="chapters-resize-handle"
+                onPointerDown={chaptersPanelResize.handlePointerDown}
+                onKeyDown={chaptersPanelResize.handleKeyDown}
+                className={cx(
+                  "group absolute inset-y-0 right-0 z-20 hidden w-3 cursor-col-resize touch-none items-stretch justify-center focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent xl:flex",
+                  chaptersPanelResize.isDragging && "bg-accent/10",
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cx(
+                    "w-px shrink-0 transition-colors group-hover:bg-accent/60 group-focus-visible:bg-accent reduce-motion",
+                    chaptersPanelResize.isDragging ? "bg-accent" : "bg-line/70",
+                  )}
+                />
+                <span
+                  aria-hidden="true"
+                  className={cx(
+                    "absolute top-1/2 left-1/2 h-8 w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full transition-all group-hover:h-11 group-hover:bg-accent/70 group-focus-visible:h-11 group-focus-visible:bg-accent reduce-motion",
+                    chaptersPanelResize.isDragging ? "h-11 bg-accent" : "bg-ink/20",
+                  )}
+                />
+              </div>
+
               {/* Pinned Top Control Header (Never Scrolls Away on Desktop) */}
               <div className="shrink-0 border-b border-line/85 pb-3">
                 {!hasReadingCircle ? (
@@ -2153,8 +2233,51 @@ export function BookDetailDialog({
                   </div>
                 ) : null}
 
+                {/* All / Bookmarked pills — only meaningful while tracking this edition */}
+                {trackingViewedEdition && sortedChapters.length > 0 ? (
+                  <div
+                    role="group"
+                    aria-label="Chapter filter"
+                    className="mt-2.5 flex flex-wrap items-center gap-1.5"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={chapterPill === "all"}
+                      onClick={() => setChapterPill("all")}
+                      className={cx(
+                        "inline-flex min-h-8 items-center rounded-full px-3 py-1 text-[11px] font-medium tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent reduce-motion",
+                        chapterPill === "all"
+                          ? "bg-accent font-semibold text-surface ring-1 ring-accent ring-inset"
+                          : "border border-line bg-surface/85 text-muted hover:border-accent/40 hover:text-ink",
+                      )}
+                    >
+                      All ({sortedChapters.length})
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={chapterPill === "bookmarked"}
+                      onClick={() => setChapterPill("bookmarked")}
+                      className={cx(
+                        "inline-flex min-h-8 items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent reduce-motion",
+                        chapterPill === "bookmarked"
+                          ? "bg-accent font-semibold text-surface ring-1 ring-accent ring-inset"
+                          : "border border-line bg-surface/85 text-muted hover:border-accent/40 hover:text-ink",
+                      )}
+                    >
+                      <Bookmark
+                        className={cx(
+                          "h-3 w-3 shrink-0",
+                          chapterPill === "bookmarked" && "fill-current",
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span>Bookmarked ({bookmarkedCount})</span>
+                    </button>
+                  </div>
+                ) : null}
+
                 {/* Segmented 20-Chapter Range Strip */}
-                {edition && chapterRanges.length > 1 && !normalizedChapterFilter ? (
+                {edition && chapterRanges.length > 1 && !normalizedChapterFilter && chapterPill === "all" ? (
                   <div
                     role="group"
                     aria-label="Chapter ranges"
@@ -2336,19 +2459,28 @@ export function BookDetailDialog({
                   ) : visibleChapterItems.length === 0 ? (
                     <div className="flex flex-col items-start gap-2 py-6">
                       <p className="text-sm text-muted">
-                        No chapters match &ldquo;{chapterFilter.trim()}&rdquo;.
+                        {chapterPill === "bookmarked" && !normalizedChapterFilter
+                          ? "No bookmarked chapters yet — chapters you mark complete will appear here."
+                          : chapterPill === "bookmarked"
+                            ? <>No bookmarked chapters match &ldquo;{chapterFilter.trim()}&rdquo;.</>
+                            : <>No chapters match &ldquo;{chapterFilter.trim()}&rdquo;.</>}
                       </p>
                       <button
                         type="button"
-                        onClick={() => setChapterFilter("")}
+                        onClick={() => {
+                          setChapterFilter("");
+                          setChapterPill("all");
+                        }}
                         className="text-xs font-semibold text-accent hover:underline"
                       >
-                        Clear filter
+                        {chapterPill === "bookmarked" && !normalizedChapterFilter
+                          ? "Show all chapters"
+                          : "Clear filter"}
                       </button>
                     </div>
                   ) : (
                     <>
-                      {normalizedChapterFilter ? (
+                      {normalizedChapterFilter || chapterPill === "bookmarked" ? (
                         <div className="flex items-center justify-between border-b border-line/65 px-2 py-1.5 text-[11px] text-muted tabular-nums">
                           <span>
                             {visibleChapterItems.length} of {sortedChapters.length}{" "}
@@ -2356,7 +2488,10 @@ export function BookDetailDialog({
                           </span>
                           <button
                             type="button"
-                            onClick={() => setChapterFilter("")}
+                            onClick={() => {
+                              setChapterFilter("");
+                              setChapterPill("all");
+                            }}
                             className="font-medium text-accent hover:underline"
                           >
                             Clear
@@ -2393,7 +2528,7 @@ export function BookDetailDialog({
                               }
                               className={cx(
                                 "group relative flex min-h-11 items-center gap-2.5 px-2 py-2 transition-colors reduce-motion sm:gap-3 sm:px-3",
-                                isMyCurrent && "bg-accent/[0.06]",
+                                isMyCurrent && "bg-accent/[0.08]",
                                 isPreviewedChapter &&
                                   "outline-1 outline-dashed -outline-offset-1",
                                 isPreviewedChapter && !isMyCurrent && "bg-ink/[0.03]",
@@ -2419,32 +2554,46 @@ export function BookDetailDialog({
                               </span>
 
                               {trackingViewedEdition ? (
-                                <label
-                                  className={cx(
-                                    "flex min-w-0 flex-1 items-center gap-2.5",
-                                    interactive && "cursor-pointer",
-                                  )}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={isChecked}
+                                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                  <button
+                                    type="button"
+                                    aria-pressed={isChecked}
+                                    aria-label={
+                                      isChecked
+                                        ? `Remove bookmark from chapter ${number}: ${chapter.title}`
+                                        : `Bookmark chapter ${number}: ${chapter.title}`
+                                    }
                                     disabled={!interactive}
                                     aria-disabled={
                                       !interactive || isPending || progressBusy || !onToggleChapter
                                     }
-                                    onChange={(event) => {
+                                    onClick={() => {
                                       if (interactive && !isPending && !progressBusy) {
-                                        void onToggleChapter?.(chapter.id, event.target.checked);
+                                        void onToggleChapter?.(chapter.id, !isChecked);
                                       }
                                     }}
-                                    className="h-4 w-4 shrink-0 rounded border-line accent-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                                  />
+                                    className={cx(
+                                      "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent reduce-motion",
+                                      isChecked
+                                        ? "text-accent hover:bg-accent/10 hover:scale-110 active:scale-95"
+                                        : "text-muted/60 hover:bg-accent/10 hover:text-accent hover:scale-110 focus-visible:text-accent active:scale-95",
+                                      "disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100",
+                                    )}
+                                  >
+                                    <Bookmark
+                                      aria-hidden="true"
+                                      className={cx(
+                                        "h-[18px] w-[18px] transition-colors reduce-motion",
+                                        isChecked && "fill-current bookmark-pop",
+                                      )}
+                                    />
+                                  </button>
                                   <span
                                     dir="auto"
                                     className={cx(
                                       "min-w-0 flex-1 text-sm leading-snug wrap-anywhere",
                                       isChecked
-                                        ? "text-muted line-through decoration-muted/45"
+                                        ? "text-muted line-through decoration-muted/35"
                                         : isMyCurrent
                                           ? "font-semibold text-ink"
                                           : "text-ink",
@@ -2452,7 +2601,7 @@ export function BookDetailDialog({
                                   >
                                     {chapter.title}
                                   </span>
-                                </label>
+                                </div>
                               ) : (
                                 <span
                                   dir="auto"

@@ -78,16 +78,16 @@ export function BookLaunchOverlay({ origin, reducedMotion, onDone }: BookLaunchO
     const node = cardRef.current;
     if (!node) return;
 
-    const viewportWidth = window.innerWidth || 1280;
-    const startScale = Math.max(0.8, Math.min(0.92, origin.rect.height / target.height));
-    const startX = Math.max(
-      16,
-      Math.min(origin.rect.left - 6, viewportWidth - target.width * startScale - 16),
-    );
-    const startY = origin.rect.top + (origin.rect.height - target.height) / 2 - 8;
+    // FLIP morph: start exactly on the clicked spine's rect, settle exactly
+    // on the destination stage rect. No rotation swing — the squeezed cover
+    // reads as the spine, then opens into the face as it widens.
+    const clamp = (value: number, min: number, max: number) =>
+      Math.max(min, Math.min(max, value));
+    const scaleX = clamp(origin.rect.width / target.width, 0.08, 1.25);
+    const scaleY = clamp(origin.rect.height / target.height, 0.3, 1.6);
 
-    const fromTransform = `translate3d(${startX}px, ${startY}px, 0) perspective(1050px) scale(${startScale}) rotateY(-52deg) rotateX(4deg)`;
-    const toTransform = `translate3d(${target.left}px, ${target.top}px, 0) perspective(1050px) scale(1) rotateY(-10deg) rotateX(2deg)`;
+    const fromTransform = `translate3d(${origin.rect.left}px, ${origin.rect.top}px, 0) scale(${scaleX}, ${scaleY})`;
+    const toTransform = `translate3d(${target.left}px, ${target.top}px, 0) scale(1, 1)`;
 
     node.style.transform = fromTransform;
     node.style.opacity = "1";
@@ -106,18 +106,18 @@ export function BookLaunchOverlay({ origin, reducedMotion, onDone }: BookLaunchO
       }
     };
 
-    const revealTimer = window.setTimeout(revealTarget, 390);
+    const revealTimer = window.setTimeout(revealTarget, 380);
     const controls = animate(
       [
         [
           node,
           { transform: [fromTransform, toTransform] },
-          { duration: 0.42, ease: [0.22, 1, 0.36, 1] },
+          { duration: 0.38, ease: [0.22, 1, 0.36, 1] },
         ],
         [
           node,
           { transform: toTransform, opacity: [1, 0] },
-          { duration: 0.12, ease: "easeOut" },
+          { duration: 0.13, ease: "easeOut" },
         ],
       ],
       { onComplete: finish },
@@ -149,7 +149,7 @@ export function BookLaunchOverlay({ origin, reducedMotion, onDone }: BookLaunchO
           left: 0,
           width: target.width,
           height: target.height,
-          transformOrigin: "left center",
+          transformOrigin: "top left",
           transformStyle: "preserve-3d",
           willChange: "transform, opacity",
         }}

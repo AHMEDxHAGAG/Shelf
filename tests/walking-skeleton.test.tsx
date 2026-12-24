@@ -174,7 +174,9 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
   fireEvent.click(bookButton);
   expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.click(await screen.findByRole("button", { name: "Track my progress" }));
-  fireEvent.click(await screen.findByRole("checkbox", { name: "The Pond" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Bookmark chapter 1: The Pond" }),
+  );
   await waitFor(() => expect(bookButton).toHaveAccessibleDescription("Ada: 100% read"));
 
   fireEvent.keyDown(screen.getByRole("region", { name: "Walden" }), { key: "Escape" });
@@ -190,7 +192,10 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
   expect(screen.queryByRole("button", { name: "List View" })).toBeNull();
   expect(shelfConditions.at(-1)).toBeNull();
   fireEvent.click(reloadedBook);
-  expect(await screen.findByRole("checkbox", { name: "The Pond" })).toBeChecked();
+  const pondBookmark = await screen.findByRole("button", {
+    name: "Remove bookmark from chapter 1: The Pond",
+  });
+  expect(pondBookmark).toHaveAttribute("aria-pressed", "true");
 
   revoked = true;
   fireEvent(window, new Event("online"));

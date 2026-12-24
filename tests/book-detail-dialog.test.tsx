@@ -197,7 +197,7 @@ describe("BookDetailDialog", () => {
     expect(onTrackProgress).toHaveBeenCalledWith("e1");
   });
 
-  it("collapses Zone 2 for solo readers, renders chapter checkboxes, and calls onToggleChapter", () => {
+  it("collapses Zone 2 for solo readers, renders chapter bookmark buttons, and calls onToggleChapter", () => {
     const onToggleChapter = vi.fn();
     const progress: Progress = {
       readers: [{ user_id: "u1", edition_id: "e1", done: 1, total: 2, percent: 50 }],
@@ -235,16 +235,189 @@ describe("BookDetailDialog", () => {
     ).toBeInTheDocument();
 
     expect(screen.getByText("1/2")).toBeInTheDocument();
-    const ch1 = screen.getByRole("checkbox", { name: "A Warrior in the Mist" });
-    const ch2 = screen.getByRole("checkbox", { name: "The Shadow" });
-    expect(ch1).toBeChecked();
-    expect(ch2).not.toBeChecked();
+    const ch1 = screen.getByRole("button", {
+      name: "Remove bookmark from chapter 1: A Warrior in the Mist",
+    });
+    const ch2 = screen.getByRole("button", {
+      name: "Bookmark chapter 2: The Shadow",
+    });
+    expect(ch1).toHaveAttribute("aria-pressed", "true");
+    expect(ch1.querySelector("svg")).toHaveClass("fill-current");
+    expect(ch1.querySelector("svg")).toHaveClass("bookmark-pop");
+    expect(ch2).toHaveAttribute("aria-pressed", "false");
+    expect(ch2.querySelector("svg")).not.toHaveClass("fill-current");
 
     fireEvent.click(ch2);
     expect(onToggleChapter).toHaveBeenCalledWith("c2", true);
 
     fireEvent.click(ch1);
     expect(onToggleChapter).toHaveBeenCalledWith("c1", false);
+  });
+
+  it("flips aria-pressed and label from Bookmark to Remove bookmark when a chapter becomes checked", () => {
+    const onToggleChapter = vi.fn();
+    const makeProgress = (checked: string[]): Progress => ({
+      readers: [{ user_id: "u1", edition_id: "e1", done: checked.length, total: 2, percent: 0 }],
+      mine: {
+        user_id: "u1",
+        edition_id: "e1",
+        done: checked.length,
+        total: 2,
+        percent: 0,
+        version: "2",
+        checked_chapter_ids: checked,
+      },
+    });
+    const tree = (progress: Progress) => (
+      <BookDetailDialog
+        open
+        onClose={() => {}}
+        book={book}
+        progress={progress}
+        edition={edition}
+        membersById={membersById}
+        currentUserId="u1"
+        canTrackProgress
+        onToggleChapter={onToggleChapter}
+      />
+    );
+
+    const { rerender } = render(tree(makeProgress([])));
+    const off = screen.getByRole("button", {
+      name: "Bookmark chapter 1: A Warrior in the Mist",
+    });
+    expect(off).toHaveAttribute("aria-pressed", "false");
+    expect(off.querySelector("svg")).not.toHaveClass("fill-current");
+
+    rerender(tree(makeProgress(["c1"])));
+    const on = screen.getByRole("button", {
+      name: "Remove bookmark from chapter 1: A Warrior in the Mist",
+    });
+    expect(on).toHaveAttribute("aria-pressed", "true");
+    expect(on.querySelector("svg")).toHaveClass("fill-current");
+    expect(on.querySelector("svg")).toHaveClass("bookmark-pop");
+  });
+
+  it("disables bookmark buttons when not interactive and blocks toggles while pending or busy", () => {
+    const onToggleChapter = vi.fn();
+    const progress: Progress = {
+      readers: [{ user_id: "u1", edition_id: "e1", done: 1, total: 2, percent: 50 }],
+      mine: {
+        user_id: "u1",
+        edition_id: "e1",
+        done: 1,
+        total: 2,
+        percent: 50,
+        version: "2",
+        checked_chapter_ids: ["c1"],
+      },
+    };
+    const tree = (props: { canTrackProgress: boolean; progressBusy?: boolean; pending?: string[] }) => (
+      <BookDetailDialog
+        open
+        onClose={() => {}}
+        book={book}
+        progress={progress}
+        edition={edition}
+        membersById={membersById}
+        currentUserId="u1"
+        canTrackProgress={props.canTrackProgress}
+        progressBusy={props.progressBusy}
+        pendingChapterIds={props.pending}
+        onToggleChapter={onToggleChapter}
+      />
+    );
+
+    // Not interactive (view-only permission while tracking this edition): disabled.
+    const { rerender } = render(tree({ canTrackProgress: false }));
+    const disabledBtn = screen.getByRole("button", {
+      name: "Remove bookmark from chapter 1: A Warrior in the Mist",
+    });
+    expect(disabledBtn).toBeDisabled();
+    expect(disabledBtn).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(disabledBtn);
+    expect(onToggleChapter).not.toHaveBeenCalled();
+
+    // Pending chapter: not disabled attribute, but aria-disabled and click is a no-op.
+    rerender(tree({ canTrackProgress: true, pending: ["c2"] }));
+    const pendingBtn = screen.getByRole("button", {
+      name: "Bookmark chapter 2: The Shadow",
+    });
+    expect(pendingBtn).not.toBeDisabled();
+    expect(pendingBtn).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(pendingBtn);
+    expect(onToggleChapter).not.toHaveBeenCalled();
+
+    // Busy progress sync: same guard.
+    rerender(tree({ canTrackProgress: true, progressBusy: true }));
+    const busyBtn = screen.getByRole("button", {
+      name: "Bookmark chapter 2: The Shadow",
+    });
+    expect(busyBtn).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(busyBtn);
+    expect(onToggleChapter).not.toHaveBeenCalled();
+  });
+
+  it("filters chapters with All/Bookmarked pills combined with the text filter", () => {
+    const progress: Progress = {
+      readers: [{ user_id: "u1", edition_id: "e1", done: 1, total: 2, percent: 50 }],
+      mine: {
+        user_id: "u1",
+        edition_id: "e1",
+        done: 1,
+        total: 2,
+        percent: 50,
+        version: "2",
+        checked_chapter_ids: ["c1"],
+      },
+    };
+
+    render(
+      <BookDetailDialog
+        open
+        onClose={() => {}}
+        book={book}
+        progress={progress}
+        edition={edition}
+        membersById={membersById}
+        currentUserId="u1"
+        canTrackProgress
+        onToggleChapter={vi.fn()}
+      />,
+    );
+
+    const pills = screen.getByRole("group", { name: "Chapter filter" });
+    const allPill = within(pills).getByRole("button", { name: "All (2)" });
+    const bookmarkedPill = within(pills).getByRole("button", { name: "Bookmarked (1)" });
+    expect(allPill).toHaveAttribute("aria-pressed", "true");
+    expect(bookmarkedPill).toHaveAttribute("aria-pressed", "false");
+
+    const chaptersList = screen.getByRole("list", { name: "Chapters" });
+    expect(within(chaptersList).getAllByRole("listitem")).toHaveLength(2);
+
+    // Bookmarked pill restricts to checked chapters only and updates aria-pressed.
+    fireEvent.click(bookmarkedPill);
+    expect(bookmarkedPill).toHaveAttribute("aria-pressed", "true");
+    expect(allPill).toHaveAttribute("aria-pressed", "false");
+    expect(within(chaptersList).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(chaptersList).getByText("A Warrior in the Mist")).toBeInTheDocument();
+    expect(within(chaptersList).queryByText("The Shadow")).not.toBeInTheDocument();
+
+    // Text filter ANDs with the pill: matching bookmarked chapter stays visible.
+    const filterInput = screen.getByRole("textbox", { name: "Filter chapters" });
+    fireEvent.change(filterInput, { target: { value: "Warrior" } });
+    expect(within(chaptersList).getByText("A Warrior in the Mist")).toBeInTheDocument();
+
+    // ...and a non-bookmarked match yields bookmark-aware empty copy.
+    fireEvent.change(filterInput, { target: { value: "Shadow" } });
+    expect(screen.getByText(/No bookmarked chapters match/)).toBeInTheDocument();
+
+    // Clearing from the empty state restores All + both chapters.
+    fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
+    expect(allPill).toHaveAttribute("aria-pressed", "true");
+    const restoredList = screen.getByRole("list", { name: "Chapters" });
+    expect(within(restoredList).getByText("The Shadow")).toBeInTheDocument();
+    expect(within(restoredList).getByText("A Warrior in the Mist")).toBeInTheDocument();
   });
 
   it("is read-only when canTrackProgress is false", () => {
@@ -268,7 +441,9 @@ describe("BookDetailDialog", () => {
     );
 
     expect(screen.queryByRole("button", { name: /track my progress/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^(Bookmark|Remove bookmark) chapter/ }),
+    ).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /bookmark actions/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /set .* as current chapter/i })).not.toBeInTheDocument();
     expect(screen.getByText(/view-only access/i)).toBeInTheDocument();

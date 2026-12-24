@@ -148,6 +148,10 @@ describe("PortfolioPage — self mode", () => {
     expect(screen.getByText("Chapters completed")).toBeInTheDocument();
     expect(screen.getByText("1 in progress")).toBeInTheDocument();
 
+    // Trophy Shelf is the default view; switch to 3D Covers for cover assertions.
+    expect(container.querySelector(".shelf3d")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /3d covers/i }));
+
     // Year grouping headings in descending order, undated last under "Completed"
     const yearHeadings = screen
       .getAllByRole("heading", { level: 3 })
@@ -183,6 +187,15 @@ describe("PortfolioPage — self mode", () => {
 
     const coversButton = screen.getByRole("button", { name: /3d covers/i });
     const shelfButton = screen.getByRole("button", { name: /trophy shelf/i });
+    // Trophy Shelf is the default first view.
+    expect(shelfButton).toHaveAttribute("aria-pressed", "true");
+    expect(coversButton).toHaveAttribute("aria-pressed", "false");
+    expect(container.querySelector(".shelf3d")).toBeInTheDocument();
+    // Small trophy libraries get a centered, content-width cabinet.
+    expect(screen.getByTestId("trophy-shelf-wrap")).toHaveStyle({ maxWidth: "408px" });
+
+    fireEvent.click(coversButton);
+
     expect(coversButton).toHaveAttribute("aria-pressed", "true");
     expect(shelfButton).toHaveAttribute("aria-pressed", "false");
 
@@ -444,8 +457,9 @@ describe("PortfolioPage — public mode", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Ada Lovelace" })).toBeInTheDocument();
     expect(screen.getByText("Reading Portfolio")).toBeInTheDocument();
-    expect(screen.getByText("The Left Hand of Darkness")).toBeInTheDocument();
-    expect(screen.getByText("First Edition")).toBeInTheDocument();
+    // Default Trophy Shelf view: title appears on the spine (and detail affordances).
+    expect(screen.getAllByText("The Left Hand of Darkness").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("First Edition").length).toBeGreaterThan(0);
 
     // No owner edit controls in public view
     expect(screen.queryByRole("button", { name: /edit profile/i })).not.toBeInTheDocument();

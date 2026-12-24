@@ -585,8 +585,9 @@
   touch-action: pan-y pinch-zoom;
 }
 
-.shelf3d-hit:focus-visible,
-.shelf3d-slot[data-selected] .shelf3d-hit {
+/* Outline only for keyboard focus: a selected book is pulled out beside its
+   slot, so outlining the slot would frame empty space next to the cover. */
+.shelf3d-hit:focus-visible {
   outline: 2px solid #f6dca6;
   outline-offset: 3px;
   box-shadow: 0 0 0 2px #26150e;

@@ -561,7 +561,7 @@ export function PortfolioPage({
   const [notFound, setNotFound] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
-  const [view, setView] = useState<LibraryView>("covers");
+  const [view, setView] = useState<LibraryView>("shelf");
   const [selectedTrophyId, setSelectedTrophyId] = useState<string | null>(null);
 
   const [isTogglingPublic, setIsTogglingPublic] = useState(false);
@@ -1212,13 +1212,27 @@ export function PortfolioPage({
                 </div>
               ) : (
                 <div className="space-y-5">
-                  <Shelf3D
-                    books={trophyCards}
-                    selectedBookId={selectedTrophyId}
-                    onSelectBook={(id) =>
-                      setSelectedTrophyId((current) => (current === id ? null : id))
+                  {/* Cap small trophy shelves so a handful of finished books
+                      sits in a centered cabinet instead of a full-width plank.
+                      Formula: spine 52px + 4px gap per book, plus ~240px for
+                      frame/insets and room for a pulled-out cover. */}
+                  <div
+                    data-testid="trophy-shelf-wrap"
+                    className="mx-auto w-full"
+                    style={
+                      trophyCards.length > 0 && trophyCards.length <= 8
+                        ? { maxWidth: trophyCards.length * 56 + 240 }
+                        : undefined
                     }
-                  />
+                  >
+                    <Shelf3D
+                      books={trophyCards}
+                      selectedBookId={selectedTrophyId}
+                      onSelectBook={(id) =>
+                        setSelectedTrophyId((current) => (current === id ? null : id))
+                      }
+                    />
+                  </div>
 
                   {selectedTrophyBook ? (
                     <aside

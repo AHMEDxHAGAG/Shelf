@@ -159,6 +159,30 @@ button:not(:disabled) {
   background-color: color-mix(in srgb, var(--shelf-muted) 48%, transparent);
 }
 
+/* Bookmarked-chapter pop when a chapter is marked complete */
+@keyframes bookmark-pop {
+  0% {
+    transform: scale(0.7);
+  }
+  55% {
+    transform: scale(1.25);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.bookmark-pop {
+  animation: bookmark-pop 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bookmark-pop {
+    animation: none;
+  }
+}
+
 @utility reduce-motion {
   @media (prefers-reduced-motion: reduce) {
     animation: none;
