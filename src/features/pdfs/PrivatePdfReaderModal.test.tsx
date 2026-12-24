@@ -531,6 +531,7 @@ describe("PrivatePdfReaderModal", () => {
     await waitFor(() => expect(apiMock.getAnnotations).toHaveBeenCalledTimes(1));
 
     const bookmarkBtn = screen.getByRole("button", { name: /bookmark this page/i });
+    await waitFor(() => expect(bookmarkBtn).toBeEnabled());
     fireEvent.click(bookmarkBtn);
     expect(screen.getByRole("button", { name: /personal bookmarks/i })).toHaveTextContent("Bookmarks (1)");
 
