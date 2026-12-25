@@ -380,6 +380,22 @@ describe("PrivatePdfReaderModal", () => {
     expect(screen.getByTestId("pdf-reader-3d-mount").querySelector("canvas")).not.toBeNull();
   });
 
+  it("opens and closes secondary reader controls without adding header rows", async () => {
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByText(/streaming private pdf/i)).not.toBeInTheDocument());
+    const more = screen.getByRole("button", { name: /more reader controls/i });
+    const controls = document.getElementById(more.getAttribute("aria-controls")!)!;
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    expect(controls).toHaveClass("hidden");
+    fireEvent.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(controls).not.toHaveClass("hidden");
+    expect(controls).toContainElement(screen.getByRole("button", { name: /zoom in/i }));
+    expect(controls).toContainElement(screen.getByRole("button", { name: /export annotated pdf/i }));
+    fireEvent.click(screen.getByRole("button", { name: /2d mode/i }));
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: /3d book/i })).toBeInTheDocument();
+  });
   it("falls back to usable 2D canvas mode when WebGL initialization fails", async () => {
     folioMock.throwWebGL = true;
     render(
