@@ -16,6 +16,8 @@ tags:
     description: Read and synchronize the authenticated profile.
   - name: portfolio
     description: Manage personal reading portfolio settings and view public reading portfolios.
+  - name: goals
+    description: Manage personal yearly reading goals, streaks, editable reading dates, and re-read history.
   - name: spaces
     description: Create and manage shared shelves.
   - name: members
@@ -156,6 +158,183 @@ paths:
       security:
         - bearerAuth: []
           sessionCookie: []
+  /me/reading-goals:
+    get:
+      tags: [goals]
+      summary: Get personal reading goals, streak, monthly cadence, and reading runs
+      operationId: getMyReadingGoals
+      x-shelf-permission: U
+      parameters:
+        - name: year
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1900
+            maximum: 2100
+      responses:
+        '200':
+          description: Personal reading goals summary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoalsSummary'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        default:
+          $ref: '#/components/responses/Error'
+  /me/reading-goals/{year}:
+    parameters:
+      - name: year
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1900
+          maximum: 2100
+    put:
+      tags: [goals]
+      summary: Set or update yearly reading goal
+      operationId: upsertMyReadingGoal
+      x-shelf-permission: U
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [target_books]
+              properties:
+                target_books:
+                  type: integer
+                  minimum: 1
+                  maximum: 1000
+      responses:
+        '200':
+          description: Saved goal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadingGoal'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [goals]
+      summary: Delete yearly reading goal
+      operationId: deleteMyReadingGoal
+      x-shelf-permission: U
+      responses:
+        '204':
+          description: Deleted.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        default:
+          $ref: '#/components/responses/Error'
+  /me/reading-runs:
+    post:
+      tags: [goals]
+      summary: Log a reading run or re-read with editable dates
+      operationId: createMyReadingRun
+      x-shelf-permission: U
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [space_id, book_id]
+              properties:
+                space_id:
+                  type: string
+                  format: uuid
+                book_id:
+                  type: string
+                  format: uuid
+                started_at:
+                  type: [string, 'null']
+                  format: date
+                finished_at:
+                  type: [string, 'null']
+                  format: date
+      responses:
+        '201':
+          description: Created reading run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadingRun'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        default:
+          $ref: '#/components/responses/Error'
+  /me/reading-runs/{runId}:
+    parameters:
+      - name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    patch:
+      tags: [goals]
+      summary: Edit start and finish dates of a reading run
+      operationId: updateMyReadingRun
+      x-shelf-permission: U
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                started_at:
+                  type: [string, 'null']
+                  format: date
+                finished_at:
+                  type: [string, 'null']
+                  format: date
+      responses:
+        '200':
+          description: Updated reading run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadingRun'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [goals]
+      summary: Delete a reading run
+      operationId: deleteMyReadingRun
+      x-shelf-permission: U
+      responses:
+        '204':
+          description: Deleted.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /me/portfolio:
     get:
       tags: [portfolio]
@@ -4021,6 +4200,78 @@ components:
         my_review_spoilers:
           type: boolean
           description: Whether the portfolio owner's written review is marked as containing spoilers.
+    ReadingGoal:
+      type: object
+      additionalProperties: false
+      required: [year, target_books, updated_at]
+      properties:
+        year:
+          type: integer
+        target_books:
+          type: integer
+        updated_at:
+          type: string
+          format: date-time
+    MonthlyCount:
+      type: object
+      additionalProperties: false
+      required: [month, count]
+      properties:
+        month:
+          type: integer
+        count:
+          type: integer
+    ReadingRun:
+      type: object
+      additionalProperties: false
+      required: [id, space_id, book_id, started_at, finished_at, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        space_id:
+          type: string
+          format: uuid
+        book_id:
+          type: string
+          format: uuid
+        started_at:
+          type: [string, 'null']
+          format: date
+        finished_at:
+          type: [string, 'null']
+          format: date
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    GoalsSummary:
+      type: object
+      additionalProperties: false
+      required: [year, target_books, finished_this_year, current_streak_days, monthly_counts, goals, runs]
+      properties:
+        year:
+          type: integer
+        target_books:
+          type: [integer, 'null']
+        finished_this_year:
+          type: integer
+        current_streak_days:
+          type: integer
+        monthly_counts:
+          type: array
+          items:
+            $ref: '#/components/schemas/MonthlyCount'
+        goals:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReadingGoal'
+        runs:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReadingRun'
     PortfolioStats:
       type: object
       additionalProperties: false

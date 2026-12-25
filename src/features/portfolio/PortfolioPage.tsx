@@ -36,6 +36,12 @@ import type { components } from "@/api/generated/schema";
 import type { AccountInfo } from "@/auth/AuthProvider";
 import { Shelf3D } from "@/features/shelf/Shelf3D";
 import { StarRatingDisplay } from "@/features/reviews";
+import {
+  BookReadingRunsSection,
+  ReadingGoalsCard,
+  type GoalsSummary,
+  type ReadingRun,
+} from "@/features/goals";
 import type { Card } from "@/features/shelf/types";
 import { ShelfBrand } from "@/features/spaces/ShelfBookplate";
 import { resizeCover } from "@/lib/images";
@@ -979,6 +985,8 @@ interface BookDetailPanelProps {
   onOpenSpace?: (spaceId: string) => void;
   onTogglePin?: (bookId: string, nextPinned: boolean) => void;
   onToggleHideBook?: (bookId: string, nextHidden: boolean) => void;
+  readingRuns?: ReadingRun[];
+  onReadingRunsChange?: (updater: (prev: ReadingRun[]) => ReadingRun[]) => void;
   onClose: () => void;
 }
 
@@ -993,6 +1001,8 @@ function SelectedBookPanel({
   onOpenSpace,
   onTogglePin,
   onToggleHideBook,
+  readingRuns = [],
+  onReadingRunsChange,
   onClose,
 }: BookDetailPanelProps) {
   const canJumpToSpace =
@@ -1158,6 +1168,15 @@ function SelectedBookPanel({
               ) : null}
             </div>
           ) : null}
+
+          {mode === "self" && book.space_id && onReadingRunsChange ? (
+            <BookReadingRunsSection
+              spaceId={book.space_id}
+              bookId={book.book_id}
+              runs={readingRuns}
+              onRunsChange={onReadingRunsChange}
+            />
+          ) : null}
         </div>
       </div>
       <button
@@ -1187,6 +1206,7 @@ export function PortfolioPage({
   onOpenBook,
 }: PortfolioPageProps) {
   const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
+  const [goalsSummary, setGoalsSummary] = useState<GoalsSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
@@ -1244,6 +1264,22 @@ export function PortfolioPage({
             throw new Error("Could not load your reading portfolio.");
           }
           setPortfolio(data);
+          void api
+            .GET("/me/reading-goals", { signal: req.signal })
+            .then(({ data: g, response }) => {
+              if (
+                !controller.signal.aborted &&
+                response.status === 200 &&
+                g &&
+                Array.isArray(g.monthly_counts) &&
+                Array.isArray(g.runs)
+              ) {
+                setGoalsSummary(g);
+              }
+            })
+            .catch(() => {
+              // Quiet fallback when offline or unmocked.
+            });
         } else {
           const response = await fetch(
             `/api/v1/portfolios/${encodeURIComponent(trimmedPublicHandle)}`,
@@ -1280,6 +1316,22 @@ export function PortfolioPage({
           const data = (await response.json()) as Portfolio;
           if (controller.signal.aborted) return;
           setPortfolio(data);
+          void api
+            .GET("/me/reading-goals", { signal: req.signal })
+            .then(({ data: g, response }) => {
+              if (
+                !controller.signal.aborted &&
+                response.status === 200 &&
+                g &&
+                Array.isArray(g.monthly_counts) &&
+                Array.isArray(g.runs)
+              ) {
+                setGoalsSummary(g);
+              }
+            })
+            .catch(() => {
+              // Quiet fallback when offline or unmocked.
+            });
         }
       } catch (cause: unknown) {
         if (controller.signal.aborted) return;
@@ -1973,6 +2025,15 @@ export function PortfolioPage({
               ) : null}
             </section>
 
+            {mode === "self" && goalsSummary ? (
+              <div className="pt-8">
+                <ReadingGoalsCard
+                  summary={goalsSummary}
+                  onSummaryChange={setGoalsSummary}
+                />
+              </div>
+            ) : null}
+
             {/* Currently Reading Shelf */}
             {showCurrentlyReadingSection ? (
               <section
@@ -2302,6 +2363,10 @@ export function PortfolioPage({
                       onOpenSpace={onOpenSpace}
                       onTogglePin={handleTogglePinBook}
                       onToggleHideBook={handleToggleHideBook}
+                      readingRuns={goalsSummary?.runs ?? []}
+                      onReadingRunsChange={(updater) =>
+                        setGoalsSummary((prev) => (prev ? { ...prev, runs: updater(prev.runs) } : prev))
+                      }
                       onClose={() => setSelectedBookId(null)}
                     />
                   ) : (
@@ -2345,6 +2410,10 @@ export function PortfolioPage({
                       onOpenSpace={onOpenSpace}
                       onTogglePin={handleTogglePinBook}
                       onToggleHideBook={handleToggleHideBook}
+                      readingRuns={goalsSummary?.runs ?? []}
+                      onReadingRunsChange={(updater) =>
+                        setGoalsSummary((prev) => (prev ? { ...prev, runs: updater(prev.runs) } : prev))
+                      }
                       onClose={() => setSelectedBookId(null)}
                     />
                   ) : (
