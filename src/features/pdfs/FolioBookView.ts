@@ -756,6 +756,7 @@ export class FolioBookView {
   onSpreadChanged() {
     this.syncLeaves();
     this.prefetchSpread(this.s, 0);
+    this.evictInkLayers();
     const current = pageOf(this.d.from, this.d.pages, this.s);
     this.onPageChange(current);
     this.lightStale = true;
@@ -1524,6 +1525,7 @@ export class FolioBookView {
   }
 
   private evictPages() {
+    this.evictInkLayers();
     if (this.pages.size <= 10) return;
     const { left, right } = pagesAt(this.d.from, this.d.pages, this.s);
     const lo = (left ?? right ?? 1) - 4;
@@ -1533,6 +1535,24 @@ export class FolioBookView {
         rec.tex?.dispose();
         this.pages.delete(n);
       }
+    }
+  }
+
+  private evictInkLayers() {
+    // Keep every airborne page's ink until its turn settles.
+    if (this.flights.length || this.lifted || this.fan) return;
+    const { left, right } = pagesAt(this.d.from, this.d.pages, this.s);
+    const lo = (left ?? right ?? 1) - 2;
+    const hi = (right ?? left ?? 1) + 2;
+    for (const [page, layer] of this.inkLayers) {
+      if ((page >= lo && page <= hi) || this.liveStroke?.page === page) continue;
+      layer.tex.dispose();
+      layer.canvas.width = layer.canvas.height = 1;
+      this.inkLayers.delete(page);
+    }
+    for (const leaf of this.leafOf.values()) {
+      const [front, back] = this.sidesOf(leaf.k ?? -1);
+      leaf.setInk(front ? this.inkLayers.get(front)?.tex ?? null : null, back ? this.inkLayers.get(back)?.tex ?? null : null);
     }
   }
 
@@ -2075,12 +2095,14 @@ export class FolioBookView {
     }
 
     const hoverMoved = this.updateHover(dt);
+    const wasTurning = Boolean(this.flights.length || this.lifted || this.fan);
     const flightMoved = this.updateFlights(dt);
     if (hoverMoved || flightMoved) {
       this.invalidate(2);
     }
     this.layStacks();
     this.syncLeaves();
+    if (wasTurning) this.evictInkLayers();
     if (this.updateBookmarkFlags(dt)) {
       this.invalidate(2);
     }
