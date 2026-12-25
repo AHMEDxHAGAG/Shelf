@@ -340,20 +340,6 @@ afterEach(() => {
 });
 
 describe("PrivatePdfReaderModal", () => {
-  it("persists settled tilt gestures and restores the same book's angle on reopen", async () => {
-    const props = { spaceId: "s1", bookId: "b1", editionId: "e1", bookTitle: "Dune", pdf: samplePdf, onClose: vi.fn() };
-    const first = render(<PrivatePdfReaderModal {...props} />);
-    await waitFor(() => expect(folioMock.onTiltChange).not.toBeNull());
-    act(() => folioMock.onTiltChange?.(17));
-    expect(screen.getByRole("button", { name: /switch to overhead top view/i })).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(screen.getByRole("button", { name: /book & light settings/i }));
-    expect(screen.getByLabelText(/3d book viewing angle/i)).toHaveValue("17");
-    expect(JSON.parse(localStorage.getItem("shelf.folio.appearance.v2.b1")!).tiltDeg).toBe(17);
-    first.unmount();
-    render(<PrivatePdfReaderModal {...props} />);
-    await waitFor(() => expect(folioMock.lastAppearance.tiltDeg).toBe(17));
-    expect(folioMock.instances).toBe(2);
-  });
   it("creates the 3D WebGL scene and renders initial spread after async PDF loading completes", async () => {
     render(
       <PrivatePdfReaderModal
@@ -1025,6 +1011,20 @@ describe("PrivatePdfReaderModal", () => {
     expect(screen.queryByText(/match 1 of 1/i)).not.toBeInTheDocument();
   });
 
+  it("persists settled tilt gestures and restores the same book's angle on reopen", async () => {
+    const props = { spaceId: "s1", bookId: "b1", editionId: "e1", bookTitle: "Dune", pdf: samplePdf, onClose: vi.fn() };
+    const first = render(<PrivatePdfReaderModal {...props} />);
+    await waitFor(() => expect(folioMock.onTiltChange).not.toBeNull());
+    act(() => folioMock.onTiltChange?.(17));
+    expect(screen.getByRole("button", { name: /switch to overhead top view/i })).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(screen.getByRole("button", { name: /book & light settings/i }));
+    expect(screen.getByLabelText(/3d book viewing angle/i)).toHaveValue("17");
+    expect(JSON.parse(localStorage.getItem("shelf.folio.appearance.v2.b1")!).tiltDeg).toBe(17);
+    first.unmount();
+    render(<PrivatePdfReaderModal {...props} />);
+    await waitFor(() => expect(folioMock.lastAppearance.tiltDeg).toBe(17));
+    expect(folioMock.instances).toBe(2);
+  });
   it("syncs Folio 3D page turns back to modal state and forwards lighting changes", async () => {
     render(
       <PrivatePdfReaderModal
