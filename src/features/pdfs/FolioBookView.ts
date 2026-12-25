@@ -1,6 +1,13 @@
 import * as THREE from "three";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
-import { renderStrokesOnCanvas } from "./annotations";
+import {
+  TOOL_DEFAULTS,
+  clampNorm,
+  generateStrokeId,
+  hitTestStroke,
+  renderStrokesOnCanvas,
+  type AnnotationTool,
+} from "./annotations";
 import type { PDFAnnotationStroke } from "./api";
 import {
   BOOKMARK_FLAG,
@@ -81,8 +88,17 @@ export interface FolioBookOptions {
   maxCanvasPixels: number;
   onPageChange: (page: number) => void;
   onZoomChange?: (zoom: number) => void;
+  onCommitStroke?: (page: number, stroke: PDFAnnotationStroke) => void;
+  onEraseStroke?: (page: number, strokeId: string) => void;
   onRenderError?: (message: string | null) => void;
   onWebGLUnavailable?: () => void;
+}
+
+interface InkLayerRecord {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  tex: THREE.CanvasTexture;
+  dirty: boolean;
 }
 
 interface PageRecord {
@@ -110,7 +126,7 @@ const ZOOM_MAX_TEX_DIM = 3072;
 const ZOOM_MAX_TEX_PIXELS = 8_000_000;
 const MIN_TILT_DEG = 0;
 const MAX_TILT_DEG = 32;
-export const DEFAULT_TILT_DEG = 22;
+export const DEFAULT_TILT_DEG = 0;
 export const FOLIO_VIEW_ANGLES: ReadonlyArray<{ label: string; tiltDeg: number }> = [
   { label: "Overhead", tiltDeg: 0 },
   { label: "Balanced", tiltDeg: 11 },
@@ -346,15 +362,25 @@ export class FolioBookView {
 
   private onPageChange: (page: number) => void;
   private onZoomChange?: (zoom: number) => void;
+  private onCommitStroke?: (page: number, stroke: PDFAnnotationStroke) => void;
+  private onEraseStroke?: (page: number, strokeId: string) => void;
   private onRenderError?: (message: string | null) => void;
   private rafId = 0;
   private dirty = 8;
   private lastTime = 0;
   private disposed = false;
 
+  // Native 3D ink / pencil / highlighter / eraser overlays fed directly into Folio's
+  // `written()` paper-fibre shader (inkFront / inkBack) — mirrors folio/js/ink.js & gestures.js.
+  private tool: AnnotationTool = "read";
+  private inkColor: string = TOOL_DEFAULTS.pen.color;
+  private inkLayers = new Map<number, InkLayerRecord>();
+  private liveStroke: { page: number; stroke: PDFAnnotationStroke } | null = null;
+  private lastErasedId: string | null = null;
+
   private pointerState: {
     pointerId: number;
-    mode: "turn-pending" | "turn-drag" | "pan" | "tilt";
+    mode: "turn-pending" | "turn-drag" | "pan" | "tilt" | "ink" | "erase";
     startX: number;
     startY: number;
     lastX: number;
@@ -364,6 +390,9 @@ export class FolioBookView {
     dir: 1 | -1;
     panStart: THREE.Vector2;
     tiltStartDeg: number;
+    inkLeaf?: Leaf;
+    inkFront?: boolean;
+    inkPage?: number;
   } | null = null;
 
   private _plane = new THREE.Plane();
@@ -405,6 +434,8 @@ export class FolioBookView {
     this.lastReportedZoom = this.zoomLevel;
     this.onPageChange = opts.onPageChange;
     this.onZoomChange = opts.onZoomChange;
+    this.onCommitStroke = opts.onCommitStroke;
+    this.onEraseStroke = opts.onEraseStroke;
     this.onRenderError = opts.onRenderError;
 
     this.look = {
@@ -623,8 +654,87 @@ export class FolioBookView {
   assignLeafTextures(leaf: Leaf) {
     const [front, back] = this.sidesOf(leaf.k ?? -1);
     const pic = (n: number | null) => (n ? this.pageTexture(n) : this.blankPaper);
-    leaf.setPages(pic(front), pic(back), null, null);
+    const ink = (n: number | null) => (n ? this.inkTexture(n) : null);
+    leaf.setPages(pic(front), pic(back), ink(front), ink(back));
     this.ageLeaf(leaf);
+  }
+
+  private inkTexture(page: number): THREE.CanvasTexture | null {
+    const strokes = this.annotations[String(page)];
+    const hasLive = this.liveStroke && this.liveStroke.page === page;
+    if ((!strokes || strokes.length === 0) && !hasLive) {
+      const existing = this.inkLayers.get(page);
+      if (existing) {
+        existing.tex.dispose();
+        existing.canvas.width = existing.canvas.height = 1;
+        this.inkLayers.delete(page);
+      }
+      return null;
+    }
+    let layer = this.inkLayers.get(page);
+    if (!layer) {
+      const aspect = this.d.Wp / Math.max(0.1, this.d.Hp);
+      const width = Math.min(1400, this.maxCanvasDim);
+      const height = Math.max(1, Math.round(width / Math.max(0.25, aspect)));
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = Math.min(8, this.app.maxAniso || 4);
+      tex.flipY = true;
+      layer = { canvas, ctx, tex, dirty: true };
+      this.inkLayers.set(page, layer);
+    }
+    return layer.tex;
+  }
+
+  private flushInkLayers() {
+    for (const [page, layer] of this.inkLayers) {
+      if (!layer.dirty) continue;
+      const { ctx, canvas } = layer;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const strokes = this.annotations[String(page)];
+      if (strokes && strokes.length > 0) {
+        renderStrokesOnCanvas(ctx, canvas.width, canvas.height, strokes);
+      }
+      if (this.liveStroke && this.liveStroke.page === page) {
+        renderStrokesOnCanvas(ctx, canvas.width, canvas.height, [this.liveStroke.stroke]);
+      }
+      layer.tex.needsUpdate = true;
+      layer.dirty = false;
+    }
+  }
+
+  private clearInkLayers() {
+    for (const layer of this.inkLayers.values()) {
+      layer.tex.dispose();
+      layer.canvas.width = layer.canvas.height = 1;
+    }
+    this.inkLayers.clear();
+  }
+
+  private markInkDirty(page: number) {
+    const layer = this.inkLayers.get(page);
+    if (layer) {
+      layer.dirty = true;
+    }
+    const leaf = this.leafOf.get(this.leafWith(page));
+    if (leaf) {
+      this.assignLeafTextures(leaf);
+    }
+    this.invalidate(4);
+  }
+
+  setTool(tool: AnnotationTool, color: string) {
+    if (this.disposed) return;
+    this.tool = tool;
+    this.inkColor = color;
+    this.renderer.domElement.style.cursor =
+      tool !== "read" ? "crosshair" : this.zoomed ? "grab" : "default";
+    this.invalidate(2);
   }
 
   ageLeaf(leaf: Leaf, k: number | null = leaf.k) {
@@ -981,13 +1091,19 @@ export class FolioBookView {
       Object.entries(pages)
         .filter(([, list]) => list.length > 0)
         .sort(([a], [b]) => Number(a) - Number(b))
-        .map(([k, list]) => [k, list.length, list[list.length - 1]?.id ?? ""]),
+        .map(([k, list]) => [
+          k,
+          list.length,
+          list[0]?.id ?? "",
+          list[list.length - 1]?.id ?? "",
+        ]),
     );
     if (nextStamp === this.annStamp) return;
     this.annStamp = nextStamp;
-    if (this.doc) {
-      this.prefetchSpread(this.s, 1);
+    for (const layer of this.inkLayers.values()) {
+      layer.dirty = true;
     }
+    this.refreshAllLeafTextures();
   }
 
   setLighting(preset: FolioLightingPreset) {
@@ -1359,11 +1475,6 @@ export class FolioBookView {
 
       this.sampleRenderedPage(canvas, job.page);
 
-      const strokes = this.annotations[String(job.page)];
-      if (strokes && strokes.length > 0) {
-        renderStrokesOnCanvas(ctx, canvas.width, canvas.height, strokes);
-      }
-
       const rec = this.pages.get(job.page) ?? { tex: null, height: 0, pending: 0, annKey: "" };
       this.pages.set(job.page, rec);
       if (rec.pending === job.height) rec.pending = 0;
@@ -1448,7 +1559,14 @@ export class FolioBookView {
     return this._ndc.set(x, y);
   }
 
-  private hitRestingLeaf(clientX: number, clientY: number): { leaf: Leaf; side: 0 | 1; uvx: number } | null {
+  private hitPage(clientX: number, clientY: number): {
+    leaf: Leaf;
+    page: number;
+    front: boolean;
+    u: number;
+    v: number;
+    uvx: number;
+  } | null {
     const meshes: THREE.Mesh[] = [];
     for (const leaf of this.leafOf.values()) {
       if (leaf.resting) meshes.push(leaf.mesh);
@@ -1458,8 +1576,29 @@ export class FolioBookView {
     const hit = this.raycaster.intersectObjects(meshes, false)[0];
     if (!hit || !hit.uv) return null;
     const leaf = hit.object.userData.leaf as Leaf | undefined;
-    if (!leaf) return null;
-    return { leaf, side: leaf.side === 0 ? 0 : 1, uvx: hit.uv.x };
+    if (!leaf || leaf.k == null) return null;
+    const front = leaf.side === 0;
+    const sides = this.sidesOf(leaf.k);
+    const page = front ? sides[0] : sides[1];
+    if (!page) return null;
+    return {
+      leaf,
+      page,
+      front,
+      u: clampNorm(front ? hit.uv.x : 1 - hit.uv.x),
+      v: clampNorm(1 - hit.uv.y),
+      uvx: hit.uv.x,
+    };
+  }
+
+  private tryEraseAt(page: number, u: number, v: number) {
+    const list = this.annotations[String(page)];
+    if (!list || list.length === 0) return;
+    const id = hitTestStroke(list, u, v);
+    if (id && id !== this.lastErasedId) {
+      this.lastErasedId = id;
+      this.onEraseStroke?.(page, id);
+    }
   }
 
   bookPoint(clientX: number, clientY: number): { x: number; y: number } | null {
@@ -1493,6 +1632,36 @@ export class FolioBookView {
       st.lastX = e.clientX;
       st.lastY = e.clientY;
       st.lastT = now;
+
+      if (st.mode === "ink" && this.liveStroke && st.inkLeaf && st.inkPage != null) {
+        const events = typeof e.getCoalescedEvents === "function" ? e.getCoalescedEvents() : [];
+        const samples = events.length > 0 ? events : [e];
+        let added = false;
+        for (const ev of samples) {
+          const hit = this.hitPage(ev.clientX, ev.clientY);
+          if (!hit || hit.leaf !== st.inkLeaf || hit.front !== st.inkFront || hit.page !== st.inkPage) {
+            continue;
+          }
+          const pts = this.liveStroke.stroke.points;
+          const prev = pts[pts.length - 1];
+          if (!prev || Math.hypot(hit.u - prev[0]!, hit.v - prev[1]!) >= 0.0012) {
+            pts.push([hit.u, hit.v]);
+            added = true;
+          }
+        }
+        if (added) {
+          this.markInkDirty(st.inkPage);
+        }
+        return;
+      }
+
+      if (st.mode === "erase" && st.inkLeaf) {
+        const hit = this.hitPage(e.clientX, e.clientY);
+        if (hit && hit.leaf === st.inkLeaf && hit.front === st.inkFront) {
+          this.tryEraseAt(hit.page, hit.u, hit.v);
+        }
+        return;
+      }
 
       if (st.mode === "tilt") {
         const nextTilt = clamp(st.tiltStartDeg + (e.clientY - st.startY) * 0.14, MIN_TILT_DEG, MAX_TILT_DEG);
@@ -1606,6 +1775,68 @@ export class FolioBookView {
       return;
     }
 
+    // Active 3D drawing or erasing tool: raycast straight onto the curved 3D page mesh.
+    if (this.tool !== "read") {
+      const hit = this.hitPage(e.clientX, e.clientY);
+      if (hit) {
+        e.preventDefault();
+        if (this.tool === "eraser") {
+          this.lastErasedId = null;
+          this.tryEraseAt(hit.page, hit.u, hit.v);
+          this.pointerState = {
+            pointerId: e.pointerId,
+            mode: "erase",
+            startX: e.clientX,
+            startY: e.clientY,
+            lastX: e.clientX,
+            lastY: e.clientY,
+            lastT: performance.now(),
+            vx: 0,
+            dir: 1,
+            panStart: this.panTarget.clone(),
+            tiltStartDeg: this.look.tiltDeg,
+            inkLeaf: hit.leaf,
+            inkFront: hit.front,
+            inkPage: hit.page,
+          };
+        } else {
+          const defaults = TOOL_DEFAULTS[this.tool];
+          const stroke: PDFAnnotationStroke = {
+            id: generateStrokeId(),
+            tool: this.tool,
+            color: this.inkColor || defaults.color,
+            width: defaults.width,
+            opacity: defaults.opacity,
+            points: [[hit.u, hit.v]],
+          };
+          this.liveStroke = { page: hit.page, stroke };
+          this.markInkDirty(hit.page);
+          this.pointerState = {
+            pointerId: e.pointerId,
+            mode: "ink",
+            startX: e.clientX,
+            startY: e.clientY,
+            lastX: e.clientX,
+            lastY: e.clientY,
+            lastT: performance.now(),
+            vx: 0,
+            dir: 1,
+            panStart: this.panTarget.clone(),
+            tiltStartDeg: this.look.tiltDeg,
+            inkLeaf: hit.leaf,
+            inkFront: hit.front,
+            inkPage: hit.page,
+          };
+        }
+        try {
+          this.renderer.domElement.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore synthetic capture failures.
+        }
+        return;
+      }
+    }
+
     // Zoomed in: dragging anywhere pans smoothly instead of accidentally turning pages.
     if (this.zoomed) {
       this.pointerState = {
@@ -1630,11 +1861,11 @@ export class FolioBookView {
       return;
     }
 
-    const hit = this.hitRestingLeaf(e.clientX, e.clientY);
+    const hit = this.hitPage(e.clientX, e.clientY);
     const edge = this.hitEdge(e.clientX, e.clientY);
     const dir: 1 | -1 | 0 = hit
       ? hit.uvx > 0.25
-        ? hit.side === 0
+        ? hit.front
           ? 1
           : -1
         : 0
@@ -1669,6 +1900,25 @@ export class FolioBookView {
       this.renderer.domElement.releasePointerCapture(e.pointerId);
     } catch {
       // Ignore synthetic release failures.
+    }
+    if (st.mode === "ink") {
+      const live = this.liveStroke;
+      this.liveStroke = null;
+      if (live) {
+        if (e.type !== "pointercancel" && live.stroke.points.length >= 2) {
+          this.onCommitStroke?.(live.page, live.stroke);
+        }
+        this.markInkDirty(live.page);
+      }
+      this.renderer.domElement.style.cursor = "crosshair";
+      this.invalidate(4);
+      return;
+    }
+    if (st.mode === "erase") {
+      this.lastErasedId = null;
+      this.renderer.domElement.style.cursor = "crosshair";
+      this.invalidate(4);
+      return;
     }
     if (st.mode === "tilt") {
       this.renderer.domElement.style.cursor = this.zoomed ? "grab" : "default";
@@ -1854,6 +2104,7 @@ export class FolioBookView {
   };
 
   private beforeRender() {
+    this.flushInkLayers();
     this.placeLightFrame();
     this.rigNow();
     this.setTable();
@@ -1878,6 +2129,7 @@ export class FolioBookView {
     window.cancelAnimationFrame(this.rafId);
     this.unbindEvents();
     this.renderQueue = [];
+    this.clearInkLayers();
     this.clearPageTextures();
     this.app.lighting.snuffCandle();
     for (const id of ROOM_LIGHT_IDS) {
