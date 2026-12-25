@@ -655,6 +655,7 @@ func testIntegrationDB(t *testing.T) *db.DB {
 		"migrations/0009_page_tracking.up.sql",
 		"migrations/0011_portfolio_controls.up.sql",
 		"migrations/0013_reviews.up.sql",
+		"migrations/0014_activity.up.sql",
 	}
 	for _, file := range migrationFiles {
 		script, err := migrations.Migrations.ReadFile(file)
@@ -669,6 +670,7 @@ func testIntegrationDB(t *testing.T) *db.DB {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		for _, file := range []string{
+			"migrations/0014_activity.down.sql",
 			"migrations/0013_reviews.down.sql",
 			"migrations/0011_portfolio_controls.down.sql",
 			"migrations/0009_page_tracking.down.sql",

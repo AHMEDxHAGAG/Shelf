@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/AHMEDxHAGAG/Shelf/internal/activity"
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/books"
 	"github.com/AHMEDxHAGAG/Shelf/internal/covers"
@@ -346,6 +347,7 @@ func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *htt
 	if database != nil {
 		router := policy.Router{Mux: api, DB: database, Subject: auth.Subject}
 		spaces.Register(router, database)
+		activity.Register(router, database)
 		books.Register(router, database)
 		progress.Register(router, database)
 		reviews.Register(router, database)

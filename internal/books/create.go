@@ -11,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/AHMEDxHAGAG/Shelf/internal/activity"
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
@@ -303,6 +304,14 @@ func (r routes) create(w http.ResponseWriter, req *http.Request) {
 			return err
 		}
 		if err := insertEdition(ctx, tx, spaceID, id, editionID, draft.Edition); err != nil {
+			return err
+		}
+		if err := activity.Record(ctx, tx, activity.Event{
+			SpaceID: spaceID,
+			ActorID: auth.Subject(ctx),
+			BookID:  &id,
+			Kind:    activity.KindBookAdded,
+		}); err != nil {
 			return err
 		}
 		book, err = loadBook(ctx, tx, spaceID, id, true)

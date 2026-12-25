@@ -8,7 +8,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { ArrowLeftRight, ArrowRight, BookOpen, ChevronDown, Keyboard, Library, List, Mail, Pencil, Plus, Search, Settings2, Trash2, Users, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, Bell, BookOpen, ChevronDown, Keyboard, Library, List, Mail, Pencil, Plus, Search, Settings2, Trash2, Users, Volume2, VolumeX } from "lucide-react";
 import { animate } from "motion";
 import { ApiError, api, onSessionInvalidated } from "@/api/client";
 import type { components } from "@/api/generated/schema";
@@ -21,6 +21,7 @@ import { SelectedBook } from "@/features/bookDetail/SelectedBook";
 import { AddBookDialog } from "@/features/bookForm";
 import { CatalogTransferDialog } from "@/features/catalogTransfer";
 import { InvitesPanel, JoinSpacePage, clearInviteToken } from "@/features/invites";
+import { ActivityPanel, useActivityUnread } from "@/features/activity";
 import { MembersPanel } from "@/features/members";
 import { PortfolioPage } from "@/features/portfolio";
 import { BookSearchPanel, CoverPicker } from "@/features/search";
@@ -69,7 +70,7 @@ type Space = components["schemas"]["Space"];
 type Profile = components["schemas"]["Profile"];
 type Invite = components["schemas"]["Invite"];
 type Card = components["schemas"]["Card"];
-type ModalPanel = "rename" | "delete-space" | "transfer";
+type ModalPanel = "rename" | "delete-space" | "transfer" | "activity";
 type Panel = RoutePanel | ModalPanel;
 type ShelfView = "shelf" | "index";
 type Navigation = ReturnType<typeof useShelfRoute>["navigate"];
@@ -658,6 +659,7 @@ function SpaceWorkspace({
   const membership = membersById[profile.id] ?? space.my_membership;
   const flags = membership.flags;
   const trashCount = useTrashCount(space.id, flags.can_delete_books);
+  const activityUnread = useActivityUnread(space.id, snapshot?.revision ?? space.revision);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<ReadingStatusFilter>("all");
   const [readerFilter, setReaderFilter] = useState<ReaderFilter>("all");
@@ -673,6 +675,7 @@ function SpaceWorkspace({
   const heading = useRef<HTMLHeadingElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const shortcutsButtonRef = useRef<HTMLButtonElement>(null);
+  const activityButtonRef = useRef<HTMLButtonElement>(null);
   const manageRef = useRef<HTMLDivElement>(null);
   const manageButtonRef = useRef<HTMLButtonElement>(null);
   const manageMenuRef = useRef<HTMLDivElement>(null);
@@ -1221,6 +1224,27 @@ function SpaceWorkspace({
           )}
 
           <Button
+            ref={activityButtonRef}
+            size="sm"
+            variant="ghost"
+            aria-label={activityUnread.hasUnread ? "Activity feed, new updates" : "Activity feed"}
+            title="Activity"
+            onClick={() => {
+              activityUnread.markSeen();
+              setModalPanel("activity");
+            }}
+            className="relative px-2 text-muted hover:text-ink"
+          >
+            <Bell size={16} aria-hidden="true" />
+            {activityUnread.hasUnread ? (
+              <span
+                aria-hidden="true"
+                className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-accent ring-2 ring-surface"
+              />
+            ) : null}
+          </Button>
+
+          <Button
             ref={shortcutsButtonRef}
             size="sm"
             variant="ghost"
@@ -1469,6 +1493,18 @@ function SpaceWorkspace({
         canAddBooks={flags.can_add_books}
         returnFocusRef={shortcutsButtonRef}
       />
+      {!selectedBookId && panel === "activity" && (
+        <Dialog open onClose={() => closePanel()} returnFocusRef={activityButtonRef} title="Activity" size="md">
+          <ActivityPanel
+            spaceId={space.id}
+            onSeen={(latestId) => activityUnread.markSeen(latestId)}
+            onSelectBook={(bookId) => {
+              closePanel();
+              selectBook(bookId);
+            }}
+          />
+        </Dialog>
+      )}
       {!selectedBookId && panel === "rename" && membership.is_owner && (
         <RenameSpaceDialog space={space} latestRevision={snapshot?.revision ?? space.revision}
           returnFocusRef={manageButtonRef} onClose={() => closePanel()} onSaved={(saved) => {

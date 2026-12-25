@@ -143,6 +143,29 @@ export interface paths {
         patch: operations["updateSpace"];
         trace?: never;
     };
+    "/spaces/{spaceId}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List space activity events
+         * @description Returns newest-first cursor-paginated activity events for active members, excluding events tied to soft-deleted books.
+         */
+        get: operations["listActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spaces/{spaceId}/transfer-ownership": {
         parameters: {
             query?: never;
@@ -1615,6 +1638,32 @@ export interface components {
             book: components["schemas"]["Card"];
             editions: components["schemas"]["EditionSummary"][];
         };
+        /** @enum {string} */
+        ActivityKind: "book_added" | "book_restored" | "member_joined" | "book_started" | "book_finished" | "chapter_milestone";
+        ActivityEvent: {
+            /** @description Monotonic event sequence identifier. */
+            id: string;
+            /** Format: uuid */
+            space_id: string;
+            kind: components["schemas"]["ActivityKind"];
+            actor_id: string | null;
+            actor_name: string | null;
+            actor_avatar_url: string | null;
+            /** Format: uuid */
+            book_id: string | null;
+            book_title: string | null;
+            book_author: string | null;
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            created_at: string;
+        };
+        PageActivityEvent: {
+            items: components["schemas"]["ActivityEvent"][];
+            /** @description Opaque cursor bound to the space. */
+            next_cursor: string | null;
+        };
         PageCard: {
             items: components["schemas"]["Card"][];
             /** @description Opaque cursor bound to the space and query. */
@@ -2943,6 +2992,43 @@ export interface operations {
             409: components["responses"]["StaleVersion"];
             413: components["responses"]["TooLarge"];
             415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listActivity: {
+        parameters: {
+            query?: {
+                /** @description Cursor returned by the corresponding page. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Maximum items per page. */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of activity events. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageActivityEvent"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
             422: components["responses"]["InvalidInput"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
