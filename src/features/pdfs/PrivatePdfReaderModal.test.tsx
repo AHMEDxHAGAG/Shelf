@@ -12,7 +12,7 @@ const folioMock = vi.hoisted(() => ({
   lastPage: 1,
   lastAnnotationsCount: 0,
   lastBookmarkCount: 0,
-  lastAppearance: { material: "cloth", cloth: "#5c1f22", paper: "wove" },
+  lastAppearance: { material: "cloth", cloth: "#5c1f22", paper: "wove", tiltDeg: 22 },
   resetCalls: 0,
   onPageChange: null as null | ((page: number) => void),
   onZoomChange: null as null | ((zoom: number) => void),
@@ -39,6 +39,12 @@ vi.mock("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({
 }));
 
 vi.mock("./FolioBookView", () => ({
+  DEFAULT_TILT_DEG: 22,
+  FOLIO_VIEW_ANGLES: [
+    { label: "Overhead", tiltDeg: 0 },
+    { label: "Balanced", tiltDeg: 11 },
+    { label: "Classic", tiltDeg: 22 },
+  ],
   FOLIO_CLOTH_SWATCHES: [
     { hex: "#5c1f22", label: "Morocco red" },
     { hex: "#1d2f52", label: "Navy" },
@@ -47,7 +53,7 @@ vi.mock("./FolioBookView", () => ({
   createFolioBookView: (opts: {
     container: HTMLElement;
     lighting: string;
-    appearance?: { material: string; cloth: string; paper: string };
+    appearance?: { material: string; cloth: string; paper: string; tiltDeg?: number };
     zoom: number;
     initialPage: number;
     onPageChange: (p: number) => void;
@@ -60,7 +66,7 @@ vi.mock("./FolioBookView", () => ({
     }
     folioMock.instances += 1;
     folioMock.lastLighting = opts.lighting;
-    if (opts.appearance) folioMock.lastAppearance = { ...opts.appearance };
+    if (opts.appearance) folioMock.lastAppearance = { ...folioMock.lastAppearance, ...opts.appearance };
     folioMock.lastZoom = opts.zoom;
     folioMock.lastPage = opts.initialPage;
     folioMock.onPageChange = opts.onPageChange;
@@ -103,7 +109,7 @@ vi.mock("./FolioBookView", () => ({
       setLighting: (l: string) => {
         folioMock.lastLighting = l;
       },
-      setAppearance: (a: { material?: string; cloth?: string; paper?: string }) => {
+      setAppearance: (a: { material?: string; cloth?: string; paper?: string; tiltDeg?: number }) => {
         folioMock.lastAppearance = { ...folioMock.lastAppearance, ...a };
       },
       setBookmarks: (b: unknown[]) => {
@@ -261,7 +267,7 @@ beforeEach(() => {
   folioMock.lastPage = 1;
   folioMock.lastAnnotationsCount = 0;
   folioMock.lastBookmarkCount = 0;
-  folioMock.lastAppearance = { material: "cloth", cloth: "#5c1f22", paper: "wove" };
+  folioMock.lastAppearance = { material: "cloth", cloth: "#5c1f22", paper: "wove", tiltDeg: 22 };
   folioMock.resetCalls = 0;
   folioMock.onPageChange = null;
   folioMock.onZoomChange = null;
@@ -1028,5 +1034,15 @@ describe("PrivatePdfReaderModal", () => {
     // Pressing 0 resets zoom and view back to the resting spread.
     fireEvent.keyDown(window, { key: "0" });
     await waitFor(() => expect(folioMock.resetCalls).toBe(1));
+
+    // Quick Top view toggle switches smoothly to overhead 0° and back to classic 22°.
+    fireEvent.click(screen.getByRole("button", { name: /switch to overhead top view/i }));
+    await waitFor(() => expect(folioMock.lastAppearance.tiltDeg).toBe(0));
+    fireEvent.click(screen.getByRole("button", { name: /switch to angled 3d view/i }));
+    await waitFor(() => expect(folioMock.lastAppearance.tiltDeg).toBe(22));
+
+    // Slider inside Book & light popover allows fine-grained viewing angle selection.
+    fireEvent.change(screen.getByLabelText(/3d book viewing angle/i), { target: { value: "9" } });
+    await waitFor(() => expect(folioMock.lastAppearance.tiltDeg).toBe(9));
   });
 });

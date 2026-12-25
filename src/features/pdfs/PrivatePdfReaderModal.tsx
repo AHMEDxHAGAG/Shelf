@@ -37,7 +37,9 @@ import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import { ApiError, onSessionInvalidated } from "@/api/client";
 import { Button } from "@/ui";
 import {
+  DEFAULT_TILT_DEG,
   FOLIO_CLOTH_SWATCHES,
+  FOLIO_VIEW_ANGLES,
   createFolioBookView,
   pickDefaultCloth,
   type FolioBindingMaterial,
@@ -97,6 +99,7 @@ function loadSavedAppearance(bookId: string): FolioBookAppearance {
     material: "cloth",
     cloth: pickDefaultCloth(bookId),
     paper: "wove",
+    tiltDeg: DEFAULT_TILT_DEG,
   };
   try {
     const raw = window.localStorage.getItem(APPEARANCE_STORAGE_PREFIX + bookId);
@@ -109,6 +112,10 @@ function loadSavedAppearance(bookId: string): FolioBookAppearance {
         parsed.paper === "bright" || parsed.paper === "cream" || parsed.paper === "aged"
           ? parsed.paper
           : "wove",
+      tiltDeg:
+        typeof parsed.tiltDeg === "number" && Number.isFinite(parsed.tiltDeg)
+          ? Math.max(0, Math.min(32, parsed.tiltDeg))
+          : DEFAULT_TILT_DEG,
     };
   } catch {
     return fallback;
@@ -1662,6 +1669,25 @@ export default function PrivatePdfReaderModal({
             </button>
           ))}
           {mode === "3d" ? (
+            <button
+              type="button"
+              onClick={() =>
+                setAppearance((prev) => ({
+                  ...prev,
+                  tiltDeg: prev.tiltDeg <= 4 ? DEFAULT_TILT_DEG : 0,
+                }))
+              }
+              aria-label={appearance.tiltDeg <= 4 ? "Switch to angled 3D view" : "Switch to overhead top view"}
+              aria-pressed={appearance.tiltDeg <= 4}
+              title={appearance.tiltDeg <= 4 ? "Return to classic 22° desk angle" : "Tilt book up for a flat top-down 3D view"}
+              className={`rounded-lg px-2 py-1 text-xs transition ${
+                appearance.tiltDeg <= 4 ? "bg-amber-200/20 text-amber-100" : "text-white/75 hover:bg-white/10"
+              }`}
+            >
+              {appearance.tiltDeg <= 4 ? "Angled view" : "Top view"}
+            </button>
+          ) : null}
+          {mode === "3d" ? (
             <div className="relative">
               <button
                 type="button"
@@ -1682,6 +1708,46 @@ export default function PrivatePdfReaderModal({
                   aria-label="Book and light preferences"
                   className="absolute right-0 top-full z-40 mt-2 w-64 space-y-3 rounded-xl border border-white/15 bg-[#1b1916]/95 p-3 text-xs text-white/90 shadow-2xl backdrop-blur-md"
                 >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wide text-white/50">
+                      <span>View angle</span>
+                      <span className="tabular-nums text-white/70">
+                        {Math.round(appearance.tiltDeg)}&deg;
+                      </span>
+                    </div>
+                    <div className="flex gap-1">
+                      {FOLIO_VIEW_ANGLES.map((opt) => (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          onClick={() => setAppearance((prev) => ({ ...prev, tiltDeg: opt.tiltDeg }))}
+                          aria-pressed={Math.abs(appearance.tiltDeg - opt.tiltDeg) <= 2}
+                          className={`flex-1 rounded-md px-2 py-1 transition ${
+                            Math.abs(appearance.tiltDeg - opt.tiltDeg) <= 2
+                              ? "bg-amber-200/20 text-amber-100 ring-1 ring-amber-200/40"
+                              : "bg-white/5 text-white/70 hover:bg-white/10"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={32}
+                      step={1}
+                      aria-label="3D book viewing angle"
+                      value={Math.round(appearance.tiltDeg)}
+                      onChange={(e) =>
+                        setAppearance((prev) => ({
+                          ...prev,
+                          tiltDeg: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full accent-amber-200"
+                    />
+                  </div>
                   <div className="space-y-1.5">
                     <div className="text-[11px] font-medium uppercase tracking-wide text-white/50">
                       Room lighting
@@ -1818,7 +1884,7 @@ export default function PrivatePdfReaderModal({
               />
               {!loading ? (
                 <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/35 px-3 py-1 text-[11px] text-white/75 backdrop-blur-sm">
-                  Drag corners to turn &middot; Scroll or double-click to zoom &middot; Press 0 to reset
+                  Drag corners to turn &middot; Shift+drag to tilt &middot; Scroll or double-click to zoom &middot; Press 0 to reset
                 </div>
               ) : null}
             </>
