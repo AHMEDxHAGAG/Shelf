@@ -164,7 +164,12 @@ func (in PutAnnotationsInput) validate(pageCount int) (normalizedAnnotations, er
 					badPages = true
 					break
 				}
-				if len(st.Points) < MinPointsPerStroke || len(st.Points) > MaxPointsPerStroke {
+				if len(st.Points) > MaxPointsPerStroke {
+					err := httpx.Invalid("pages")
+					err.Message = "A drawing stroke exceeds the 500-point limit. Undo or shorten it and retry saving."
+					return normalizedAnnotations{}, err
+				}
+				if len(st.Points) < MinPointsPerStroke {
 					badPages = true
 					break
 				}

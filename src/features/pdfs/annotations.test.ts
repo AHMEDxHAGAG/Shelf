@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import {
   createAnnotationHistory,
+  boundStrokePoints,
+  MAX_STROKE_POINTS,
   hitTestStroke,
   pushAnnotationHistory,
   redoAnnotationHistory,
@@ -18,6 +20,20 @@ import {
   rowsToChapterInputs,
 } from "@/features/chapters/ChapterEditor";
 import type { Chapter, PDFAnnotationStroke } from "./api";
+
+describe("stroke point budget", () => {
+  it("keeps short gestures intact and bounds long gestures without losing their endpoints", () => {
+    const short = [[0, 0], [0.5, 1], [1, 0]];
+    expect(boundStrokePoints(short)).toBe(short);
+    const long = Array.from({ length: 2401 }, (_, i) => [i / 2400, Math.abs(Math.sin(i / 80))]);
+    const bounded = boundStrokePoints(long);
+    expect(bounded).toHaveLength(MAX_STROKE_POINTS);
+    expect(bounded[0]).toEqual(long[0]);
+    expect(bounded.at(-1)).toEqual(long.at(-1));
+    expect(long).toHaveLength(2401);
+    expect(bounded.every((p, i) => i === 0 || p[0]! > bounded[i - 1]![0]!)).toBe(true);
+  });
+});
 
 describe("annotation history and hit-testing", () => {
   it("supports push, undo, redo, and clears redo on new branch", () => {

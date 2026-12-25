@@ -2,6 +2,8 @@ import * as THREE from "three";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import {
   TOOL_DEFAULTS,
+  MAX_STROKE_POINTS,
+  boundStrokePoints,
   clampNorm,
   generateStrokeId,
   hitTestStroke,
@@ -1646,6 +1648,12 @@ export class FolioBookView {
           const prev = pts[pts.length - 1];
           if (!prev || Math.hypot(hit.u - prev[0]!, hit.v - prev[1]!) >= 0.0012) {
             pts.push([hit.u, hit.v]);
+            // Bound live memory even with coalesced pointer samples. Compact in
+            // batches so long strokes continue to the pointer, without repeatedly
+            // discarding the same part of the gesture on every event.
+            if (pts.length >= MAX_STROKE_POINTS * 2) {
+              this.liveStroke.stroke.points = boundStrokePoints(pts);
+            }
             added = true;
           }
         }
@@ -1906,7 +1914,10 @@ export class FolioBookView {
       this.liveStroke = null;
       if (live) {
         if (e.type !== "pointercancel" && live.stroke.points.length >= 2) {
-          this.onCommitStroke?.(live.page, live.stroke);
+          this.onCommitStroke?.(live.page, {
+            ...live.stroke,
+            points: boundStrokePoints(live.stroke.points),
+          });
         }
         this.markInkDirty(live.page);
       }
