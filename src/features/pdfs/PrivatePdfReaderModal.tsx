@@ -187,9 +187,10 @@ export interface PrivatePdfReaderModalProps {
 
 const MAX_CANVAS_DIM = 2048;
 const MAX_CANVAS_PIXELS = 4_000_000;
-const MIN_ZOOM = 0.75;
-const MAX_ZOOM = 2.5;
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 6;
 const ZOOM_STEP = 0.25;
+const ZOOM_STEP_HIGH = 0.5;
 const MARGIN_DRAG_RATIO = 0.22;
 const TURN_COMMIT_THRESHOLD = 0.25;
 
@@ -1686,7 +1687,12 @@ export default function PrivatePdfReaderModal({
 
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.max(MIN_ZOOM, Number((z - ZOOM_STEP).toFixed(2))))}
+            onClick={() =>
+              setZoom((z) => {
+                const delta = z > 2 ? ZOOM_STEP_HIGH : ZOOM_STEP;
+                return Math.max(MIN_ZOOM, Number((z - delta).toFixed(2)));
+              })
+            }
             disabled={zoom <= MIN_ZOOM}
             aria-label="Zoom out"
             className={`rounded-lg p-1.5 transition disabled:opacity-35 ${chrome.btnIdle}`}
@@ -1698,7 +1704,12 @@ export default function PrivatePdfReaderModal({
           </span>
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.min(MAX_ZOOM, Number((z + ZOOM_STEP).toFixed(2))))}
+            onClick={() =>
+              setZoom((z) => {
+                const delta = z >= 2 ? ZOOM_STEP_HIGH : ZOOM_STEP;
+                return Math.min(MAX_ZOOM, Number((z + delta).toFixed(2)));
+              })
+            }
             disabled={zoom >= MAX_ZOOM}
             aria-label="Zoom in"
             className={`rounded-lg p-1.5 transition disabled:opacity-35 ${chrome.btnIdle}`}

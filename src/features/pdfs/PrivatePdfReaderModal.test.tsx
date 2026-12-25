@@ -1037,6 +1037,15 @@ describe("PrivatePdfReaderModal", () => {
     fireEvent.keyDown(window, { key: "0" });
     await waitFor(() => expect(folioMock.resetCalls).toBe(1));
 
+    // Zooming in 3D mode extends smoothly past 250% up to 600%.
+    const zoomInBtn = screen.getByRole("button", { name: /zoom in/i });
+    for (let i = 0; i < 12; i += 1) {
+      fireEvent.click(zoomInBtn);
+    }
+    await waitFor(() => expect(folioMock.lastZoom).toBe(6));
+    expect(screen.getByText("600%")).toBeInTheDocument();
+    expect(zoomInBtn).toBeDisabled();
+
     // Quick Top view toggle switches smoothly to overhead 0° and back to classic 22°.
     fireEvent.click(screen.getByRole("button", { name: /switch to overhead top view/i }));
     await waitFor(() => expect(folioMock.lastAppearance.tiltDeg).toBe(0));

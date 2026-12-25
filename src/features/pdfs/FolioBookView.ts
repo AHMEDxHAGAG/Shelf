@@ -104,8 +104,10 @@ type PaperResolved = ReturnType<typeof resolvePaper>;
 
 const ROOM_LIGHT_IDS = ["desk", "oil", "fire", "sun", "rain"] as const;
 const EDGE_BEYOND_CM = 2.5;
-const MIN_ZOOM = 0.75;
-const MAX_ZOOM = 2.5;
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 6;
+const ZOOM_MAX_TEX_DIM = 3072;
+const ZOOM_MAX_TEX_PIXELS = 8_000_000;
 const MIN_TILT_DEG = 0;
 const MAX_TILT_DEG = 32;
 export const DEFAULT_TILT_DEG = 22;
@@ -720,8 +722,8 @@ export class FolioBookView {
     }
     const halfW = this.d.Wp + this.d.ov + this.reach;
     const halfH = this.d.Hc / 2 + 0.6;
-    const limX = halfW * Math.max(0, 1 - 0.55 / z) + 0.8;
-    const limY = halfH * Math.max(0, 1 - 0.6 / z) + 0.8;
+    const limX = halfW * Math.max(0, 1 - 0.5 / z) + 1.0;
+    const limY = halfH * Math.max(0, 1 - 0.5 / z) + 1.0;
     this.panTarget.x = clamp(this.panTarget.x, -limX, limX);
     this.panTarget.y = clamp(this.panTarget.y, -limY, limY);
   }
@@ -802,9 +804,9 @@ export class FolioBookView {
       (this.d.Hp / (2 * Math.tan((this.camera.fov * DEG) / 2) * Math.max(10, fit.dist))) *
       this.app.height *
       this.renderer.getPixelRatio();
-    const maxTex = Math.min(this.renderer.capabilities?.maxTextureSize || 2048, this.maxCanvasDim);
+    const maxTex = Math.min(this.renderer.capabilities?.maxTextureSize || 2048, ZOOM_MAX_TEX_DIM);
     this.texMax = maxTex;
-    this.texH = Math.round(clamp(onScreen * 1.45, 960, Math.min(maxTex, 1850)));
+    this.texH = Math.round(clamp(onScreen * 1.45, 960, Math.min(this.maxCanvasDim, maxTex, 1850)));
   }
 
   private sharpenVisibleSpread() {
@@ -1316,20 +1318,22 @@ export class FolioBookView {
       const boxW = Math.round(job.height * (this.d.Wp / this.d.Hp));
       const boxH = Math.round(job.height);
       const desiredScale = Math.min(boxW / Math.max(1, vp1.width), boxH / Math.max(1, vp1.height));
+      const pageMaxDim = job.height > this.maxCanvasDim ? Math.max(this.maxCanvasDim, this.texMax) : this.maxCanvasDim;
+      const pageMaxPixels = job.height > this.maxCanvasDim ? Math.max(this.maxCanvasPixels, ZOOM_MAX_TEX_PIXELS) : this.maxCanvasPixels;
       const scale = computeCappedScale(
         vp1.width,
         vp1.height,
         desiredScale,
-        this.maxCanvasDim,
-        this.maxCanvasPixels,
+        pageMaxDim,
+        pageMaxPixels,
       );
       if (scale === null) {
         throw new Error("This PDF page has invalid dimensions and cannot be rendered.");
       }
       const vp = pdfPage.getViewport({ scale });
       const canvas = document.createElement("canvas");
-      canvas.width = Math.min(this.maxCanvasDim, Math.max(1, boxW));
-      canvas.height = Math.min(this.maxCanvasDim, Math.max(1, boxH));
+      canvas.width = Math.min(pageMaxDim, Math.max(1, boxW));
+      canvas.height = Math.min(pageMaxDim, Math.max(1, boxH));
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
 
