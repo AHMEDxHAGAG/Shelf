@@ -9,6 +9,7 @@ import {
   Circle,
   Eye,
   ListOrdered,
+  MessageSquare,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -50,6 +51,7 @@ import { DeleteEditionDialog, EditEditionModal } from "./EditionDialogs";
 import { PageBookmark } from "./PageBookmark";
 import { PrivatePdfPanel } from "@/features/pdfs";
 import { BookReviewsSection } from "@/features/reviews";
+import { BookDiscussionsSection } from "@/features/discussions";
 import { BookOrganizationSection, type Collection } from "@/features/collections";
 import {
   READING_STATUS_META,
@@ -777,6 +779,7 @@ export function BookDetailDialog({
   const [bookmarkMenuOpen, setBookmarkMenuOpen] = useState(false);
   const [previewedReaderId, setPreviewedReaderId] = useState<string | null>(null);
   const [showAllReaders, setShowAllReaders] = useState(false);
+  const [commentCounts, setCommentCounts] = useState<Readonly<Record<string, number>>>({});
   const [readerFilter, setReaderFilter] = useState("");
   const [chapterFilter, setChapterFilter] = useState("");
   const [chapterPill, setChapterPill] = useState<"all" | "bookmarked">("all");
@@ -2611,6 +2614,23 @@ export function BookDetailDialog({
                   onOpenPortfolio={onOpenPortfolio}
                 />
               ) : null}
+
+              {spaceId && book ? (
+                <BookDiscussionsSection
+                  spaceId={spaceId}
+                  bookId={book.id}
+                  editionId={edition?.id ?? null}
+                  chapters={(edition?.chapters ?? []).map((chapter) => ({
+                    id: chapter.id,
+                    title: chapter.title,
+                    position: chapter.position,
+                    checked: checkedSet.has(chapter.id),
+                  }))}
+                  currentUserId={currentUserId}
+                  isOwner={Boolean(currentUserId && membersById[currentUserId]?.is_owner)}
+                  onCommentCountsChange={setCommentCounts}
+                />
+              ) : null}
             </section>
 
             {/* ZONE 3 — Left Chapter Navigator & Pinned Bookmark */}
@@ -3391,6 +3411,17 @@ export function BookDetailDialog({
                               )}
 
                               <div className="flex shrink-0 items-center gap-2">
+                                {commentCounts[chapter.id] ? (
+                                  <span
+                                    title={`${commentCounts[chapter.id]} chapter ${commentCounts[chapter.id] === 1 ? "comment" : "comments"}`}
+                                    aria-label={`${commentCounts[chapter.id]} chapter ${commentCounts[chapter.id] === 1 ? "comment" : "comments"}`}
+                                    className="inline-flex items-center gap-1 rounded-full bg-canvas px-1.5 py-0.5 text-[11px] font-medium text-muted tabular-nums"
+                                  >
+                                    <MessageSquare className="h-3 w-3" aria-hidden="true" />
+                                    <span>{commentCounts[chapter.id]}</span>
+                                  </span>
+                                ) : null}
+
                                 {isPreviewedChapter && previewedReader ? (
                                   <span
                                     style={{

@@ -16,6 +16,7 @@ import (
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/books"
 	"github.com/AHMEDxHAGAG/Shelf/internal/covers"
+	"github.com/AHMEDxHAGAG/Shelf/internal/discussions"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/AHMEDxHAGAG/Shelf/internal/invites"
@@ -351,6 +352,7 @@ func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *htt
 		books.Register(router, database)
 		progress.Register(router, database)
 		reviews.Register(router, database)
+		discussions.Register(router, database)
 		portfolio.Register(router, database)
 		origin := func(r *http.Request) string {
 			if proxy == nil {
