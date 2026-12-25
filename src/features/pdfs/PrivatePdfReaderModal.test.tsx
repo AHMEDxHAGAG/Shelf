@@ -8,6 +8,9 @@ const threeMock = vi.hoisted(() => ({
   rendererInstances: 0,
   disposedRenderers: 0,
   textureUpdates: 0,
+  createdTextures: 0,
+  disposedTextures: 0,
+  materials: [] as Array<{ map: unknown; needsUpdate: boolean }>,
 }));
 
 const pdfMock = vi.hoisted(() => ({
@@ -46,11 +49,19 @@ vi.mock("three", () => {
     }
   }
   class MockCanvasTexture {
+    id = ++threeMock.createdTextures;
     colorSpace = "";
+    anisotropy = 1;
+    image: HTMLCanvasElement;
+    constructor(canvas: HTMLCanvasElement) {
+      this.image = canvas;
+    }
     set needsUpdate(val: boolean) {
       if (val) threeMock.textureUpdates += 1;
     }
-    dispose() {}
+    dispose() {
+      threeMock.disposedTextures += 1;
+    }
   }
   class MockGeometry {
     attributes = {
@@ -66,6 +77,12 @@ vi.mock("three", () => {
     dispose() {}
   }
   class MockMaterial {
+    map: unknown = null;
+    needsUpdate = false;
+    constructor(opts?: { map?: unknown }) {
+      this.map = opts?.map ?? null;
+      threeMock.materials.push(this);
+    }
     dispose() {}
   }
   class MockColor {
@@ -232,6 +249,9 @@ beforeEach(() => {
   threeMock.rendererInstances = 0;
   threeMock.disposedRenderers = 0;
   threeMock.textureUpdates = 0;
+  threeMock.createdTextures = 0;
+  threeMock.disposedTextures = 0;
+  threeMock.materials = [];
   pdfMock.mode = "resolve";
   pdfMock.numPages = 10;
   pdfMock.hugePage = false;
@@ -301,10 +321,10 @@ describe("PrivatePdfReaderModal", () => {
 
     await waitFor(() => {
       expect(threeMock.rendererInstances).toBe(1);
-      expect(threeMock.textureUpdates).toBeGreaterThanOrEqual(2);
+      expect(pdfMock.renderedPages).toEqual([1, 2]);
+      expect(threeMock.textureUpdates).toBeGreaterThanOrEqual(4);
     });
     expect(screen.getByTestId("pdf-reader-3d-mount").querySelector("canvas")).not.toBeNull();
-    expect(pdfMock.renderedPages).toEqual([1, 2]);
   });
 
   it("falls back to usable 2D canvas mode when WebGL initialization fails", async () => {
@@ -955,5 +975,36 @@ describe("PrivatePdfReaderModal", () => {
     // All annotation/search/outline UI state is purged.
     expect(screen.getByRole("button", { name: /personal bookmarks/i })).toHaveTextContent("Bookmarks (0)");
     expect(screen.queryByText(/match 1 of 1/i)).not.toBeInTheDocument();
+  });
+
+  it("recreates 3D CanvasTextures when rendered PDF page dimensions differ from the initial placeholder", async () => {
+    // Mock PDF page dimensions are 600x800, so scale 1.5 renders at 900x1200 (!= 768x1024 placeholder).
+    const { unmount } = render(
+      <PrivatePdfReaderModal
+        spaceId="s1"
+        bookId="b1"
+        editionId="e1"
+        bookTitle="Designing Data-Intensive Applications"
+        pdf={samplePdf}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      // 2 initial placeholder textures + 2 recreated textures at 900x1200.
+      expect(threeMock.createdTextures).toBe(4);
+      expect(threeMock.disposedTextures).toBe(2);
+    });
+
+    // Materials: [coverMat, leftMat, rightMat, turnMat].
+    const [, leftMat, rightMat, turnMat] = threeMock.materials;
+    expect(leftMat?.map).toBeTruthy();
+    expect(rightMat?.map).toBeTruthy();
+    // Hinged turning page must share the newly allocated right-page texture.
+    expect(turnMat?.map).toBe(rightMat?.map);
+
+    unmount();
+    // Both active replacement textures are disposed on unmount.
+    expect(threeMock.disposedTextures).toBe(4);
   });
 });
