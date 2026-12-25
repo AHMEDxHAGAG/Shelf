@@ -6,10 +6,10 @@ import {
   deleteEditionPdf,
   getEditionPdf,
   inspectPdfPageCount,
-  uploadEditionPdf,
   type Edition,
   type EditionPDF,
 } from "./api";
+import { pdfUploadManager, useEditionPdfUpload } from "./uploadManager";
 
 import type { PageSyncOptions, PageSyncResult } from "./PrivatePdfReaderModal";
 
@@ -65,17 +65,22 @@ export function PrivatePdfPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const uploadJob = useEditionPdfUpload(spaceId, bookId, editionId, currentUserId);
+  const uploading = uploadJob?.status === "uploading";
+  const lastAppliedUploadIdRef = useRef<string | null>(null);
+
   const scopeGenRef = useRef(0);
   const inspectControllerRef = useRef<AbortController | null>(null);
-  const actionControllerRef = useRef<AbortController | null>(null);
+  const deleteControllerRef = useRef<AbortController | null>(null);
 
-  // Abort all in-flight inspection/upload/delete work whenever edition or account changes.
+  // Abort in-flight reads, page-count inspections, and deletes on edition/account change,
+  // while active PDF uploads persist in pdfUploadManager across navigation.
   useEffect(() => {
     const gen = ++scopeGenRef.current;
     inspectControllerRef.current?.abort();
     inspectControllerRef.current = null;
-    actionControllerRef.current?.abort();
-    actionControllerRef.current = null;
+    deleteControllerRef.current?.abort();
+    deleteControllerRef.current = null;
 
     const controller = new AbortController();
     setLoading(true);
@@ -90,7 +95,19 @@ export function PrivatePdfPanel({
     void getEditionPdf(spaceId, bookId, editionId, controller.signal)
       .then((result) => {
         if (controller.signal.aborted || scopeGenRef.current !== gen) return;
-        setPdf(result);
+        const job = pdfUploadManager.getJobForEdition(spaceId, bookId, editionId);
+        if (
+          !result &&
+          job &&
+          job.status === "completed" &&
+          job.pdf &&
+          currentUserId &&
+          job.userId === currentUserId
+        ) {
+          setPdf(job.pdf);
+        } else {
+          setPdf(result);
+        }
         setLoading(false);
       })
       .catch((cause: unknown) => {
@@ -106,10 +123,28 @@ export function PrivatePdfPanel({
       controller.abort();
       inspectControllerRef.current?.abort();
       inspectControllerRef.current = null;
-      actionControllerRef.current?.abort();
-      actionControllerRef.current = null;
+      deleteControllerRef.current?.abort();
+      deleteControllerRef.current = null;
     };
   }, [spaceId, bookId, editionId, currentUserId]);
+
+  // Reflect completed or failed background uploads for this edition immediately.
+  useEffect(() => {
+    if (!uploadJob || lastAppliedUploadIdRef.current === uploadJob.id + ":" + uploadJob.status) {
+      return;
+    }
+    if (uploadJob.status === "completed" && uploadJob.pdf) {
+      lastAppliedUploadIdRef.current = uploadJob.id + ":" + uploadJob.status;
+      setPdf(uploadJob.pdf);
+      setUploadOpen(false);
+      setFile(null);
+      setAttested(false);
+      setError(null);
+    } else if (uploadJob.status === "error" && uploadJob.error) {
+      lastAppliedUploadIdRef.current = uploadJob.id + ":" + uploadJob.status;
+      setError(uploadJob.error);
+    }
+  }, [uploadJob]);
 
   const canDelete = Boolean(
     pdf && (canManageAnyPdf || (currentUserId && pdf.uploaded_by === currentUserId)),
@@ -132,48 +167,29 @@ export function PrivatePdfPanel({
     }
   }
 
-  async function handleUpload(event: FormEvent) {
+  function handleUpload(event: FormEvent) {
     event.preventDefault();
-    if (!file || !attested || busy) return;
+    if (!file || !attested || busy || uploading || !currentUserId) return;
 
-    actionControllerRef.current?.abort();
-    const controller = new AbortController();
-    actionControllerRef.current = controller;
-    const gen = scopeGenRef.current;
-
-    setBusy(true);
     setError(null);
-    try {
-      const uploaded = await uploadEditionPdf({
-        spaceId,
-        bookId,
-        editionId,
-        file,
-        legalAttestation: attested,
-        pageCount: Number.parseInt(pageCount, 10) || 1,
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted || scopeGenRef.current !== gen) return;
-      setPdf(uploaded);
-      setUploadOpen(false);
-      setFile(null);
-      setAttested(false);
-    } catch (cause) {
-      if (controller.signal.aborted || scopeGenRef.current !== gen) return;
-      setError(cause instanceof Error ? cause.message : "Could not upload private PDF.");
-    } finally {
-      if (scopeGenRef.current === gen) {
-        setBusy(false);
-      }
-    }
+    void pdfUploadManager.startUpload({
+      userId: currentUserId,
+      spaceId,
+      bookId,
+      editionId,
+      bookTitle,
+      file,
+      legalAttestation: attested,
+      pageCount: Number.parseInt(pageCount, 10) || 1,
+    });
   }
 
   async function handleDelete() {
-    if (!pdf || busy) return;
+    if (!pdf || busy || uploading) return;
 
-    actionControllerRef.current?.abort();
+    deleteControllerRef.current?.abort();
     const controller = new AbortController();
-    actionControllerRef.current = controller;
+    deleteControllerRef.current = controller;
     const gen = scopeGenRef.current;
 
     setBusy(true);
@@ -225,7 +241,7 @@ export function PrivatePdfPanel({
               <Button
                 size="sm"
                 variant="ghost"
-                disabled={busy}
+                disabled={busy || uploading}
                 onClick={() => setUploadOpen((prev) => !prev)}
               >
                 <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
@@ -236,7 +252,7 @@ export function PrivatePdfPanel({
               <Button
                 size="sm"
                 variant="ghost"
-                disabled={busy}
+                disabled={busy || uploading}
                 onClick={() => void handleDelete()}
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -294,14 +310,38 @@ export function PrivatePdfPanel({
             </span>
           </label>
           <div className="flex items-center gap-2">
-            <Button size="sm" type="submit" disabled={busy || !file || !attested}>
-              {busy ? "Uploading…" : "Upload private PDF"}
+            <Button size="sm" type="submit" disabled={busy || uploading || !file || !attested}>
+              {uploading ? "Uploading…" : "Upload private PDF"}
             </Button>
-            <Button size="sm" variant="ghost" type="button" onClick={() => setUploadOpen(false)}>
-              Cancel
-            </Button>
+            {uploading && uploadJob ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                type="button"
+                onClick={() => pdfUploadManager.cancelUpload(uploadJob.key)}
+              >
+                Cancel upload
+              </Button>
+            ) : (
+              <Button size="sm" variant="ghost" type="button" onClick={() => setUploadOpen(false)}>
+                Cancel
+              </Button>
+            )}
           </div>
         </form>
+      ) : null}
+
+      {uploading && !uploadOpen && uploadJob ? (
+        <div className="mt-2 flex items-center justify-between gap-2 text-xs text-muted">
+          <span className="truncate">Uploading {uploadJob.filename} in the background…</span>
+          <button
+            type="button"
+            onClick={() => pdfUploadManager.cancelUpload(uploadJob.key)}
+            className="shrink-0 font-medium text-ink hover:underline"
+          >
+            Cancel
+          </button>
+        </div>
       ) : null}
 
       {error ? (

@@ -1,4 +1,14 @@
 export { PrivatePdfPanel } from "./PrivatePdfPanel";
+export { PdfUploadTray, type PdfUploadTrayProps } from "./PdfUploadTray";
+export {
+  pdfUploadKey,
+  pdfUploadManager,
+  useEditionPdfUpload,
+  usePdfUploads,
+  type PdfUploadJob,
+  type PdfUploadStatus,
+  type StartPdfUploadInput,
+} from "./uploadManager";
 export type {
   PageSyncOptions,
   PageSyncResult,
