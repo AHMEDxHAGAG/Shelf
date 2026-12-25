@@ -13,6 +13,12 @@ export {
   type LoadingStateProps,
 } from "./Feedback";
 export { OfflineBanner, useOnlineStatus } from "./OfflineBanner";
+export {
+  SelectMenu,
+  type SelectMenuProps,
+  type SelectOption,
+  type SelectOptionGroup,
+} from "./SelectMenu";
 export { ThemeSwitcher, type ThemeSwitcherProps } from "./ThemeSwitcher";
 export {
   ToastProvider,

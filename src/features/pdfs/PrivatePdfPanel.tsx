@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { BookOpen, FileUp, Lock, Trash2 } from "lucide-react";
 import { ApiError } from "@/api/client";
 import { Button } from "@/ui";
@@ -369,11 +370,12 @@ export function PrivatePdfPanel({
 
       {readerOpen && pdf ? (
         <Suspense
-          fallback={
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 text-sm text-white">
+          fallback={createPortal(
+            <div className="fixed inset-0 z-[100] flex h-dvh w-screen items-center justify-center bg-canvas text-sm text-muted">
               Loading private reader…
-            </div>
-          }
+            </div>,
+            document.body,
+          )}
         >
           <LazyPrivatePdfReaderModal
             spaceId={spaceId}

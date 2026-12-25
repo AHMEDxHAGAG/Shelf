@@ -255,9 +255,10 @@ describe("Issue #4 — quick progress filters and active filter empty state", ()
     expect(shelfIds()).toEqual(["b2"]);
 
     // Even if another member was selected in the reader dropdown, clicking In progress scopes back to self.
-    fireEvent.change(screen.getByLabelText("Filter by reader"), { target: { value: "u2" } });
+    fireEvent.click(screen.getByRole("combobox", { name: "Filter by reader" }));
+    fireEvent.click(await screen.findByRole("option", { name: /Maya/i }));
     fireEvent.click(inProgressBtn);
-    expect(screen.getByLabelText("Filter by reader")).toHaveValue("all");
+    expect(screen.getByRole("combobox", { name: "Filter by reader" })).toHaveTextContent("All readers");
     expect(shelfIds()).toEqual(["b1"]);
 
     // Compose with search in BookIndex view.

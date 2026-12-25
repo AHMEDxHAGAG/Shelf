@@ -330,9 +330,8 @@ describe("MembersPanel", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: /transfer ownership/i }));
-    fireEvent.change(screen.getByRole("combobox", { name: /new owner/i }), {
-      target: { value: "u-editor" },
-    });
+    fireEvent.click(screen.getByRole("combobox", { name: /new owner/i }));
+    fireEvent.click(await screen.findByRole("option", { name: new RegExp(editorMember.profile.display_name, "i") }));
     expect(screen.getByRole("radio", { name: "Stay as a Reader" })).toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: /confirm transfer/i }));
 

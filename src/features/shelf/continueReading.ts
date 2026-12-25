@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/api/client";
+import { stripLeadingChapterNumber } from "@/lib/toc";
 import { resolveReadingStatus } from "./readingStatus";
 import type { Card, Reader } from "./types";
 
@@ -161,11 +162,12 @@ export function formatContinueReadingMeta(reader: Reader): string {
       typeof reader.current_chapter_position === "number"
         ? reader.current_chapter_position + 1
         : null;
-    parts.push(
+    const cleanedTitle =
       chapterNum !== null
-        ? `Ch. ${chapterNum}: ${reader.current_chapter_title}`
-        : reader.current_chapter_title,
-    );
+        ? stripLeadingChapterNumber(reader.current_chapter_title).trim() ||
+          reader.current_chapter_title
+        : reader.current_chapter_title;
+    parts.push(chapterNum !== null ? `Ch. ${chapterNum}: ${cleanedTitle}` : cleanedTitle);
   } else if (typeof reader.current_chapter_position === "number") {
     parts.push(`Ch. ${reader.current_chapter_position + 1}`);
   }
