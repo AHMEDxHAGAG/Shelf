@@ -1,7 +1,7 @@
 import "../../../tests/setup-jest-dom";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { EditionPDF } from "./api";
+import type { EditionPDF, PDFAnnotationStroke } from "./api";
 
 const folioMock = vi.hoisted(() => ({
   throwWebGL: false,
@@ -18,6 +18,7 @@ const folioMock = vi.hoisted(() => ({
   resetCalls: 0,
   onPageChange: null as null | ((page: number) => void),
   onZoomChange: null as null | ((zoom: number) => void),
+  onCommitStroke: null as null | ((page: number, stroke: PDFAnnotationStroke) => void),
   activeTask: null as null | { cancel: () => void; promise: Promise<unknown> },
 }));
 
@@ -60,6 +61,7 @@ vi.mock("./FolioBookView", () => ({
     initialPage: number;
     onPageChange: (p: number) => void;
     onZoomChange?: (z: number) => void;
+    onCommitStroke?: (page: number, stroke: PDFAnnotationStroke) => void;
     onWebGLUnavailable?: () => void;
   }) => {
     if (folioMock.throwWebGL) {
@@ -73,6 +75,7 @@ vi.mock("./FolioBookView", () => ({
     folioMock.lastPage = opts.initialPage;
     folioMock.onPageChange = opts.onPageChange;
     folioMock.onZoomChange = opts.onZoomChange ?? null;
+    folioMock.onCommitStroke = opts.onCommitStroke ?? null;
     const canvas = document.createElement("canvas");
     opts.container.innerHTML = "";
     opts.container.appendChild(canvas);
@@ -279,6 +282,7 @@ beforeEach(() => {
   folioMock.resetCalls = 0;
   folioMock.onPageChange = null;
   folioMock.onZoomChange = null;
+  folioMock.onCommitStroke = null;
   folioMock.activeTask = null;
   window.localStorage.clear();
   pdfMock.mode = "resolve";
@@ -336,6 +340,23 @@ afterEach(() => {
 });
 
 describe("PrivatePdfReaderModal", () => {
+  it.each(["pen", "pencil", "highlighter"] as const)("saves an overlong 3D %s stroke within the server point budget", async (tool) => {
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Notes" pdf={samplePdf} onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: /pen tool/i })).toBeEnabled());
+    const points = Array.from({ length: 1501 }, (_, i) => [i / 1500, 0.5]);
+    act(() => folioMock.onCommitStroke?.(2, {
+      id: "long-3d-stroke", tool, color: "#fde047", width: 0.028, opacity: 0.36, points,
+    }));
+    await waitFor(() => expect(apiMock.putAnnotations).toHaveBeenCalledTimes(1));
+    const body = apiMock.putAnnotations.mock.calls[0]![3];
+    const saved = body.pages["2"][0];
+    expect(saved.points).toHaveLength(500);
+    expect(saved.points[0]).toEqual(points[0]);
+    expect(saved.points.at(-1)).toEqual(points.at(-1));
+    expect(saved.tool).toBe(tool);
+    expect(points).toHaveLength(1501);
+  });
+
   it("creates the 3D WebGL scene and renders initial spread after async PDF loading completes", async () => {
     render(
       <PrivatePdfReaderModal
