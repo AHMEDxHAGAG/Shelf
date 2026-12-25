@@ -66,6 +66,7 @@ import {
   clampNorm,
   createAnnotationHistory,
   generateStrokeId,
+  eraseStrokesFromPages,
   hitTestStroke,
   pushAnnotationHistory,
   redoAnnotationHistory,
@@ -892,15 +893,10 @@ export default function PrivatePdfReaderModal({
           };
         });
       },
-      onEraseStroke: (strokePage, strokeId) => {
+      onEraseStrokes: (erased) => {
         applyAnnotationMutationRef.current?.((prev) => {
-          const key = String(strokePage);
-          const list = prev.pages[key] ?? [];
-          const next = list.filter((item) => item.id !== strokeId);
-          if (next.length === list.length) return prev;
-          const pages = { ...prev.pages };
-          if (next.length > 0) pages[key] = next;
-          else delete pages[key];
+          const pages = eraseStrokesFromPages(prev.pages, erased);
+          if (pages === prev.pages) return prev;
           return { ...prev, pages };
         });
       },

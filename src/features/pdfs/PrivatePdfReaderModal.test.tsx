@@ -15,6 +15,7 @@ const folioMock = vi.hoisted(() => ({
   lastAnnotationsCount: 0,
   lastBookmarkCount: 0,
   lastAppearance: { material: "cloth", cloth: "#5c1f22", paper: "wove", tiltDeg: 0, readingDirection: "ltr" },
+  onEraseStrokes: null as null | ((erased: ReadonlyMap<number, ReadonlySet<string>>) => void),
   lastTool: "read",
   lastInkColor: "#1d4ed8",
   resetCalls: 0,
@@ -58,6 +59,7 @@ vi.mock("./FolioBookView", () => ({
   ],
   pickDefaultCloth: () => "#5c1f22",
   createFolioBookView: (opts: {
+    onEraseStrokes?: (erased: ReadonlyMap<number, ReadonlySet<string>>) => void;
     container: HTMLElement;
     lighting: string;
     appearance?: { material: string; cloth: string; paper: string; tiltDeg?: number };
@@ -73,6 +75,7 @@ vi.mock("./FolioBookView", () => ({
       opts.onWebGLUnavailable?.();
       return null;
     }
+    folioMock.onEraseStrokes = opts.onEraseStrokes ?? null;
     folioMock.instances += 1;
     folioMock.lastLighting = opts.lighting;
     if (opts.appearance) folioMock.lastAppearance = { ...folioMock.lastAppearance, ...opts.appearance };
@@ -283,6 +286,7 @@ beforeEach(() => {
   folioMock.lastAnnotationsCount = 0;
   folioMock.lastBookmarkCount = 0;
   folioMock.lastAppearance = { material: "cloth", cloth: "#5c1f22", paper: "wove", tiltDeg: 0, readingDirection: "ltr" };
+  folioMock.onEraseStrokes = null;
   folioMock.lastTool = "read";
   folioMock.lastInkColor = "#1d4ed8";
   folioMock.resetCalls = 0;
@@ -693,6 +697,19 @@ describe("PrivatePdfReaderModal", () => {
     }
   });
 
+  it("saves a multi-stroke eraser gesture once and restores every stroke with one Undo", async () => {
+    const strokes = ["ink-a", "ink-b"].map((id) => ({ id, tool: "pen", color: "#1d4ed8", width: 0.0035, opacity: 0.95, points: [[0.1, 0.2], [0.5, 0.6]] }));
+    apiMock.getAnnotations.mockResolvedValue({ pdf_id: samplePdf.id, version: "0", bookmarks: [], pages: { "1": strokes } });
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} onClose={vi.fn()} />);
+    await waitFor(() => expect(folioMock.lastAnnotationsCount).toBe(2));
+    act(() => folioMock.onEraseStrokes?.(new Map([[1, new Set(["ink-a", "ink-b"])]])));
+    expect(folioMock.lastAnnotationsCount).toBe(0);
+    await waitFor(() => expect(apiMock.putAnnotations).toHaveBeenCalledTimes(1));
+    expect(apiMock.putAnnotations.mock.calls[0]![3].pages).toEqual({});
+    fireEvent.click(screen.getByRole("button", { name: /undo annotation/i }));
+    expect(folioMock.lastAnnotationsCount).toBe(2);
+    expect(screen.getByRole("button", { name: /undo annotation/i })).toBeDisabled();
+  });
   it("supports personal bookmarks, undo/redo, and debounced private server persistence", async () => {
     render(
       <PrivatePdfReaderModal

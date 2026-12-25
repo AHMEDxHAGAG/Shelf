@@ -30,6 +30,24 @@ export function boundStrokePoints(points: PDFAnnotationStroke["points"]): PDFAnn
   );
 }
 
+export function eraseStrokesFromPages(
+  pages: Record<string, PDFAnnotationStroke[]>,
+  erased: ReadonlyMap<number, ReadonlySet<string>>,
+): Record<string, PDFAnnotationStroke[]> {
+  let next = pages;
+  for (const [page, ids] of erased) {
+    const key = String(page);
+    const list = pages[key];
+    if (!list) continue;
+    const kept = list.filter((stroke) => !ids.has(stroke.id));
+    if (kept.length === list.length) continue;
+    if (next === pages) next = { ...pages };
+    if (kept.length > 0) next[key] = kept;
+    else delete next[key];
+  }
+  return next;
+}
+
 export const TOOL_DEFAULTS: Record<DrawingTool, { color: string; width: number; opacity: number }> = {
   pen: { color: "#1d4ed8", width: 0.0035, opacity: 0.95 },
   pencil: { color: "#334155", width: 0.0028, opacity: 0.68 },
