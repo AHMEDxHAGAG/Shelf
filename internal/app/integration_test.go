@@ -194,6 +194,17 @@ func TestGoogleProfileSyncAfterIdentityMigration(t *testing.T) {
 	if _, err := database.Exec(t.Context(), string(controlsScript)); err != nil {
 		t.Fatal(err)
 	}
+	collectionsScript, err := migrations.Migrations.ReadFile("migrations/0012_collections.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(collectionsScript)); err != nil {
+		t.Fatal(err)
+	}
+	collectionsDown, err := migrations.Migrations.ReadFile("migrations/0012_collections.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
 	reviewsScript, err := migrations.Migrations.ReadFile("migrations/0013_reviews.up.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -227,6 +238,9 @@ func TestGoogleProfileSyncAfterIdentityMigration(t *testing.T) {
 			t.Error(err)
 		}
 		if _, err := database.Exec(ctx, string(reviewsDown)); err != nil {
+			t.Error(err)
+		}
+		if _, err := database.Exec(ctx, string(collectionsDown)); err != nil {
 			t.Error(err)
 		}
 		if _, err := database.Exec(ctx, string(controlsDown)); err != nil {

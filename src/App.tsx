@@ -8,7 +8,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { ArrowLeftRight, ArrowRight, Bell, BookOpen, ChevronDown, Keyboard, Library, List, Mail, Pencil, Plus, Search, Settings2, Trash2, Users, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, Bell, BookOpen, ChevronDown, FolderOpen, Keyboard, Library, List, Mail, Pencil, Plus, Search, Settings2, Trash2, Users, Volume2, VolumeX } from "lucide-react";
 import { animate } from "motion";
 import { ApiError, api, onSessionInvalidated } from "@/api/client";
 import type { components } from "@/api/generated/schema";
@@ -20,6 +20,7 @@ import {
 import { SelectedBook } from "@/features/bookDetail/SelectedBook";
 import { AddBookDialog } from "@/features/bookForm";
 import { CatalogTransferDialog } from "@/features/catalogTransfer";
+import { CollectionsDialogContent, useCollections } from "@/features/collections";
 import { InvitesPanel, JoinSpacePage, clearInviteToken } from "@/features/invites";
 import { ActivityPanel, useActivityUnread } from "@/features/activity";
 import { MembersPanel } from "@/features/members";
@@ -37,6 +38,7 @@ import {
 import { Shelf3D } from "@/features/shelf/Shelf3D";
 import {
   SHELF_SORT_OPTIONS,
+  collectShelfTags,
   describeActiveShelfFilters,
   filterAndSortBooks,
   formatShelfResultSummary,
@@ -70,7 +72,7 @@ type Space = components["schemas"]["Space"];
 type Profile = components["schemas"]["Profile"];
 type Invite = components["schemas"]["Invite"];
 type Card = components["schemas"]["Card"];
-type ModalPanel = "rename" | "delete-space" | "transfer" | "activity";
+type ModalPanel = "rename" | "delete-space" | "transfer" | "activity" | "collections";
 type Panel = RoutePanel | ModalPanel;
 type ShelfView = "shelf" | "index";
 type Navigation = ReturnType<typeof useShelfRoute>["navigate"];
@@ -660,6 +662,9 @@ function SpaceWorkspace({
   const flags = membership.flags;
   const trashCount = useTrashCount(space.id, flags.can_delete_books);
   const activityUnread = useActivityUnread(space.id, snapshot?.revision ?? space.revision);
+  const { collections, setCollections } = useCollections(space.id, snapshot?.revision ?? space.revision);
+  const [collectionFilter, setCollectionFilter] = useState("all");
+  const [tagFilter, setTagFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<ReadingStatusFilter>("all");
   const [readerFilter, setReaderFilter] = useState<ReaderFilter>("all");
@@ -911,15 +916,36 @@ function SpaceWorkspace({
     setStatusFilter("all");
     setReaderFilter("all");
     setNoChaptersOnly(false);
+    setCollectionFilter("all");
+    setTagFilter("all");
   }
 
+  const availableTags = useMemo(
+    () => collectShelfTags(snapshot?.books ?? []),
+    [snapshot?.books],
+  );
+  const activeCollection = useMemo(
+    () => (collectionFilter !== "all" ? collections.find((c) => c.id === collectionFilter) : undefined),
+    [collectionFilter, collections],
+  );
+  const collectionBookIds = useMemo(
+    () => (activeCollection ? new Set(activeCollection.book_ids) : null),
+    [activeCollection],
+  );
+
   const hasNonSearchFilters =
-    statusFilter !== "all" || readerFilter !== "all" || noChaptersOnly;
+    statusFilter !== "all" ||
+    readerFilter !== "all" ||
+    noChaptersOnly ||
+    collectionFilter !== "all" ||
+    tagFilter !== "all";
   const hasFilters = hasActiveShelfFilters({
     query,
     statusFilter,
     readerFilter,
     noChaptersOnly,
+    tagFilter,
+    collectionBookIds,
   });
   const activeFilterLabels = useMemo(
     () =>
@@ -956,9 +982,11 @@ function SpaceWorkspace({
       statusFilter,
       readerFilter,
       noChaptersOnly,
+      tagFilter,
+      collectionBookIds,
       sort,
     });
-  }, [noChaptersOnly, profile.id, query, readerFilter, snapshot, sort, statusFilter]);
+  }, [collectionBookIds, noChaptersOnly, profile.id, query, readerFilter, snapshot, sort, statusFilter, tagFilter]);
   const resultSummary = snapshot && books
     ? formatShelfResultSummary(books.length, snapshot.books.length, hasFilters)
     : "";
@@ -1145,7 +1173,7 @@ function SpaceWorkspace({
               type="search"
               aria-label="Search shelf"
               aria-keyshortcuts="/ Control+k Meta+k"
-              placeholder="Search title or author..."
+              placeholder="Search title, author, tag, or series..."
               className="h-full min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-muted/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-transparent forced-colors:focus-visible:outline-[Highlight]"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -1196,6 +1224,36 @@ function SpaceWorkspace({
           >
             No chapters
           </button>
+          {collections.length > 0 && (
+            <select
+              aria-label="Filter by collection"
+              value={activeCollection ? activeCollection.id : "all"}
+              onChange={(event) => setCollectionFilter(event.target.value)}
+              className="h-10 rounded-lg border border-line bg-surface/90 px-2.5 text-xs font-medium text-ink focus:border-accent focus:outline-none"
+            >
+              <option value="all">All collections</option>
+              {collections.map((collection) => (
+                <option key={collection.id} value={collection.id}>
+                  {collection.name} ({collection.book_count})
+                </option>
+              ))}
+            </select>
+          )}
+          {availableTags.length > 0 && (
+            <select
+              aria-label="Filter by tag"
+              value={tagFilter}
+              onChange={(event) => setTagFilter(event.target.value)}
+              className="h-10 rounded-lg border border-line bg-surface/90 px-2.5 text-xs font-medium text-ink focus:border-accent focus:outline-none"
+            >
+              <option value="all">All tags</option>
+              {availableTags.map((tag) => (
+                <option key={tag} value={tag}>
+                  #{tag}
+                </option>
+              ))}
+            </select>
+          )}
           <select
             aria-label="Sort books"
             value={sort}
@@ -1308,6 +1366,18 @@ function SpaceWorkspace({
                     <Pencil size={14} className="text-muted" aria-hidden="true" /> Rename space
                   </Button>
                 )}
+                <Button
+                  role="menuitem"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setSettings(false);
+                    setModalPanel("collections");
+                  }}
+                  className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
+                >
+                  <FolderOpen size={14} className="text-muted" aria-hidden="true" /> Collections
+                </Button>
                 <Button
                   role="menuitem"
                   size="sm"
@@ -1477,6 +1547,8 @@ function SpaceWorkspace({
             onClose={closeBook}
             onChanged={invalidate}
             onOpenPortfolio={onOpenPortfolio}
+            collections={collections}
+            onCollectionsChange={setCollections}
             initialChapterId={resumeTarget?.bookId === selectedBookId ? resumeTarget.chapterId : null}
             openToChapters={resumeTarget?.bookId === selectedBookId}
           />
@@ -1493,6 +1565,19 @@ function SpaceWorkspace({
         canAddBooks={flags.can_add_books}
         returnFocusRef={shortcutsButtonRef}
       />
+      {!selectedBookId && panel === "collections" && (
+        <Dialog open onClose={() => closePanel()} returnFocusRef={manageButtonRef} title="Collections" size="md">
+          <CollectionsDialogContent
+            spaceId={space.id}
+            collections={collections}
+            canEditBooks={flags.can_edit_books}
+            activeCollectionId={collectionFilter}
+            onSelectCollection={setCollectionFilter}
+            onCollectionsChange={setCollections}
+            onClose={() => closePanel()}
+          />
+        </Dialog>
+      )}
       {!selectedBookId && panel === "activity" && (
         <Dialog open onClose={() => closePanel()} returnFocusRef={activityButtonRef} title="Activity" size="md">
           <ActivityPanel
@@ -1596,7 +1681,7 @@ function SpaceWorkspace({
               onBookSound={onBookOpenSound}
             />
           ) : <Shelf3D books={books} membersById={membersById} selectedBookId={selectedBookId}
-            resetKey={`${query}|${statusFilter}|${readerFilter}|${noChaptersOnly}|${sort}`}
+            resetKey={`${query}|${statusFilter}|${readerFilter}|${noChaptersOnly}|${collectionFilter}|${tagFilter}|${sort}`}
             onSelectBook={selectBook} onBookSound={onBookOpenSound} />
         ) : (
           <div className="shelf3d" role="status">

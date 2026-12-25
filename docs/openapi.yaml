@@ -42,6 +42,8 @@ tags:
     description: Soft-delete, restore, search, and permanently delete books.
   - name: activity
     description: Read space activity feed events.
+  - name: collections
+    description: Organize books into named collections within a space.
 x-shelf-permissions:
   public: Anonymous access is permitted.
   U: Authenticated bearer subject.
@@ -2691,6 +2693,210 @@ paths:
         '429':
           $ref: '#/components/responses/RateLimited'
       security: []
+  /spaces/{spaceId}/collections:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [collections]
+      summary: List collections in a space
+      operationId: listCollections
+      x-shelf-permission: M
+      responses:
+        '200':
+          description: Collections ordered by position, creation time, and ID.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Collection'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [collections]
+      summary: Create a collection in a space
+      operationId: createCollection
+      x-shelf-permission: E
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCollection'
+      responses:
+        '201':
+          description: The created collection.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Collection'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          description: A collection with this name already exists in the space.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/collections/{collectionId}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/CollectionId'
+    patch:
+      tags: [collections]
+      summary: Update a collection
+      operationId: updateCollection
+      x-shelf-permission: E
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCollection'
+      responses:
+        '200':
+          description: The updated collection.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Collection'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          description: A collection with this name already exists in the space.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [collections]
+      summary: Delete a collection
+      operationId: deleteCollection
+      x-shelf-permission: E
+      responses:
+        '204':
+          description: Collection deleted.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/collections/{collectionId}/books/{bookId}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/CollectionId'
+      - $ref: '#/components/parameters/BookId'
+    put:
+      tags: [collections]
+      summary: Add a book to a collection
+      operationId: addBookToCollection
+      x-shelf-permission: E
+      responses:
+        '204':
+          description: Book added to collection.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [collections]
+      summary: Remove a book from a collection
+      operationId: removeBookFromCollection
+      x-shelf-permission: E
+      responses:
+        '204':
+          description: Book removed from collection.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /ready:
     get:
       tags: [auth]
@@ -2778,6 +2984,14 @@ components:
       in: path
       required: true
       description: Chapter UUID.
+      schema:
+        type: string
+        format: uuid
+    CollectionId:
+      name: collectionId
+      in: path
+      required: true
+      description: Collection UUID.
       schema:
         type: string
         format: uuid
@@ -3882,6 +4096,21 @@ components:
           $ref: '#/components/schemas/Metadata/properties/ol_work_id'
         cover_id:
           $ref: '#/components/schemas/Metadata/properties/cover_id'
+        tags:
+          type: array
+          maxItems: 25
+          items:
+            type: string
+            minLength: 1
+            maxLength: 40
+            pattern: \S
+        series_name:
+          type: [string, 'null']
+          maxLength: 200
+        series_number:
+          type: [number, 'null']
+          exclusiveMinimum: 0
+          maximum: 9999.99
       minProperties: 1
     Decision:
       type: object
@@ -4434,6 +4663,14 @@ components:
             $ref: '#/components/schemas/Reader'
         has_chapters:
           type: boolean
+        tags:
+          type: array
+          items:
+            type: string
+        series_name:
+          type: [string, 'null']
+        series_number:
+          type: [number, 'null']
     DeletedCard:
       type: object
       additionalProperties: false
@@ -4462,6 +4699,16 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Reader'
+        has_chapters:
+          type: boolean
+        tags:
+          type: array
+          items:
+            type: string
+        series_name:
+          type: [string, 'null']
+        series_number:
+          type: [number, 'null']
         deleted_at:
           type: string
           format: date-time
@@ -4497,6 +4744,16 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Reader'
+        has_chapters:
+          type: boolean
+        tags:
+          type: array
+          items:
+            type: string
+        series_name:
+          type: [string, 'null']
+        series_number:
+          type: [number, 'null']
         description:
           type: [string, 'null']
           maxLength: 10000
@@ -4844,6 +5101,76 @@ components:
           minLength: 1
           description: Open Library numeric cover ID as a string or a Google volume ID. Supply the provider
             reference from a hit.
+    Collection:
+      type: object
+      additionalProperties: false
+      required: [id, space_id, name, description, position, book_count, book_ids, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        space_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        description:
+          type: [string, 'null']
+          maxLength: 1000
+        position:
+          type: integer
+          minimum: 0
+        book_count:
+          type: integer
+          minimum: 0
+        book_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        created_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          format: date-time
+          pattern: Z$
+    CreateCollection:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        description:
+          type: [string, 'null']
+          maxLength: 1000
+        position:
+          type: integer
+          minimum: 0
+    UpdateCollection:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        description:
+          type: [string, 'null']
+          maxLength: 1000
+        position:
+          type: integer
+          minimum: 0
     UpdateBook:
       type: object
       additionalProperties: false
@@ -5144,6 +5471,21 @@ components:
         code:
           type: string
           const: handle_taken
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+    DuplicateCollectionError:
+      type: object
+      description: A collection with this name already exists in this space.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: duplicate_collection
         message:
           type: string
           minLength: 1
@@ -5565,6 +5907,7 @@ components:
             - $ref: '#/components/schemas/UnavailableError'
             - $ref: '#/components/schemas/NotFoundError'
             - $ref: '#/components/schemas/HandleTakenError'
+            - $ref: '#/components/schemas/DuplicateCollectionError'
             - $ref: '#/components/schemas/InviteUnavailableError'
             - $ref: '#/components/schemas/DuplicateBookError'
             - $ref: '#/components/schemas/PossibleDuplicateError'

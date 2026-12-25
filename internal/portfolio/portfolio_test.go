@@ -654,6 +654,7 @@ func testIntegrationDB(t *testing.T) *db.DB {
 		"migrations/0008_reading_status.up.sql",
 		"migrations/0009_page_tracking.up.sql",
 		"migrations/0011_portfolio_controls.up.sql",
+		"migrations/0012_collections.up.sql",
 		"migrations/0013_reviews.up.sql",
 		"migrations/0014_activity.up.sql",
 	}
@@ -672,6 +673,7 @@ func testIntegrationDB(t *testing.T) *db.DB {
 		for _, file := range []string{
 			"migrations/0014_activity.down.sql",
 			"migrations/0013_reviews.down.sql",
+			"migrations/0012_collections.down.sql",
 			"migrations/0011_portfolio_controls.down.sql",
 			"migrations/0009_page_tracking.down.sql",
 			"migrations/0008_reading_status.down.sql",

@@ -52,10 +52,12 @@ func lockBook(ctx context.Context, tx pgx.Tx, spaceID, bookID uuid.UUID, version
 	var b bookState
 	draft := &b.metadata
 	draft.Description.present, draft.OLWorkID.present, draft.CoverID.present = true, true, true
-	err := tx.QueryRow(ctx, `SELECT version, distinct_slot, title, author, norm_title, norm_author, description, ol_work_id, cover_id::text
+	draft.Tags.present, draft.SeriesName.present, draft.SeriesNumber.present = true, true, true
+	err := tx.QueryRow(ctx, `SELECT version, distinct_slot, title, author, norm_title, norm_author, description, ol_work_id, cover_id::text, tags, series_name, series_number::double precision
 		FROM shelf.books WHERE space_id=$1 AND id=$2 AND active=$3 FOR UPDATE`, spaceID, bookID, active).
 		Scan(&b.version, &b.slot, &draft.Title, &draft.Author, &draft.normTitle, &draft.normAuthor,
-			&draft.Description.value, &draft.OLWorkID.value, &draft.CoverID.value)
+			&draft.Description.value, &draft.OLWorkID.value, &draft.CoverID.value,
+			&draft.Tags.value, &draft.SeriesName.value, &draft.SeriesNumber.value)
 	if err == nil && b.version != version {
 		err = httpx.Stale(b.version)
 	}
@@ -80,16 +82,21 @@ func bookIdentity(ctx context.Context, tx pgx.Tx, spaceID, bookID uuid.UUID, dra
 }
 
 type metadataPatch struct {
-	Title       nullable[string] `json:"title"`
-	Author      nullable[string] `json:"author"`
-	Description nullable[string] `json:"description"`
-	OLWorkID    nullable[string] `json:"ol_work_id"`
-	CoverID     nullable[string] `json:"cover_id"`
+	Title        nullable[string]   `json:"title"`
+	Author       nullable[string]   `json:"author"`
+	Description  nullable[string]   `json:"description"`
+	OLWorkID     nullable[string]   `json:"ol_work_id"`
+	CoverID      nullable[string]   `json:"cover_id"`
+	Tags         nullable[[]string] `json:"tags"`
+	SeriesName   nullable[string]   `json:"series_name"`
+	SeriesNumber nullable[float64]  `json:"series_number"`
 }
 
 func (p metadataPatch) valid() bool {
-	return (p.Title.present || p.Author.present || p.Description.present || p.OLWorkID.present || p.CoverID.present) &&
-		(!p.Title.present || p.Title.value != nil) && (!p.Author.present || p.Author.value != nil)
+	return (p.Title.present || p.Author.present || p.Description.present || p.OLWorkID.present || p.CoverID.present ||
+		p.Tags.present || p.SeriesName.present || p.SeriesNumber.present) &&
+		(!p.Title.present || p.Title.value != nil) && (!p.Author.present || p.Author.value != nil) &&
+		(!p.Tags.present || p.Tags.value != nil)
 }
 
 func (p metadataPatch) apply(draft *bookDraft) {
@@ -107,6 +114,15 @@ func (p metadataPatch) apply(draft *bookDraft) {
 	}
 	if p.CoverID.present {
 		draft.CoverID = p.CoverID
+	}
+	if p.Tags.present {
+		draft.Tags = p.Tags
+	}
+	if p.SeriesName.present {
+		draft.SeriesName = p.SeriesName
+	}
+	if p.SeriesNumber.present {
+		draft.SeriesNumber = p.SeriesNumber
 	}
 }
 
@@ -180,10 +196,14 @@ func (r routes) update(w http.ResponseWriter, req *http.Request) {
 				}
 			}
 		}
+		tags := []string{}
+		if draft.Tags.value != nil {
+			tags = *draft.Tags.value
+		}
 		_, err = tx.Exec(ctx, `UPDATE shelf.books SET title=$3, author=$4, norm_title=$5, norm_author=$6,
-			description=$7, ol_work_id=$8, cover_id=$9, distinct_slot=$10, version=version+1 WHERE space_id=$1 AND id=$2`,
+			description=$7, ol_work_id=$8, cover_id=$9, distinct_slot=$10, tags=$11, series_name=$12, series_number=$13, version=version+1 WHERE space_id=$1 AND id=$2`,
 			spaceID, bookID, strings.TrimSpace(draft.Title), strings.TrimSpace(draft.Author), draft.normTitle, draft.normAuthor,
-			draft.Description.value, draft.OLWorkID.value, draft.coverID, slot)
+			draft.Description.value, draft.OLWorkID.value, draft.coverID, slot, tags, normalizeOptionalText(draft.SeriesName.value), draft.SeriesNumber.value)
 		if err != nil {
 			return err
 		}

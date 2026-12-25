@@ -74,16 +74,19 @@ type decision struct {
 }
 
 type bookDraft struct {
-	Title       string           `json:"title"`
-	Author      string           `json:"author"`
-	Description nullable[string] `json:"description"`
-	OLWorkID    nullable[string] `json:"ol_work_id"`
-	CoverID     nullable[string] `json:"cover_id"`
-	Edition     editionDraft     `json:"edition"`
-	Decision    *decision        `json:"decision,omitempty"`
-	normTitle   string
-	normAuthor  string
-	coverID     *uuid.UUID
+	Title        string             `json:"title"`
+	Author       string             `json:"author"`
+	Description  nullable[string]   `json:"description"`
+	OLWorkID     nullable[string]   `json:"ol_work_id"`
+	CoverID      nullable[string]   `json:"cover_id"`
+	Tags         nullable[[]string] `json:"-"`
+	SeriesName   nullable[string]   `json:"-"`
+	SeriesNumber nullable[float64]  `json:"-"`
+	Edition      editionDraft       `json:"edition"`
+	Decision     *decision          `json:"decision,omitempty"`
+	normTitle    string
+	normAuthor   string
+	coverID      *uuid.UUID
 }
 
 func identityKey(value string) string {
@@ -174,6 +177,24 @@ func (b *bookDraft) validateMetadata() error {
 		} else {
 			fields = append(fields, "cover_id")
 		}
+	}
+	if b.Tags.present {
+		if b.Tags.value == nil {
+			fields = append(fields, "tags")
+		} else if normalized, ok := normalizeTags(*b.Tags.value); ok {
+			b.Tags.value = &normalized
+		} else {
+			fields = append(fields, "tags")
+		}
+	}
+	if b.SeriesName.present {
+		b.SeriesName.value = normalizeOptionalText(b.SeriesName.value)
+		if !validSeriesName(b.SeriesName.value) {
+			fields = append(fields, "series_name")
+		}
+	}
+	if b.SeriesNumber.present && !validSeriesNumber(b.SeriesNumber.value) {
+		fields = append(fields, "series_number")
 	}
 	if b.Decision != nil && !b.Decision.valid() {
 		fields = append(fields, "decision")
