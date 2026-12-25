@@ -81,13 +81,14 @@ func Register(mux policy.Registrar, database *db.DB) {
 	mux.HandleFunc("POST /api/v1/study/sessions/{id}/pause", r.pauseSession)
 	mux.HandleFunc("POST /api/v1/study/sessions/{id}/resume", r.resumeSession)
 	mux.HandleFunc("POST /api/v1/study/sessions/{id}/finish", r.finishSession)
+	mux.HandleFunc("DELETE /api/v1/study/sessions/{id}", r.deleteSession)
 	mux.HandleFunc("PATCH /api/v1/study/privacy", r.updatePrivacy)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/study-leaderboard", r.leaderboard)
 }
 
 func (r routes) active(w http.ResponseWriter, req *http.Request) {
 	sub := auth.Subject(req.Context())
-	resp := ActiveResponse{ShareStudyTime: true}
+	resp := ActiveResponse{ShareStudyTime: false}
 	err := r.database.Snapshot(req.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		var share bool
 		if err := tx.QueryRow(ctx, `SELECT share_study_time FROM shelf.profiles WHERE id = $1`, sub).Scan(&share); err != nil {
@@ -368,6 +369,30 @@ func (r routes) finishSession(w http.ResponseWriter, req *http.Request) {
 	httpx.JSON(w, http.StatusOK, updated)
 }
 
+func (r routes) deleteSession(w http.ResponseWriter, req *http.Request) {
+	sessionID, err := httpx.PathUUID(req, "id")
+	if err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	sub := auth.Subject(req.Context())
+	err = r.database.Transaction(req.Context(), pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM shelf.study_sessions WHERE id = $1 AND user_id = $2`, sessionID, sub)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return httpx.Unavailable
+		}
+		return nil
+	})
+	if err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (r routes) updatePrivacy(w http.ResponseWriter, req *http.Request) {
 	sub := auth.Subject(req.Context())
 	var body struct {
@@ -439,6 +464,7 @@ func (r routes) leaderboard(w http.ResponseWriter, req *http.Request) {
 			JOIN shelf.profiles p ON p.id = m.user_id
 			LEFT JOIN shelf.study_sessions ss
 			  ON ss.user_id = m.user_id
+			 AND ss.space_id = $1
 			 AND ss.status = 'completed'
 			 AND ($2::timestamptz IS NULL OR ss.updated_at >= $2)
 			WHERE m.space_id = $1

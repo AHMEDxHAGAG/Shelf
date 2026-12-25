@@ -43,6 +43,7 @@ var routeRules = map[string]routeRule{
 	"POST /api/v1/study/sessions/{id}/pause":                         {"U", NoMembership},
 	"POST /api/v1/study/sessions/{id}/resume":                        {"U", NoMembership},
 	"POST /api/v1/study/sessions/{id}/finish":                        {"U", NoMembership},
+	"DELETE /api/v1/study/sessions/{id}":                             {"U", NoMembership},
 	"PATCH /api/v1/study/privacy":                                    {"U", NoMembership},
 	"GET /api/v1/portfolios/{handle}":                     {"public", NoMembership},
 	"GET /api/v1/avatars/{avatarId}":                      {"public", NoMembership},

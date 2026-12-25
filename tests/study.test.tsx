@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken, confirmSession, setAccessToken } from "@/api/client";
 import {
   SpaceStudyLeaderboard,
+  StudyPanel,
   StudyTimerPanel,
   computeLiveElapsedSeconds,
   formatClock,
@@ -120,13 +121,14 @@ describe("StudyTimerPanel", () => {
       target: { value: "Systems Design Ch. 3" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
-    await waitFor(() => expect(onStart).toHaveBeenCalledWith("Systems Design Ch. 3"));
+    await waitFor(() => expect(onStart).toHaveBeenCalledWith("Systems Design Ch. 3", null));
 
     fireEvent.click(screen.getByRole("switch", { name: "Share study time on leaderboards" }));
     expect(onTogglePrivacy).toHaveBeenCalledWith(false);
   });
 
-  it("renders pause and finish controls when running", () => {
+  it("renders pause, finish, and two-step discard controls when running and allows deleting history", async () => {
+    const onDelete = vi.fn(async () => true);
     const running: StudySession = {
       id: "11111111-1111-1111-1111-111111111111",
       user_id: "me-1",
@@ -140,17 +142,25 @@ describe("StudyTimerPanel", () => {
       created_at: "2026-12-25T12:00:00.000Z",
       updated_at: "2026-12-25T12:00:00.000Z",
     };
+    const completed: StudySession = {
+      ...running,
+      id: "33333333-3333-3333-3333-333333333333",
+      label: "Accidental Timer",
+      status: "completed",
+      last_resumed_at: null,
+    };
     render(
       <StudyTimerPanel
         session={running}
         elapsedSeconds={65}
-        shareStudyTime
-        history={[]}
+        shareStudyTime={false}
+        history={[completed]}
         busy={false}
         onStart={vi.fn(async () => null)}
         onPause={vi.fn(async () => null)}
         onResume={vi.fn(async () => null)}
         onFinish={vi.fn(async () => null)}
+        onDelete={onDelete}
         onTogglePrivacy={vi.fn(async () => null)}
       />,
     );
@@ -158,7 +168,57 @@ describe("StudyTimerPanel", () => {
     expect(screen.getByText("00:01:05")).toBeInTheDocument();
     expect(screen.getByText("Active Focus")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Finish" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /finish & save/i })).toBeInTheDocument();
+
+    // Two-step discard confirmation prevents accidental loss
+    fireEvent.click(screen.getByRole("button", { name: "Discard session" }));
+    expect(onDelete).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(onDelete).toHaveBeenCalledWith(running.id));
+
+    // Delete completed entry from history
+    fireEvent.click(screen.getByRole("button", { name: /delete study session accidental timer/i }));
+    await waitFor(() => expect(onDelete).toHaveBeenCalledWith(completed.id));
+  });
+});
+
+describe("StudyPanel tabs", () => {
+  it("switches between Timer and Leaderboard tabs cleanly", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          period: "week",
+          viewer_opted_in: false,
+          entries: [],
+        }),
+      ),
+    );
+    const onTogglePrivacy = vi.fn(async () => true);
+
+    render(
+      <StudyPanel
+        spaceId="space-1"
+        currentUserId="me-1"
+        session={null}
+        elapsedSeconds={0}
+        shareStudyTime={false}
+        history={[]}
+        busy={false}
+        onStart={vi.fn(async () => null)}
+        onPause={vi.fn(async () => null)}
+        onResume={vi.fn(async () => null)}
+        onFinish={vi.fn(async () => null)}
+        onDelete={vi.fn(async () => true)}
+        onTogglePrivacy={onTogglePrivacy}
+      />,
+    );
+
+    expect(screen.getByRole("tab", { name: "Timer" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("tab", { name: "Leaderboard" }));
+    await waitFor(() => expect(screen.getByText(/No study time shared yet/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /share my time/i }));
+    await waitFor(() => expect(onTogglePrivacy).toHaveBeenCalledWith(true));
   });
 });
 
@@ -211,17 +271,13 @@ describe("SpaceStudyLeaderboard", () => {
     render(<SpaceStudyLeaderboard spaceId="space-1" currentUserId="me-1" />);
 
     await waitFor(() => expect(screen.getByText("Bob Scholar")).toBeInTheDocument());
-    expect(screen.getByText("#1")).toBeInTheDocument();
-    expect(screen.getByText("2h")).toBeInTheDocument();
-    expect(screen.getByText("Alice Reader")).toBeInTheDocument();
-    expect(screen.getByText("(you)")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "This week" }));
-    await waitFor(() =>
-      expect(
-        screen.getByText(/You are opted out of shared leaderboards/i),
-      ).toBeInTheDocument(),
-    );
+    expect(screen.getByText("1")).toBeInTheDocument();
     expect(screen.getByText("1h")).toBeInTheDocument();
+    expect(screen.getByText(/Your study time is private/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "All time" }));
+    await waitFor(() => expect(screen.getByText("Alice Reader")).toBeInTheDocument());
+    expect(screen.getByText("2h")).toBeInTheDocument();
+    expect(screen.getByText("(you)")).toBeInTheDocument();
   });
 });

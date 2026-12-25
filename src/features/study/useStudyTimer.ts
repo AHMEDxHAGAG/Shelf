@@ -9,7 +9,7 @@ export interface UseStudyTimerOptions {
 
 export function useStudyTimer({ enabled = true, spaceId }: UseStudyTimerOptions = {}) {
   const [session, setSession] = useState<StudySession | null>(null);
-  const [shareStudyTime, setShareStudyTime] = useState(true);
+  const [shareStudyTime, setShareStudyTime] = useState(false);
   const [history, setHistory] = useState<StudySession[]>([]);
   const [loading, setLoading] = useState(enabled);
   const [busy, setBusy] = useState(false);
@@ -145,6 +145,29 @@ export function useStudyTimer({ enabled = true, spaceId }: UseStudyTimerOptions 
     return null;
   }, [session]);
 
+  const remove = useCallback(
+    async (sessionId: string) => {
+      setBusy(true);
+      setError(undefined);
+      try {
+        await api.DELETE("/study/sessions/{id}", {
+          params: { path: { id: sessionId } },
+        });
+        if (session?.id === sessionId) {
+          setSession(null);
+        }
+        setHistory((prev) => prev.filter((item) => item.id !== sessionId));
+        return true;
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : "Could not delete study session.");
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [session?.id],
+  );
+
   const setPrivacy = useCallback(async (nextShare: boolean) => {
     setBusy(true);
     setError(undefined);
@@ -177,6 +200,7 @@ export function useStudyTimer({ enabled = true, spaceId }: UseStudyTimerOptions 
     pause,
     resume,
     finish,
+    remove,
     setPrivacy,
   };
 }

@@ -1,5 +1,5 @@
 ALTER TABLE shelf.profiles
-  ADD COLUMN share_study_time boolean NOT NULL DEFAULT true;
+  ADD COLUMN share_study_time boolean NOT NULL DEFAULT false;
 
 CREATE TABLE shelf.study_sessions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -25,3 +25,7 @@ CREATE INDEX study_sessions_user_history_idx
 CREATE INDEX study_sessions_completed_user_idx
   ON shelf.study_sessions (user_id, updated_at)
   WHERE status = 'completed';
+
+CREATE INDEX study_sessions_space_completed_idx
+  ON shelf.study_sessions (space_id, user_id, updated_at)
+  WHERE status = 'completed' AND space_id IS NOT NULL;

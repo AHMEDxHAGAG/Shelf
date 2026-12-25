@@ -8,7 +8,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { ArrowLeftRight, ArrowRight, Bell, BookOpen, ChevronDown, FolderOpen, Keyboard, Library, List, Mail, Pencil, Plus, Search, Settings2, Timer, Trash2, Trophy, Users, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, Bell, BookOpen, ChevronDown, FolderOpen, Keyboard, Library, List, Mail, Pencil, Plus, Search, Settings2, Timer, Trash2, Users, Volume2, VolumeX } from "lucide-react";
 import { animate } from "motion";
 import { ApiError, api, onSessionInvalidated } from "@/api/client";
 import type { components } from "@/api/generated/schema";
@@ -56,8 +56,7 @@ import {
   SpaceSwitcher,
 } from "@/features/spaces";
 import {
-  SpaceStudyLeaderboard,
-  StudyTimerPanel,
+  StudyPanel,
   formatClock,
   useStudyTimer,
 } from "@/features/study";
@@ -710,7 +709,6 @@ function SpaceWorkspace({
   const shortcutsButtonRef = useRef<HTMLButtonElement>(null);
   const activityButtonRef = useRef<HTMLButtonElement>(null);
   const studyTimerButtonRef = useRef<HTMLButtonElement>(null);
-  const leaderboardButtonRef = useRef<HTMLButtonElement>(null);
   const manageRef = useRef<HTMLDivElement>(null);
   const manageButtonRef = useRef<HTMLButtonElement>(null);
   const manageMenuRef = useRef<HTMLDivElement>(null);
@@ -1316,9 +1314,9 @@ function SpaceWorkspace({
             aria-label={
               studyTimer.session
                 ? `Study timer, ${formatClock(studyTimer.elapsedSeconds)}`
-                : "Study timer"
+                : "Study"
             }
-            title="Study timer"
+            title="Study timer & leaderboard"
             onClick={() => setModalPanel("study-timer")}
             className={
               studyTimer.session
@@ -1326,22 +1324,14 @@ function SpaceWorkspace({
                 : "gap-1.5 px-2.5 text-xs font-medium text-muted hover:text-ink"
             }
           >
-            <Timer size={15} aria-hidden="true" />
-            <span className="font-mono tabular-nums">
+            {studyTimer.session?.status === "running" ? (
+              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
+            ) : (
+              <Timer size={15} aria-hidden="true" />
+            )}
+            <span className={studyTimer.session ? "font-mono tabular-nums" : ""}>
               {studyTimer.session ? formatClock(studyTimer.elapsedSeconds) : "Study"}
             </span>
-          </Button>
-
-          <Button
-            ref={leaderboardButtonRef}
-            size="sm"
-            variant="ghost"
-            aria-label="Study leaderboard"
-            title="Study leaderboard"
-            onClick={() => setModalPanel("study-leaderboard")}
-            className="px-2 text-muted hover:text-ink"
-          >
-            <Trophy size={16} aria-hidden="true" />
           </Button>
 
           <Button
@@ -1653,16 +1643,28 @@ function SpaceWorkspace({
           />
         </Dialog>
       )}
-      {!selectedBookId && panel === "study-timer" && (
-        <Dialog open onClose={() => closePanel()} returnFocusRef={studyTimerButtonRef} title="Study timer" size="md">
-          <StudyTimerPanel
+      {!selectedBookId && (panel === "study-timer" || panel === "study-leaderboard") && (
+        <Dialog
+          open
+          onClose={() => closePanel()}
+          returnFocusRef={studyTimerButtonRef}
+          title="Study"
+          description="Log private focus sessions and optionally share this space's total time."
+          size="md"
+        >
+          <StudyPanel
+            spaceId={space.id}
+            currentUserId={profile.id}
+            initialTab={panel === "study-leaderboard" ? "leaderboard" : "timer"}
             session={studyTimer.session}
             elapsedSeconds={studyTimer.elapsedSeconds}
             shareStudyTime={studyTimer.shareStudyTime}
             history={studyTimer.history}
+            books={snapshot?.books.map((book) => ({ id: book.id, title: book.title }))}
             busy={studyTimer.busy}
             error={studyTimer.error}
-            onStart={(label) => studyTimer.start(label)}
+            refreshKey={leaderboardRefreshKey}
+            onStart={(label, bookId) => studyTimer.start(label, bookId)}
             onPause={() => studyTimer.pause()}
             onResume={() => studyTimer.resume()}
             onFinish={async () => {
@@ -1673,23 +1675,26 @@ function SpaceWorkspace({
               }
               return finished;
             }}
+            onDelete={async (sessionId) => {
+              const deleted = await studyTimer.remove(sessionId);
+              if (deleted) {
+                setLeaderboardRefreshKey((k) => k + 1);
+                showToast("Study session removed");
+              }
+              return deleted;
+            }}
             onTogglePrivacy={async (nextShare) => {
               const updated = await studyTimer.setPrivacy(nextShare);
               if (updated !== null) {
                 setLeaderboardRefreshKey((k) => k + 1);
-                showToast(updated ? "Study time shared on leaderboards" : "Study time hidden from leaderboards");
+                showToast(
+                  updated
+                    ? "Sharing your study time in this space"
+                    : "Study time set to private",
+                );
               }
               return updated;
             }}
-          />
-        </Dialog>
-      )}
-      {!selectedBookId && panel === "study-leaderboard" && (
-        <Dialog open onClose={() => closePanel()} returnFocusRef={leaderboardButtonRef} title="Study leaderboard" size="md">
-          <SpaceStudyLeaderboard
-            spaceId={space.id}
-            currentUserId={profile.id}
-            refreshKey={leaderboardRefreshKey}
           />
         </Dialog>
       )}

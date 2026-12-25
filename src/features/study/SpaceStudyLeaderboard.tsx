@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { EyeOff, Trophy } from "lucide-react";
+import { Eye, EyeOff, Trophy } from "lucide-react";
 import { api, ApiError } from "@/api/client";
-import { Avatar, ErrorBanner, LoadingState } from "@/ui";
+import { Avatar, Button, ErrorBanner, LoadingState } from "@/ui";
 import {
   formatDurationSummary,
   type StudyLeaderboardEntry,
@@ -12,17 +12,20 @@ export interface SpaceStudyLeaderboardProps {
   spaceId: string;
   currentUserId: string;
   refreshKey?: number;
+  onOptIn?: () => Promise<unknown>;
 }
 
 export function SpaceStudyLeaderboard({
   spaceId,
   currentUserId,
   refreshKey = 0,
+  onOptIn,
 }: SpaceStudyLeaderboardProps) {
-  const [period, setPeriod] = useState<StudyLeaderboardPeriod>("all");
+  const [period, setPeriod] = useState<StudyLeaderboardPeriod>("week");
   const [entries, setEntries] = useState<StudyLeaderboardEntry[]>([]);
-  const [viewerOptedIn, setViewerOptedIn] = useState(true);
+  const [viewerOptedIn, setViewerOptedIn] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [optingIn, setOptingIn] = useState(false);
   const [error, setError] = useState<string>();
 
   const load = useCallback(async () => {
@@ -47,18 +50,29 @@ export function SpaceStudyLeaderboard({
     void load();
   }, [load]);
 
+  async function handleOptIn() {
+    if (!onOptIn) return;
+    setOptingIn(true);
+    try {
+      await onOptIn();
+      await load();
+    } finally {
+      setOptingIn(false);
+    }
+  }
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div className="flex items-center justify-between gap-2">
         <div
           role="group"
           aria-label="Leaderboard period"
-          className="inline-flex rounded-lg border border-line bg-canvas p-0.5"
+          className="inline-flex rounded-lg border border-line/85 bg-canvas p-0.5"
         >
           {(
             [
-              { value: "all", label: "All time" },
               { value: "week", label: "This week" },
+              { value: "all", label: "All time" },
             ] as const
           ).map((opt) => {
             const active = period === opt.value;
@@ -70,8 +84,8 @@ export function SpaceStudyLeaderboard({
                 onClick={() => setPeriod(opt.value)}
                 className={
                   active
-                    ? "rounded-md bg-surface px-3 py-1 text-xs font-semibold text-ink shadow-[var(--shelf-shadow-sm)]"
-                    : "rounded-md px-3 py-1 text-xs font-medium text-muted hover:text-ink"
+                    ? "cursor-pointer rounded-md bg-surface px-3 py-1 text-xs font-semibold text-ink shadow-[var(--shelf-shadow-sm)]"
+                    : "cursor-pointer rounded-md px-3 py-1 text-xs font-medium text-muted transition-colors hover:text-ink"
                 }
               >
                 {opt.label}
@@ -80,16 +94,28 @@ export function SpaceStudyLeaderboard({
           })}
         </div>
         <span className="text-xs text-muted tabular-nums">
-          {entries.length} {entries.length === 1 ? "member" : "members"}
+          {entries.length} {entries.length === 1 ? "reader" : "readers"}
         </span>
       </div>
 
-      {!viewerOptedIn && (
-        <div className="flex items-start gap-2.5 rounded-xl border border-line bg-canvas/70 px-3.5 py-2.5 text-xs text-muted">
-          <EyeOff size={15} className="mt-0.5 shrink-0 text-muted" aria-hidden="true" />
-          <span>
-            You are opted out of shared leaderboards. Enable sharing in your Study Timer to appear here.
+      {!viewerOptedIn && !loading && (
+        <div className="flex flex-col gap-2.5 rounded-r-lg border-l-2 border-l-line bg-surface/65 py-3 pl-3.5 pr-4 text-xs text-muted sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            <EyeOff size={14} className="shrink-0" aria-hidden="true" />
+            <span>Your study time is private. Only this space&apos;s totals are shared if you opt in.</span>
           </span>
+          {onOptIn ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={optingIn}
+              onClick={() => void handleOptIn()}
+              className="shrink-0 self-start sm:self-auto"
+            >
+              <Eye size={13} className="text-accent" aria-hidden="true" />
+              Share my time
+            </Button>
+          ) : null}
         </div>
       )}
 
@@ -97,16 +123,16 @@ export function SpaceStudyLeaderboard({
 
       {loading ? (
         <LoadingState label="Loading study leaderboard..." />
-      ) : entries.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-line px-4 py-8 text-center">
-          <Trophy size={20} className="mx-auto mb-2 text-muted/70" aria-hidden="true" />
-          <p className="text-sm font-medium text-ink">No study time shared yet</p>
+      ) : error ? null : entries.length === 0 ? (
+        <div className="border-t border-b border-line/80 py-10 text-center">
+          <Trophy size={18} className="mx-auto mb-2 text-muted/65" aria-hidden="true" />
+          <p className="font-serif text-base font-medium text-ink">No study time shared yet</p>
           <p className="mt-1 text-xs text-muted">
-            Completed study sessions from opted-in members will appear here.
+            Completed sessions from opted-in members in this space will appear here.
           </p>
         </div>
       ) : (
-        <ol className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
+        <ol className="divide-y divide-line/80 border-t border-b border-line/80">
           {entries.map((entry) => {
             const isSelf = entry.user_id === currentUserId;
             return (
@@ -114,27 +140,25 @@ export function SpaceStudyLeaderboard({
                 key={entry.user_id}
                 className={
                   isSelf
-                    ? "flex items-center justify-between gap-3 bg-accent/[0.05] px-4 py-3"
-                    : "flex items-center justify-between gap-3 px-4 py-3"
+                    ? "flex items-center justify-between gap-3 bg-accent/[0.06] px-2 py-3 rounded-md"
+                    : "flex items-center justify-between gap-3 px-2 py-3"
                 }
               >
                 <div className="flex min-w-0 items-center gap-3">
                   <span
                     className={
                       entry.rank === 1
-                        ? "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--shelf-gold-soft)] text-xs font-bold text-[var(--shelf-gold-text)] tabular-nums"
-                        : entry.rank <= 3
-                          ? "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent/10 text-xs font-bold text-accent tabular-nums"
-                          : "inline-flex h-6 w-6 shrink-0 items-center justify-center text-xs font-semibold text-muted tabular-nums"
+                        ? "w-6 shrink-0 text-center font-serif text-base font-semibold text-[var(--shelf-gold-text)] tabular-nums"
+                        : "w-6 shrink-0 text-center font-serif text-sm text-muted tabular-nums"
                     }
                   >
-                    #{entry.rank}
+                    {entry.rank}
                   </span>
                   <Avatar name={entry.display_name} avatarUrl={entry.avatar_url} size="sm" />
-                  <span className="truncate text-sm font-medium text-ink">
+                  <span dir="auto" className="truncate text-sm font-medium text-ink">
                     {entry.display_name}
                     {isSelf ? (
-                      <span className="ml-1.5 text-xs font-normal text-muted">(you)</span>
+                      <span className="ml-1.5 text-xs font-normal text-accent">(you)</span>
                     ) : null}
                   </span>
                 </div>
@@ -146,6 +170,10 @@ export function SpaceStudyLeaderboard({
           })}
         </ol>
       )}
+
+      <p className="text-[11px] text-muted">
+        Totals reflect completed study sessions logged inside this space only.
+      </p>
     </div>
   );
 }

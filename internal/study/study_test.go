@@ -127,7 +127,7 @@ func TestStudyLifecycleAndReloadProofTime(t *testing.T) {
 	spaceID := seedProfilesAndSpace(t, database)
 	handler := newTestHandler(database)
 
-	// 1. Initially no active session, share_study_time defaults to true
+	// 1. Initially no active session, share_study_time defaults to false (opt-in privacy)
 	rec := doReq(t, handler, http.MethodGet, "/api/v1/study/active", "user_alice", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /study/active status = %d, body = %s", rec.Code, rec.Body.String())
@@ -136,7 +136,7 @@ func TestStudyLifecycleAndReloadProofTime(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &active); err != nil {
 		t.Fatal(err)
 	}
-	if active.Session != nil || !active.ShareStudyTime {
+	if active.Session != nil || active.ShareStudyTime {
 		t.Fatalf("unexpected initial active response: %+v", active)
 	}
 
@@ -244,6 +244,40 @@ func TestStudyLifecycleAndReloadProofTime(t *testing.T) {
 	if len(history.Sessions) != 1 || history.Sessions[0].Label != "Chapter 1 - Deep Dive" {
 		t.Fatalf("unexpected history: %+v", history.Sessions)
 	}
+
+	// 9. Deleting another user's session returns 404; owner can delete completed and discard active sessions
+	rec = doReq(t, handler, http.MethodDelete, "/api/v1/study/sessions/"+finished.ID.String(), "user_bob", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("DELETE other user session status = %d, want 404", rec.Code)
+	}
+	rec = doReq(t, handler, http.MethodDelete, "/api/v1/study/sessions/"+finished.ID.String(), "user_alice", nil)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("DELETE own completed session status = %d, want 204, body = %s", rec.Code, rec.Body.String())
+	}
+
+	// Start and discard a forgotten active session
+	rec = doReq(t, handler, http.MethodPost, "/api/v1/study/sessions", "user_alice", map[string]any{
+		"label":    "Forgotten timer",
+		"space_id": spaceID,
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("start forgotten session status = %d", rec.Code)
+	}
+	var forgotten Session
+	if err := json.Unmarshal(rec.Body.Bytes(), &forgotten); err != nil {
+		t.Fatal(err)
+	}
+	rec = doReq(t, handler, http.MethodDelete, "/api/v1/study/sessions/"+forgotten.ID.String(), "user_alice", nil)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("DELETE active session status = %d, want 204", rec.Code)
+	}
+	rec = doReq(t, handler, http.MethodGet, "/api/v1/study/active", "user_alice", nil)
+	if err := json.Unmarshal(rec.Body.Bytes(), &active); err != nil {
+		t.Fatal(err)
+	}
+	if active.Session != nil {
+		t.Fatalf("expected no active session after discard, got %+v", active.Session)
+	}
 }
 
 func TestSpaceLeaderboardPrivacyAndZeroLabelLeakage(t *testing.T) {
@@ -251,14 +285,28 @@ func TestSpaceLeaderboardPrivacyAndZeroLabelLeakage(t *testing.T) {
 	spaceID := seedProfilesAndSpace(t, database)
 	handler := newTestHandler(database)
 
+	otherSpaceID := uuid.New()
 	now := time.Now().UTC()
 	err := database.Transaction(context.Background(), pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SET CONSTRAINTS shelf.active_owner DEFERRED`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO shelf.spaces (id, name, owner_witness) VALUES ($1, 'Other Space', 'user_alice')`, otherSpaceID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO shelf.members (space_id, user_id, is_owner, can_add_books, can_edit_books, can_delete_books, can_invite, can_track_progress) VALUES ($1, 'user_alice', true, true, true, true, true, true)`, otherSpaceID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE shelf.profiles SET share_study_time = true WHERE id IN ('user_alice', 'user_bob')`); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx, `
 			INSERT INTO shelf.study_sessions (user_id, space_id, label, status, accumulated_seconds, updated_at) VALUES
 			('user_alice', $1, 'SECRET_ALICE_LABEL', 'completed', 3600, $2),
+			('user_alice', $4, 'OTHER_SPACE_PRIVATE_LABEL', 'completed', 9999, $2),
 			('user_bob', $1, 'SECRET_BOB_LABEL', 'completed', 5400, $2),
 			('user_bob', $1, 'OLD_BOB_LABEL', 'completed', 1800, $3)`,
-			spaceID, now, now.Add(-14*24*time.Hour))
+			spaceID, now, now.Add(-14*24*time.Hour), otherSpaceID)
 		return err
 	})
 	if err != nil {
