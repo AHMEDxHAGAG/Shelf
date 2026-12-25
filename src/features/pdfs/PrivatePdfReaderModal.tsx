@@ -303,6 +303,7 @@ export default function PrivatePdfReaderModal({
   const [lighting, setLighting] = useState<LightingPreset>("daylight");
   const [appearance, setAppearance] = useState<FolioBookAppearance>(() => loadSavedAppearance(bookId));
   const [bookMenuOpen, setBookMenuOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [loupeEnabled, setLoupeEnabled] = useState(false);
   const [loupePos, setLoupePos] = useState<{ x: number; y: number } | null>(null);
@@ -1582,8 +1583,8 @@ export default function PrivatePdfReaderModal({
       onKeyDown={handleDialogKeyDown}
       className={`fixed inset-0 z-[100] flex h-dvh w-screen flex-col overflow-hidden transition-colors duration-200 ${chrome.shell}`}
     >
-      <header className={`flex min-h-12 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 sm:px-4 lg:flex-nowrap ${chrome.bar}`}>
-        <div className="min-w-0 lg:max-w-[260px] xl:max-w-[340px]">
+      <header className={`relative flex min-h-12 shrink-0 flex-nowrap items-center justify-between gap-2 border-b px-2 py-1.5 sm:px-4 max-lg:[&_button]:min-h-10 max-lg:[&_button]:min-w-10 ${chrome.bar}`}>
+        <div className="min-w-0 flex-1 lg:max-w-[170px] xl:max-w-[260px]">
           <div dir="auto" className="truncate font-serif text-[15px] leading-tight font-medium tracking-[-0.01em]">
             {bookTitle}
           </div>
@@ -1593,7 +1594,21 @@ export default function PrivatePdfReaderModal({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 lg:shrink-0 lg:flex-nowrap">
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => togglePanel("search")}
+            aria-label="Search in book"
+            aria-pressed={panel === "search"}
+            title="Search in book"
+            className={`rounded-lg p-1.5 text-xs transition ${
+              panel === "search" ? chrome.btnActive : chrome.btnIdle
+            }`}
+          >
+            <Search className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button type="button" aria-label="More reader controls" aria-controls="reader-more-controls" aria-expanded={moreOpen} onClick={() => { setMoreOpen((open) => !open); setBookMenuOpen(false); }} className={`rounded-lg px-2 lg:hidden ${chrome.btnIdle}`}>⋯</button>
+          <div id="reader-more-controls" aria-label="Additional reader controls" className={`${moreOpen ? "flex" : "hidden"} absolute inset-x-2 top-full z-30 max-h-[75dvh] flex-wrap items-center gap-1 overflow-y-auto rounded-xl border p-2 shadow-xl lg:static lg:flex lg:max-h-none lg:flex-nowrap lg:overflow-visible lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none ${chrome.bar}`}>
           <button
             type="button"
             onClick={handleToggleBookmark}
@@ -1611,18 +1626,6 @@ export default function PrivatePdfReaderModal({
           <span className={`mx-0.5 h-4 w-px ${chrome.divider}`} aria-hidden="true" />
 
           {/* Search, Outline, Bookmarks, Loupe, Zoom */}
-          <button
-            type="button"
-            onClick={() => togglePanel("search")}
-            aria-label="Search in book"
-            aria-pressed={panel === "search"}
-            title="Search in book"
-            className={`rounded-lg p-1.5 text-xs transition ${
-              panel === "search" ? chrome.btnActive : chrome.btnIdle
-            }`}
-          >
-            <Search className="h-4 w-4" aria-hidden="true" />
-          </button>
           <button
             type="button"
             onClick={() => togglePanel("outline")}
@@ -1774,7 +1777,7 @@ export default function PrivatePdfReaderModal({
                 <div
                   role="dialog"
                   aria-label="Book and light preferences"
-                  className={`absolute right-0 top-full z-40 mt-2 w-64 space-y-3 rounded-xl border p-3 text-xs backdrop-blur-md ${chrome.popover}`}
+                  className={`absolute right-0 top-full z-40 mt-2 max-h-[65dvh] w-64 space-y-3 overflow-y-auto max-lg:fixed max-lg:inset-x-3 max-lg:top-16 max-lg:w-auto rounded-xl border p-3 text-xs backdrop-blur-md ${chrome.popover}`}
                 >
                   <div className="space-y-1.5">
                     <div className={`flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.12em] ${chrome.popoverLabel}`}>
@@ -1904,22 +1907,25 @@ export default function PrivatePdfReaderModal({
               ) : null}
             </div>
           ) : null}
+          </div>
           <Button
             size="sm"
             variant="ghost"
             onClick={() => {
               const nextMode = mode === "3d" ? "2d" : "3d";
               setBookMenuOpen(false);
+              setMoreOpen(false);
               if (nextMode === "3d") {
                 setTool("read");
                 setLoupeEnabled(false);
               }
               setMode(nextMode);
             }}
+            aria-label={mode === "3d" ? "2D mode" : "3D book"}
             className={`text-xs ${chrome.btnText}`}
           >
             <Layers className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{mode === "3d" ? "2D mode" : "3D book"}</span>
+            <span className="hidden sm:inline">{mode === "3d" ? "2D mode" : "3D book"}</span>
           </Button>
           <button
             ref={closeButtonRef}

@@ -1,0 +1,115 @@
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+
+function chromeExecutable() {
+  if (process.env.CHROME_BIN) return process.env.CHROME_BIN;
+  const cache = join(homedir(), "AppData", "Local", "ms-playwright");
+  const windows = existsSync(cache) ? readdirSync(cache).filter((name) => /^chromium-\d+$/.test(name)).sort().reverse().flatMap((name) => [join(cache, name, "chrome-win64", "chrome.exe"), join(cache, name, "chrome-win", "chrome.exe")]) : [];
+  const executable = [...windows, "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"].find(existsSync);
+  if (!executable) throw new Error("A Chromium browser is required. Set CHROME_BIN to its executable.");
+  return executable;
+}
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function renderBrowser({ url, html, width = 760, height = 500, screenshot }) {
+  const directory = mkdtempSync(join(tmpdir(), "shelf-browser-test-"));
+  let child, socket;
+  try {
+    if (html !== undefined) { const file = join(directory, "fixture.html"); writeFileSync(file, html); url = pathToFileURL(file).href; }
+    if (screenshot) mkdirSync(dirname(screenshot), { recursive: true });
+    let stderr = "";
+    const profile = join(directory, "profile");
+    child = spawn(chromeExecutable(), [
+      "--headless", "--no-sandbox", "--disable-dev-shm-usage", "--no-first-run", "--no-default-browser-check",
+      "--disable-background-networking", "--disable-component-update", "--disable-sync",
+      "--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--hide-scrollbars", "--force-device-scale-factor=1",
+      `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank",
+    ], { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+    child.stderr.on("data", (data) => { stderr = (stderr + data).slice(-3000); });
+    let spawnError;
+    child.on("error", (error) => { spawnError = error; });
+    const portFile = join(profile, "DevToolsActivePort");
+    for (let attempt = 0; !existsSync(portFile); attempt += 1) {
+      if (spawnError) throw spawnError;
+      if (child.exitCode !== null || attempt >= 100) throw new Error(`Chromium did not start: ${stderr}`);
+      await pause(100);
+    }
+    const [port, endpoint] = readFileSync(portFile, "utf8").trim().split(/\r?\n/);
+    socket = new WebSocket(`ws://127.0.0.1:${port}${endpoint}`);
+    await new Promise((resolve, reject) => {
+      socket.addEventListener("open", resolve, { once: true });
+      socket.addEventListener("error", reject, { once: true });
+    });
+    let serial = 0;
+    const pending = new Map();
+    const diagnostics = [];
+    socket.addEventListener("message", (event) => {
+      const message = JSON.parse(String(event.data));
+      if (message.method === "Runtime.exceptionThrown") diagnostics.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text);
+      if (message.method === "Network.requestWillBeSent" && /FolioBookView|reader-chrome-engine/.test(message.params.request.url)) diagnostics.push(message.params.request.url);
+      const call = pending.get(message.id);
+      if (!call) return;
+      pending.delete(message.id); clearTimeout(call.timer);
+      if (message.error) call.reject(new Error(message.error.message)); else call.resolve(message.result);
+    });
+    const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+      const id = ++serial;
+      const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Chromium timed out: ${method}\n${diagnostics.slice(-6).join("\n")}\n${stderr}`)); }, 10_000);
+      pending.set(id, { resolve, reject, timer }); socket.send(JSON.stringify({ id, method, params, sessionId }));
+    });
+    const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+    const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+    await send("Runtime.enable", {}, sessionId);
+    await send("Network.enable", {}, sessionId);
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
+    await send("Page.navigate", { url }, sessionId);
+    let finished = false;
+    for (let attempt = 0; attempt < 150; attempt += 1) {
+      const result = await send("Runtime.evaluate", { expression: "Boolean(document.getElementById('browser-result'))", returnByValue: true, timeout: 5000 }, sessionId);
+      if (result.result.value) { finished = true; break; }
+      await pause(200);
+    }
+    const dom = await send("Runtime.evaluate", { expression: "document.documentElement.outerHTML", returnByValue: true }, sessionId);
+    if (!finished) throw new Error(`Browser fixture did not finish: ${dom.result.value.slice(-2000)}\n${stderr}`);
+    if (screenshot) {
+      const capture = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false }, sessionId);
+      writeFileSync(screenshot, Buffer.from(capture.data, "base64"));
+    }
+    return dom.result.value;
+  } finally {
+    if (process.platform === "win32" && child?.pid && child.exitCode === null) {
+      // Terminate only this spawned browser tree, including Crashpad's profile handles.
+      try { execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", timeout: 5000 }); } catch {}
+    } else if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ id: 1_000_000, method: "Browser.close" }));
+    }
+    socket?.close();
+    if (child?.pid) { await pause(500); if (child.exitCode === null) child.kill("SIGKILL"); }
+    const target = resolve(directory);
+    if (!target.startsWith(`${resolve(tmpdir())}${sep}`)) throw new Error("Unexpected browser test directory");
+    rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}
+
+export function browserResult(dom) {
+  const match = /<pre id="browser-result">([^<]+)<\/pre>/.exec(dom);
+  if (!match) throw new Error(`Browser fixture did not finish: ${dom.slice(-1500)}`);
+  return JSON.parse(match[1].replaceAll("&amp;", "&").replaceAll("&gt;", ">").replaceAll("&lt;", "<"));
+}
+
+export async function startVite(port) {
+  const server = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", String(port), "--strictPort"], { stdio: "ignore", windowsHide: true });
+  const url = `http://127.0.0.1:${port}`;
+  try {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if (server.exitCode !== null) throw new Error("Vite exited before the browser fixture started");
+      try { if ((await fetch(url)).ok) return { url, stop: () => server.kill() }; } catch {}
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    throw new Error("Timed out starting Vite for browser tests");
+  } catch (error) { server.kill(); throw error; }
+}

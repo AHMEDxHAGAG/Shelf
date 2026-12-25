@@ -94,6 +94,17 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Check mobile reader header in Chromium
+        run: npm run test:reader-mobile
+
+      - name: Upload mobile reader screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reader-mobile
+          path: test-results/reader-mobile-*.png
+          if-no-files-found: ignore
+
       - name: Run unit and component tests
         run: npm test
 
