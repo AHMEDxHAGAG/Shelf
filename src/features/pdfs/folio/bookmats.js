@@ -9,6 +9,7 @@ import { roomUniforms, ROOM_GLSL } from './room.js';
 import { FAR_CM, NEAR_CM } from './papermaps.js';
 import { CLEAN, LEAF_YEARS_GLSL, NOISE_GLSL, RUB_GLSL, scuffs, SCUFF_CM, YEARS_GLSL } from './years.js';
 import { LAMP_GLSL, PAST_RIMS_GLSL, roomLight } from './roomlight.js';
+import { NIGHT_INK_GLSL } from './inkcontrast.js';
 
 // Day on a flat open page gives the paper exactly the tone it has always had in Folio.
 const EXPO = 'vec3(1.081, 1.061, 1.056)';
@@ -466,6 +467,7 @@ vec4 written(sampler2D map, vec2 uv, vec3 fibres, float pulp, float seen) {
   return vec4(a.rgb, clamp(mix(lead, soaked, dye), 0.0, 1.0));
 }
 // The same page on dark paper: what was light is dark, what was dark light, each colour staying the colour it was.
+${NIGHT_INK_GLSL}
 vec3 turned(vec3 c) {
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   float up = pow(clamp((0.87 - l) / 0.8, 0.0, 1.0), 1.2);
@@ -604,10 +606,7 @@ void main() {
     vec3 paper1 = front ? ground(mapFront, puv, vUv.x, solid) : ground(mapBack, puv, vUv.x, solid);
     float behind = smoothstep(0.1, 0.7, dot(far, vec3(0.2126, 0.7152, 0.0722)));
     vec3 night = turned(mix(min(vec3(1.0), pg / pagePaper / paper1), vec3(1.0), solid) * mix(1.0, behind, 0.2 * ghostK));
-    float dye = smoothstep(0.2, 0.38, dot(ink.rgb, vec3(0.2126, 0.7152, 0.0722)));
-    vec3 glow = night + 0.17 * ink.rgb * ink.rgb;
-    vec3 pen = turned(min(ink.rgb, vec3(1.0)));
-    night = mix(night, mix(pen, glow, dye), ink.a);
+    night = inkOnDarkPage(night, ink);
     col = mix(col * mix(vec3(1.0), ink.rgb, ink.a), night, dusk);
   } else col *= mix(vec3(1.0), ink.rgb, ink.a);
   vec3 sheet = paperTint * leafTint * skin * pulp.a * (1.0 + (fibres.b - 0.5) * grainK);

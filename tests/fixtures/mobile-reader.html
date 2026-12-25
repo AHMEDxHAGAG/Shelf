@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Reader mobile regression</title></head>
+<style>#browser-result { display: none; }</style>
+<script type="importmap">{"imports":{"/src/features/pdfs/FolioBookView.ts":"/tests/fixtures/reader-chrome-engine.ts"}}</script>
+<body style="margin:0;background:#ddd"><div id="root"></div><script>
+  const params = new URLSearchParams(location.search);
+  if (params.has("frame")) {
+    const script = document.createElement("script"); script.type = "module";
+    script.src = "/tests/fixtures/mobile-reader.tsx"; document.head.appendChild(script);
+  } else {
+    const frame = document.createElement("iframe");
+    frame.style = `width:${Number(params.get("width")) || 360}px;height:800px;border:0;display:block`;
+    frame.src = "/tests/fixtures/mobile-reader.html?frame=1"; document.body.appendChild(frame);
+    addEventListener("message", (event) => {
+      if (event.source !== frame.contentWindow || event.origin !== location.origin) return;
+      const result = document.createElement("pre"); result.id = "browser-result";
+      result.textContent = JSON.stringify(event.data); document.body.appendChild(result);
+    });
+  }
+</script></body></html>

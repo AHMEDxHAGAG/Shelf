@@ -16,9 +16,9 @@ import (
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/books"
 	"github.com/AHMEDxHAGAG/Shelf/internal/covers"
+	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/discussions"
 	"github.com/AHMEDxHAGAG/Shelf/internal/goals"
-	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/AHMEDxHAGAG/Shelf/internal/invites"
 	"github.com/AHMEDxHAGAG/Shelf/internal/pdfs"
@@ -44,6 +44,8 @@ type RateLimitConfig struct {
 	ChapterSuggest httpx.RateLimitRule
 	ProviderSearch httpx.RateLimitRule
 	HeavyMutation  httpx.RateLimitRule
+	PdfRange       httpx.RateLimitRule
+	PdfAnnotations httpx.RateLimitRule
 }
 
 func DefaultRateLimitConfig() RateLimitConfig {
@@ -55,6 +57,8 @@ func DefaultRateLimitConfig() RateLimitConfig {
 		ChapterSuggest: httpx.RateLimitRule{Name: "chapter_suggest", Limit: 20, Window: time.Minute},
 		ProviderSearch: httpx.RateLimitRule{Name: "provider_search", Limit: 60, Window: time.Minute},
 		HeavyMutation:  httpx.RateLimitRule{Name: "heavy_mutation", Limit: 60, Window: time.Minute},
+		PdfRange:       httpx.RateLimitRule{Name: "pdf_range", Limit: 1200, Window: time.Minute},
+		PdfAnnotations: httpx.RateLimitRule{Name: "pdf_annotations", Limit: 120, Window: time.Minute},
 	}
 }
 
@@ -193,6 +197,10 @@ func matchRateLimitRule(cfg RateLimitConfig, r *http.Request) (httpx.RateLimitRu
 	m := r.Method
 	isRead := m == http.MethodGet || m == http.MethodHead
 	switch {
+	case isRead && strings.HasPrefix(p, "/api/v1/spaces/") && strings.HasSuffix(p, "/pdf/content"):
+		return cfg.PdfRange, true
+	case m == http.MethodPut && strings.HasPrefix(p, "/api/v1/spaces/") && strings.HasSuffix(p, "/pdf/annotations"):
+		return cfg.PdfAnnotations, true
 	case p == "/api/auth" || strings.HasPrefix(p, "/api/auth/"):
 		return cfg.AuthProxy, true
 	case m == http.MethodPost && p == "/api/v1/invites/preview":

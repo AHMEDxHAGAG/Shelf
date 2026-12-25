@@ -1,6 +1,6 @@
 import { ApiError } from "@/api/client";
 import type { PDFAnnotations, PutPDFAnnotationsInput } from "./api";
-import { createEmptyAnnotationState, type AnnotationDocumentState } from "./annotations";
+import { boundStrokePoints, createEmptyAnnotationState, type AnnotationDocumentState } from "./annotations";
 
 export type AnnotationPersistenceStatus =
   | "loading"
@@ -32,7 +32,7 @@ function cloneSnapshot(src: AnnotationDocumentState): AnnotationDocumentState {
   for (const [k, strokes] of Object.entries(src.pages)) {
     pages[k] = strokes.map((s) => ({
       ...s,
-      points: s.points.map((pt) => [pt[0]!, pt[1]!]),
+      points: boundStrokePoints(s.points).map((pt) => [pt[0]!, pt[1]!]),
     }));
   }
   return {

@@ -170,7 +170,14 @@ export function setAccessToken(value: string, expectedSubject: string, rehydrate
     else clearAccessToken();
     throw sessionChanged();
   }
-  clearAccessToken();
+  // Refreshing the same identity must keep requests and private reader drafts alive.
+  // A different identity still aborts every request bound to the previous account.
+  if (session.subject === token.subject) {
+    session.token = token;
+    return session.generation;
+  }
+  if (session.subject !== null) invalidateSession("subject_changed");
+  else clearAccessToken();
   session.subject = token.subject;
   session.token = token;
   return session.generation;
