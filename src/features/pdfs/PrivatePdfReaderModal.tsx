@@ -84,6 +84,8 @@ import {
   extractPdfOutline,
   findChapterForPage,
   searchPdfDocument,
+  selectOutlineBranch,
+  outlinePageWarning,
   type PdfOutlineEntry,
   type PdfSearchMatch,
 } from "./searchAndOutline";
@@ -273,6 +275,7 @@ interface OutlineImportDraft {
   startPage: number;
   endPage: number;
   selected: boolean;
+  depth: number;
 }
 
 export default function PrivatePdfReaderModal({
@@ -351,10 +354,13 @@ export default function PrivatePdfReaderModal({
   const [outlineEntries, setOutlineEntries] = useState<PdfOutlineEntry[] | null>(null);
   const [outlineLoading, setOutlineLoading] = useState(false);
   const [importDrafts, setImportDrafts] = useState<OutlineImportDraft[] | null>(null);
+  const [importDepth, setImportDepth] = useState<"chapters" | "all">("chapters");
   const [importBusy, setImportBusy] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
   const [importConfirm, setImportConfirm] = useState<{ affected: number; digest: string } | null>(null);
+  const chosenImportDrafts = importDrafts?.filter((draft) => draft.selected && draft.title.trim() && (importDepth === "all" || draft.depth <= 1)) ?? [];
+  const importWarning = outlinePageWarning(chosenImportDrafts.map((draft) => Math.max(1, draft.startPage - pdf.printed_page_offset)));
 
   // Annotated PDF export
   const [exportStatus, setExportStatus] = useState<string | null>(null);
@@ -1382,12 +1388,14 @@ export default function PrivatePdfReaderModal({
     setImportError(null);
     setImportSuccess(null);
     setImportConfirm(null);
+    setImportDepth("chapters");
     setImportDrafts(
       outlineEntries.map((entry) => ({
         id: entry.id,
         title: entry.title,
         startPage: entry.startPage,
         endPage: entry.endPage,
+        depth: entry.depth,
         selected: true,
       })),
     );
@@ -1395,8 +1403,8 @@ export default function PrivatePdfReaderModal({
 
   const handleConfirmOutlineImport = async (confirmDigest?: string) => {
     if (!edition || !importDrafts || importBusy) return;
-    const chosen = importDrafts
-      .filter((d) => d.selected && d.title.trim().length > 0)
+    if (importWarning) { setImportError(importWarning); return; }
+    const chosen = chosenImportDrafts
       .map((d) => ({
         title: d.title.trim().slice(0, 500),
         start_page: Math.max(1, d.startPage - pdf.printed_page_offset),
@@ -2228,32 +2236,65 @@ export default function PrivatePdfReaderModal({
                         {importError}
                       </div>
                     ) : null}
+                    <label className="flex items-center gap-2">
+                      Outline depth
+                      <select aria-label="Outline depth" value={importDepth} onChange={(event) => { setImportDepth(event.target.value as "chapters" | "all"); setImportConfirm(null); }} className={`rounded border p-1 ${chrome.input}`}>
+                        <option value="chapters">Parts &amp; Chapters</option>
+                        <option value="all">All entries</option>
+                      </select>
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      {(["Select all", "Top-level only", "Clear all"] as const).map((label) => (
+                        <button key={label} type="button" className={`rounded px-2 py-1 ${chrome.btnIdle}`} onClick={() => {
+                          setImportConfirm(null);
+                          setImportDrafts((prev) => prev?.map((item) => ({ ...item, selected: label === "Select all" || (label === "Top-level only" && item.depth === 0) })) ?? null);
+                        }}>{label}</button>
+                      ))}
+                    </div>
+                    {importWarning ? <div role="alert" className={`rounded border p-2 ${chrome.bannerWarn}`}>
+                      {importWarning}
+                      <button type="button" className="block underline" onClick={() => {
+                        const seen = new Set<number>();
+                        setImportConfirm(null);
+                        setImportError(null);
+                        setImportDrafts((prev) => prev ? [...prev].sort((a, b) => a.startPage - b.startPage).map((item) => {
+                          const logical = Math.max(1, item.startPage - pdf.printed_page_offset);
+                          const selected = item.selected && (importDepth === "all" || item.depth <= 1) && !seen.has(logical);
+                          if (selected) seen.add(logical);
+                          return { ...item, selected, depth: 0 };
+                        }) : null);
+                        setImportDepth("all");
+                      }}>Sort by page and remove duplicates</button>
+                    </div> : null}
                     <ul className="flex-1 space-y-1.5 overflow-y-auto pr-1 editorial-scroll">
-                      {importDrafts.map((draft) => (
+                      {importDrafts.filter((draft) => importDepth === "all" || draft.depth <= 1).map((draft) => (
                         <li key={draft.id} className={`flex items-center gap-1.5 rounded p-1.5 ${chrome.listItemIdle}`}>
                           <input
                             type="checkbox"
                             checked={draft.selected}
                             aria-label={`Include ${draft.title}`}
-                            onChange={(e) =>
+                            disabled={importBusy}
+                            onChange={(e) => {
+                              setImportConfirm(null);
+                              setImportError(null);
                               setImportDrafts((prev) =>
-                                prev?.map((item) =>
-                                  item.id === draft.id ? { ...item, selected: e.target.checked } : item,
-                                ) ?? null,
-                              )
-                            }
+                                prev ? selectOutlineBranch(prev, draft.id, e.target.checked) : null,
+                              );
+                            }}
                           />
                           <input
                             type="text"
                             value={draft.title}
                             aria-label={`Chapter title for page ${draft.startPage}`}
-                            onChange={(e) =>
+                            disabled={importBusy}
+                            onChange={(e) => {
+                              setImportConfirm(null);
                               setImportDrafts((prev) =>
                                 prev?.map((item) =>
                                   item.id === draft.id ? { ...item, title: e.target.value } : item,
                                 ) ?? null,
-                              )
-                            }
+                              );
+                            }}
                             className={`min-w-0 flex-1 rounded border px-1.5 py-0.5 text-xs ${chrome.input}`}
                           />
                           <span className={`shrink-0 tabular-nums ${chrome.muted}`}>p.{draft.startPage}</span>
