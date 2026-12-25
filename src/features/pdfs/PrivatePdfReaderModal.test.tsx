@@ -1,5 +1,5 @@
 import "../../../tests/setup-jest-dom";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditionPDF } from "./api";
 
@@ -336,6 +336,46 @@ afterEach(() => {
 });
 
 describe("PrivatePdfReaderModal", () => {
+  it("isolates the app root, cycles both dialog scopes, and restores attributes and launch focus", async () => {
+    const root = document.createElement("div");
+    root.id = "root";
+    root.setAttribute("aria-hidden", "false");
+    const launch = document.createElement("button");
+    root.appendChild(launch);
+    document.body.appendChild(root);
+    launch.focus();
+    const onClose = vi.fn();
+    const modal = render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} onClose={onClose} />);
+    try {
+      await waitFor(() => expect(screen.queryByText(/streaming private pdf/i)).not.toBeInTheDocument());
+      expect(root).toHaveAttribute("inert");
+      expect(root).toHaveAttribute("aria-hidden", "true");
+      const dialog = screen.getByRole("dialog", { name: /private pdf reader/i });
+      const hidden = document.createElement("button");
+      hidden.style.display = "none";
+      dialog.appendChild(hidden);
+      const buttons = within(dialog).getAllByRole("button").filter((el) => !el.hasAttribute("disabled"));
+      const first = buttons[0]!;
+      const last = buttons.at(-1)!;
+      last.focus(); fireEvent.keyDown(last, { key: "Tab" }); expect(first).toHaveFocus();
+      fireEvent.keyDown(first, { key: "Tab", shiftKey: true }); expect(last).toHaveFocus();
+      const trigger = screen.getByRole("button", { name: /book & light settings/i });
+      fireEvent.click(trigger);
+      const preferences = screen.getByRole("dialog", { name: /book and light preferences/i });
+      const controls = Array.from(preferences.querySelectorAll<HTMLElement>("button,input"));
+      expect(controls[0]).toHaveFocus();
+      controls.at(-1)!.focus(); fireEvent.keyDown(controls.at(-1)!, { key: "Tab" }); expect(controls[0]).toHaveFocus();
+      fireEvent.keyDown(controls[0]!, { key: "Tab", shiftKey: true }); expect(controls.at(-1)).toHaveFocus();
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.queryByRole("dialog", { name: /book and light preferences/i })).not.toBeInTheDocument();
+      expect(trigger).toHaveFocus(); expect(onClose).not.toHaveBeenCalled();
+      hidden.remove();
+      modal.unmount();
+      expect(root).not.toHaveAttribute("inert");
+      expect(root).toHaveAttribute("aria-hidden", "false");
+      expect(launch).toHaveFocus();
+    } finally { modal.unmount(); root.remove(); }
+  });
   it("creates the 3D WebGL scene and renders initial spread after async PDF loading completes", async () => {
     render(
       <PrivatePdfReaderModal
@@ -1042,6 +1082,7 @@ describe("PrivatePdfReaderModal", () => {
     });
 
     // Pressing 0 resets zoom and view back to the resting spread.
+    fireEvent.keyDown(window, { key: "Escape" }); // Close the nested preferences dialog first.
     fireEvent.keyDown(window, { key: "0" });
     await waitFor(() => expect(folioMock.resetCalls).toBe(1));
 
@@ -1062,6 +1103,7 @@ describe("PrivatePdfReaderModal", () => {
     await waitFor(() => expect(folioMock.lastAppearance.tiltDeg).toBe(0));
 
     // Slider inside Book & light popover allows fine-grained viewing angle selection.
+    fireEvent.click(screen.getByRole("button", { name: /book & light settings/i }));
     fireEvent.change(screen.getByLabelText(/3d book viewing angle/i), { target: { value: "9" } });
     await waitFor(() => expect(folioMock.lastAppearance.tiltDeg).toBe(9));
 

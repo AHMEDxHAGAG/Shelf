@@ -264,7 +264,14 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
     container.querySelectorAll<HTMLElement>(
       'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
     ),
-  );
+  ).filter((element) => {
+    for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+      if (node.hidden || node.hasAttribute("inert") || node.getAttribute("aria-hidden") === "true") return false;
+      const style = getComputedStyle(node);
+      if (style.display === "none" || style.visibility === "hidden") return false;
+    }
+    return element.tabIndex >= 0;
+  });
 }
 
 interface OutlineImportDraft {
@@ -361,6 +368,8 @@ export default function PrivatePdfReaderModal({
   const [exportError, setExportError] = useState<string | null>(null);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const bookMenuRef = useRef<HTMLDivElement | null>(null);
+  const bookMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
@@ -476,8 +485,15 @@ export default function PrivatePdfReaderModal({
   // Save previous focus, focus the modal, and restore focus on close/unmount.
   useEffect(() => {
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const root = document.getElementById("root");
+    const wasInert = root?.getAttribute("inert") ?? null;
+    const wasHidden = root?.getAttribute("aria-hidden") ?? null;
     closeButtonRef.current?.focus();
+    root?.setAttribute("inert", "");
+    root?.setAttribute("aria-hidden", "true");
     return () => {
+      if (wasInert === null) root?.removeAttribute("inert"); else root?.setAttribute("inert", wasInert);
+      if (wasHidden === null) root?.removeAttribute("aria-hidden"); else root?.setAttribute("aria-hidden", wasHidden);
       const prev = previousFocusRef.current;
       previousFocusRef.current = null;
       if (prev && document.contains(prev)) {
@@ -485,6 +501,10 @@ export default function PrivatePdfReaderModal({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (bookMenuOpen && bookMenuRef.current) getFocusableElements(bookMenuRef.current)[0]?.focus();
+  }, [bookMenuOpen]);
 
   // Close and purge memory immediately if the Shelf session changes or expires.
   useEffect(
@@ -775,9 +795,11 @@ export default function PrivatePdfReaderModal({
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
-        requestCloseRef.current();
+        if (bookMenuOpen) { setBookMenuOpen(false); bookMenuTriggerRef.current?.focus(); }
+        else requestCloseRef.current();
         return;
       }
+      if (bookMenuOpen) return;
       if (isEditableTarget(event.target)) return;
       if (event.key === "ArrowRight" || event.key === "PageDown") {
         event.preventDefault();
@@ -799,20 +821,21 @@ export default function PrivatePdfReaderModal({
     };
     window.addEventListener("keydown", onWindowKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", onWindowKeyDown, { capture: true });
-  }, [mode, numPages, navigate, jumpToPage]);
+  }, [mode, numPages, navigate, jumpToPage, bookMenuOpen]);
 
   const handleDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Tab" || !dialogRef.current) return;
-    const focusables = getFocusableElements(dialogRef.current);
-    if (focusables.length === 0) return;
+    const scope = bookMenuOpen && bookMenuRef.current ? bookMenuRef.current : dialogRef.current;
+    const focusables = getFocusableElements(scope);
+    if (focusables.length === 0) { event.preventDefault(); scope.focus(); return; }
     const first = focusables[0]!;
     const last = focusables[focusables.length - 1]!;
     if (event.shiftKey) {
-      if (document.activeElement === first || !dialogRef.current.contains(document.activeElement)) {
+      if (document.activeElement === first || !focusables.includes(document.activeElement as HTMLElement)) {
         event.preventDefault();
         last.focus();
       }
-    } else if (document.activeElement === last || !dialogRef.current.contains(document.activeElement)) {
+    } else if (document.activeElement === last || !focusables.includes(document.activeElement as HTMLElement)) {
       event.preventDefault();
       first.focus();
     }
@@ -1576,6 +1599,7 @@ export default function PrivatePdfReaderModal({
   return createPortal(
     <div
       ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={`Private PDF reader: ${bookTitle}`}
@@ -1761,6 +1785,7 @@ export default function PrivatePdfReaderModal({
                 type="button"
                 onClick={() => setBookMenuOpen((open) => !open)}
                 aria-label="Book & light settings"
+                ref={bookMenuTriggerRef}
                 aria-expanded={bookMenuOpen}
                 title="Book binding, paper & room lighting"
                 className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs whitespace-nowrap transition ${
@@ -1773,6 +1798,9 @@ export default function PrivatePdfReaderModal({
               {bookMenuOpen ? (
                 <div
                   role="dialog"
+                  ref={bookMenuRef}
+                  tabIndex={-1}
+                  aria-modal="true"
                   aria-label="Book and light preferences"
                   className={`absolute right-0 top-full z-40 mt-2 w-64 space-y-3 rounded-xl border p-3 text-xs backdrop-blur-md ${chrome.popover}`}
                 >
