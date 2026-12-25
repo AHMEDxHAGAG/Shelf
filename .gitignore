@@ -10,3 +10,10 @@ node_modules/
 .vercel/
 coverage/
 *.log
+
+# Local Blender build stages, backups and private character reference kit
+__pycache__/
+*.blend[0-9]*
+/art/library/out/*/
+!/art/library/out/final/
+/master-animated-shorts/

@@ -1,0 +1,73 @@
+{
+  "timestamp": "2026-12-26T01:00:51.445528",
+  "blender_version": "5.3.1",
+  "stage": "final",
+  "quality": "final",
+  "views": [
+    "W",
+    "D",
+    "P"
+  ],
+  "seed": 4317,
+  "layout_path": "/home/ahmed/orca/workspaces/Shelf/3d-Library/art/library/scene.json",
+  "build_seconds": 2.15,
+  "blend_path": "/home/ahmed/orca/workspaces/Shelf/3d-Library/art/library/out/final/library.blend",
+  "references": {
+    "W": {
+      "path": "/home/ahmed/orca/workspaces/Shelf/3d-Library/3d Library Inspiration/mike-wood-finaliso-01.jpg",
+      "size": [
+        1920,
+        1494
+      ],
+      "sha256": "e8d5f9a590b55aa48602cc72eb7dfa285439a6d4f0c61efc021240a6d7aa0228",
+      "ok": true
+    },
+    "D": {
+      "path": "/home/ahmed/orca/workspaces/Shelf/3d-Library/3d Library Inspiration/Isometric_view_from_final_camera.jpg",
+      "size": [
+        1852,
+        1441
+      ],
+      "sha256": "225e0eb875f454dd09913ca3691a84f5c58d4482bb1a5f4a666b6ef22a5bb71b",
+      "ok": true
+    },
+    "P": {
+      "path": "/home/ahmed/orca/workspaces/Shelf/3d-Library/3d Library Inspiration/Perspective_view.jpg",
+      "size": [
+        1852,
+        1441
+      ],
+      "sha256": "58b91983552f0707fcd45d8a17247e011e092563a3ae4dfd463650ca0f0187b1",
+      "ok": true
+    }
+  },
+  "renders": {
+    "W": {
+      "seconds": 224.12,
+      "png": "/home/ahmed/orca/workspaces/Shelf/3d-Library/art/library/out/final/W.png",
+      "exr": "/home/ahmed/orca/workspaces/Shelf/3d-Library/art/library/out/final/W.exr",
+      "resolution": [
+        1920,
+        1494
+      ]
+    },
+    "D": {
+      "seconds": 202.89,
+      "png": "/home/ahmed/orca/workspaces/Shelf/3d-Library/art/library/out/final/D.png",
+      "exr": "/home/ahmed/orca/workspaces/Shelf/3d-Library/art/library/out/final/D.exr",
+      "resolution": [
+        1852,
+        1441
+      ]
+    },
+    "P": {
+      "seconds": 213.27,
+      "png": "/home/ahmed/orca/workspaces/Shelf/3d-Library/art/library/out/final/P.png",
+      "exr": "/home/ahmed/orca/workspaces/Shelf/3d-Library/art/library/out/final/P.exr",
+      "resolution": [
+        1852,
+        1441
+      ]
+    }
+  }
+}

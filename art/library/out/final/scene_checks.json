@@ -1,0 +1,2072 @@
+{
+  "stage": "final",
+  "ok": true,
+  "errors": [],
+  "warnings": [],
+  "counts": {
+    "total_objects": 4882,
+    "mesh_objects": 4736,
+    "lights": 12,
+    "cameras": 3,
+    "materials": 76,
+    "images": 17,
+    "desk_chairs": 16,
+    "banker_lamps": 5,
+    "sconces": 5,
+    "anchors": 23
+  },
+  "roots": [
+    {
+      "name": "A",
+      "collection": "40_Textiles",
+      "location": [
+        6.18,
+        -3.93,
+        0.001
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "B",
+      "collection": "40_Textiles",
+      "location": [
+        11.41,
+        -3.92,
+        0.001
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.8
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "C",
+      "collection": "40_Textiles",
+      "location": [
+        7.65,
+        -10.8,
+        0.001
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -0.45
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "D4",
+      "collection": "40_Textiles",
+      "location": [
+        16.42,
+        -4.3,
+        0.001
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "G",
+      "collection": "60_Lounge",
+      "location": [
+        7.8639,
+        -8.1478,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        1.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "G.closed_book",
+      "collection": "70_Props",
+      "location": [
+        8.6,
+        -8.2,
+        0.72
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        12.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Globe",
+      "collection": "70_Props",
+      "location": [
+        7.56,
+        -8.26,
+        0.72
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Globe.panel_0",
+      "collection": "70_Props",
+      "location": [
+        0.31581,
+        0.13081,
+        0.095
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        22.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Globe.panel_1",
+      "collection": "70_Props",
+      "location": [
+        0.13081,
+        0.31581,
+        0.095
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        67.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Globe.panel_2",
+      "collection": "70_Props",
+      "location": [
+        -0.13081,
+        0.31581,
+        0.095
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        112.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Globe.panel_3",
+      "collection": "70_Props",
+      "location": [
+        -0.31581,
+        0.13081,
+        0.095
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        157.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Globe.panel_4",
+      "collection": "70_Props",
+      "location": [
+        -0.31581,
+        -0.13081,
+        0.095
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        202.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Globe.panel_5",
+      "collection": "70_Props",
+      "location": [
+        -0.13081,
+        -0.31581,
+        0.095
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        247.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Globe.panel_6",
+      "collection": "70_Props",
+      "location": [
+        0.13081,
+        -0.31581,
+        0.095
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        292.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Globe.panel_7",
+      "collection": "70_Props",
+      "location": [
+        0.31581,
+        -0.13081,
+        0.095
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        337.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "H1",
+      "collection": "60_Lounge",
+      "location": [
+        5.94,
+        -12.12,
+        0.012
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        108.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "H2",
+      "collection": "60_Lounge",
+      "location": [
+        9.53,
+        -12.05,
+        0.012
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -122.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "H3",
+      "collection": "60_Lounge",
+      "location": [
+        15.84,
+        -5.47,
+        0.012
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -163.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "H4",
+      "collection": "60_Lounge",
+      "location": [
+        15.78,
+        -3.29,
+        0.012
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -19.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "K1",
+      "collection": "50_Reading",
+      "location": [
+        8.0,
+        -0.41,
+        0.012
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "K2",
+      "collection": "50_Reading",
+      "location": [
+        0.88,
+        1.18,
+        2.22
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "L1",
+      "collection": "50_Reading",
+      "location": [
+        2.96,
+        -1.82,
+        0.012
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -115.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "L1.open_book",
+      "collection": "50_Reading",
+      "location": [
+        0.0,
+        0.0,
+        1.33
+      ],
+      "rotation_deg": [
+        58.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "L2",
+      "collection": "50_Reading",
+      "location": [
+        10.21,
+        -7.57,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        62.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "L2.open_book",
+      "collection": "50_Reading",
+      "location": [
+        0.02492,
+        0.16615,
+        1.33
+      ],
+      "rotation_deg": [
+        58.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "N1",
+      "collection": "40_Textiles",
+      "location": [
+        6.55,
+        -0.7,
+        0.0015
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -0.55
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Portrait_Sepia",
+      "collection": "30_Window_Art",
+      "location": [
+        0.05,
+        -5.51,
+        3.25
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Portrait_Uniform",
+      "collection": "30_Window_Art",
+      "location": [
+        0.1,
+        -8.35,
+        3.28
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R1",
+      "collection": "50_Reading",
+      "location": [
+        4.32,
+        -2.86,
+        0.012
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R1.books_1",
+      "collection": "70_Props",
+      "location": [
+        0.0,
+        -0.55,
+        0.728
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R1.chair_L",
+      "collection": "50_Reading",
+      "location": [
+        -0.47,
+        -0.02045,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        95.0563
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R1.chair_R",
+      "collection": "50_Reading",
+      "location": [
+        0.47,
+        -0.06344,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -86.7972
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R1.lamp",
+      "collection": "70_Props",
+      "location": [
+        0.15,
+        0.38,
+        0.728
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R2",
+      "collection": "50_Reading",
+      "location": [
+        4.39,
+        -4.76,
+        0.012
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -0.5
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R2.chair_L",
+      "collection": "50_Reading",
+      "location": [
+        -0.47,
+        -0.03806,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        90.8312
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R2.chair_R",
+      "collection": "50_Reading",
+      "location": [
+        0.47,
+        0.05741,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -85.3194
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R2.closed_0",
+      "collection": "70_Props",
+      "location": [
+        -0.19,
+        -0.05,
+        0.728
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        24.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R3",
+      "collection": "50_Reading",
+      "location": [
+        6.58,
+        -2.9,
+        0.012
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R3.chair_L",
+      "collection": "50_Reading",
+      "location": [
+        -0.47,
+        0.00837,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        89.1762
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R3.chair_R",
+      "collection": "50_Reading",
+      "location": [
+        0.47,
+        0.00255,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -92.892
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R3.lamp",
+      "collection": "70_Props",
+      "location": [
+        0.26,
+        -0.11,
+        0.728
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R4",
+      "collection": "50_Reading",
+      "location": [
+        6.62,
+        -4.79,
+        0.012
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R4.chair_L",
+      "collection": "50_Reading",
+      "location": [
+        -0.47,
+        0.06665,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        85.5095
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R4.chair_R",
+      "collection": "50_Reading",
+      "location": [
+        0.47,
+        0.02615,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -87.092
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R4.lamp",
+      "collection": "70_Props",
+      "location": [
+        0.19,
+        -0.38,
+        0.728
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R5",
+      "collection": "50_Reading",
+      "location": [
+        8.85,
+        -2.93,
+        0.012
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R5.chair_L",
+      "collection": "50_Reading",
+      "location": [
+        -0.47,
+        0.00844,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        95.4701
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R5.chair_R",
+      "collection": "50_Reading",
+      "location": [
+        0.47,
+        -0.07383,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -91.0288
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R6",
+      "collection": "50_Reading",
+      "location": [
+        8.84,
+        -4.81,
+        0.012
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R6.books_0",
+      "collection": "70_Props",
+      "location": [
+        0.0,
+        0.51,
+        0.728
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R6.chair_L",
+      "collection": "50_Reading",
+      "location": [
+        -0.47,
+        0.00438,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        92.3016
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R6.chair_R",
+      "collection": "50_Reading",
+      "location": [
+        0.47,
+        0.01916,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -94.6257
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R7",
+      "collection": "50_Reading",
+      "location": [
+        11.1,
+        -2.95,
+        0.012
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R7.chair_L",
+      "collection": "50_Reading",
+      "location": [
+        -0.47,
+        -0.03327,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        92.887
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R7.chair_R",
+      "collection": "50_Reading",
+      "location": [
+        0.47,
+        -0.04501,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -88.737
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R7.closed_1",
+      "collection": "70_Props",
+      "location": [
+        0.06,
+        0.23,
+        0.728
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        20.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R7.lamp",
+      "collection": "70_Props",
+      "location": [
+        -0.06,
+        -0.3,
+        0.728
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R8",
+      "collection": "50_Reading",
+      "location": [
+        11.08,
+        -4.89,
+        0.012
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R8.chair_L",
+      "collection": "50_Reading",
+      "location": [
+        -0.47,
+        0.07631,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        93.0161
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R8.chair_R",
+      "collection": "50_Reading",
+      "location": [
+        0.47,
+        -0.01574,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -93.523
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R8.closed_1",
+      "collection": "70_Props",
+      "location": [
+        0.2,
+        -0.18,
+        0.728
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "R8.lamp",
+      "collection": "70_Props",
+      "location": [
+        0.2,
+        -0.51,
+        0.728
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "S",
+      "collection": "60_Lounge",
+      "location": [
+        7.55,
+        -9.72,
+        0.012
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Shell",
+      "collection": "10_Shell",
+      "location": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Shell.stair_east_arc",
+      "collection": "10_Shell",
+      "location": [
+        15.42,
+        -0.48,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Shell.stair_main",
+      "collection": "10_Shell",
+      "location": [
+        13.34,
+        -0.45,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks",
+      "collection": "20_Stacks",
+      "location": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.lower_photo_1",
+      "collection": "20_Stacks",
+      "location": [
+        4.16,
+        -0.06,
+        1.22
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.lower_photo_2",
+      "collection": "20_Stacks",
+      "location": [
+        6.73,
+        -0.06,
+        1.22
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.rear_pier_1",
+      "collection": "20_Stacks",
+      "location": [
+        1.55,
+        0.15,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.rear_pier_2",
+      "collection": "20_Stacks",
+      "location": [
+        4.14,
+        0.15,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.rear_pier_3",
+      "collection": "20_Stacks",
+      "location": [
+        6.73,
+        0.15,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.rear_pier_4",
+      "collection": "20_Stacks",
+      "location": [
+        9.32,
+        0.15,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.rear_pier_5",
+      "collection": "20_Stacks",
+      "location": [
+        11.91,
+        0.15,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.upper_r1_pier_1",
+      "collection": "20_Stacks",
+      "location": [
+        1.55,
+        0.96,
+        2.22
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.upper_r1_pier_2",
+      "collection": "20_Stacks",
+      "location": [
+        4.14,
+        0.96,
+        2.22
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.upper_r1_pier_3",
+      "collection": "20_Stacks",
+      "location": [
+        6.73,
+        0.96,
+        2.22
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.upper_r1_pier_4",
+      "collection": "20_Stacks",
+      "location": [
+        9.32,
+        0.96,
+        2.22
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.upper_r1_pier_5",
+      "collection": "20_Stacks",
+      "location": [
+        11.91,
+        0.96,
+        2.22
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.upper_r2_pier_1",
+      "collection": "20_Stacks",
+      "location": [
+        1.55,
+        3.46,
+        2.22
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.upper_r2_pier_2",
+      "collection": "20_Stacks",
+      "location": [
+        4.14,
+        3.46,
+        2.22
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.upper_r2_pier_3",
+      "collection": "20_Stacks",
+      "location": [
+        6.73,
+        3.46,
+        2.22
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.upper_r2_pier_4",
+      "collection": "20_Stacks",
+      "location": [
+        9.32,
+        3.46,
+        2.22
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.upper_r2_pier_5",
+      "collection": "20_Stacks",
+      "location": [
+        11.91,
+        3.46,
+        2.22
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.upper_r3_pier_1",
+      "collection": "20_Stacks",
+      "location": [
+        1.55,
+        5.96,
+        2.22
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.upper_r3_pier_2",
+      "collection": "20_Stacks",
+      "location": [
+        4.14,
+        5.96,
+        2.22
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.upper_r3_pier_3",
+      "collection": "20_Stacks",
+      "location": [
+        6.73,
+        5.96,
+        2.22
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.upper_r3_pier_4",
+      "collection": "20_Stacks",
+      "location": [
+        9.32,
+        5.96,
+        2.22
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.upper_r3_pier_5",
+      "collection": "20_Stacks",
+      "location": [
+        11.91,
+        5.96,
+        2.22
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.west_pier_1",
+      "collection": "20_Stacks",
+      "location": [
+        0.215,
+        -9.48,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Stacks.west_pier_2",
+      "collection": "20_Stacks",
+      "location": [
+        0.215,
+        -6.925,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Statuette",
+      "collection": "30_Window_Art",
+      "location": [
+        0.2,
+        -6.925,
+        2.1
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -12.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "T1",
+      "collection": "60_Lounge",
+      "location": [
+        7.54,
+        -11.69,
+        0.012
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "T2",
+      "collection": "60_Lounge",
+      "location": [
+        15.48,
+        -4.22,
+        0.012
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "V1",
+      "collection": "60_Lounge",
+      "location": [
+        3.15,
+        -10.31,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "V2",
+      "collection": "60_Lounge",
+      "location": [
+        3.17,
+        -8.74,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "V3",
+      "collection": "60_Lounge",
+      "location": [
+        13.435,
+        -8.76,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "W1",
+      "collection": "40_Textiles",
+      "location": [
+        1.1,
+        -5.81,
+        0.001
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "West_SmallPhoto_1",
+      "collection": "30_Window_Art",
+      "location": [
+        0.11,
+        -8.72,
+        2.11
+      ],
+      "rotation_deg": [
+        0.0,
+        -6.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "West_SmallPhoto_2",
+      "collection": "30_Window_Art",
+      "location": [
+        0.11,
+        -7.76,
+        2.09
+      ],
+      "rotation_deg": [
+        0.0,
+        -6.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "West_SmallPhoto_3",
+      "collection": "30_Window_Art",
+      "location": [
+        0.11,
+        -6.14,
+        2.1
+      ],
+      "rotation_deg": [
+        0.0,
+        -6.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "West_SmallPhoto_4",
+      "collection": "30_Window_Art",
+      "location": [
+        0.11,
+        -5.2,
+        2.055
+      ],
+      "rotation_deg": [
+        0.0,
+        -6.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "Window_Rose",
+      "collection": "30_Window_Art",
+      "location": [
+        -0.21,
+        -2.395,
+        2.09
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "sconce_lower_left",
+      "collection": "20_Stacks",
+      "location": [
+        1.55,
+        -0.32,
+        1.43
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "sconce_lower_right",
+      "collection": "20_Stacks",
+      "location": [
+        9.4,
+        -0.3,
+        1.48
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "sconce_upper_left",
+      "collection": "20_Stacks",
+      "location": [
+        1.55,
+        0.58,
+        3.67
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "sconce_upper_right",
+      "collection": "20_Stacks",
+      "location": [
+        11.93,
+        0.58,
+        3.67
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "sconce_west",
+      "collection": "20_Stacks",
+      "location": [
+        0.57,
+        -6.76,
+        1.78
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    }
+  ]
+}
