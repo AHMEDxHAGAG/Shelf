@@ -148,6 +148,9 @@ describe("Edit edition dialog", () => {
       if (req.method === "GET" && pathname.endsWith("/reviews")) {
         return Response.json({ average_rating: null, rating_count: 0, mine: null, reviews: [] });
       }
+      if (req.method === "GET" && pathname.endsWith("/discussions")) {
+        return Response.json({ comment_counts: {}, comments: [], notes: [] });
+      }
       patchCalls.push(req);
       expect(req.method).toBe("PATCH");
       expect(new URL(req.url).pathname).toBe("/api/v1/spaces/s1/books/b1/editions/e1");
@@ -221,6 +224,9 @@ describe("Edit edition dialog", () => {
         if (req.method === "GET" && pathname.endsWith("/reviews")) {
           return Response.json({ average_rating: null, rating_count: 0, mine: null, reviews: [] });
         }
+        if (req.method === "GET" && pathname.endsWith("/discussions")) {
+          return Response.json({ comment_counts: {}, comments: [], notes: [] });
+        }
         attempt += 1;
         if (attempt === 1) {
           return Response.json(
@@ -276,6 +282,9 @@ describe("Edit edition dialog", () => {
       }
       if (req.method === "GET" && pathname.endsWith("/reviews")) {
         return Response.json({ average_rating: null, rating_count: 0, mine: null, reviews: [] });
+      }
+      if (req.method === "GET" && pathname.endsWith("/discussions")) {
+        return Response.json({ comment_counts: {}, comments: [], notes: [] });
       }
       patchCalls.push(req);
       return new Response(null, { status: 500 });
@@ -371,6 +380,9 @@ describe("Delete edition dialog", () => {
       }
       if (req.method === "GET" && url.pathname.endsWith("/reviews")) {
         return Response.json({ average_rating: null, rating_count: 0, mine: null, reviews: [] });
+      }
+      if (req.method === "GET" && url.pathname.endsWith("/discussions")) {
+        return Response.json({ comment_counts: {}, comments: [], notes: [] });
       }
       calls += 1;
       if (calls === 1) {

@@ -36,6 +36,8 @@ tags:
     description: Read shared progress and update personal tracking.
   - name: reviews
     description: Read space ratings and reviews and manage personal reviews.
+  - name: discussions
+    description: Spoiler-free chapter comments, reactions, personal notes, and saved highlights.
   - name: pdfs
     description: Manage private user-uploaded PDFs attached to an edition for active space members.
   - name: trash
@@ -2180,6 +2182,229 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/discussions:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+    get:
+      tags: [discussions]
+      summary: Get chapter comments, counts, and visible notes for a book
+      operationId: getBookDiscussions
+      x-shelf-permission: M
+      responses:
+        '200':
+          description: Chapter comment counts, active member comments, and notes visible to the caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookDiscussions'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters/{chapterId}/comments:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+      - $ref: '#/components/parameters/EditionId'
+      - $ref: '#/components/parameters/ChapterId'
+    post:
+      tags: [discussions]
+      summary: Post a comment on a chapter
+      operationId: createChapterComment
+      x-shelf-permission: M
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [body]
+              properties:
+                body:
+                  type: string
+                  minLength: 1
+                  maxLength: 2000
+      responses:
+        '201':
+          description: Created chapter comment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChapterComment'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/comments/{commentId}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+      - name: commentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    delete:
+      tags: [discussions]
+      summary: Delete a chapter comment
+      operationId: deleteChapterComment
+      x-shelf-permission: M
+      responses:
+        '204':
+          description: Deleted.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/comments/{commentId}/reactions:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+      - name: commentId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    put:
+      tags: [discussions]
+      summary: Toggle a reaction on a chapter comment
+      operationId: toggleCommentReaction
+      x-shelf-permission: M
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [emoji]
+              properties:
+                emoji:
+                  type: string
+                  enum: [heart, lightbulb, laugh, bookmark]
+      responses:
+        '200':
+          description: Updated reaction summary for the comment.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ReactionSummary'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/notes:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+    post:
+      tags: [discussions]
+      summary: Create a personal reading note or highlight
+      operationId: createReadingNote
+      x-shelf-permission: M
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateReadingNote'
+      responses:
+        '201':
+          description: Created note or highlight.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadingNote'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/notes/{noteId}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+      - name: noteId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    patch:
+      tags: [discussions]
+      summary: Update a personal reading note
+      operationId: updateReadingNote
+      x-shelf-permission: M
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                body:
+                  type: string
+                  minLength: 1
+                  maxLength: 4000
+                is_shared:
+                  type: boolean
+      responses:
+        '200':
+          description: Updated note.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadingNote'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [discussions]
+      summary: Delete a personal reading note
+      operationId: deleteReadingNote
+      x-shelf-permission: M
+      responses:
+        '204':
+          description: Deleted.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
         default:
           $ref: '#/components/responses/Error'
   /spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters/{chapterId}/check:
@@ -4614,6 +4839,132 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/BookReview'
+    ReactionSummary:
+      type: object
+      additionalProperties: false
+      required: [emoji, count, mine]
+      properties:
+        emoji:
+          type: string
+          enum: [heart, lightbulb, laugh, bookmark]
+        count:
+          type: integer
+          minimum: 0
+        mine:
+          type: boolean
+    ChapterComment:
+      type: object
+      additionalProperties: false
+      required: [id, edition_id, chapter_id, user_id, display_name, avatar_url, body, reactions, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        edition_id:
+          type: string
+          format: uuid
+        chapter_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+        display_name:
+          type: string
+        avatar_url:
+          type: [string, 'null']
+        body:
+          type: string
+        reactions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReactionSummary'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ReadingNote:
+      type: object
+      additionalProperties: false
+      required: [id, edition_id, chapter_id, user_id, display_name, avatar_url, kind, body, quote, page_number, is_shared, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        edition_id:
+          type: [string, 'null']
+          format: uuid
+        chapter_id:
+          type: [string, 'null']
+          format: uuid
+        user_id:
+          type: string
+        display_name:
+          type: string
+        avatar_url:
+          type: [string, 'null']
+        kind:
+          type: string
+          enum: [note, highlight]
+        body:
+          type: string
+        quote:
+          type: [string, 'null']
+        page_number:
+          type: [integer, 'null']
+        is_shared:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    CreateReadingNote:
+      type: object
+      additionalProperties: false
+      required: [kind, body]
+      properties:
+        kind:
+          type: string
+          enum: [note, highlight]
+        body:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        quote:
+          type: [string, 'null']
+          maxLength: 2000
+        page_number:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 100000
+        edition_id:
+          type: [string, 'null']
+          format: uuid
+        chapter_id:
+          type: [string, 'null']
+          format: uuid
+        is_shared:
+          type: boolean
+    BookDiscussions:
+      type: object
+      additionalProperties: false
+      required: [comment_counts, comments, notes]
+      properties:
+        comment_counts:
+          type: object
+          additionalProperties:
+            type: integer
+        comments:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChapterComment'
+        notes:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReadingNote'
     UpsertReview:
       type: object
       additionalProperties: false
