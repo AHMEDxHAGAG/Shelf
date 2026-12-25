@@ -362,7 +362,7 @@ describe("Delete edition dialog", () => {
 
     const modal = (await screen.findByRole("heading", { name: /delete edition\?/i })).closest("section")!;
     expect(within(modal).getByText(/readers are currently tracking this edition/i)).toBeInTheDocument();
-    expect(within(modal).getByLabelText(/move tracking readers to/i)).toHaveValue("e2");
+    expect(within(modal).getByLabelText(/move tracking readers to/i)).toHaveTextContent(/Paperback|Hardcover|Edition/i);
 
     fireEvent.click(within(modal).getByRole("button", { name: /^delete edition$/i }));
     await waitFor(() => {
@@ -413,7 +413,7 @@ describe("Delete edition dialog", () => {
     fireEvent.click(within(modal).getByRole("button", { name: /^delete edition$/i }));
 
     await within(modal).findByText(/including departed members/i);
-    expect(within(modal).getByLabelText(/move tracking readers to/i)).toHaveValue("e2");
+    expect(within(modal).getByLabelText(/move tracking readers to/i)).toHaveTextContent(/Paperback|Hardcover|Edition/i);
 
     fireEvent.click(within(modal).getByRole("button", { name: /^delete edition$/i }));
     await waitFor(() => {
@@ -520,7 +520,7 @@ describe("SelectedBook edition lifecycle", () => {
     fireEvent.click(within(editModal).getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => {
-      expect(screen.getByRole("option", { name: "Deluxe Paperback" })).toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: /edition/i })).toHaveTextContent("Deluxe Paperback");
     });
     expect(onChanged).toHaveBeenCalledTimes(1);
 

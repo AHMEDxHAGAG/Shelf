@@ -8,6 +8,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   Bookmark,
   ChevronLeft,
@@ -287,11 +288,13 @@ export default function PrivatePdfReaderModal({
   onEditionUpdated,
   onClose,
 }: PrivatePdfReaderModalProps) {
+  const printedOffset = Number.isFinite(pdf.printed_page_offset) ? pdf.printed_page_offset : 0;
+  const safePageCount = Number.isFinite(pdf.page_count) && pdf.page_count > 0 ? pdf.page_count : 1;
   const startPage = Math.max(
     1,
-    Math.min(pdf.page_count, (initialPage ?? 1) + pdf.printed_page_offset),
+    Math.min(safePageCount, (initialPage ?? 1) + printedOffset),
   );
-  const initialLogicalPage = Math.max(1, startPage - pdf.printed_page_offset);
+  const initialLogicalPage = Math.max(1, startPage - printedOffset);
 
   const [page, setPage] = useState(startPage);
   const [numPages, setNumPages] = useState(pdf.page_count);
@@ -1454,88 +1457,179 @@ export default function PrivatePdfReaderModal({
     });
   };
 
-  return (
+  // Lock background page scroll while the full-screen reader covers the viewport.
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, []);
+
+  // Match the reader shell chrome to the active room lighting so daylight/sun/rain
+  // feel natively integrated with Shelf's parchment theme, while evening modes
+  // dim gracefully to warm walnut-espresso.
+  const isLightChrome = lighting === "daylight" || lighting === "sun" || lighting === "rain";
+  const chrome = isLightChrome
+    ? {
+        shell: "bg-canvas text-ink",
+        bar: "border-line/90 bg-surface/88 backdrop-blur-md",
+        muted: "text-muted",
+        subtle: "text-muted/80",
+        divider: "bg-line",
+        btnIdle: "text-muted hover:bg-ink/6 hover:text-ink",
+        btnActive: "bg-accent/12 text-accent ring-1 ring-accent/25",
+        btnAccent: "bg-accent/12 text-accent ring-1 ring-accent/30",
+        btnText: "text-ink/85 hover:bg-ink/6 hover:text-ink",
+        swatchIdle: "border-ink/20",
+        swatchActive: "scale-110 border-accent ring-1 ring-accent",
+        popover: "border-line bg-surface/98 text-ink shadow-[var(--shelf-shadow-popover)]",
+        popoverLabel: "text-muted",
+        popoverChipIdle: "bg-canvas text-ink/80 hover:bg-ink/6",
+        popoverChipActive: "bg-accent/12 font-medium text-accent ring-1 ring-accent/35",
+        swatchRingOffset: "ring-accent ring-offset-2 ring-offset-surface",
+        swatchRingIdle: "ring-1 ring-ink/20 hover:scale-110",
+        slider: "accent-accent",
+        hint: "border border-line/80 bg-surface/82 text-muted shadow-xs backdrop-blur-sm",
+        loadingOverlay: "bg-canvas/85 text-muted",
+        sidePanel: "border-line bg-surface text-ink",
+        sideHeading: "text-ink",
+        input: "border-line bg-canvas text-ink placeholder:text-muted/75 focus:border-accent focus:outline-none",
+        listItemIdle: "bg-canvas/70 text-ink/80 hover:bg-canvas",
+        listItemActive: "bg-accent/12 text-ink ring-1 ring-accent/25",
+        matchPage: "text-accent",
+        outlineBtn: "text-ink/85 hover:bg-ink/6",
+        statusChip: "bg-amber-100/90 text-amber-950 border border-amber-300/70",
+        linkHover: "underline hover:opacity-75",
+        bannerWarn: "border-amber-400/60 bg-amber-50/95 text-amber-950",
+        bannerErr: "border-danger-border bg-danger-soft text-danger-text",
+        bannerOk: "border-accent/30 bg-accent/10 text-accent",
+        loupeBorder: "border-accent/80",
+      }
+    : {
+        shell: "bg-[#1b1916] text-[#f5efe6]",
+        bar: "border-white/10 bg-[#1b1916]/88 backdrop-blur-md",
+        muted: "text-white/60",
+        subtle: "text-white/50",
+        divider: "bg-white/12",
+        btnIdle: "text-white/65 hover:bg-white/10 hover:text-white",
+        btnActive: "bg-white/18 text-white ring-1 ring-white/20",
+        btnAccent: "bg-amber-200/20 text-amber-100 ring-1 ring-amber-200/35",
+        btnText: "text-white/85 hover:bg-white/10 hover:text-white",
+        swatchIdle: "border-white/30",
+        swatchActive: "scale-110 border-white",
+        popover: "border-white/12 bg-[#23201c]/95 text-[#f5efe6] shadow-2xl",
+        popoverLabel: "text-white/50",
+        popoverChipIdle: "bg-white/6 text-white/75 hover:bg-white/12",
+        popoverChipActive: "bg-amber-200/20 font-medium text-amber-100 ring-1 ring-amber-200/40",
+        swatchRingOffset: "ring-white ring-offset-2 ring-offset-[#23201c]",
+        swatchRingIdle: "ring-1 ring-white/25 hover:scale-110",
+        slider: "accent-amber-200",
+        hint: "border border-white/10 bg-[#1b1916]/60 text-white/75 backdrop-blur-sm",
+        loadingOverlay: "bg-[#1b1916]/85 text-white/75",
+        sidePanel: "border-white/10 bg-[#211e1a] text-[#f5efe6]",
+        sideHeading: "text-white",
+        input: "border-white/15 bg-black/25 text-white placeholder:text-white/45 focus:border-amber-200/60 focus:outline-none",
+        listItemIdle: "bg-black/20 text-white/75 hover:bg-white/10",
+        listItemActive: "bg-white/15 text-white",
+        matchPage: "text-amber-200",
+        outlineBtn: "text-white/80 hover:bg-white/10",
+        statusChip: "bg-amber-950/85 text-amber-100 border border-amber-400/30",
+        linkHover: "underline hover:text-white",
+        bannerWarn: "border-amber-400/35 bg-amber-950/60 text-amber-100",
+        bannerErr: "border-red-400/30 bg-red-950/55 text-red-100",
+        bannerOk: "bg-emerald-950/70 text-emerald-200",
+        loupeBorder: "border-amber-300/80",
+      };
+
+  return createPortal(
     <div
       ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={`Private PDF reader: ${bookTitle}`}
       onKeyDown={handleDialogKeyDown}
-      className="fixed inset-0 z-50 flex flex-col bg-[#1b1916] text-[#f5efe6]"
+      className={`fixed inset-0 z-[100] flex h-dvh w-screen flex-col overflow-hidden transition-colors duration-200 ${chrome.shell}`}
     >
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-2">
-        <div className="min-w-0">
-          <div className="truncate text-sm font-semibold">{bookTitle}</div>
-          <div className="truncate text-xs text-white/65">
+      <header className={`flex min-h-12 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 sm:px-4 lg:flex-nowrap ${chrome.bar}`}>
+        <div className="min-w-0 lg:max-w-[260px] xl:max-w-[340px]">
+          <div dir="auto" className="truncate font-serif text-[15px] leading-tight font-medium tracking-[-0.01em]">
+            {bookTitle}
+          </div>
+          <div className={`truncate text-[11px] ${chrome.muted}`}>
             {pdf.original_filename} · Private to this space
             {activeChapter ? ` · ${activeChapter.title}` : ""}
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1">
-          {/* Annotation tools */}
-          {(
-            [
-              ["pen", Pen, "Pen tool"],
-              ["pencil", Pencil, "Pencil tool"],
-              ["highlighter", Highlighter, "Highlighter tool"],
-              ["eraser", Eraser, "Eraser tool"],
-            ] as const
-          ).map(([id, Icon, label]) => (
-            <button
-              key={id}
-              type="button"
-              disabled={!canEditAnnotations}
-              onClick={() => selectTool(tool === id ? "read" : id)}
-              aria-label={label}
-              aria-pressed={tool === id}
-              title={label}
-              className={`rounded-lg p-1.5 text-xs transition disabled:opacity-35 ${
-                tool === id ? "bg-amber-400/25 text-amber-200" : "text-white/65 hover:bg-white/10"
-              }`}
-            >
-              <Icon className="h-4 w-4" aria-hidden="true" />
-            </button>
-          ))}
-
-          {tool === "pen" || tool === "pencil" || tool === "highlighter" ? (
-            <div className="mx-1 flex items-center gap-1" role="group" aria-label="Ink color">
-              {INK_COLORS.map((swatch) => (
+        <div className="flex flex-wrap items-center gap-1 lg:shrink-0 lg:flex-nowrap">
+          {/* Drawing tools (2D mode only; keeps 3D reading bar calm and uncluttered) */}
+          {mode === "2d" ? (
+            <>
+              {(
+                [
+                  ["pen", Pen, "Pen tool"],
+                  ["pencil", Pencil, "Pencil tool"],
+                  ["highlighter", Highlighter, "Highlighter tool"],
+                  ["eraser", Eraser, "Eraser tool"],
+                ] as const
+              ).map(([id, Icon, label]) => (
                 <button
-                  key={swatch.value}
+                  key={id}
                   type="button"
-                  aria-label={`Color ${swatch.label}`}
-                  aria-pressed={inkColor === swatch.value}
-                  onClick={() => setInkColor(swatch.value)}
-                  style={{ backgroundColor: swatch.value }}
-                  className={`h-4 w-4 rounded-full border ${
-                    inkColor === swatch.value ? "scale-110 border-white" : "border-white/30"
+                  disabled={!canEditAnnotations}
+                  onClick={() => selectTool(tool === id ? "read" : id)}
+                  aria-label={label}
+                  aria-pressed={tool === id}
+                  title={label}
+                  className={`rounded-lg p-1.5 text-xs transition disabled:opacity-35 ${
+                    tool === id ? chrome.btnAccent : chrome.btnIdle
                   }`}
-                />
+                >
+                  <Icon className="h-4 w-4" aria-hidden="true" />
+                </button>
               ))}
-            </div>
-          ) : null}
 
-          <button
-            type="button"
-            onClick={handleUndo}
-            disabled={!canEditAnnotations || annHistory.past.length === 0}
-            aria-label="Undo annotation"
-            title="Undo"
-            className="rounded-lg p-1.5 text-white/65 hover:bg-white/10 disabled:opacity-35"
-          >
-            <Undo2 className="h-4 w-4" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={handleRedo}
-            disabled={!canEditAnnotations || annHistory.future.length === 0}
-            aria-label="Redo annotation"
-            title="Redo"
-            className="rounded-lg p-1.5 text-white/65 hover:bg-white/10 disabled:opacity-35"
-          >
-            <Redo2 className="h-4 w-4" aria-hidden="true" />
-          </button>
+              {tool === "pen" || tool === "pencil" || tool === "highlighter" ? (
+                <div className="mx-1 flex items-center gap-1" role="group" aria-label="Ink color">
+                  {INK_COLORS.map((swatch) => (
+                    <button
+                      key={swatch.value}
+                      type="button"
+                      aria-label={`Color ${swatch.label}`}
+                      aria-pressed={inkColor === swatch.value}
+                      onClick={() => setInkColor(swatch.value)}
+                      style={{ backgroundColor: swatch.value }}
+                      className={`h-4 w-4 rounded-full border ${
+                        inkColor === swatch.value ? chrome.swatchActive : chrome.swatchIdle
+                      }`}
+                    />
+                  ))}
+                </div>
+              ) : null}
+
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={!canEditAnnotations || annHistory.past.length === 0}
+                aria-label="Undo annotation"
+                title="Undo"
+                className={`rounded-lg p-1.5 transition disabled:opacity-35 ${chrome.btnIdle}`}
+              >
+                <Undo2 className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={handleRedo}
+                disabled={!canEditAnnotations || annHistory.future.length === 0}
+                aria-label="Redo annotation"
+                title="Redo"
+                className={`rounded-lg p-1.5 transition disabled:opacity-35 ${chrome.btnIdle}`}
+              >
+                <Redo2 className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </>
+          ) : null}
           <button
             type="button"
             onClick={handleToggleBookmark}
@@ -1544,13 +1638,13 @@ export default function PrivatePdfReaderModal({
             aria-pressed={isCurrentPageBookmarked}
             title="Bookmark page"
             className={`rounded-lg p-1.5 text-xs transition disabled:opacity-35 ${
-              isCurrentPageBookmarked ? "bg-amber-400/25 text-amber-200" : "text-white/65 hover:bg-white/10"
+              isCurrentPageBookmarked ? chrome.btnAccent : chrome.btnIdle
             }`}
           >
             <Bookmark className="h-4 w-4" aria-hidden="true" />
           </button>
 
-          <span className="mx-1 h-4 w-px bg-white/15" aria-hidden="true" />
+          <span className={`mx-0.5 h-4 w-px ${chrome.divider}`} aria-hidden="true" />
 
           {/* Search, Outline, Bookmarks, Loupe, Zoom */}
           <button
@@ -1560,7 +1654,7 @@ export default function PrivatePdfReaderModal({
             aria-pressed={panel === "search"}
             title="Search in book"
             className={`rounded-lg p-1.5 text-xs transition ${
-              panel === "search" ? "bg-white/20 text-white" : "text-white/65 hover:bg-white/10"
+              panel === "search" ? chrome.btnActive : chrome.btnIdle
             }`}
           >
             <Search className="h-4 w-4" aria-hidden="true" />
@@ -1572,7 +1666,7 @@ export default function PrivatePdfReaderModal({
             aria-pressed={panel === "outline"}
             title="PDF outline"
             className={`rounded-lg p-1.5 text-xs transition ${
-              panel === "outline" ? "bg-white/20 text-white" : "text-white/65 hover:bg-white/10"
+              panel === "outline" ? chrome.btnActive : chrome.btnIdle
             }`}
           >
             <ListTree className="h-4 w-4" aria-hidden="true" />
@@ -1583,8 +1677,8 @@ export default function PrivatePdfReaderModal({
             aria-label="Personal bookmarks"
             aria-pressed={panel === "bookmarks"}
             title="Personal bookmarks"
-            className={`rounded-lg px-2 py-1 text-xs transition ${
-              panel === "bookmarks" ? "bg-white/20 text-white" : "text-white/65 hover:bg-white/10"
+            className={`rounded-lg px-2 py-1 text-xs whitespace-nowrap transition ${
+              panel === "bookmarks" ? chrome.btnActive : chrome.btnIdle
             }`}
           >
             Bookmarks ({annotations.bookmarks.length})
@@ -1595,11 +1689,11 @@ export default function PrivatePdfReaderModal({
             onClick={() => setZoom((z) => Math.max(MIN_ZOOM, Number((z - ZOOM_STEP).toFixed(2))))}
             disabled={zoom <= MIN_ZOOM}
             aria-label="Zoom out"
-            className="rounded-lg p-1.5 text-white/65 hover:bg-white/10 disabled:opacity-35"
+            className={`rounded-lg p-1.5 transition disabled:opacity-35 ${chrome.btnIdle}`}
           >
             <ZoomOut className="h-4 w-4" aria-hidden="true" />
           </button>
-          <span className="min-w-10 text-center text-xs tabular-nums text-white/75">
+          <span className={`min-w-9 text-center text-xs tabular-nums ${chrome.muted}`}>
             {Math.round(zoom * 100)}%
           </span>
           <button
@@ -1607,7 +1701,7 @@ export default function PrivatePdfReaderModal({
             onClick={() => setZoom((z) => Math.min(MAX_ZOOM, Number((z + ZOOM_STEP).toFixed(2))))}
             disabled={zoom >= MAX_ZOOM}
             aria-label="Zoom in"
-            className="rounded-lg p-1.5 text-white/65 hover:bg-white/10 disabled:opacity-35"
+            className={`rounded-lg p-1.5 transition disabled:opacity-35 ${chrome.btnIdle}`}
           >
             <ZoomIn className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -1625,8 +1719,8 @@ export default function PrivatePdfReaderModal({
             }}
             aria-label="Toggle reading loupe"
             aria-pressed={loupeEnabled}
-            className={`rounded-lg px-2 py-1 text-xs transition ${
-              loupeEnabled ? "bg-white/20 text-white" : "text-white/65 hover:bg-white/10"
+            className={`rounded-lg px-2 py-1 text-xs whitespace-nowrap transition ${
+              loupeEnabled ? chrome.btnActive : chrome.btnIdle
             }`}
           >
             Loupe
@@ -1638,13 +1732,13 @@ export default function PrivatePdfReaderModal({
             disabled={Boolean(exportStatus) || loading || Boolean(error)}
             aria-label="Export annotated PDF"
             title="Export annotated PDF locally"
-            className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-white/80 hover:bg-white/10 disabled:opacity-40"
+            className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs whitespace-nowrap transition disabled:opacity-40 ${chrome.btnText}`}
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{exportStatus ? "Exporting…" : "Export"}</span>
+            <span className="hidden xl:inline">{exportStatus ? "Exporting…" : "Export"}</span>
           </button>
 
-          <span className="mx-1 h-4 w-px bg-white/15" aria-hidden="true" />
+          <span className={`mx-0.5 h-4 w-px ${chrome.divider}`} aria-hidden="true" />
 
           {/* Lighting presets */}
           {(
@@ -1662,7 +1756,7 @@ export default function PrivatePdfReaderModal({
               title={label}
               aria-label={label}
               className={`rounded-lg p-1.5 text-xs transition ${
-                lighting === id ? "bg-white/20 text-white" : "text-white/65 hover:bg-white/10"
+                lighting === id ? chrome.btnActive : chrome.btnIdle
               }`}
             >
               <Icon className="h-4 w-4" aria-hidden="true" />
@@ -1680,8 +1774,8 @@ export default function PrivatePdfReaderModal({
               aria-label={appearance.tiltDeg <= 4 ? "Switch to angled 3D view" : "Switch to overhead top view"}
               aria-pressed={appearance.tiltDeg <= 4}
               title={appearance.tiltDeg <= 4 ? "Return to classic 22° desk angle" : "Tilt book up for a flat top-down 3D view"}
-              className={`rounded-lg px-2 py-1 text-xs transition ${
-                appearance.tiltDeg <= 4 ? "bg-amber-200/20 text-amber-100" : "text-white/75 hover:bg-white/10"
+              className={`rounded-lg px-2 py-1 text-xs whitespace-nowrap transition ${
+                appearance.tiltDeg <= 4 ? chrome.btnAccent : chrome.btnText
               }`}
             >
               {appearance.tiltDeg <= 4 ? "Angled view" : "Top view"}
@@ -1695,8 +1789,8 @@ export default function PrivatePdfReaderModal({
                 aria-label="Book & light settings"
                 aria-expanded={bookMenuOpen}
                 title="Book binding, paper & room lighting"
-                className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition ${
-                  bookMenuOpen ? "bg-white/20 text-white" : "text-white/75 hover:bg-white/10"
+                className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs whitespace-nowrap transition ${
+                  bookMenuOpen ? chrome.btnActive : chrome.btnText
                 }`}
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1706,12 +1800,12 @@ export default function PrivatePdfReaderModal({
                 <div
                   role="dialog"
                   aria-label="Book and light preferences"
-                  className="absolute right-0 top-full z-40 mt-2 w-64 space-y-3 rounded-xl border border-white/15 bg-[#1b1916]/95 p-3 text-xs text-white/90 shadow-2xl backdrop-blur-md"
+                  className={`absolute right-0 top-full z-40 mt-2 w-64 space-y-3 rounded-xl border p-3 text-xs backdrop-blur-md ${chrome.popover}`}
                 >
                   <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wide text-white/50">
+                    <div className={`flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.12em] ${chrome.popoverLabel}`}>
                       <span>View angle</span>
-                      <span className="tabular-nums text-white/70">
+                      <span className="tabular-nums opacity-85">
                         {Math.round(appearance.tiltDeg)}&deg;
                       </span>
                     </div>
@@ -1724,8 +1818,8 @@ export default function PrivatePdfReaderModal({
                           aria-pressed={Math.abs(appearance.tiltDeg - opt.tiltDeg) <= 2}
                           className={`flex-1 rounded-md px-2 py-1 transition ${
                             Math.abs(appearance.tiltDeg - opt.tiltDeg) <= 2
-                              ? "bg-amber-200/20 text-amber-100 ring-1 ring-amber-200/40"
-                              : "bg-white/5 text-white/70 hover:bg-white/10"
+                              ? chrome.popoverChipActive
+                              : chrome.popoverChipIdle
                           }`}
                         >
                           {opt.label}
@@ -1745,11 +1839,11 @@ export default function PrivatePdfReaderModal({
                           tiltDeg: Number(e.target.value),
                         }))
                       }
-                      className="w-full accent-amber-200"
+                      className={`w-full ${chrome.slider}`}
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <div className="text-[11px] font-medium uppercase tracking-wide text-white/50">
+                    <div className={`text-[10px] font-semibold uppercase tracking-[0.12em] ${chrome.popoverLabel}`}>
                       Room lighting
                     </div>
                     <div className="grid grid-cols-2 gap-1">
@@ -1761,8 +1855,8 @@ export default function PrivatePdfReaderModal({
                           aria-pressed={lighting === opt.id}
                           className={`rounded-md px-2 py-1 text-left transition ${
                             lighting === opt.id
-                              ? "bg-amber-200/20 text-amber-100 ring-1 ring-amber-200/40"
-                              : "bg-white/5 text-white/75 hover:bg-white/10"
+                              ? chrome.popoverChipActive
+                              : chrome.popoverChipIdle
                           }`}
                         >
                           {opt.label}
@@ -1771,7 +1865,7 @@ export default function PrivatePdfReaderModal({
                     </div>
                   </div>
                   <div className="space-y-1.5">
-                    <div className="text-[11px] font-medium uppercase tracking-wide text-white/50">
+                    <div className={`text-[10px] font-semibold uppercase tracking-[0.12em] ${chrome.popoverLabel}`}>
                       Binding
                     </div>
                     <div className="flex gap-1">
@@ -1783,8 +1877,8 @@ export default function PrivatePdfReaderModal({
                           aria-pressed={appearance.material === mat}
                           className={`flex-1 rounded-md px-2 py-1 capitalize transition ${
                             appearance.material === mat
-                              ? "bg-white/20 text-white"
-                              : "bg-white/5 text-white/70 hover:bg-white/10"
+                              ? chrome.popoverChipActive
+                              : chrome.popoverChipIdle
                           }`}
                         >
                           {mat}
@@ -1803,15 +1897,15 @@ export default function PrivatePdfReaderModal({
                           style={{ backgroundColor: swatch.hex }}
                           className={`h-5 w-5 rounded-full transition ${
                             appearance.cloth.toLowerCase() === swatch.hex.toLowerCase()
-                              ? "ring-2 ring-white ring-offset-2 ring-offset-[#1b1916]"
-                              : "ring-1 ring-white/25 hover:scale-110"
+                              ? `ring-2 ${chrome.swatchRingOffset}`
+                              : chrome.swatchRingIdle
                           }`}
                         />
                       ))}
                     </div>
                   </div>
                   <div className="space-y-1.5">
-                    <div className="text-[11px] font-medium uppercase tracking-wide text-white/50">
+                    <div className={`text-[10px] font-semibold uppercase tracking-[0.12em] ${chrome.popoverLabel}`}>
                       Paper feel
                     </div>
                     <div className="grid grid-cols-2 gap-1">
@@ -1823,8 +1917,8 @@ export default function PrivatePdfReaderModal({
                           aria-pressed={appearance.paper === opt.id}
                           className={`rounded-md px-2 py-1 text-left transition ${
                             appearance.paper === opt.id
-                              ? "bg-white/20 text-white"
-                              : "bg-white/5 text-white/70 hover:bg-white/10"
+                              ? chrome.popoverChipActive
+                              : chrome.popoverChipIdle
                           }`}
                         >
                           {opt.label}
@@ -1848,7 +1942,7 @@ export default function PrivatePdfReaderModal({
               }
               setMode(nextMode);
             }}
-            className="text-xs text-white/90 hover:bg-white/10"
+            className={`text-xs ${chrome.btnText}`}
           >
             <Layers className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{mode === "3d" ? "2D mode" : "3D book"}</span>
@@ -1859,7 +1953,7 @@ export default function PrivatePdfReaderModal({
             disabled={closingFlush}
             onClick={() => requestClose()}
             aria-label="Close reader"
-            className="rounded-lg p-1.5 text-white/80 hover:bg-white/10 disabled:opacity-40"
+            className={`rounded-lg p-1.5 transition disabled:opacity-40 ${chrome.btnText}`}
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -1883,7 +1977,7 @@ export default function PrivatePdfReaderModal({
                 className="h-full w-full touch-none"
               />
               {!loading ? (
-                <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/35 px-3 py-1 text-[11px] text-white/75 backdrop-blur-sm">
+                <div className={`pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full px-3 py-1 text-[11px] whitespace-nowrap ${chrome.hint}`}>
                   Drag corners to turn &middot; Shift+drag to tilt &middot; Scroll or double-click to zoom &middot; Press 0 to reset
                 </div>
               ) : null}
@@ -1906,7 +2000,7 @@ export default function PrivatePdfReaderModal({
                 <canvas
                   ref={canvas2DRef}
                   data-testid="pdf-reader-2d-canvas"
-                  className="max-h-[78vh] max-w-full rounded shadow-2xl"
+                  className="max-h-[82vh] max-w-full rounded shadow-2xl"
                 />
                 <canvas
                   ref={overlay2DRef}
@@ -1929,7 +2023,7 @@ export default function PrivatePdfReaderModal({
                       left: Math.max(8, loupePos.x - 84),
                       top: Math.max(8, loupePos.y - 84),
                     }}
-                    className="pointer-events-none absolute z-20 rounded-full border-2 border-amber-300/80 shadow-2xl"
+                    className={`pointer-events-none absolute z-20 rounded-full border-2 shadow-2xl ${chrome.loupeBorder}`}
                   />
                 ) : null}
               </div>
@@ -1937,7 +2031,7 @@ export default function PrivatePdfReaderModal({
           ) : null}
 
           {loading && !error ? (
-            <div className="absolute inset-0 flex items-center justify-center bg-[#1b1916]/85 text-sm text-white/75">
+            <div className={`absolute inset-0 flex items-center justify-center text-sm ${chrome.loadingOverlay}`}>
               Streaming private PDF…
             </div>
           ) : null}
@@ -1945,7 +2039,7 @@ export default function PrivatePdfReaderModal({
           {error ? (
             <div
               role="alert"
-              className="max-w-md rounded-xl border border-red-400/30 bg-red-950/50 p-4 text-center text-sm text-red-100"
+              className={`max-w-md rounded-xl border p-4 text-center text-sm ${chrome.bannerErr}`}
             >
               {error}
             </div>
@@ -1954,7 +2048,7 @@ export default function PrivatePdfReaderModal({
           {renderError && !error ? (
             <div
               role="alert"
-              className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-lg border border-amber-400/40 bg-amber-950/80 px-3 py-1.5 text-xs text-amber-100"
+              className={`absolute bottom-4 left-1/2 -translate-x-1/2 rounded-lg border px-3 py-1.5 text-xs ${chrome.bannerWarn}`}
             >
               {renderError}
             </div>
@@ -1971,7 +2065,7 @@ export default function PrivatePdfReaderModal({
                   ? "PDF outline"
                   : "Personal bookmarks"
             }
-            className="flex w-80 max-w-full flex-col border-l border-white/10 bg-[#221f1b] p-3 text-xs"
+            className={`flex w-80 max-w-full flex-col border-l p-3 text-xs ${chrome.sidePanel}`}
           >
             {panel === "search" ? (
               <div className="flex h-full flex-col gap-2">
@@ -1982,7 +2076,7 @@ export default function PrivatePdfReaderModal({
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search text in PDF…"
                     aria-label="Search text in PDF"
-                    className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-2.5 py-1.5 text-xs text-white placeholder:text-white/45"
+                    className={`min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 text-xs ${chrome.input}`}
                   />
                   {searching ? (
                     <Button size="sm" variant="ghost" type="button" onClick={cancelSearch}>
@@ -1996,13 +2090,13 @@ export default function PrivatePdfReaderModal({
                 </form>
 
                 {searching && searchProgress ? (
-                  <div className="text-white/65">
+                  <div className={chrome.muted}>
                     Scanning page {searchProgress.scanned} of {searchProgress.total}…
                   </div>
                 ) : null}
 
                 {searchMatches.length > 0 ? (
-                  <div className="flex items-center justify-between text-white/75">
+                  <div className={`flex items-center justify-between ${chrome.muted}`}>
                     <span>
                       Match {searchIndex + 1} of {searchMatches.length}
                     </span>
@@ -2010,24 +2104,24 @@ export default function PrivatePdfReaderModal({
                       <button
                         type="button"
                         onClick={() => stepSearchMatch(-1)}
-                        className="rounded bg-white/10 px-2 py-0.5 hover:bg-white/20"
+                        className={`rounded px-2 py-0.5 transition ${chrome.popoverChipIdle}`}
                       >
                         Prev
                       </button>
                       <button
                         type="button"
                         onClick={() => stepSearchMatch(1)}
-                        className="rounded bg-white/10 px-2 py-0.5 hover:bg-white/20"
+                        className={`rounded px-2 py-0.5 transition ${chrome.popoverChipIdle}`}
                       >
                         Next
                       </button>
                     </div>
                   </div>
                 ) : !searching && searchQuery.trim() ? (
-                  <div className="text-white/55">No matches found.</div>
+                  <div className={chrome.subtle}>No matches found.</div>
                 ) : null}
 
-                <ul className="flex-1 space-y-1.5 overflow-y-auto pr-1">
+                <ul className="flex-1 space-y-1.5 overflow-y-auto pr-1 editorial-scroll">
                   {searchMatches.map((m, idx) => (
                     <li key={`${m.page}-${m.matchIndex}`}>
                       <button
@@ -2037,11 +2131,11 @@ export default function PrivatePdfReaderModal({
                           jumpToPage(m.page);
                         }}
                         className={`w-full rounded-lg p-2 text-left transition ${
-                          idx === searchIndex ? "bg-white/15 text-white" : "bg-black/20 text-white/75 hover:bg-white/10"
+                          idx === searchIndex ? chrome.listItemActive : chrome.listItemIdle
                         }`}
                       >
-                        <div className="font-medium text-amber-200">Page {m.page}</div>
-                        <div className="mt-0.5 line-clamp-2 text-[11px] text-white/70">{m.snippet}</div>
+                        <div className={`font-medium ${chrome.matchPage}`}>Page {m.page}</div>
+                        <div className={`mt-0.5 line-clamp-2 text-[11px] ${chrome.muted}`}>{m.snippet}</div>
                       </button>
                     </li>
                   ))}
@@ -2052,7 +2146,7 @@ export default function PrivatePdfReaderModal({
             {panel === "outline" ? (
               <div className="flex h-full flex-col gap-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-white">PDF Outline</span>
+                  <span className={`font-semibold ${chrome.sideHeading}`}>PDF Outline</span>
                   {canEditBooks && edition && outlineEntries && outlineEntries.length > 0 && !importDrafts ? (
                     <Button size="sm" variant="ghost" onClick={startOutlineImportReview}>
                       Import to chapters…
@@ -2061,29 +2155,29 @@ export default function PrivatePdfReaderModal({
                 </div>
 
                 {importSuccess ? (
-                  <div role="status" className="rounded-lg bg-emerald-950/70 p-2 text-emerald-200">
+                  <div role="status" className={`rounded-lg border p-2 ${chrome.bannerOk}`}>
                     {importSuccess}
                   </div>
                 ) : null}
 
                 {outlineLoading ? (
-                  <div className="text-white/65">Reading PDF outline…</div>
+                  <div className={chrome.muted}>Reading PDF outline…</div>
                 ) : importDrafts ? (
                   <div className="flex flex-1 flex-col gap-2 overflow-hidden">
-                    <div className="rounded-lg border border-amber-400/30 bg-amber-950/50 p-2 text-[11px] text-amber-100">
+                    <div className={`rounded-lg border p-2 text-[11px] ${chrome.bannerWarn}`}>
                       Review chapters and page boundaries before saving.
                       {edition && edition.chapters.length > 0
                         ? ` Saving will replace the ${edition.chapters.length} existing chapters on this edition.`
                         : ""}
                     </div>
                     {importError ? (
-                      <div role="alert" className="rounded-lg bg-red-950/70 p-2 text-red-200">
+                      <div role="alert" className={`rounded-lg border p-2 ${chrome.bannerErr}`}>
                         {importError}
                       </div>
                     ) : null}
-                    <ul className="flex-1 space-y-1.5 overflow-y-auto pr-1">
+                    <ul className="flex-1 space-y-1.5 overflow-y-auto pr-1 editorial-scroll">
                       {importDrafts.map((draft) => (
-                        <li key={draft.id} className="flex items-center gap-1.5 rounded bg-black/25 p-1.5">
+                        <li key={draft.id} className={`flex items-center gap-1.5 rounded p-1.5 ${chrome.listItemIdle}`}>
                           <input
                             type="checkbox"
                             checked={draft.selected}
@@ -2107,9 +2201,9 @@ export default function PrivatePdfReaderModal({
                                 ) ?? null,
                               )
                             }
-                            className="min-w-0 flex-1 rounded border border-white/15 bg-black/30 px-1.5 py-0.5 text-xs text-white"
+                            className={`min-w-0 flex-1 rounded border px-1.5 py-0.5 text-xs ${chrome.input}`}
                           />
-                          <span className="shrink-0 tabular-nums text-white/60">p.{draft.startPage}</span>
+                          <span className={`shrink-0 tabular-nums ${chrome.muted}`}>p.{draft.startPage}</span>
                         </li>
                       ))}
                     </ul>
@@ -2146,17 +2240,17 @@ export default function PrivatePdfReaderModal({
                     </div>
                   </div>
                 ) : outlineEntries && outlineEntries.length > 0 ? (
-                  <ul className="flex-1 space-y-1 overflow-y-auto pr-1">
+                  <ul className="flex-1 space-y-1 overflow-y-auto pr-1 editorial-scroll">
                     {outlineEntries.map((entry) => (
                       <li key={entry.id}>
                         <button
                           type="button"
                           onClick={() => jumpToPage(entry.startPage)}
                           style={{ paddingLeft: `${Math.min(entry.depth, 3) * 12 + 8}px` }}
-                          className="flex w-full items-center justify-between gap-2 rounded-lg py-1.5 pr-2 text-left text-white/80 hover:bg-white/10"
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg py-1.5 pr-2 text-left transition ${chrome.outlineBtn}`}
                         >
                           <span className="truncate">{entry.title}</span>
-                          <span className="shrink-0 tabular-nums text-[11px] text-white/55">
+                          <span className={`shrink-0 tabular-nums text-[11px] ${chrome.subtle}`}>
                             {entry.endPage > entry.startPage
                               ? `pp. ${entry.startPage}–${entry.endPage}`
                               : `p. ${entry.startPage}`}
@@ -2166,7 +2260,7 @@ export default function PrivatePdfReaderModal({
                     ))}
                   </ul>
                 ) : (
-                  <div className="text-white/55">This PDF has no embedded outline.</div>
+                  <div className={chrome.subtle}>This PDF has no embedded outline.</div>
                 )}
               </div>
             ) : null}
@@ -2174,22 +2268,22 @@ export default function PrivatePdfReaderModal({
             {panel === "bookmarks" ? (
               <div className="flex h-full flex-col gap-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-white">Your private bookmarks</span>
-                  <span className="text-[11px] text-white/50">Only visible to you</span>
+                  <span className={`font-semibold ${chrome.sideHeading}`}>Your private bookmarks</span>
+                  <span className={`text-[11px] ${chrome.subtle}`}>Only visible to you</span>
                 </div>
                 {annotations.bookmarks.length === 0 ? (
-                  <div className="text-white/55">No bookmarks yet. Click the bookmark icon to flag a page.</div>
+                  <div className={chrome.subtle}>No bookmarks yet. Click the bookmark icon to flag a page.</div>
                 ) : (
-                  <ul className="flex-1 space-y-1 overflow-y-auto pr-1">
+                  <ul className="flex-1 space-y-1 overflow-y-auto pr-1 editorial-scroll">
                     {annotations.bookmarks.map((bm) => (
-                      <li key={bm.page} className="flex items-center justify-between gap-2 rounded-lg bg-black/20 p-2">
+                      <li key={bm.page} className={`flex items-center justify-between gap-2 rounded-lg p-2 ${chrome.listItemIdle}`}>
                         <button
                           type="button"
                           onClick={() => jumpToPage(bm.page)}
-                          className="min-w-0 flex-1 text-left hover:text-amber-200"
+                          className="min-w-0 flex-1 text-left transition hover:text-accent"
                         >
                           <div className="truncate font-medium">{bm.label || `Page ${bm.page}`}</div>
-                          <div className="text-[11px] text-white/55">Page {bm.page}</div>
+                          <div className={`text-[11px] ${chrome.subtle}`}>Page {bm.page}</div>
                         </button>
                         <button
                           type="button"
@@ -2200,7 +2294,7 @@ export default function PrivatePdfReaderModal({
                               bookmarks: prev.bookmarks.filter((item) => item.page !== bm.page),
                             }))
                           }
-                          className="rounded p-1 text-white/55 hover:bg-white/10 hover:text-white"
+                          className={`rounded p-1 transition ${chrome.btnIdle}`}
                         >
                           <X className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
@@ -2214,18 +2308,18 @@ export default function PrivatePdfReaderModal({
         ) : null}
       </div>
 
-      <footer className="flex flex-wrap items-center justify-center gap-4 border-t border-white/10 px-4 py-2 text-xs">
+      <footer className={`flex min-h-10 flex-wrap items-center justify-center gap-4 border-t px-4 py-1.5 text-xs ${chrome.bar}`}>
         <Button
           size="sm"
           variant="ghost"
           disabled={page <= 1 || Boolean(error)}
           onClick={() => navigate(-step)}
-          className="text-white/90 hover:bg-white/10"
+          className={chrome.btnText}
         >
           <ChevronLeft className="h-4 w-4" aria-hidden="true" />
           <span>Previous</span>
         </Button>
-        <span className="tabular-nums text-white/80">
+        <span className={`tabular-nums ${chrome.muted}`}>
           {mode === "3d" && page > 1 && page % 2 === 0 && page < numPages
             ? `Pages ${page}–${page + 1} of ${numPages}`
             : `Page ${page} of ${numPages}`}
@@ -2235,34 +2329,34 @@ export default function PrivatePdfReaderModal({
           variant="ghost"
           disabled={page >= numPages || Boolean(error)}
           onClick={() => navigate(step)}
-          className="text-white/90 hover:bg-white/10"
+          className={chrome.btnText}
         >
           <span>Next</span>
           <ChevronRight className="h-4 w-4" aria-hidden="true" />
         </Button>
         {closingFlush || annPersist.saving ? (
-          <span className="text-white/55">Saving marks…</span>
+          <span className={chrome.subtle}>Saving marks…</span>
         ) : null}
         {annPersist.status === "load_error" && annPersist.error ? (
-          <span role="alert" className="flex items-center gap-2 text-amber-300">
+          <span role="alert" className="flex items-center gap-2 text-amber-500">
             <span>{annPersist.error}</span>
             <button
               type="button"
               onClick={() => void reloadAnnotations()}
-              className="underline hover:text-white"
+              className={chrome.linkHover}
             >
               Retry loading marks
             </button>
           </span>
         ) : null}
         {annPersist.status !== "load_error" && annPersist.error ? (
-          <span role="status" className="flex items-center gap-2 text-amber-300">
+          <span role="status" className="flex items-center gap-2 text-amber-500">
             <span>{annPersist.error}</span>
             {annPersist.conflict ? (
               <button
                 type="button"
                 onClick={() => void reloadAnnotations()}
-                className="underline hover:text-white"
+                className={chrome.linkHover}
               >
                 Reload
               </button>
@@ -2270,7 +2364,7 @@ export default function PrivatePdfReaderModal({
               <button
                 type="button"
                 onClick={() => void persistenceRef.current?.retrySave()}
-                className="underline hover:text-white"
+                className={chrome.linkHover}
               >
                 Retry save
               </button>
@@ -2278,13 +2372,13 @@ export default function PrivatePdfReaderModal({
           </span>
         ) : null}
         {closePrompt ? (
-          <span role="alert" className="flex items-center gap-2 rounded bg-amber-950/90 px-2.5 py-1 text-amber-100">
+          <span role="alert" className={`flex items-center gap-2 rounded px-2.5 py-1 ${chrome.statusChip}`}>
             <span>Unsaved private marks could not be saved.</span>
             {!annPersist.conflict ? (
               <button
                 type="button"
                 onClick={() => requestClose()}
-                className="underline hover:text-white"
+                className={chrome.linkHover}
               >
                 Retry save
               </button>
@@ -2292,7 +2386,7 @@ export default function PrivatePdfReaderModal({
               <button
                 type="button"
                 onClick={() => void reloadAnnotations()}
-                className="underline hover:text-white"
+                className={chrome.linkHover}
               >
                 Reload server marks
               </button>
@@ -2304,14 +2398,14 @@ export default function PrivatePdfReaderModal({
                 setClosePrompt(false);
                 onCloseRef.current();
               }}
-              className="underline hover:text-white"
+              className={chrome.linkHover}
             >
               Discard and close
             </button>
           </span>
         ) : null}
         {pendingBackwardSync ? (
-          <span role="status" className="flex items-center gap-2 rounded bg-amber-950/80 px-2.5 py-1 text-amber-100">
+          <span role="status" className={`flex items-center gap-2 rounded px-2.5 py-1 ${chrome.statusChip}`}>
             <span>
               Page {pendingBackwardSync.page} is in {pendingBackwardSync.chapterTitle} (
               {pendingBackwardSync.uncheckCount} completed{" "}
@@ -2346,35 +2440,36 @@ export default function PrivatePdfReaderModal({
                     setSyncError("Could not save your reading page.");
                   });
               }}
-              className="underline hover:text-white"
+              className={chrome.linkHover}
             >
               Move progress back
             </button>
             <button
               type="button"
               onClick={() => setPendingBackwardSync(null)}
-              className="underline hover:text-white"
+              className={chrome.linkHover}
             >
               Keep current chapter
             </button>
           </span>
         ) : null}
         {exportStatus ? (
-          <span role="status" className="text-amber-200">
+          <span role="status" className={chrome.matchPage}>
             {exportStatus}
           </span>
         ) : null}
         {exportError ? (
-          <span role="alert" className="text-red-300">
+          <span role="alert" className={isLightChrome ? "text-danger-text" : "text-red-300"}>
             {exportError}
           </span>
         ) : null}
         {syncError ? (
-          <span role="status" className="text-amber-300">
+          <span role="status" className="text-amber-500">
             {syncError}
           </span>
         ) : null}
       </footer>
-    </div>
+    </div>,
+    document.body,
   );
 }

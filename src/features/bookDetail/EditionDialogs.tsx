@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "rea
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { parseOptionalIsbn13 } from "@/features/bookForm/isbn";
-import { Button, Dialog, ErrorBanner } from "@/ui";
+import { Button, Dialog, ErrorBanner, SelectMenu } from "@/ui";
 
 type Book = components["schemas"]["Book"];
 type Edition = components["schemas"]["Edition"];
@@ -409,22 +409,20 @@ export function DeleteEditionDialog({
               <label htmlFor={targetSelectId} className="block text-xs font-medium text-ink">
                 Move tracking readers to
               </label>
-              <select
+              <SelectMenu
                 id={targetSelectId}
                 value={targetEditionId}
                 disabled={deleting}
-                onChange={(event) => {
-                  setTargetEditionId(event.target.value);
+                onChange={(value) => {
+                  setTargetEditionId(value);
                   if (error) setError(null);
                 }}
-                className="mt-1 min-h-10 w-full rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink focus:border-accent focus:outline-none disabled:opacity-60"
-              >
-                {survivingEditions.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {cleanEditionLabel(item.label, book.title)}
-                  </option>
-                ))}
-              </select>
+                options={survivingEditions.map((item) => ({
+                  value: item.id,
+                  label: cleanEditionLabel(item.label, book.title),
+                }))}
+                className="mt-1 w-full"
+              />
             </div>
           </div>
         ) : null}

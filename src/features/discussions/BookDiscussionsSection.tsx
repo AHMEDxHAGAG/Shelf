@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
-import { Avatar, Button, ErrorBanner, cx } from "@/ui";
+import { Avatar, Button, ErrorBanner, SelectMenu, cx } from "@/ui";
 
 export type ChapterComment = components["schemas"]["ChapterComment"];
 export type ReadingNote = components["schemas"]["ReadingNote"];
@@ -380,23 +380,19 @@ export function BookDiscussionsSection({
             <p className="text-xs text-muted">Add chapters to start spoiler-free chapter discussions.</p>
           ) : (
             <>
-              <select
+              <SelectMenu
                 aria-label="Select chapter for discussion"
                 value={selectedChapterId}
-                onChange={(event) => setSelectedChapterId(event.target.value)}
-                className="h-9 w-full rounded-lg border border-line bg-canvas px-2.5 text-xs font-medium text-ink focus:border-accent focus:outline-none"
-              >
-                {chapters.map((chapter) => {
+                onChange={(value) => setSelectedChapterId(value)}
+                options={chapters.map((chapter) => {
                   const count = data?.comment_counts[chapter.id] ?? 0;
-                  return (
-                    <option key={chapter.id} value={chapter.id}>
-                      {chapter.position + 1}. {chapter.title}
-                      {count > 0 ? ` (${count})` : ""}
-                      {!chapter.checked ? " — unread" : ""}
-                    </option>
-                  );
+                  return {
+                    value: chapter.id,
+                    label: `${chapter.position + 1}. ${chapter.title}${count > 0 ? ` (${count})` : ""}${!chapter.checked ? " — unread" : ""}`,
+                  };
                 })}
-              </select>
+                className="w-full"
+              />
 
               {isChapterSpoilersGated && activeChapter ? (
                 <div className="rounded-xl border border-[var(--shelf-warning-border)] bg-[var(--shelf-warning-soft)] px-3.5 py-3">
@@ -519,15 +515,16 @@ export function BookDiscussionsSection({
         <div className="mt-3 space-y-3">
           <form onSubmit={(event) => void handleCreateNote(event)} className="space-y-2 rounded-xl border border-line/85 bg-surface/70 p-3">
             <div className="flex flex-wrap items-center gap-2">
-              <select
+              <SelectMenu
                 aria-label="Note type"
+                size="sm"
                 value={noteKind}
-                onChange={(event) => setNoteKind(event.target.value as "note" | "highlight")}
-                className="h-8 rounded-lg border border-line bg-canvas px-2 text-xs font-medium text-ink focus:border-accent focus:outline-none"
-              >
-                <option value="note">Personal note</option>
-                <option value="highlight">Saved quote / highlight</option>
-              </select>
+                onChange={(value) => setNoteKind(value as "note" | "highlight")}
+                options={[
+                  { value: "note", label: "Personal note" },
+                  { value: "highlight", label: "Saved quote / highlight" },
+                ]}
+              />
               <input
                 type="number"
                 aria-label="Page number"

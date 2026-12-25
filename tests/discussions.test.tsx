@@ -108,7 +108,8 @@ describe("BookDiscussionsSection", () => {
     await waitFor(() => expect(onCommentCountsChange).toHaveBeenCalledWith({ [ch2]: 1 }));
 
     // Switch to unread chapter 2 -> comment is spoiler-gated.
-    fireEvent.change(screen.getByLabelText("Select chapter for discussion"), { target: { value: ch2 } });
+    fireEvent.click(screen.getByRole("combobox", { name: "Select chapter for discussion" }));
+    fireEvent.click(await screen.findByRole("option", { name: /2\. The Twist/i }));
     expect(screen.queryByText("Huge twist in chapter two!")).not.toBeInTheDocument();
     expect(screen.getByText(/hidden until you check off/i)).toBeInTheDocument();
 
@@ -120,7 +121,8 @@ describe("BookDiscussionsSection", () => {
 
     // Switch to Notes tab and save a private highlight.
     fireEvent.click(screen.getByRole("tab", { name: /Notes/ }));
-    fireEvent.change(screen.getByLabelText("Note type"), { target: { value: "highlight" } });
+    fireEvent.click(screen.getByRole("combobox", { name: "Note type" }));
+    fireEvent.click(await screen.findByRole("option", { name: /Saved quote \/ highlight/i }));
     fireEvent.change(screen.getByLabelText("Quote text"), { target: { value: "Fear is the mind-killer." } });
     fireEvent.change(screen.getByLabelText("Note body"), { target: { value: "Favorite quote" } });
     fireEvent.change(screen.getByLabelText("Page number"), { target: { value: "18" } });

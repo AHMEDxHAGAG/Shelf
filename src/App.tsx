@@ -67,7 +67,16 @@ import {
   useDocumentTitle,
 } from "@/router/documentTitle";
 import { buildSpaceHref, useShelfRoute, type RoutePanel } from "@/router/useShelfRoute";
-import { Button, Dialog, ErrorBanner, LoadingState, OfflineBanner, useToast } from "@/ui";
+import {
+  BookCover,
+  Button,
+  Dialog,
+  ErrorBanner,
+  LoadingState,
+  OfflineBanner,
+  SelectMenu,
+  useToast,
+} from "@/ui";
 
 type Space = components["schemas"]["Space"];
 type Profile = components["schemas"]["Profile"];
@@ -1110,31 +1119,41 @@ function SpaceWorkspace({
                   chapterId: continueReading.reader.current_chapter_id ?? null,
                 });
               }}
-              className="group flex w-full items-center justify-between gap-3 rounded-xl border border-accent/25 bg-surface/90 px-4 py-3 text-left transition-colors hover:border-accent/45 hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto sm:max-w-xl"
+              className="group inline-flex w-full items-center justify-between gap-4 rounded-lg border border-line/85 border-l-2 border-l-accent bg-surface/75 py-2 pl-2.5 pr-3.5 text-left transition-colors hover:border-line hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto sm:max-w-lg"
             >
               <span className="flex min-w-0 items-center gap-3">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-accent/20 bg-accent/[0.08] text-accent">
-                  <BookOpen size={17} aria-hidden="true" />
-                </span>
+                <BookCover
+                  id={continueReading.book.id}
+                  title={continueReading.book.title}
+                  cover={continueReading.book.cover}
+                  size="sm"
+                  decorative
+                  className="h-10 w-7 shrink-0 rounded-[2px] shadow-xs"
+                />
                 <span className="min-w-0">
-                  <span className="block text-[11px] font-semibold tracking-[0.12em] text-accent uppercase">
-                    Continue reading
-                  </span>
-                  <span dir="auto" className="block truncate font-serif text-lg leading-snug text-ink">
-                    {continueReading.book.title}
+                  <span className="flex items-baseline gap-2">
+                    <span className="shrink-0 text-[11px] font-medium text-accent">
+                      Continue reading
+                    </span>
+                    <span dir="auto" className="truncate font-serif text-[15px] leading-snug font-medium text-ink">
+                      {continueReading.book.title}
+                    </span>
                   </span>
                   {continueReading.meta && (
-                    <span dir="auto" className="block truncate text-xs text-muted tabular-nums">
+                    <span dir="auto" className="block truncate text-[11.5px] text-muted tabular-nums">
                       {continueReading.meta}
                     </span>
                   )}
                 </span>
               </span>
-              <ArrowRight
-                size={16}
-                aria-hidden="true"
-                className="shrink-0 text-accent motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5"
-              />
+              <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted transition-colors group-hover:text-accent">
+                <span className="hidden sm:inline">Resume</span>
+                <ArrowRight
+                  size={14}
+                  aria-hidden="true"
+                  className="motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5"
+                />
+              </span>
             </button>
           </aside>
         )}
@@ -1192,38 +1211,37 @@ function SpaceWorkspace({
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
-          <select
+          <SelectMenu
             aria-label="Filter by reading status"
             value={statusFilter}
-            onChange={(event) => setStatusFilter(event.target.value as ReadingStatusFilter)}
-            className="h-10 rounded-lg border border-line bg-surface/90 px-2.5 text-xs font-medium text-ink focus:border-accent focus:outline-none"
-          >
-            {READING_STATUS_FILTER_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-          <select
+            onChange={(value) => setStatusFilter(value as ReadingStatusFilter)}
+            options={READING_STATUS_FILTER_OPTIONS}
+          />
+          <SelectMenu
             aria-label="Filter by reader"
             value={readerFilter}
-            onChange={(event) => setReaderFilter(event.target.value as ReaderFilter)}
-            className="h-10 rounded-lg border border-line bg-surface/90 px-2.5 text-xs font-medium text-ink focus:border-accent focus:outline-none"
-          >
-            <option value="all">All readers</option>
-            <option value="active">With active readers</option>
-            {memberList.length > 0 && (
-              <optgroup label="Space members">
-                {memberList.map((member) => (
-                  <option key={member.profile.id} value={member.profile.id}>
-                    {member.profile.id === profile.id
-                      ? `${member.profile.display_name} (you)`
-                      : member.profile.display_name}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-          </select>
+            onChange={(value) => setReaderFilter(value as ReaderFilter)}
+            options={[
+              { value: "all", label: "All readers" },
+              { value: "active", label: "With active readers" },
+            ]}
+            groups={
+              memberList.length > 0
+                ? [
+                    {
+                      label: "Space members",
+                      options: memberList.map((member) => ({
+                        value: member.profile.id,
+                        label:
+                          member.profile.id === profile.id
+                            ? `${member.profile.display_name} (you)`
+                            : member.profile.display_name,
+                      })),
+                    },
+                  ]
+                : undefined
+            }
+          />
           <button
             type="button"
             aria-pressed={noChaptersOnly}
@@ -1231,54 +1249,47 @@ function SpaceWorkspace({
             onClick={() => setNoChaptersOnly((current) => !current)}
             className={
               noChaptersOnly
-                ? "h-10 shrink-0 rounded-lg border border-accent/40 bg-accent/10 px-2.5 text-xs font-medium text-accent transition-colors focus:border-accent focus:outline-none"
-                : "h-10 shrink-0 rounded-lg border border-line bg-surface/90 px-2.5 text-xs font-medium text-muted transition-colors hover:text-ink focus:border-accent focus:outline-none"
+                ? "h-10 shrink-0 rounded-lg border border-accent/40 bg-accent/10 px-2.5 text-xs font-medium text-accent transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                : "h-10 shrink-0 rounded-lg border border-line bg-surface/95 px-2.5 text-xs font-medium text-muted shadow-[var(--shelf-shadow-sm)] transition-colors hover:border-accent/45 hover:bg-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             }
           >
             No chapters
           </button>
           {collections.length > 0 && (
-            <select
+            <SelectMenu
               aria-label="Filter by collection"
               value={activeCollection ? activeCollection.id : "all"}
-              onChange={(event) => setCollectionFilter(event.target.value)}
-              className="h-10 rounded-lg border border-line bg-surface/90 px-2.5 text-xs font-medium text-ink focus:border-accent focus:outline-none"
-            >
-              <option value="all">All collections</option>
-              {collections.map((collection) => (
-                <option key={collection.id} value={collection.id}>
-                  {collection.name} ({collection.book_count})
-                </option>
-              ))}
-            </select>
+              onChange={(value) => setCollectionFilter(value)}
+              options={[
+                { value: "all", label: "All collections" },
+                ...collections.map((collection) => ({
+                  value: collection.id,
+                  label: `${collection.name} (${collection.book_count})`,
+                })),
+              ]}
+            />
           )}
           {availableTags.length > 0 && (
-            <select
+            <SelectMenu
               aria-label="Filter by tag"
               value={tagFilter}
-              onChange={(event) => setTagFilter(event.target.value)}
-              className="h-10 rounded-lg border border-line bg-surface/90 px-2.5 text-xs font-medium text-ink focus:border-accent focus:outline-none"
-            >
-              <option value="all">All tags</option>
-              {availableTags.map((tag) => (
-                <option key={tag} value={tag}>
-                  #{tag}
-                </option>
-              ))}
-            </select>
+              onChange={(value) => setTagFilter(value)}
+              options={[
+                { value: "all", label: "All tags" },
+                ...availableTags.map((tag) => ({
+                  value: tag,
+                  label: `#${tag}`,
+                })),
+              ]}
+            />
           )}
-          <select
+          <SelectMenu
             aria-label="Sort books"
             value={sort}
-            onChange={(event) => onSortChange(event.target.value as ShelfSort)}
-            className="h-10 rounded-lg border border-line bg-surface/90 px-2.5 text-xs font-medium text-ink focus:border-accent focus:outline-none sm:mr-auto"
-          >
-            {SHELF_SORT_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+            onChange={(value) => onSortChange(value as ShelfSort)}
+            options={SHELF_SORT_OPTIONS}
+            className="sm:mr-auto"
+          />
 
           {!reducedMotion && (
             <Button

@@ -575,7 +575,8 @@ describe("PrivatePdfReaderModal", () => {
     fireEvent.click(bookmarkBtn);
     expect(screen.getByRole("button", { name: /personal bookmarks/i })).toHaveTextContent("Bookmarks (1)");
 
-    // Undo removes the bookmark, Redo restores it.
+    // Undo/Redo controls live in the 2D annotation bar so the 3D header stays uncluttered.
+    fireEvent.click(screen.getByRole("button", { name: /2d mode/i }));
     fireEvent.click(screen.getByRole("button", { name: /undo annotation/i }));
     expect(screen.getByRole("button", { name: /personal bookmarks/i })).toHaveTextContent("Bookmarks (0)");
     fireEvent.click(screen.getByRole("button", { name: /redo annotation/i }));
@@ -819,6 +820,7 @@ describe("PrivatePdfReaderModal", () => {
 
     // While initial GET is in flight, annotation tools are gated (disabled).
     expect(screen.getByRole("button", { name: /bookmark this page/i })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /2d mode/i }));
     expect(screen.getByRole("button", { name: /pen tool/i })).toBeDisabled();
 
     // Initial GET fails -> surfaces visible error + Retry button, keeps editing gated.

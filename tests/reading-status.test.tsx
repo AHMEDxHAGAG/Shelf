@@ -172,9 +172,10 @@ describe("BookDetailDialog reading status and stop tracking", () => {
     expect(within(circleList).getByText("Did not finish")).toBeInTheDocument();
     expect(within(circleList).getByText("Want to read")).toBeInTheDocument();
 
-    const statusSelect = screen.getByLabelText("Reading status");
-    expect(statusSelect).toHaveValue("reading");
-    fireEvent.change(statusSelect, { target: { value: "paused" } });
+    const statusSelect = screen.getByRole("combobox", { name: "Reading status" });
+    expect(statusSelect).toHaveTextContent("Reading");
+    fireEvent.click(statusSelect);
+    fireEvent.click(await screen.findByRole("option", { name: "Paused" }));
     expect(onSetStatus).toHaveBeenCalledWith("paused");
     expect(await screen.findByText("Status set to Paused")).toBeInTheDocument();
   });
@@ -283,9 +284,10 @@ describe("SelectedBook stop tracking and status API wiring", () => {
       />,
     );
 
-    const statusSelect = await screen.findByLabelText("Reading status");
-    fireEvent.change(statusSelect, { target: { value: "paused" } });
-    await waitFor(() => expect(statusSelect).toHaveValue("paused"));
+    const statusSelect = await screen.findByRole("combobox", { name: "Reading status" });
+    fireEvent.click(statusSelect);
+    fireEvent.click(await screen.findByRole("option", { name: "Paused" }));
+    await waitFor(() => expect(statusSelect).toHaveTextContent("Paused"));
     expect(onChanged).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Bookmark actions" }));

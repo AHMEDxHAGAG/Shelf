@@ -62,7 +62,7 @@ export function ShelfBrand({
       aria-label={ariaLabel}
       onClick={handleClick}
       className={cx(
-        "inline-flex shrink-0 items-center gap-2 rounded-md font-serif text-[1.65rem] leading-none tracking-tight text-accent transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+        "-my-1 -ml-2 inline-flex shrink-0 items-center gap-2 rounded-lg px-2 py-1 font-serif text-[1.65rem] leading-none tracking-tight text-accent transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
         className,
       )}
     >

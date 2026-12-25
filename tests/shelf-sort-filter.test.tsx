@@ -336,24 +336,28 @@ describe("App shelf sorting, multi-reader filtering, diacritic search, and aria-
     stubAppFetch({ s1: sampleBooks, s2: sampleBooks });
 
     const { unmount } = render(<AuthProvider><App /></AuthProvider>);
-    const sortSelect = await screen.findByLabelText("Sort books");
+    const sortSelect = await screen.findByRole("combobox", { name: "Sort books" });
     await screen.findByRole("region", { name: "Bookshelf" });
 
     // Default: recently added (newest first)
-    expect(sortSelect).toHaveValue("recently_added");
+    expect(sortSelect).toHaveTextContent("Recently added");
     expect(getShelfOrder()).toEqual(["b5", "b4", "b3", "b2", "b1"]);
 
-    fireEvent.change(sortSelect, { target: { value: "title" } });
+    fireEvent.click(sortSelect);
+    fireEvent.click(await screen.findByRole("option", { name: "Title A–Z" }));
     expect(localStorage.getItem("shelf.sort")).toBe("title");
     expect(getShelfOrder()).toEqual(["b3", "b4", "b5", "b1", "b2"]);
 
-    fireEvent.change(sortSelect, { target: { value: "author" } });
+    fireEvent.click(sortSelect);
+    fireEvent.click(await screen.findByRole("option", { name: "Author A–Z" }));
     expect(getShelfOrder()).toEqual(["b4", "b1", "b2", "b5", "b3"]);
 
-    fireEvent.change(sortSelect, { target: { value: "most_active" } });
+    fireEvent.click(sortSelect);
+    fireEvent.click(await screen.findByRole("option", { name: "Most active readers" }));
     expect(getShelfOrder()).toEqual(["b1", "b4", "b5", "b2", "b3"]);
 
-    fireEvent.change(sortSelect, { target: { value: "my_progress" } });
+    fireEvent.click(sortSelect);
+    fireEvent.click(await screen.findByRole("option", { name: "My progress" }));
     expect(getShelfOrder()).toEqual(["b2", "b5", "b1", "b4", "b3"]);
 
     // Switch to Index view and verify same sort order
@@ -364,20 +368,21 @@ describe("App shelf sorting, multi-reader filtering, diacritic search, and aria-
     expect(getIndexOrder()[2]).toContain("Café de Flore");
 
     // Change sort in Index view and verify persistence across reload/space switch
-    fireEvent.change(screen.getByLabelText("Sort books"), { target: { value: "title" } });
+    fireEvent.click(screen.getByRole("combobox", { name: "Sort books" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Title A–Z" }));
     expect(localStorage.getItem("shelf.sort")).toBe("title");
     expect(getIndexOrder()[0]).toContain("Alpha Notes");
 
     fireEvent.click(screen.getByRole("combobox", { name: "Your spaces" }));
     fireEvent.click(await screen.findByRole("option", { name: /Second Shelf/ }));
     await waitFor(() => {
-      expect(screen.getByLabelText("Sort books")).toHaveValue("title");
+      expect(screen.getByRole("combobox", { name: "Sort books" })).toHaveTextContent("Title A–Z");
       expect(getIndexOrder()[0]).toContain("Alpha Notes");
     });
 
     unmount();
     render(<AuthProvider><App /></AuthProvider>);
-    expect(await screen.findByLabelText("Sort books")).toHaveValue("title");
+    expect(await screen.findByRole("combobox", { name: "Sort books" })).toHaveTextContent("Title A–Z");
     await screen.findByRole("list", { name: "Book index" });
     expect(getIndexOrder()[0]).toContain("Alpha Notes");
   });
@@ -402,13 +407,15 @@ describe("App shelf sorting, multi-reader filtering, diacritic search, and aria-
     expect(liveRegion).toHaveTextContent("5 books");
 
     // "Books Maya is reading" = member Maya + status Reading
-    const readerSelect = screen.getByLabelText("Filter by reader");
-    const statusSelect = screen.getByLabelText("Filter by reading status");
-    fireEvent.change(readerSelect, { target: { value: "u2" } });
+    const readerSelect = screen.getByRole("combobox", { name: "Filter by reader" });
+    const statusSelect = screen.getByRole("combobox", { name: "Filter by reading status" });
+    fireEvent.click(readerSelect);
+    fireEvent.click(await screen.findByRole("option", { name: /Maya/i }));
     expect(getShelfOrder()).toEqual(["b4", "b2", "b1"]);
     expect(liveRegion).toHaveTextContent("Showing 3 of 5 books");
 
-    fireEvent.change(statusSelect, { target: { value: "reading" } });
+    fireEvent.click(statusSelect);
+    fireEvent.click(await screen.findByRole("option", { name: "Reading" }));
     expect(getShelfOrder()).toEqual(["b4", "b1"]);
     expect(liveRegion).toHaveTextContent("Showing 2 of 5 books");
 
@@ -428,18 +435,20 @@ describe("App shelf sorting, multi-reader filtering, diacritic search, and aria-
     // Clear all filters
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(searchInput).toHaveValue("");
-    expect(readerSelect).toHaveValue("all");
-    expect(statusSelect).toHaveValue("all");
+    expect(readerSelect).toHaveTextContent("All readers");
+    expect(statusSelect).toHaveTextContent(/All statuses/i);
     expect(noChaptersBtn).toHaveAttribute("aria-pressed", "false");
     expect(getShelfOrder()).toEqual(["b5", "b4", "b3", "b2", "b1"]);
     expect(liveRegion).toHaveTextContent("5 books");
 
     // Filter by "With active readers" composed with current user's "Not tracking"
-    fireEvent.change(readerSelect, { target: { value: "active" } });
+    fireEvent.click(readerSelect);
+    fireEvent.click(await screen.findByRole("option", { name: "With active readers" }));
     expect(getShelfOrder()).toEqual(["b5", "b4", "b1"]);
     expect(liveRegion).toHaveTextContent("Showing 3 of 5 books");
 
-    fireEvent.change(statusSelect, { target: { value: "untracked" } });
+    fireEvent.click(statusSelect);
+    fireEvent.click(await screen.findByRole("option", { name: "Not tracking" }));
     expect(getShelfOrder()).toEqual(["b4"]);
     expect(liveRegion).toHaveTextContent("Showing 1 of 5 books");
   });

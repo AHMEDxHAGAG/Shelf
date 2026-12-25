@@ -42,6 +42,7 @@ import {
   Dialog,
   ErrorBanner,
   LoadingState,
+  SelectMenu,
   cx,
   getInitials,
 } from "@/ui";
@@ -1911,19 +1912,17 @@ export function BookDetailDialog({
                       >
                         Edition
                       </label>
-                      <select
+                      <SelectMenu
                         id={editionSelectId}
                         value={trackTargetEditionId}
                         disabled={progressBusy}
-                        onChange={(event) => void onSelectEdition(event.target.value)}
-                        className="min-h-9 w-full max-w-full min-w-0 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-ink focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        {book.editions.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {cleanEditionLabel(item.label, book.title)}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={(value) => void onSelectEdition(value)}
+                        options={book.editions.map((item) => ({
+                          value: item.id,
+                          label: cleanEditionLabel(item.label, book.title),
+                        }))}
+                        className="w-full"
+                      />
                       {edition?.isbn13 ? (
                         <p className="mt-1 text-[11px] text-muted tabular-nums">
                           ISBN {edition.isbn13}
@@ -2864,9 +2863,10 @@ export function BookDetailDialog({
                     >
                       Status
                     </label>
-                    <select
+                    <SelectMenu
                       id={`${chaptersHeadingId}-status`}
                       aria-label="Reading status"
+                      size="sm"
                       value={
                         mine.status ??
                         (myFinished
@@ -2876,17 +2876,9 @@ export function BookDetailDialog({
                             : "want_to_read")
                       }
                       disabled={progressBusy || isTrackingPending || stoppingTracking}
-                      onChange={(event) =>
-                        void executeSetStatus(event.target.value as ReadingStatus)
-                      }
-                      className="min-h-8 min-w-0 rounded-lg border border-line bg-surface px-2 py-1 text-xs font-medium text-ink focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {READING_STATUS_OPTIONS.map((option) => (
-                        <option key={option.value} value={option.value}>
-                          {option.label}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(value) => void executeSetStatus(value as ReadingStatus)}
+                      options={READING_STATUS_OPTIONS}
+                    />
                   </div>
                 ) : null}
 

@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { ArrowRightLeft, ExternalLink, LogOut, Search, Trash2 } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
-import { Avatar, Button, ErrorBanner, cx } from "@/ui";
+import { Avatar, Button, ErrorBanner, SelectMenu, cx } from "@/ui";
 import {
   FLAG_DESCRIPTORS,
   MEMBER_PRESETS,
@@ -495,24 +495,21 @@ export function MembersPanel({
                 <label htmlFor={targetSelectId} className="block text-sm font-medium text-ink">
                   New owner
                 </label>
-                <select
+                <SelectMenu
                   id={targetSelectId}
                   value={selectedTarget?.profile.id ?? ""}
                   disabled={actionsDisabled}
-                  onChange={(event) => {
-                    setSelectedTargetId(event.target.value);
+                  placeholder="Choose a member"
+                  onChange={(value) => {
+                    setSelectedTargetId(value);
                     if (error) setError(null);
                   }}
-                  className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-base text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-55"
-                >
-                  {!selectedTarget && <option value="" disabled>Choose a member</option>}
-                  {eligibleMembers.map((member) => (
-                    <option key={member.profile.id} value={member.profile.id}>
-                      {member.profile.display_name}
-                      {member.is_owner ? " (owner)" : ""}
-                    </option>
-                  ))}
-                </select>
+                  options={eligibleMembers.map((member) => ({
+                    value: member.profile.id,
+                    label: `${member.profile.display_name}${member.is_owner ? " (owner)" : ""}`,
+                  }))}
+                  className="mt-1.5 w-full"
+                />
               </div>
 
               <fieldset>
