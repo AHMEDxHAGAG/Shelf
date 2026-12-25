@@ -1,26 +1,101 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import {
+  Bookmark,
   ChevronLeft,
   ChevronRight,
-  Layers,
-  Moon,
-  Sun,
-  Lamp,
+  Download,
+  Eraser,
   Flame,
+  Highlighter,
+  Lamp,
+  Layers,
+  ListTree,
+  Moon,
+  Pen,
+  Pencil,
+  Redo2,
+  Search,
+  Sun,
+  Undo2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import * as THREE from "three";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
-import { onSessionInvalidated } from "@/api/client";
+import { ApiError, onSessionInvalidated } from "@/api/client";
 import { Button } from "@/ui";
-import { PDFJS_DOCUMENT_OPTIONS, type EditionPDF } from "./api";
+import {
+  PDFJS_DOCUMENT_OPTIONS,
+  getEditionPdfAnnotations,
+  putEditionPdfAnnotations,
+  replaceEditionChapters,
+  type Edition,
+  type EditionPDF,
+  type PDFAnnotationStroke,
+} from "./api";
+import {
+  INK_COLORS,
+  TOOL_DEFAULTS,
+  clampNorm,
+  createAnnotationHistory,
+  generateStrokeId,
+  hitTestStroke,
+  pushAnnotationHistory,
+  redoAnnotationHistory,
+  renderStrokesOnCanvas,
+  undoAnnotationHistory,
+  type AnnotationHistory,
+  type AnnotationTool,
+  type DrawingTool,
+} from "./annotations";
+import {
+  createAnnotationPersistenceController,
+  type AnnotationPersistenceController,
+  type AnnotationPersistenceState,
+} from "./annotationPersistence";
 import { createBoundedRangeScheduler, createEditionPdfFetcher } from "./rangeTransport";
+import {
+  extractPdfOutline,
+  findChapterForPage,
+  searchPdfDocument,
+  type PdfOutlineEntry,
+  type PdfSearchMatch,
+} from "./searchAndOutline";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 type LightingPreset = "daylight" | "lamp" | "candle" | "dark";
+type SidePanel = "none" | "search" | "outline" | "bookmarks";
+
+export type PageSyncResult =
+  | boolean
+  | void
+  | { status: "saved" }
+  | { status: "error"; message?: string }
+  | {
+      status: "confirm_backward";
+      chapterId: string;
+      chapterTitle: string;
+      uncheckCount: number;
+      page: number;
+    };
+
+export interface PageSyncOptions {
+  targetChapterId?: string | null;
+  allowBackward?: boolean;
+}
 
 export interface PrivatePdfReaderModalProps {
   spaceId: string;
@@ -28,13 +103,25 @@ export interface PrivatePdfReaderModalProps {
   editionId: string;
   bookTitle: string;
   pdf: EditionPDF;
+  edition?: Edition | null;
+  currentUserId?: string | null;
+  canEditBooks?: boolean;
   initialPage?: number | null;
-  onSyncPage?: (page: number) => Promise<boolean | void> | boolean | void;
+  onSyncPage?: (
+    page: number,
+    options?: PageSyncOptions,
+  ) => Promise<PageSyncResult> | PageSyncResult;
+  onEditionUpdated?: (edition: Edition) => void;
   onClose: () => void;
 }
 
 const MAX_CANVAS_DIM = 2048;
 const MAX_CANVAS_PIXELS = 4_000_000;
+const MIN_ZOOM = 0.75;
+const MAX_ZOOM = 2.5;
+const ZOOM_STEP = 0.25;
+const MARGIN_DRAG_RATIO = 0.22;
+const TURN_COMMIT_THRESHOLD = 0.25;
 
 const LIGHTING: Record<
   LightingPreset,
@@ -59,7 +146,18 @@ function isCancelledRenderError(cause: unknown): boolean {
   return cause.name === "RenderingCancelledException" || cause.name === "AbortException";
 }
 
-function createCurvedPageGeometry(side: "left" | "right", width: number, height: number): THREE.PlaneGeometry {
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+}
+
+function createCurvedPageGeometry(
+  side: "left" | "right",
+  width: number,
+  height: number,
+  shiftToSpine = false,
+): THREE.PlaneGeometry {
   const geom = new THREE.PlaneGeometry(width, height, 28, 6);
   const pos = geom.attributes.position;
   if (!pos) return geom;
@@ -69,6 +167,9 @@ function createCurvedPageGeometry(side: "left" | "right", width: number, height:
     const clamped = Math.max(0, Math.min(1, u));
     const z = Math.sin(clamped * Math.PI) * 0.16 - (1 - clamped) * (1 - clamped) * 0.14;
     pos.setZ(i, z);
+    if (shiftToSpine) {
+      pos.setX(i, x + width / 2);
+    }
   }
   pos.needsUpdate = true;
   geom.computeVertexNormals();
@@ -115,14 +216,26 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   );
 }
 
+interface OutlineImportDraft {
+  id: string;
+  title: string;
+  startPage: number;
+  endPage: number;
+  selected: boolean;
+}
+
 export default function PrivatePdfReaderModal({
   spaceId,
   bookId,
   editionId,
   bookTitle,
   pdf,
+  edition = null,
+  currentUserId = null,
+  canEditBooks = false,
   initialPage,
   onSyncPage,
+  onEditionUpdated,
   onClose,
 }: PrivatePdfReaderModalProps) {
   const startPage = Math.max(
@@ -135,11 +248,62 @@ export default function PrivatePdfReaderModal({
   const [numPages, setNumPages] = useState(pdf.page_count);
   const [mode, setMode] = useState<"3d" | "2d">(() => (prefersReducedMotion() ? "2d" : "3d"));
   const [lighting, setLighting] = useState<LightingPreset>("daylight");
+  const [zoom, setZoom] = useState(1);
+  const [loupeEnabled, setLoupeEnabled] = useState(false);
+  const [loupePos, setLoupePos] = useState<{ x: number; y: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [sceneReady, setSceneReady] = useState(0);
+
+  // Side panels
+  const [panel, setPanel] = useState<SidePanel>("none");
+
+  // Interactive page turn preview (for 2D slide and accessibility status)
+  const [turnDragOffset, setTurnDragOffset] = useState(0);
+
+  // Personal annotations, highlights & bookmarks
+  const [tool, setTool] = useState<AnnotationTool>("read");
+  const [inkColor, setInkColor] = useState<string>(TOOL_DEFAULTS.pen.color);
+  const [annHistory, setAnnHistory] = useState<AnnotationHistory>(() => createAnnotationHistory());
+  const [annPersist, setAnnPersist] = useState<AnnotationPersistenceState>({
+    status: "loading",
+    saving: false,
+    dirty: false,
+    conflict: false,
+    error: null,
+    serverVersion: "0",
+  });
+  const [closingFlush, setClosingFlush] = useState(false);
+  const [closePrompt, setClosePrompt] = useState(false);
+  const [activeStroke, setActiveStroke] = useState<PDFAnnotationStroke | null>(null);
+  const [pendingBackwardSync, setPendingBackwardSync] = useState<{
+    chapterId: string;
+    chapterTitle: string;
+    uncheckCount: number;
+    page: number;
+  } | null>(null);
+
+  // In-book search
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchMatches, setSearchMatches] = useState<PdfSearchMatch[]>([]);
+  const [searchIndex, setSearchIndex] = useState(0);
+  const [searching, setSearching] = useState(false);
+  const [searchProgress, setSearchProgress] = useState<{ scanned: number; total: number } | null>(null);
+
+  // PDF outline & explicit user-reviewed chapter import
+  const [outlineEntries, setOutlineEntries] = useState<PdfOutlineEntry[] | null>(null);
+  const [outlineLoading, setOutlineLoading] = useState(false);
+  const [importDrafts, setImportDrafts] = useState<OutlineImportDraft[] | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importSuccess, setImportSuccess] = useState<string | null>(null);
+  const [importConfirm, setImportConfirm] = useState<{ affected: number; digest: string } | null>(null);
+
+  // Annotated PDF export
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -147,7 +311,10 @@ export default function PrivatePdfReaderModal({
 
   const docRef = useRef<PDFDocumentProxy | null>(null);
   const mount3DRef = useRef<HTMLDivElement | null>(null);
+  const stage2DRef = useRef<HTMLDivElement | null>(null);
   const canvas2DRef = useRef<HTMLCanvasElement | null>(null);
+  const overlay2DRef = useRef<HTMLCanvasElement | null>(null);
+  const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const leftCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const rightCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -155,10 +322,36 @@ export default function PrivatePdfReaderModal({
   const renderSerialRef = useRef(0);
   const renderChainRef = useRef<Promise<void>>(Promise.resolve());
 
+  const textCacheRef = useRef<Map<number, string>>(new Map());
+  const searchControllerRef = useRef<AbortController | null>(null);
+  const outlineControllerRef = useRef<AbortController | null>(null);
+  const exportControllerRef = useRef<AbortController | null>(null);
+
+  const persistenceRef = useRef<AnnotationPersistenceController | null>(null);
+  const drawingPointerRef = useRef<number | null>(null);
+  const activeStrokeRef = useRef<PDFAnnotationStroke | null>(null);
+
+  const dragTurnRef = useRef<{
+    pointerId: number;
+    direction: 1 | -1;
+    startX: number;
+    width: number;
+    progress: number;
+  } | null>(null);
+
+  const animTurnRef = useRef<{
+    direction: 1 | -1;
+    progress: number;
+    target: number;
+    active: boolean;
+  }>({ direction: 1, progress: 0, target: 0, active: false });
+
   const onSyncPageRef = useRef(onSyncPage);
   onSyncPageRef.current = onSyncPage;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const onEditionUpdatedRef = useRef(onEditionUpdated);
+  onEditionUpdatedRef.current = onEditionUpdated;
 
   const hasNavigatedRef = useRef(false);
   const lastSyncedRef = useRef<{ pdfId: string; page: number } | null>({
@@ -174,8 +367,25 @@ export default function PrivatePdfReaderModal({
     keyLight: THREE.DirectionalLight;
     leftTex: THREE.CanvasTexture;
     rightTex: THREE.CanvasTexture;
+    turnPivot: THREE.Group;
     dispose: () => void;
   } | null>(null);
+
+  const annotations = annHistory.present;
+  const annHistoryRef = useRef(annHistory);
+  annHistoryRef.current = annHistory;
+  const canEditAnnotations = annPersist.status === "ready" && !error;
+  const logicalPage = Math.max(1, page - pdf.printed_page_offset);
+  const activeChapter = useMemo(
+    () => findChapterForPage(edition?.chapters, logicalPage),
+    [edition?.chapters, logicalPage],
+  );
+  const activeChapterRef = useRef(activeChapter);
+  activeChapterRef.current = activeChapter;
+  const isCurrentPageBookmarked = useMemo(
+    () => annotations.bookmarks.some((bm) => bm.page === page),
+    [annotations.bookmarks, page],
+  );
 
   const cancelActiveRenders = useCallback(async () => {
     const tasks = Array.from(activeTasksRef.current);
@@ -191,6 +401,14 @@ export default function PrivatePdfReaderModal({
   }, []);
 
   const purgeVisualResources = useCallback(() => {
+    searchControllerRef.current?.abort();
+    searchControllerRef.current = null;
+    outlineControllerRef.current?.abort();
+    outlineControllerRef.current = null;
+    exportControllerRef.current?.abort();
+    exportControllerRef.current = null;
+    textCacheRef.current.clear();
+
     const state = threeStateRef.current;
     threeStateRef.current = null;
     if (state) {
@@ -199,6 +417,7 @@ export default function PrivatePdfReaderModal({
     clearCanvas(leftCanvasRef.current);
     clearCanvas(rightCanvasRef.current);
     clearCanvas(canvas2DRef.current);
+    clearCanvas(overlay2DRef.current, "transparent");
   }, []);
 
   // Save previous focus, focus the modal, and restore focus on close/unmount.
@@ -215,7 +434,85 @@ export default function PrivatePdfReaderModal({
   }, []);
 
   // Close and purge memory immediately if the Shelf session changes or expires.
-  useEffect(() => onSessionInvalidated(() => onCloseRef.current()), []);
+  useEffect(
+    () =>
+      onSessionInvalidated(() => {
+        persistenceRef.current?.purge();
+        onCloseRef.current();
+      }),
+    [],
+  );
+
+  // Single serialized annotation persistence controller scoped to (pdf.id, currentUserId).
+  useEffect(() => {
+    setAnnHistory(createAnnotationHistory());
+    setClosePrompt(false);
+    setClosingFlush(false);
+
+    const ctrl = createAnnotationPersistenceController({
+      pdfId: pdf.id,
+      loadAnnotations: (signal) =>
+        getEditionPdfAnnotations(spaceId, bookId, editionId, pdf.id, signal),
+      saveAnnotations: (body, signal) =>
+        putEditionPdfAnnotations(spaceId, bookId, editionId, body, signal),
+      onLoaded: (snapshot) => {
+        setAnnHistory(createAnnotationHistory(snapshot));
+      },
+      onStateChange: (next) => {
+        setAnnPersist(next);
+      },
+    });
+    persistenceRef.current = ctrl;
+    void ctrl.load();
+
+    return () => {
+      ctrl.purge();
+      if (persistenceRef.current === ctrl) {
+        persistenceRef.current = null;
+      }
+    };
+  }, [spaceId, bookId, editionId, pdf.id, currentUserId]);
+
+  const reloadAnnotations = useCallback(async () => {
+    setClosePrompt(false);
+    await persistenceRef.current?.load();
+  }, []);
+
+  const requestClose = useCallback(() => {
+    const ctrl = persistenceRef.current;
+    if (!ctrl || error) {
+      ctrl?.purge();
+      onCloseRef.current();
+      return;
+    }
+    const st = ctrl.getState();
+    if (!st.dirty && !st.saving && !st.conflict) {
+      onCloseRef.current();
+      return;
+    }
+    if (st.conflict) {
+      setClosePrompt(true);
+      return;
+    }
+    setClosingFlush(true);
+    void ctrl
+      .flush()
+      .then((ok) => {
+        setClosingFlush(false);
+        if (ok) {
+          onCloseRef.current();
+        } else {
+          setClosePrompt(true);
+        }
+      })
+      .catch(() => {
+        setClosingFlush(false);
+        setClosePrompt(true);
+      });
+  }, [error]);
+
+  const requestCloseRef = useRef(requestClose);
+  requestCloseRef.current = requestClose;
 
   // Load PDF document via authenticated bounded Range transport pinned to pdf.id.
   useEffect(() => {
@@ -225,6 +522,8 @@ export default function PrivatePdfReaderModal({
     setLoading(true);
     setError(null);
     setRenderError(null);
+    setOutlineEntries(null);
+    setSearchMatches([]);
 
     const chunkSize = Math.min(512 * 1024, Math.max(64 * 1024, pdf.max_chunk_bytes));
     const transport = new pdfjsLib.PDFDataRangeTransport(pdf.byte_size, null);
@@ -238,7 +537,28 @@ export default function PrivatePdfReaderModal({
       docRef.current = null;
       if (doc) void doc.cleanup();
       if (loadingTask) void loadingTask.destroy().catch(() => {});
+      persistenceRef.current?.purge();
       purgeVisualResources();
+      // Purge all sensitive annotation, search, and outline UI state immediately.
+      setAnnHistory(createAnnotationHistory());
+      activeStrokeRef.current = null;
+      setActiveStroke(null);
+      setSearchQuery("");
+      setSearchMatches([]);
+      setSearchIndex(0);
+      setSearching(false);
+      setSearchProgress(null);
+      setOutlineEntries(null);
+      setOutlineLoading(false);
+      setImportDrafts(null);
+      setImportConfirm(null);
+      setImportError(null);
+      setImportSuccess(null);
+      setPanel("none");
+      setLoupeEnabled(false);
+      setLoupePos(null);
+      setPendingBackwardSync(null);
+      setClosePrompt(false);
       setLoading(false);
       setError(cause.message || "Your access to this private PDF ended or the stream was interrupted.");
     };
@@ -304,11 +624,11 @@ export default function PrivatePdfReaderModal({
     if (loading || error || !hasNavigatedRef.current) return;
     const syncFn = onSyncPageRef.current;
     if (!syncFn) return;
-    const logicalPage = Math.max(1, page - pdf.printed_page_offset);
+    const nextLogical = Math.max(1, page - pdf.printed_page_offset);
     if (
       lastSyncedRef.current &&
       lastSyncedRef.current.pdfId === pdf.id &&
-      lastSyncedRef.current.page === logicalPage
+      lastSyncedRef.current.page === nextLogical
     ) {
       return;
     }
@@ -317,14 +637,35 @@ export default function PrivatePdfReaderModal({
     const timer = window.setTimeout(() => {
       const activeSync = onSyncPageRef.current;
       if (!activeSync || cancelled) return;
-      void Promise.resolve(activeSync(logicalPage))
+      const chapter = activeChapterRef.current;
+      const call = chapter
+        ? activeSync(nextLogical, { targetChapterId: chapter.id })
+        : activeSync(nextLogical);
+      void Promise.resolve(call)
         .then((result) => {
           if (cancelled) return;
           if (result === false) {
             setSyncError("Could not save your reading page.");
             return;
           }
-          lastSyncedRef.current = { pdfId: pdf.id, page: logicalPage };
+          if (result && typeof result === "object") {
+            if (result.status === "error") {
+              setSyncError(result.message ?? "Could not save your reading page.");
+              return;
+            }
+            if (result.status === "confirm_backward") {
+              setPendingBackwardSync({
+                chapterId: result.chapterId,
+                chapterTitle: result.chapterTitle,
+                uncheckCount: result.uncheckCount,
+                page: result.page,
+              });
+              setSyncError(null);
+              return;
+            }
+          }
+          lastSyncedRef.current = { pdfId: pdf.id, page: nextLogical };
+          setPendingBackwardSync(null);
           setSyncError(null);
         })
         .catch(() => {
@@ -339,27 +680,69 @@ export default function PrivatePdfReaderModal({
     };
   }, [page, pdf.id, pdf.printed_page_offset, loading, error]);
 
-  // Capture Escape at window level so it closes only this reader modal and never bubbles to parent dialog.
+  const step = mode === "3d" ? 2 : 1;
+
+  const triggerTurnAnimation = useCallback((direction: 1 | -1) => {
+    if (prefersReducedMotion()) return;
+    animTurnRef.current = {
+      direction,
+      progress: 0.01,
+      target: 1,
+      active: true,
+    };
+  }, []);
+
+  const navigate = useCallback(
+    (delta: number) => {
+      if (delta === 0) return;
+      hasNavigatedRef.current = true;
+      setPage((p) => {
+        const next = Math.max(1, Math.min(numPages, p + delta));
+        if (next !== p) {
+          triggerTurnAnimation(next > p ? 1 : -1);
+        }
+        return next;
+      });
+    },
+    [numPages, triggerTurnAnimation],
+  );
+
+  const jumpToPage = useCallback(
+    (targetPage: number) => {
+      hasNavigatedRef.current = true;
+      setPage(Math.max(1, Math.min(numPages, targetPage)));
+    },
+    [numPages],
+  );
+
+  // Capture Escape and keyboard navigation at window level.
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
-        onCloseRef.current();
-      } else if (event.key === "ArrowRight" || event.key === "PageDown") {
+        requestCloseRef.current();
+        return;
+      }
+      if (isEditableTarget(event.target)) return;
+      if (event.key === "ArrowRight" || event.key === "PageDown") {
         event.preventDefault();
-        hasNavigatedRef.current = true;
-        setPage((p) => Math.min(numPages, p + (mode === "3d" ? 2 : 1)));
+        navigate(mode === "3d" ? 2 : 1);
       } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
         event.preventDefault();
-        hasNavigatedRef.current = true;
-        setPage((p) => Math.max(1, p - (mode === "3d" ? 2 : 1)));
+        navigate(mode === "3d" ? -2 : -1);
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        jumpToPage(1);
+      } else if (event.key === "End") {
+        event.preventDefault();
+        jumpToPage(numPages);
       }
     };
     window.addEventListener("keydown", onWindowKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", onWindowKeyDown, { capture: true });
-  }, [mode, numPages]);
+  }, [mode, numPages, navigate, jumpToPage]);
 
   const handleDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Tab" || !dialogRef.current) return;
@@ -409,7 +792,7 @@ export default function PrivatePdfReaderModal({
     const width = Math.max(1, container.clientWidth || 800);
     const height = Math.max(1, container.clientHeight || 600);
     const camera = new THREE.PerspectiveCamera(36, width / height, 0.1, 50);
-    camera.position.set(0, 0.35, 5.2);
+    camera.position.set(0, 0.35, 5.2 / zoom);
     camera.lookAt(0, 0, 0);
 
     const preset = LIGHTING[lighting];
@@ -437,7 +820,21 @@ export default function PrivatePdfReaderModal({
     const rightMesh = new THREE.Mesh(rightGeo, rightMat);
     rightMesh.position.set(pageW / 2 + 0.01, 0, 0);
 
-    bookGroup.add(coverMesh, leftMesh, rightMesh);
+    // Interactive hinged turning-page mesh (original clean-room geometry)
+    const turnGeo = createCurvedPageGeometry("right", pageW, pageH, true);
+    const turnMat = new THREE.MeshStandardMaterial({
+      map: rightTex,
+      roughness: 0.84,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
+    });
+    const turnMesh = new THREE.Mesh(turnGeo, turnMat);
+    const turnPivot = new THREE.Group();
+    turnPivot.position.set(0, 0, 0.025);
+    turnPivot.visible = false;
+    turnPivot.add(turnMesh);
+
+    bookGroup.add(coverMesh, leftMesh, rightMesh, turnPivot);
     bookGroup.rotation.x = -0.14;
     scene.add(bookGroup);
 
@@ -458,6 +855,28 @@ export default function PrivatePdfReaderModal({
     let frameId = 0;
     const animate = () => {
       frameId = window.requestAnimationFrame(animate);
+
+      const drag = dragTurnRef.current;
+      const anim = animTurnRef.current;
+      if (drag && drag.progress > 0.005) {
+        turnPivot.visible = true;
+        const p = drag.progress;
+        turnPivot.rotation.y = drag.direction === 1 ? -p * Math.PI : -(1 - p) * Math.PI;
+      } else if (anim.active) {
+        anim.progress += (anim.target - anim.progress) * 0.24;
+        if (Math.abs(anim.target - anim.progress) < 0.02) {
+          anim.active = false;
+          anim.progress = 0;
+          turnPivot.visible = false;
+        } else {
+          turnPivot.visible = true;
+          const p = Math.max(0, Math.min(1, anim.progress));
+          turnPivot.rotation.y = anim.direction === 1 ? -p * Math.PI : -(1 - p) * Math.PI;
+        }
+      } else {
+        turnPivot.visible = false;
+      }
+
       renderer.render(scene, camera);
     };
     animate();
@@ -472,8 +891,10 @@ export default function PrivatePdfReaderModal({
       coverMat.dispose();
       leftGeo.dispose();
       rightGeo.dispose();
+      turnGeo.dispose();
       leftMat.dispose();
       rightMat.dispose();
+      turnMat.dispose();
       leftTex.dispose();
       rightTex.dispose();
       renderer.dispose();
@@ -492,6 +913,7 @@ export default function PrivatePdfReaderModal({
       keyLight,
       leftTex,
       rightTex,
+      turnPivot,
       dispose,
     };
     setSceneReady((n) => n + 1);
@@ -502,7 +924,7 @@ export default function PrivatePdfReaderModal({
     };
   }, [mode, error]);
 
-  // Update 3D lighting when preset changes.
+  // Update 3D lighting and camera zoom without rebuilding the WebGL context.
   useEffect(() => {
     const state = threeStateRef.current;
     if (!state) return;
@@ -512,7 +934,34 @@ export default function PrivatePdfReaderModal({
     state.ambient.intensity = preset.ambientIntensity;
     state.keyLight.color.setHex(preset.key);
     state.keyLight.intensity = preset.keyIntensity;
-  }, [lighting, sceneReady]);
+    state.camera.position.set(0, 0.35, 5.2 / zoom);
+    state.camera.lookAt(0, 0, 0);
+  }, [lighting, zoom, sceneReady]);
+
+  // Draw personal strokes onto the 2D overlay canvas whenever strokes or activeStroke change.
+  const drawOverlay2D = useCallback(() => {
+    const overlay = overlay2DRef.current;
+    const base = canvas2DRef.current;
+    if (!overlay || !base) return;
+    if (overlay.width !== base.width || overlay.height !== base.height) {
+      overlay.width = base.width;
+      overlay.height = base.height;
+    }
+    const ctx = overlay.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, overlay.width, overlay.height);
+    const pageStrokes = annotations.pages[String(page)] ?? [];
+    renderStrokesOnCanvas(ctx, overlay.width, overlay.height, pageStrokes);
+    if (activeStroke) {
+      renderStrokesOnCanvas(ctx, overlay.width, overlay.height, [activeStroke]);
+    }
+  }, [annotations.pages, page, activeStroke]);
+
+  useEffect(() => {
+    if (mode === "2d") {
+      drawOverlay2D();
+    }
+  }, [mode, drawOverlay2D]);
 
   // Serialized, cancellable PDF.js rendering to 3D spread textures or 2D canvas.
   useEffect(() => {
@@ -526,6 +975,7 @@ export default function PrivatePdfReaderModal({
       pageNumber: number,
       targetCanvas: HTMLCanvasElement,
       desiredScale: number,
+      compositeAnnotations: boolean,
     ) => {
       if (runId !== renderSerialRef.current) return;
       const ctx = targetCanvas.getContext("2d");
@@ -571,6 +1021,10 @@ export default function PrivatePdfReaderModal({
           ctx.fillRect(0, 0, targetCanvas.width, targetCanvas.height);
         }
         ctx.restore();
+
+        if (runId === renderSerialRef.current && compositeAnnotations) {
+          renderStrokesOnCanvas(ctx, canvasW, canvasH, annotations.pages[String(pageNumber)]);
+        }
       } finally {
         pdfPage.cleanup();
       }
@@ -588,14 +1042,17 @@ export default function PrivatePdfReaderModal({
         if (!leftCanvas || !rightCanvas || !state) return;
         const leftPage = page % 2 === 0 ? page : Math.max(1, page);
         const rightPage = leftPage + 1;
-        await renderSinglePage(leftPage, leftCanvas, 1.5);
-        await renderSinglePage(rightPage, rightCanvas, 1.5);
+        await renderSinglePage(leftPage, leftCanvas, 1.5, true);
+        await renderSinglePage(rightPage, rightCanvas, 1.5, true);
         if (runId === renderSerialRef.current && threeStateRef.current === state) {
           state.leftTex.needsUpdate = true;
           state.rightTex.needsUpdate = true;
         }
       } else if (canvas2DRef.current) {
-        await renderSinglePage(page, canvas2DRef.current, 1.4);
+        await renderSinglePage(page, canvas2DRef.current, 1.4 * zoom, false);
+        if (runId === renderSerialRef.current) {
+          drawOverlay2D();
+        }
       }
     };
 
@@ -611,13 +1068,428 @@ export default function PrivatePdfReaderModal({
       renderSerialRef.current += 1;
       void cancelActiveRenders();
     };
-  }, [page, mode, lighting, loading, error, sceneReady, cancelActiveRenders]);
+  }, [page, mode, lighting, zoom, loading, error, sceneReady, annotations.pages, cancelActiveRenders, drawOverlay2D]);
 
-  const step = mode === "3d" ? 2 : 1;
+  // Margin drag handlers for interactive page turning (both 3D and 2D).
+  const handleStagePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (error || loading || tool !== "read" || loupeEnabled) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const width = Math.max(1, rect.width);
+    const relX = (event.clientX - rect.left) / width;
+    let direction: 1 | -1 | null = null;
+    if (relX >= 1 - MARGIN_DRAG_RATIO && page < numPages) {
+      direction = 1;
+    } else if (relX <= MARGIN_DRAG_RATIO && page > 1) {
+      direction = -1;
+    }
+    if (!direction) return;
 
-  const navigate = (delta: number) => {
-    hasNavigatedRef.current = true;
-    setPage((p) => Math.max(1, Math.min(numPages, p + delta)));
+    dragTurnRef.current = {
+      pointerId: event.pointerId,
+      direction,
+      startX: event.clientX,
+      width,
+      progress: 0,
+    };
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // jsdom or synthetic pointer events may not support capture.
+    }
+  };
+
+  const handleStagePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragTurnRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const dx = event.clientX - drag.startX;
+    const signed = drag.direction === 1 ? -dx : dx;
+    const progress = Math.max(0, Math.min(1, signed / Math.max(80, drag.width * 0.45)));
+    drag.progress = progress;
+    if (mode === "2d" && !prefersReducedMotion()) {
+      setTurnDragOffset(drag.direction === 1 ? -progress * 48 : progress * 48);
+    }
+  };
+
+  const finishStagePointerDrag = (event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
+    const drag = dragTurnRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragTurnRef.current = null;
+    setTurnDragOffset(0);
+    if (!cancelled && drag.progress >= TURN_COMMIT_THRESHOLD) {
+      navigate(drag.direction * step);
+    }
+  };
+
+  // Annotation pointer handlers on the 2D overlay canvas.
+  const selectTool = (nextTool: AnnotationTool) => {
+    setTool(nextTool);
+    if (nextTool !== "read") {
+      setLoupeEnabled(false);
+      if (mode === "3d") {
+        setMode("2d");
+      }
+      if (nextTool === "pen" || nextTool === "pencil" || nextTool === "highlighter") {
+        setInkColor(TOOL_DEFAULTS[nextTool].color);
+      }
+    }
+  };
+
+  const getNormalizedPoint = (
+    event: ReactPointerEvent<HTMLCanvasElement>,
+  ): [number, number] => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    return [clampNorm((event.clientX - rect.left) / w), clampNorm((event.clientY - rect.top) / h)];
+  };
+
+  const applyAnnotationMutation = useCallback(
+    (updater: (prev: typeof annotations) => typeof annotations) => {
+      const ctrl = persistenceRef.current;
+      if (!ctrl || ctrl.getState().status !== "ready") return;
+      const next = pushAnnotationHistory(annHistoryRef.current, updater(annHistoryRef.current.present));
+      annHistoryRef.current = next;
+      setAnnHistory(next);
+      ctrl.enqueueEdit(next.present);
+    },
+    [],
+  );
+
+  const handleOverlayPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (tool === "read" || error || loading || !canEditAnnotations) return;
+    event.stopPropagation();
+    const pt = getNormalizedPoint(event);
+
+    if (tool === "eraser") {
+      const pageKey = String(page);
+      const current = annotations.pages[pageKey] ?? [];
+      const hitId = hitTestStroke(current, pt[0], pt[1]);
+      if (hitId) {
+        applyAnnotationMutation((prev) => {
+          const remaining = (prev.pages[pageKey] ?? []).filter((s) => s.id !== hitId);
+          const nextPages = { ...prev.pages };
+          if (remaining.length === 0) {
+            delete nextPages[pageKey];
+          } else {
+            nextPages[pageKey] = remaining;
+          }
+          return { ...prev, pages: nextPages };
+        });
+      }
+      return;
+    }
+
+    const drawTool: DrawingTool = tool;
+    const defaults = TOOL_DEFAULTS[drawTool];
+    const stroke: PDFAnnotationStroke = {
+      id: generateStrokeId(),
+      tool: drawTool,
+      color: inkColor,
+      width: defaults.width,
+      opacity: defaults.opacity,
+      points: [pt, pt],
+    };
+    drawingPointerRef.current = event.pointerId;
+    activeStrokeRef.current = stroke;
+    setActiveStroke(stroke);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore in synthetic environments.
+    }
+  };
+
+  const handleOverlayPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (drawingPointerRef.current !== event.pointerId || !activeStrokeRef.current) return;
+    const pt = getNormalizedPoint(event);
+    const current = activeStrokeRef.current;
+    if (current.points.length >= 499) return;
+    const updated: PDFAnnotationStroke = {
+      ...current,
+      points: [...current.points, pt],
+    };
+    activeStrokeRef.current = updated;
+    setActiveStroke(updated);
+  };
+
+  const finishOverlayStroke = (event: ReactPointerEvent<HTMLCanvasElement>, cancelled: boolean) => {
+    if (drawingPointerRef.current !== event.pointerId) return;
+    drawingPointerRef.current = null;
+    const finished = activeStrokeRef.current;
+    activeStrokeRef.current = null;
+    setActiveStroke(null);
+    if (cancelled || !finished || finished.points.length < 2) return;
+
+    const pageKey = String(page);
+    applyAnnotationMutation((prev) => ({
+      ...prev,
+      pages: {
+        ...prev.pages,
+        [pageKey]: [...(prev.pages[pageKey] ?? []), finished],
+      },
+    }));
+  };
+
+  const handleUndo = () => {
+    const ctrl = persistenceRef.current;
+    if (!ctrl || ctrl.getState().status !== "ready" || annHistoryRef.current.past.length === 0) return;
+    const next = undoAnnotationHistory(annHistoryRef.current);
+    annHistoryRef.current = next;
+    setAnnHistory(next);
+    ctrl.enqueueEdit(next.present);
+  };
+
+  const handleRedo = () => {
+    const ctrl = persistenceRef.current;
+    if (!ctrl || ctrl.getState().status !== "ready" || annHistoryRef.current.future.length === 0) return;
+    const next = redoAnnotationHistory(annHistoryRef.current);
+    annHistoryRef.current = next;
+    setAnnHistory(next);
+    ctrl.enqueueEdit(next.present);
+  };
+
+  const handleToggleBookmark = () => {
+    applyAnnotationMutation((prev) => {
+      const exists = prev.bookmarks.some((bm) => bm.page === page);
+      if (exists) {
+        return {
+          ...prev,
+          bookmarks: prev.bookmarks.filter((bm) => bm.page !== page),
+        };
+      }
+      return {
+        ...prev,
+        bookmarks: [
+          ...prev.bookmarks,
+          {
+            page,
+            label: activeChapter ? `${activeChapter.title} · p. ${page}` : `Page ${page}`,
+            created_at: new Date().toISOString(),
+          },
+        ].sort((a, b) => a.page - b.page),
+      };
+    });
+  };
+
+  // Reading loupe pointer tracking (2D mode).
+  const handleLoupeMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!loupeEnabled || mode !== "2d" || !canvas2DRef.current) return;
+    const canvas = canvas2DRef.current;
+    const rect = canvas.getBoundingClientRect();
+    const relX = event.clientX - rect.left;
+    const relY = event.clientY - rect.top;
+    if (relX < 0 || relY < 0 || relX > rect.width || relY > rect.height) {
+      setLoupePos(null);
+      return;
+    }
+    setLoupePos({ x: relX, y: relY });
+
+    const loupe = loupeCanvasRef.current;
+    if (!loupe) return;
+    const lctx = loupe.getContext("2d");
+    if (!lctx) return;
+    const scaleX = canvas.width / Math.max(1, rect.width);
+    const scaleY = canvas.height / Math.max(1, rect.height);
+    const srcW = loupe.width / 2.2;
+    const srcH = loupe.height / 2.2;
+    const sx = Math.max(0, Math.min(canvas.width - srcW, relX * scaleX - srcW / 2));
+    const sy = Math.max(0, Math.min(canvas.height - srcH, relY * scaleY - srcH / 2));
+    lctx.clearRect(0, 0, loupe.width, loupe.height);
+    lctx.drawImage(canvas, sx, sy, srcW, srcH, 0, 0, loupe.width, loupe.height);
+    if (overlay2DRef.current) {
+      lctx.drawImage(overlay2DRef.current, sx, sy, srcW, srcH, 0, 0, loupe.width, loupe.height);
+    }
+  };
+
+  // In-book text search (bounded, lazy, cancellable).
+  const handleSearchSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    const doc = docRef.current;
+    if (!doc) return;
+    searchControllerRef.current?.abort();
+    const controller = new AbortController();
+    searchControllerRef.current = controller;
+
+    if (!searchQuery.trim()) {
+      setSearchMatches([]);
+      setSearchIndex(0);
+      setSearching(false);
+      setSearchProgress(null);
+      return;
+    }
+
+    setSearching(true);
+    setSearchProgress({ scanned: 0, total: doc.numPages });
+    try {
+      const results = await searchPdfDocument({
+        doc,
+        query: searchQuery,
+        textCache: textCacheRef.current,
+        signal: controller.signal,
+        onProgress: (scanned, total) => {
+          if (!controller.signal.aborted) {
+            setSearchProgress({ scanned, total });
+          }
+        },
+      });
+      if (controller.signal.aborted) return;
+      setSearchMatches(results);
+      setSearchIndex(0);
+      if (results.length > 0) {
+        jumpToPage(results[0]!.page);
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setSearching(false);
+      }
+    }
+  };
+
+  const cancelSearch = () => {
+    searchControllerRef.current?.abort();
+    searchControllerRef.current = null;
+    setSearching(false);
+  };
+
+  const stepSearchMatch = (delta: 1 | -1) => {
+    if (searchMatches.length === 0) return;
+    const nextIdx = (searchIndex + delta + searchMatches.length) % searchMatches.length;
+    setSearchIndex(nextIdx);
+    jumpToPage(searchMatches[nextIdx]!.page);
+  };
+
+  // Lazy PDF outline extraction when Outline panel opens.
+  useEffect(() => {
+    if (panel !== "outline" || outlineEntries !== null || loading || error) return;
+    const doc = docRef.current;
+    if (!doc) return;
+    outlineControllerRef.current?.abort();
+    const controller = new AbortController();
+    outlineControllerRef.current = controller;
+    setOutlineLoading(true);
+    void extractPdfOutline(doc, controller.signal)
+      .then((entries) => {
+        if (!controller.signal.aborted) {
+          setOutlineEntries(entries);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setOutlineLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [panel, outlineEntries, loading, error]);
+
+  const startOutlineImportReview = () => {
+    if (!outlineEntries || outlineEntries.length === 0) return;
+    setImportError(null);
+    setImportSuccess(null);
+    setImportConfirm(null);
+    setImportDrafts(
+      outlineEntries.map((entry) => ({
+        id: entry.id,
+        title: entry.title,
+        startPage: entry.startPage,
+        endPage: entry.endPage,
+        selected: true,
+      })),
+    );
+  };
+
+  const handleConfirmOutlineImport = async (confirmDigest?: string) => {
+    if (!edition || !importDrafts || importBusy) return;
+    const chosen = importDrafts
+      .filter((d) => d.selected && d.title.trim().length > 0)
+      .map((d) => ({
+        title: d.title.trim().slice(0, 500),
+        start_page: Math.max(1, d.startPage - pdf.printed_page_offset),
+      }));
+    if (chosen.length === 0) {
+      setImportError("Select at least one outline entry to import.");
+      return;
+    }
+
+    setImportBusy(true);
+    setImportError(null);
+    try {
+      const updated = await replaceEditionChapters({
+        spaceId,
+        bookId,
+        editionId,
+        version: edition.version,
+        chapters: chosen,
+        confirmRemoval: confirmDigest,
+      });
+      setImportDrafts(null);
+      setImportConfirm(null);
+      setImportSuccess(`Imported ${updated.chapters.length} chapters with page boundaries.`);
+      onEditionUpdatedRef.current?.(updated);
+    } catch (cause) {
+      if (
+        cause instanceof ApiError &&
+        cause.status === 409 &&
+        cause.payload.code === "confirmation_required" &&
+        "details" in cause.payload
+      ) {
+        const details = cause.payload.details;
+        if (details?.digest) {
+          setImportConfirm({
+            affected: details.affected_count ?? 0,
+            digest: details.digest,
+          });
+          setImportError(
+            `Replacing existing chapters will retire ${details.affected_count ?? "existing"} reader chapter checks. Confirm below to proceed.`,
+          );
+          return;
+        }
+      }
+      setImportError(cause instanceof Error ? cause.message : "Could not import chapters.");
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
+  // Lazy annotated PDF export via pdf-lib (member-authorized bytes + current user's marks only).
+  const handleExportAnnotatedPdf = async () => {
+    if (exportStatus || error || loading) return;
+    exportControllerRef.current?.abort();
+    const controller = new AbortController();
+    exportControllerRef.current = controller;
+    setExportError(null);
+    setExportStatus("Loading PDF exporter…");
+    try {
+      const { exportAnnotatedPrivatePdf } = await import("./exportPdf");
+      await exportAnnotatedPrivatePdf({
+        spaceId,
+        bookId,
+        editionId,
+        pdf,
+        pages: annotations.pages,
+        signal: controller.signal,
+        onProgress: (stage) => {
+          if (!controller.signal.aborted) setExportStatus(stage);
+        },
+      });
+      if (!controller.signal.aborted) {
+        setExportStatus(null);
+      }
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      setExportStatus(null);
+      setExportError(
+        cause instanceof Error ? cause.message : "Could not export annotated PDF.",
+      );
+    }
+  };
+
+  const togglePanel = (next: SidePanel) => {
+    setPanel((prev) => {
+      if (prev === "search" && next !== "search") {
+        cancelSearch();
+      }
+      return prev === next ? "none" : next;
+    });
   };
 
   return (
@@ -629,14 +1501,190 @@ export default function PrivatePdfReaderModal({
       onKeyDown={handleDialogKeyDown}
       className="fixed inset-0 z-50 flex flex-col bg-[#1b1916] text-[#f5efe6]"
     >
-      <header className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-2.5">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-2">
         <div className="min-w-0">
           <div className="truncate text-sm font-semibold">{bookTitle}</div>
           <div className="truncate text-xs text-white/65">
             {pdf.original_filename} · Private to this space
+            {activeChapter ? ` · ${activeChapter.title}` : ""}
           </div>
         </div>
-        <div className="flex items-center gap-1.5">
+
+        <div className="flex flex-wrap items-center gap-1">
+          {/* Annotation tools */}
+          {(
+            [
+              ["pen", Pen, "Pen tool"],
+              ["pencil", Pencil, "Pencil tool"],
+              ["highlighter", Highlighter, "Highlighter tool"],
+              ["eraser", Eraser, "Eraser tool"],
+            ] as const
+          ).map(([id, Icon, label]) => (
+            <button
+              key={id}
+              type="button"
+              disabled={!canEditAnnotations}
+              onClick={() => selectTool(tool === id ? "read" : id)}
+              aria-label={label}
+              aria-pressed={tool === id}
+              title={label}
+              className={`rounded-lg p-1.5 text-xs transition disabled:opacity-35 ${
+                tool === id ? "bg-amber-400/25 text-amber-200" : "text-white/65 hover:bg-white/10"
+              }`}
+            >
+              <Icon className="h-4 w-4" aria-hidden="true" />
+            </button>
+          ))}
+
+          {tool === "pen" || tool === "pencil" || tool === "highlighter" ? (
+            <div className="mx-1 flex items-center gap-1" role="group" aria-label="Ink color">
+              {INK_COLORS.map((swatch) => (
+                <button
+                  key={swatch.value}
+                  type="button"
+                  aria-label={`Color ${swatch.label}`}
+                  aria-pressed={inkColor === swatch.value}
+                  onClick={() => setInkColor(swatch.value)}
+                  style={{ backgroundColor: swatch.value }}
+                  className={`h-4 w-4 rounded-full border ${
+                    inkColor === swatch.value ? "scale-110 border-white" : "border-white/30"
+                  }`}
+                />
+              ))}
+            </div>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={!canEditAnnotations || annHistory.past.length === 0}
+            aria-label="Undo annotation"
+            title="Undo"
+            className="rounded-lg p-1.5 text-white/65 hover:bg-white/10 disabled:opacity-35"
+          >
+            <Undo2 className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={handleRedo}
+            disabled={!canEditAnnotations || annHistory.future.length === 0}
+            aria-label="Redo annotation"
+            title="Redo"
+            className="rounded-lg p-1.5 text-white/65 hover:bg-white/10 disabled:opacity-35"
+          >
+            <Redo2 className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={handleToggleBookmark}
+            disabled={!canEditAnnotations}
+            aria-label={isCurrentPageBookmarked ? "Remove page bookmark" : "Bookmark this page"}
+            aria-pressed={isCurrentPageBookmarked}
+            title="Bookmark page"
+            className={`rounded-lg p-1.5 text-xs transition disabled:opacity-35 ${
+              isCurrentPageBookmarked ? "bg-amber-400/25 text-amber-200" : "text-white/65 hover:bg-white/10"
+            }`}
+          >
+            <Bookmark className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <span className="mx-1 h-4 w-px bg-white/15" aria-hidden="true" />
+
+          {/* Search, Outline, Bookmarks, Loupe, Zoom */}
+          <button
+            type="button"
+            onClick={() => togglePanel("search")}
+            aria-label="Search in book"
+            aria-pressed={panel === "search"}
+            title="Search in book"
+            className={`rounded-lg p-1.5 text-xs transition ${
+              panel === "search" ? "bg-white/20 text-white" : "text-white/65 hover:bg-white/10"
+            }`}
+          >
+            <Search className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={() => togglePanel("outline")}
+            aria-label="PDF outline"
+            aria-pressed={panel === "outline"}
+            title="PDF outline"
+            className={`rounded-lg p-1.5 text-xs transition ${
+              panel === "outline" ? "bg-white/20 text-white" : "text-white/65 hover:bg-white/10"
+            }`}
+          >
+            <ListTree className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={() => togglePanel("bookmarks")}
+            aria-label="Personal bookmarks"
+            aria-pressed={panel === "bookmarks"}
+            title="Personal bookmarks"
+            className={`rounded-lg px-2 py-1 text-xs transition ${
+              panel === "bookmarks" ? "bg-white/20 text-white" : "text-white/65 hover:bg-white/10"
+            }`}
+          >
+            Bookmarks ({annotations.bookmarks.length})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.max(MIN_ZOOM, Number((z - ZOOM_STEP).toFixed(2))))}
+            disabled={zoom <= MIN_ZOOM}
+            aria-label="Zoom out"
+            className="rounded-lg p-1.5 text-white/65 hover:bg-white/10 disabled:opacity-35"
+          >
+            <ZoomOut className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <span className="min-w-10 text-center text-xs tabular-nums text-white/75">
+            {Math.round(zoom * 100)}%
+          </span>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.min(MAX_ZOOM, Number((z + ZOOM_STEP).toFixed(2))))}
+            disabled={zoom >= MAX_ZOOM}
+            aria-label="Zoom in"
+            className="rounded-lg p-1.5 text-white/65 hover:bg-white/10 disabled:opacity-35"
+          >
+            <ZoomIn className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !loupeEnabled;
+              setLoupeEnabled(next);
+              setLoupePos(null);
+              if (next) {
+                setTool("read");
+                if (mode === "3d") setMode("2d");
+              }
+            }}
+            aria-label="Toggle reading loupe"
+            aria-pressed={loupeEnabled}
+            className={`rounded-lg px-2 py-1 text-xs transition ${
+              loupeEnabled ? "bg-white/20 text-white" : "text-white/65 hover:bg-white/10"
+            }`}
+          >
+            Loupe
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleExportAnnotatedPdf()}
+            disabled={Boolean(exportStatus) || loading || Boolean(error)}
+            aria-label="Export annotated PDF"
+            title="Export annotated PDF locally"
+            className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-white/80 hover:bg-white/10 disabled:opacity-40"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{exportStatus ? "Exporting…" : "Export"}</span>
+          </button>
+
+          <span className="mx-1 h-4 w-px bg-white/15" aria-hidden="true" />
+
+          {/* Lighting presets */}
           {(
             [
               ["daylight", Sun, "Daylight"],
@@ -661,7 +1709,14 @@ export default function PrivatePdfReaderModal({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => setMode((m) => (m === "3d" ? "2d" : "3d"))}
+            onClick={() => {
+              const nextMode = mode === "3d" ? "2d" : "3d";
+              if (nextMode === "3d") {
+                setTool("read");
+                setLoupeEnabled(false);
+              }
+              setMode(nextMode);
+            }}
             className="text-xs text-white/90 hover:bg-white/10"
           >
             <Layers className="h-3.5 w-3.5" aria-hidden="true" />
@@ -670,60 +1725,358 @@ export default function PrivatePdfReaderModal({
           <button
             ref={closeButtonRef}
             type="button"
-            onClick={() => onCloseRef.current()}
+            disabled={closingFlush}
+            onClick={() => requestClose()}
             aria-label="Close reader"
-            className="rounded-lg p-1.5 text-white/80 hover:bg-white/10"
+            className="rounded-lg p-1.5 text-white/80 hover:bg-white/10 disabled:opacity-40"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       </header>
 
-      <div className="relative flex flex-1 items-center justify-center overflow-hidden">
-        {!error && mode === "3d" ? (
-          <div
-            ref={mount3DRef}
-            data-testid="pdf-reader-3d-mount"
-            className="h-full w-full"
-          />
-        ) : null}
-
-        {!error && mode === "2d" ? (
-          <div className="flex h-full w-full items-center justify-center overflow-auto p-4">
-            <canvas
-              ref={canvas2DRef}
-              data-testid="pdf-reader-2d-canvas"
-              className="max-h-full max-w-full rounded shadow-2xl"
+      <div className="relative flex flex-1 overflow-hidden">
+        {/* Main reader stage */}
+        <div
+          className="relative flex flex-1 items-center justify-center overflow-hidden"
+          onPointerDown={handleStagePointerDown}
+          onPointerMove={handleStagePointerMove}
+          onPointerUp={(e) => finishStagePointerDrag(e, false)}
+          onPointerCancel={(e) => finishStagePointerDrag(e, true)}
+        >
+          {!error && mode === "3d" ? (
+            <div
+              ref={mount3DRef}
+              data-testid="pdf-reader-3d-mount"
+              className="h-full w-full touch-none"
             />
-          </div>
-        ) : null}
+          ) : null}
 
-        {loading && !error ? (
-          <div className="absolute inset-0 flex items-center justify-center bg-[#1b1916]/85 text-sm text-white/75">
-            Streaming private PDF…
-          </div>
-        ) : null}
+          {!error && mode === "2d" ? (
+            <div
+              ref={stage2DRef}
+              onPointerMove={handleLoupeMove}
+              onPointerLeave={() => setLoupePos(null)}
+              className="flex h-full w-full items-center justify-center overflow-auto p-4"
+            >
+              <div
+                className="relative inline-block transition-transform duration-150"
+                style={{
+                  transform: turnDragOffset !== 0 ? `translateX(${turnDragOffset}px)` : undefined,
+                }}
+              >
+                <canvas
+                  ref={canvas2DRef}
+                  data-testid="pdf-reader-2d-canvas"
+                  className="max-h-[78vh] max-w-full rounded shadow-2xl"
+                />
+                <canvas
+                  ref={overlay2DRef}
+                  data-testid="pdf-annotation-overlay"
+                  onPointerDown={handleOverlayPointerDown}
+                  onPointerMove={handleOverlayPointerMove}
+                  onPointerUp={(e) => finishOverlayStroke(e, false)}
+                  onPointerCancel={(e) => finishOverlayStroke(e, true)}
+                  className={`absolute inset-0 h-full w-full touch-none ${
+                    tool === "read" ? "pointer-events-none" : "cursor-crosshair"
+                  }`}
+                />
+                {loupeEnabled && loupePos ? (
+                  <canvas
+                    ref={loupeCanvasRef}
+                    data-testid="pdf-reading-loupe"
+                    width={168}
+                    height={168}
+                    style={{
+                      left: Math.max(8, loupePos.x - 84),
+                      top: Math.max(8, loupePos.y - 84),
+                    }}
+                    className="pointer-events-none absolute z-20 rounded-full border-2 border-amber-300/80 shadow-2xl"
+                  />
+                ) : null}
+              </div>
+            </div>
+          ) : null}
 
-        {error ? (
-          <div
-            role="alert"
-            className="max-w-md rounded-xl border border-red-400/30 bg-red-950/50 p-4 text-center text-sm text-red-100"
+          {loading && !error ? (
+            <div className="absolute inset-0 flex items-center justify-center bg-[#1b1916]/85 text-sm text-white/75">
+              Streaming private PDF…
+            </div>
+          ) : null}
+
+          {error ? (
+            <div
+              role="alert"
+              className="max-w-md rounded-xl border border-red-400/30 bg-red-950/50 p-4 text-center text-sm text-red-100"
+            >
+              {error}
+            </div>
+          ) : null}
+
+          {renderError && !error ? (
+            <div
+              role="alert"
+              className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-lg border border-amber-400/40 bg-amber-950/80 px-3 py-1.5 text-xs text-amber-100"
+            >
+              {renderError}
+            </div>
+          ) : null}
+        </div>
+
+        {/* Side panel: Search / Outline / Bookmarks */}
+        {panel !== "none" && !error ? (
+          <aside
+            aria-label={
+              panel === "search"
+                ? "In-book search"
+                : panel === "outline"
+                  ? "PDF outline"
+                  : "Personal bookmarks"
+            }
+            className="flex w-80 max-w-full flex-col border-l border-white/10 bg-[#221f1b] p-3 text-xs"
           >
-            {error}
-          </div>
-        ) : null}
+            {panel === "search" ? (
+              <div className="flex h-full flex-col gap-2">
+                <form onSubmit={(e) => void handleSearchSubmit(e)} className="flex gap-1.5">
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search text in PDF…"
+                    aria-label="Search text in PDF"
+                    className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-2.5 py-1.5 text-xs text-white placeholder:text-white/45"
+                  />
+                  {searching ? (
+                    <Button size="sm" variant="ghost" type="button" onClick={cancelSearch}>
+                      Stop
+                    </Button>
+                  ) : (
+                    <Button size="sm" type="submit">
+                      Find
+                    </Button>
+                  )}
+                </form>
 
-        {renderError && !error ? (
-          <div
-            role="alert"
-            className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-lg border border-amber-400/40 bg-amber-950/80 px-3 py-1.5 text-xs text-amber-100"
-          >
-            {renderError}
-          </div>
+                {searching && searchProgress ? (
+                  <div className="text-white/65">
+                    Scanning page {searchProgress.scanned} of {searchProgress.total}…
+                  </div>
+                ) : null}
+
+                {searchMatches.length > 0 ? (
+                  <div className="flex items-center justify-between text-white/75">
+                    <span>
+                      Match {searchIndex + 1} of {searchMatches.length}
+                    </span>
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        onClick={() => stepSearchMatch(-1)}
+                        className="rounded bg-white/10 px-2 py-0.5 hover:bg-white/20"
+                      >
+                        Prev
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => stepSearchMatch(1)}
+                        className="rounded bg-white/10 px-2 py-0.5 hover:bg-white/20"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                ) : !searching && searchQuery.trim() ? (
+                  <div className="text-white/55">No matches found.</div>
+                ) : null}
+
+                <ul className="flex-1 space-y-1.5 overflow-y-auto pr-1">
+                  {searchMatches.map((m, idx) => (
+                    <li key={`${m.page}-${m.matchIndex}`}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchIndex(idx);
+                          jumpToPage(m.page);
+                        }}
+                        className={`w-full rounded-lg p-2 text-left transition ${
+                          idx === searchIndex ? "bg-white/15 text-white" : "bg-black/20 text-white/75 hover:bg-white/10"
+                        }`}
+                      >
+                        <div className="font-medium text-amber-200">Page {m.page}</div>
+                        <div className="mt-0.5 line-clamp-2 text-[11px] text-white/70">{m.snippet}</div>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {panel === "outline" ? (
+              <div className="flex h-full flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-white">PDF Outline</span>
+                  {canEditBooks && edition && outlineEntries && outlineEntries.length > 0 && !importDrafts ? (
+                    <Button size="sm" variant="ghost" onClick={startOutlineImportReview}>
+                      Import to chapters…
+                    </Button>
+                  ) : null}
+                </div>
+
+                {importSuccess ? (
+                  <div role="status" className="rounded-lg bg-emerald-950/70 p-2 text-emerald-200">
+                    {importSuccess}
+                  </div>
+                ) : null}
+
+                {outlineLoading ? (
+                  <div className="text-white/65">Reading PDF outline…</div>
+                ) : importDrafts ? (
+                  <div className="flex flex-1 flex-col gap-2 overflow-hidden">
+                    <div className="rounded-lg border border-amber-400/30 bg-amber-950/50 p-2 text-[11px] text-amber-100">
+                      Review chapters and page boundaries before saving.
+                      {edition && edition.chapters.length > 0
+                        ? ` Saving will replace the ${edition.chapters.length} existing chapters on this edition.`
+                        : ""}
+                    </div>
+                    {importError ? (
+                      <div role="alert" className="rounded-lg bg-red-950/70 p-2 text-red-200">
+                        {importError}
+                      </div>
+                    ) : null}
+                    <ul className="flex-1 space-y-1.5 overflow-y-auto pr-1">
+                      {importDrafts.map((draft) => (
+                        <li key={draft.id} className="flex items-center gap-1.5 rounded bg-black/25 p-1.5">
+                          <input
+                            type="checkbox"
+                            checked={draft.selected}
+                            aria-label={`Include ${draft.title}`}
+                            onChange={(e) =>
+                              setImportDrafts((prev) =>
+                                prev?.map((item) =>
+                                  item.id === draft.id ? { ...item, selected: e.target.checked } : item,
+                                ) ?? null,
+                              )
+                            }
+                          />
+                          <input
+                            type="text"
+                            value={draft.title}
+                            aria-label={`Chapter title for page ${draft.startPage}`}
+                            onChange={(e) =>
+                              setImportDrafts((prev) =>
+                                prev?.map((item) =>
+                                  item.id === draft.id ? { ...item, title: e.target.value } : item,
+                                ) ?? null,
+                              )
+                            }
+                            className="min-w-0 flex-1 rounded border border-white/15 bg-black/30 px-1.5 py-0.5 text-xs text-white"
+                          />
+                          <span className="shrink-0 tabular-nums text-white/60">p.{draft.startPage}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {importConfirm ? (
+                        <Button
+                          size="sm"
+                          disabled={importBusy}
+                          onClick={() => void handleConfirmOutlineImport(importConfirm.digest)}
+                        >
+                          {importBusy ? "Saving…" : "Confirm replace chapters"}
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          disabled={importBusy}
+                          onClick={() => void handleConfirmOutlineImport()}
+                        >
+                          {importBusy ? "Saving…" : "Save chapters"}
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={importBusy}
+                        onClick={() => {
+                          setImportDrafts(null);
+                          setImportConfirm(null);
+                          setImportError(null);
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                ) : outlineEntries && outlineEntries.length > 0 ? (
+                  <ul className="flex-1 space-y-1 overflow-y-auto pr-1">
+                    {outlineEntries.map((entry) => (
+                      <li key={entry.id}>
+                        <button
+                          type="button"
+                          onClick={() => jumpToPage(entry.startPage)}
+                          style={{ paddingLeft: `${Math.min(entry.depth, 3) * 12 + 8}px` }}
+                          className="flex w-full items-center justify-between gap-2 rounded-lg py-1.5 pr-2 text-left text-white/80 hover:bg-white/10"
+                        >
+                          <span className="truncate">{entry.title}</span>
+                          <span className="shrink-0 tabular-nums text-[11px] text-white/55">
+                            {entry.endPage > entry.startPage
+                              ? `pp. ${entry.startPage}–${entry.endPage}`
+                              : `p. ${entry.startPage}`}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="text-white/55">This PDF has no embedded outline.</div>
+                )}
+              </div>
+            ) : null}
+
+            {panel === "bookmarks" ? (
+              <div className="flex h-full flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-white">Your private bookmarks</span>
+                  <span className="text-[11px] text-white/50">Only visible to you</span>
+                </div>
+                {annotations.bookmarks.length === 0 ? (
+                  <div className="text-white/55">No bookmarks yet. Click the bookmark icon to flag a page.</div>
+                ) : (
+                  <ul className="flex-1 space-y-1 overflow-y-auto pr-1">
+                    {annotations.bookmarks.map((bm) => (
+                      <li key={bm.page} className="flex items-center justify-between gap-2 rounded-lg bg-black/20 p-2">
+                        <button
+                          type="button"
+                          onClick={() => jumpToPage(bm.page)}
+                          className="min-w-0 flex-1 text-left hover:text-amber-200"
+                        >
+                          <div className="truncate font-medium">{bm.label || `Page ${bm.page}`}</div>
+                          <div className="text-[11px] text-white/55">Page {bm.page}</div>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remove bookmark on page ${bm.page}`}
+                          onClick={() =>
+                            applyAnnotationMutation((prev) => ({
+                              ...prev,
+                              bookmarks: prev.bookmarks.filter((item) => item.page !== bm.page),
+                            }))
+                          }
+                          className="rounded p-1 text-white/55 hover:bg-white/10 hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : null}
+          </aside>
         ) : null}
       </div>
 
-      <footer className="flex flex-wrap items-center justify-center gap-4 border-t border-white/10 px-4 py-2.5 text-xs">
+      <footer className="flex flex-wrap items-center justify-center gap-4 border-t border-white/10 px-4 py-2 text-xs">
         <Button
           size="sm"
           variant="ghost"
@@ -747,6 +2100,135 @@ export default function PrivatePdfReaderModal({
           <span>Next</span>
           <ChevronRight className="h-4 w-4" aria-hidden="true" />
         </Button>
+        {closingFlush || annPersist.saving ? (
+          <span className="text-white/55">Saving marks…</span>
+        ) : null}
+        {annPersist.status === "load_error" && annPersist.error ? (
+          <span role="alert" className="flex items-center gap-2 text-amber-300">
+            <span>{annPersist.error}</span>
+            <button
+              type="button"
+              onClick={() => void reloadAnnotations()}
+              className="underline hover:text-white"
+            >
+              Retry loading marks
+            </button>
+          </span>
+        ) : null}
+        {annPersist.status !== "load_error" && annPersist.error ? (
+          <span role="status" className="flex items-center gap-2 text-amber-300">
+            <span>{annPersist.error}</span>
+            {annPersist.conflict ? (
+              <button
+                type="button"
+                onClick={() => void reloadAnnotations()}
+                className="underline hover:text-white"
+              >
+                Reload
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void persistenceRef.current?.retrySave()}
+                className="underline hover:text-white"
+              >
+                Retry save
+              </button>
+            )}
+          </span>
+        ) : null}
+        {closePrompt ? (
+          <span role="alert" className="flex items-center gap-2 rounded bg-amber-950/90 px-2.5 py-1 text-amber-100">
+            <span>Unsaved private marks could not be saved.</span>
+            {!annPersist.conflict ? (
+              <button
+                type="button"
+                onClick={() => requestClose()}
+                className="underline hover:text-white"
+              >
+                Retry save
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void reloadAnnotations()}
+                className="underline hover:text-white"
+              >
+                Reload server marks
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                persistenceRef.current?.purge();
+                setClosePrompt(false);
+                onCloseRef.current();
+              }}
+              className="underline hover:text-white"
+            >
+              Discard and close
+            </button>
+          </span>
+        ) : null}
+        {pendingBackwardSync ? (
+          <span role="status" className="flex items-center gap-2 rounded bg-amber-950/80 px-2.5 py-1 text-amber-100">
+            <span>
+              Page {pendingBackwardSync.page} is in {pendingBackwardSync.chapterTitle} (
+              {pendingBackwardSync.uncheckCount} completed{" "}
+              {pendingBackwardSync.uncheckCount === 1 ? "chapter" : "chapters"} would be unchecked).
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                const pending = pendingBackwardSync;
+                const activeSync = onSyncPageRef.current;
+                if (!activeSync) return;
+                void Promise.resolve(
+                  activeSync(pending.page, {
+                    targetChapterId: pending.chapterId,
+                    allowBackward: true,
+                  }),
+                )
+                  .then((result) => {
+                    if (result === false || (result && typeof result === "object" && result.status === "error")) {
+                      setSyncError(
+                        result && typeof result === "object" && result.message
+                          ? result.message
+                          : "Could not save your reading page.",
+                      );
+                      return;
+                    }
+                    lastSyncedRef.current = { pdfId: pdf.id, page: pending.page };
+                    setPendingBackwardSync(null);
+                    setSyncError(null);
+                  })
+                  .catch(() => {
+                    setSyncError("Could not save your reading page.");
+                  });
+              }}
+              className="underline hover:text-white"
+            >
+              Move progress back
+            </button>
+            <button
+              type="button"
+              onClick={() => setPendingBackwardSync(null)}
+              className="underline hover:text-white"
+            >
+              Keep current chapter
+            </button>
+          </span>
+        ) : null}
+        {exportStatus ? (
+          <span role="status" className="text-amber-200">
+            {exportStatus}
+          </span>
+        ) : null}
+        {exportError ? (
+          <span role="alert" className="text-red-300">
+            {exportError}
+          </span>
+        ) : null}
         {syncError ? (
           <span role="status" className="text-amber-300">
             {syncError}

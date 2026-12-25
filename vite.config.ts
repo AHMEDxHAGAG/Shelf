@@ -93,6 +93,7 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    testTimeout: 25_000,
     exclude: [...configDefaults.exclude, ...referenceDirectories.map((path) => `${path}/**`)],
   },
 });

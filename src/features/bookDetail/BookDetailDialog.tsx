@@ -49,7 +49,7 @@ import { handleTabKeys } from "@/ui/tabKeys";
 
 import { DeleteEditionDialog, EditEditionModal } from "./EditionDialogs";
 import { PageBookmark } from "./PageBookmark";
-import { PrivatePdfPanel } from "@/features/pdfs";
+import { PrivatePdfPanel, type PageSyncOptions, type PageSyncResult } from "@/features/pdfs";
 import { BookReviewsSection } from "@/features/reviews";
 import { BookDiscussionsSection } from "@/features/discussions";
 import { BookOrganizationSection, type Collection } from "@/features/collections";
@@ -58,6 +58,8 @@ import {
   READING_STATUS_OPTIONS,
   type ReadingStatus,
 } from "@/features/shelf/readingStatus";
+
+export type { PageSyncOptions, PageSyncResult };
 
 type Book = components["schemas"]["Book"];
 type Chapter = components["schemas"]["Chapter"];
@@ -104,6 +106,7 @@ export interface BookDetailDialogProps {
   onSetStatus?: (status: ReadingStatus) => Promise<boolean | void> | boolean | void;
   onStopTracking?: () => Promise<boolean | void> | boolean | void;
   onSetPageBookmark?: (chapterId: string | null, page: number | null) => Promise<boolean>;
+  onSyncReadingPage?: (page: number, options?: PageSyncOptions) => Promise<PageSyncResult>;
   onMoveToChapterAndPage?: (chapterId: string, page: number) => Promise<boolean>;
   onSelectEdition?: (editionId: string) => Promise<void> | void;
   onEditMetadata?: () => void;
@@ -720,6 +723,7 @@ export function BookDetailDialog({
   onSetStatus,
   onStopTracking,
   onSetPageBookmark,
+  onSyncReadingPage,
   onMoveToChapterAndPage,
   onSelectEdition,
   onEditMetadata,
@@ -1974,25 +1978,34 @@ export function BookDetailDialog({
                   bookId={book.id}
                   editionId={edition.id}
                   bookTitle={book.title}
+                  edition={edition}
                   currentUserId={currentUserId}
                   canUpload={Boolean(canAddBooks || canEditBooks)}
+                  canEditBooks={Boolean(canEditBooks)}
                   canManageAnyPdf={Boolean(
                     canEditBooks ||
                       canDeleteBooks ||
                       (currentUserId && membersById[currentUserId]?.is_owner),
                   )}
                   initialPage={progress?.mine?.edition_id === edition.id ? progress.mine.current_page ?? null : null}
+                  onEditionUpdated={onEditionUpdated}
                   onSyncPage={
-                    canTrackProgress &&
-                    onSetPageBookmark &&
-                    progress?.mine?.edition_id === edition.id &&
-                    (progress.mine.current_chapter_id || isZeroChapterPageEdition)
-                      ? (page) => {
-                          if (progress.mine?.edition_id === edition.id) {
-                            return onSetPageBookmark(progress.mine.current_chapter_id ?? null, page);
-                          }
-                          return false;
-                        }
+                    canTrackProgress
+                      ? onSyncReadingPage
+                        ? (page, options) => onSyncReadingPage(page, options)
+                        : onSetPageBookmark &&
+                            progress?.mine?.edition_id === edition.id &&
+                            (progress.mine.current_chapter_id || isZeroChapterPageEdition)
+                          ? (page) => {
+                              if (progress.mine?.edition_id === edition.id) {
+                                return onSetPageBookmark(
+                                  progress.mine.current_chapter_id ?? null,
+                                  page,
+                                );
+                              }
+                              return false;
+                            }
+                          : undefined
                       : undefined
                   }
                 />

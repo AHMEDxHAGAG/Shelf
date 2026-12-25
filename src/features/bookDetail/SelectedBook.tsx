@@ -8,7 +8,11 @@ import { clearLastRead, recordLastRead } from "@/features/shelf/continueReading"
 import { resolveReadingStatus } from "@/features/shelf/readingStatus";
 import type { OpenLibraryTocEntry } from "@/lib/toc";
 import { useToast } from "@/ui";
-import { BookDetailDialog } from "./BookDetailDialog";
+import {
+  BookDetailDialog,
+  type PageSyncOptions,
+  type PageSyncResult,
+} from "./BookDetailDialog";
 import type { Collection } from "@/features/collections";
 import type { BookDetailCache } from "./bookDetailCache";
 
@@ -701,6 +705,130 @@ export function SelectedBook({
       }).then(({ data }) => data));
   }
 
+  async function syncReadingPage(
+    page: number,
+    options?: PageSyncOptions,
+  ): Promise<PageSyncResult> {
+    const edition = detail?.edition;
+    if (!edition) return { status: "error", message: "Edition is not loaded." };
+
+    const targetChapterId = options?.targetChapterId ?? null;
+    const targetChapter = targetChapterId
+      ? edition.chapters.find((ch) => ch.id === targetChapterId) ?? null
+      : null;
+
+    // If no chapter boundary target was provided, fall back to current tracked chapter
+    // or edition-level page tracking on 0-chapter editions with a page count.
+    if (!targetChapter) {
+      const isZeroChapterPageEdition = edition.chapters.length === 0 && (edition.pages ?? 0) > 0;
+      if (mine && mine.edition_id === edition.id && isZeroChapterPageEdition) {
+        const ok = await setPageBookmark(null, page);
+        return ok ? { status: "saved" } : { status: "error", message: "Could not save your reading page." };
+      }
+      if (!mine || mine.edition_id !== edition.id || !mine.current_chapter_id) {
+        return {
+          status: "error",
+          message: "Start tracking a chapter to sync your reading page.",
+        };
+      }
+      const ok = await setPageBookmark(mine.current_chapter_id, page);
+      return ok ? { status: "saved" } : { status: "error", message: "Could not save your reading page." };
+    }
+
+    const trackingThisEdition = Boolean(mine && mine.edition_id === edition.id);
+    if (trackingThisEdition && mine?.current_chapter_id === targetChapter.id) {
+      const ok = await setPageBookmark(targetChapter.id, page);
+      return ok ? { status: "saved" } : { status: "error", message: "Could not save your reading page." };
+    }
+
+    // Check if transitioning to targetChapter would uncheck already-completed chapters.
+    if (trackingThisEdition && mine) {
+      const checked = new Set(mine.checked_chapter_ids);
+      const uncheckCount = edition.chapters.filter(
+        (ch) => ch.position >= targetChapter.position && checked.has(ch.id),
+      ).length;
+      if (uncheckCount > 0 && !options?.allowBackward) {
+        return {
+          status: "confirm_backward",
+          chapterId: targetChapter.id,
+          chapterTitle: targetChapter.title,
+          uncheckCount,
+          page,
+        };
+      }
+    }
+
+    // Sequence edition switch (if needed) -> current chapter transition -> page bookmark.
+    viewedEdition.current = edition.id;
+    let backwardNeeded: PageSyncResult | null = null;
+    const ok = await saveProgress(async (signal) => {
+      let version = mine?.version ?? "0";
+      if (mine && mine.edition_id !== edition.id) {
+        const { data: switched } = await api.PUT("/spaces/{spaceId}/books/{bookId}/progress/me", {
+          params: { path: { spaceId, bookId } },
+          body: { edition_id: edition.id, version: mine.version },
+          signal,
+        });
+        if (!switched) throw new Error("Could not switch tracking edition.");
+        onChanged();
+        if (mounted.current) {
+          setDetail((prev) =>
+            prev ? { ...prev, progress: withMine(prev.progress, switched) } : prev,
+          );
+        }
+        const switchedChecked = new Set(switched.checked_chapter_ids);
+        const uncheckCount = edition.chapters.filter(
+          (ch) => ch.position >= targetChapter.position && switchedChecked.has(ch.id),
+        ).length;
+        if (uncheckCount > 0 && !options?.allowBackward) {
+          backwardNeeded = {
+            status: "confirm_backward",
+            chapterId: targetChapter.id,
+            chapterTitle: targetChapter.title,
+            uncheckCount,
+            page,
+          };
+          return switched;
+        }
+        version = switched.version;
+      }
+
+      const { data: moved } = await api.PUT(
+        "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/progress/position",
+        {
+          params: { path: { spaceId, bookId, editionId: edition.id } },
+          body: {
+            mode: "current",
+            chapter_id: targetChapter.id,
+            version,
+            edition_version: edition.version,
+          },
+          signal,
+        },
+      );
+      if (!moved) throw new Error("Could not update your current chapter.");
+
+      const { data: bookmarked } = await api.PUT(
+        "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/progress/position",
+        {
+          params: { path: { spaceId, bookId, editionId: edition.id } },
+          body: {
+            mode: "page",
+            chapter_id: targetChapter.id,
+            page,
+            version: moved.version,
+            edition_version: edition.version,
+          },
+          signal,
+        },
+      );
+      return bookmarked ?? moved;
+    });
+
+    if (backwardNeeded) return backwardNeeded;
+    return ok ? { status: "saved" } : { status: "error", message: "Could not save your reading page." };
+  }
+
   function moveToChapterAndPage(chapterId: string, page: number): Promise<boolean> {
     const edition = detail?.edition;
     if (!mine || !edition || edition.id !== mine.edition_id) return Promise.resolve(false);
@@ -789,6 +917,7 @@ export function SelectedBook({
         onToggleChaptersBatch={toggleChaptersBatch}
         onSetPosition={setChapterPosition}
         onSetPageBookmark={setPageBookmark}
+        onSyncReadingPage={syncReadingPage}
         onMoveToChapterAndPage={moveToChapterAndPage}
         onEditMetadata={() => openEditor("metadata")}
         onEditChapters={() => openEditor("chapters")}

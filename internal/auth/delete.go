@@ -193,7 +193,10 @@ func deleteAccountData(ctx context.Context, database *db.DB, sub string) error {
 			}
 		}
 
-		// Purge personal reading state across all spaces.
+		// Purge personal reading state and annotations across all spaces.
+		if _, err := tx.Exec(ctx, "DELETE FROM shelf.pdf_annotations WHERE user_id = $1", sub); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, "DELETE FROM shelf.chapter_checks WHERE user_id = $1", sub); err != nil {
 			return err
 		}
@@ -321,7 +324,32 @@ func anonymizeEditionPDFs(ctx context.Context, tx pgx.Tx, spaceID uuid.UUID, sub
 		return err
 	}
 
+	type savedPDFAnnotation struct {
+		pdfID     uuid.UUID
+		spaceID   uuid.UUID
+		userID    string
+		version   int64
+		bookmarks string
+		pages     string
+		updatedAt time.Time
+	}
+
 	for _, p := range saved {
+		annRows, err := tx.Query(ctx, `SELECT pdf_id, space_id, user_id, version, bookmarks::text, pages::text, updated_at
+			FROM shelf.pdf_annotations
+			WHERE pdf_id = $1 AND user_id <> $2
+			ORDER BY user_id`, p.id, sub)
+		if err != nil {
+			return err
+		}
+		savedAnns, err := pgx.CollectRows(annRows, func(row pgx.CollectableRow) (savedPDFAnnotation, error) {
+			var a savedPDFAnnotation
+			err := row.Scan(&a.pdfID, &a.spaceID, &a.userID, &a.version, &a.bookmarks, &a.pages, &a.updatedAt)
+			return a, err
+		})
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, "DELETE FROM shelf.edition_pdfs WHERE id = $1", p.id); err != nil {
 			return err
 		}
@@ -339,6 +367,14 @@ func anonymizeEditionPDFs(ctx context.Context, tx pgx.Tx, spaceID uuid.UUID, sub
 			p.byteSize, p.pageCount, p.originalFilename, p.printedPageOffset, anonID,
 			p.legalAttestedAt, p.createdAt, p.retiringAt); err != nil {
 			return err
+		}
+		for _, a := range savedAnns {
+			if _, err := tx.Exec(ctx, `INSERT INTO shelf.pdf_annotations
+				(pdf_id, space_id, user_id, version, bookmarks, pages, updated_at)
+				VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7)`,
+				a.pdfID, a.spaceID, a.userID, a.version, a.bookmarks, a.pages, a.updatedAt); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

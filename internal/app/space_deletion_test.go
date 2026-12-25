@@ -23,7 +23,7 @@ import (
 )
 
 // lifecycleDB opens an empty local PostgreSQL database and applies all
-// migrations through 0007_edition_pdfs, cleaning up on test exit.
+// migrations through 0010_pdf_annotations, cleaning up on test exit.
 func lifecycleDB(t *testing.T) *db.DB {
 	t.Helper()
 	dsn := os.Getenv("SHELF_TEST_DATABASE_URL")
@@ -74,6 +74,7 @@ func lifecycleDB(t *testing.T) *db.DB {
 		"0007_edition_pdfs",
 		"0008_reading_status",
 		"0009_page_tracking",
+		"0010_pdf_annotations",
 		"0011_portfolio_controls",
 		"0012_collections",
 		"0014_activity",
@@ -87,6 +88,7 @@ func lifecycleDB(t *testing.T) *db.DB {
 			"0014_activity",
 			"0012_collections",
 			"0011_portfolio_controls",
+			"0010_pdf_annotations",
 			"0009_page_tracking",
 			"0008_reading_status",
 			"0007_edition_pdfs",

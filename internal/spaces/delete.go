@@ -58,6 +58,7 @@ func (r routes) delete(w http.ResponseWriter, req *http.Request) {
 		// transaction preserves its guarantee without weakening the schema.
 		// Deleting edition_pdfs also fires edition_pdf_cleanup before editions/members are removed.
 		for _, statement := range []string{
+			"DELETE FROM shelf.pdf_annotations WHERE space_id=$1",
 			"DELETE FROM shelf.chapter_checks WHERE space_id=$1",
 			"DELETE FROM shelf.tracking WHERE space_id=$1",
 			"DELETE FROM shelf.edition_pdfs WHERE space_id=$1",

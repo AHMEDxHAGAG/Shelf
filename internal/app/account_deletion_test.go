@@ -379,6 +379,14 @@ func TestDeleteAccountMultiMemberSurvivalPurgeAndSessionRevocation(t *testing.T)
 		pdfID, spaceID, activeBookID, editionID, pdfAttemptID, storageKey, pdfHash, legalAt); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := p.database.Exec(t.Context(), `INSERT INTO shelf.pdf_annotations
+		(pdf_id, space_id, user_id, version, bookmarks, pages)
+		VALUES
+		  ($1, $2, 'departing', 1, '[{"page":3,"label":"mine"}]'::jsonb, '{}'::jsonb),
+		  ($1, $2, 'coowner', 2, '[{"page":7,"label":"keep"}]'::jsonb, '{}'::jsonb)`,
+		pdfID, spaceID); err != nil {
+		t.Fatal(err)
+	}
 
 	var revBefore int64
 	if err := p.database.QueryRow(t.Context(), "SELECT revision FROM shelf.spaces WHERE id = $1", spaceID).Scan(&revBefore); err != nil {
@@ -437,6 +445,7 @@ func TestDeleteAccountMultiMemberSurvivalPurgeAndSessionRevocation(t *testing.T)
 		{"covers", "SELECT count(*) FROM shelf.covers WHERE uploader = $1"},
 		{"books.created_by", "SELECT count(*) FROM shelf.books WHERE created_by = $1"},
 		{"books.deleted_by", "SELECT count(*) FROM shelf.books WHERE deleted_by = $1"},
+		{"pdf_annotations", "SELECT count(*) FROM shelf.pdf_annotations WHERE user_id = $1"},
 		{"edition_pdfs", "SELECT count(*) FROM shelf.edition_pdfs WHERE uploaded_by = $1"},
 		{"cover_attempts", "SELECT count(*) FROM shelf.cover_attempts WHERE subject = $1"},
 		{"pdf_upload_attempts", "SELECT count(*) FROM shelf.pdf_upload_attempts WHERE uploaded_by = $1"},
@@ -501,6 +510,13 @@ func TestDeleteAccountMultiMemberSurvivalPurgeAndSessionRevocation(t *testing.T)
 	}
 	if pdfState != "committed" {
 		t.Fatalf("pdf_upload_attempts state = %q, want committed", pdfState)
+	}
+	var coownerAnnVersion int64
+	if err := p.database.QueryRow(t.Context(), `SELECT version FROM shelf.pdf_annotations WHERE pdf_id = $1 AND user_id = 'coowner'`, pdfID).Scan(&coownerAnnVersion); err != nil {
+		t.Fatalf("co-owner pdf_annotations lost during uploader deletion: %v", err)
+	}
+	if coownerAnnVersion != 2 {
+		t.Fatalf("co-owner pdf_annotations version = %d, want 2", coownerAnnVersion)
 	}
 
 	// Surviving co-owner still sees the book and only active members (coowner + reader).

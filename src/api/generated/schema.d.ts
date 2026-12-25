@@ -1275,6 +1275,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/annotations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get personal private PDF annotations, highlights, and bookmarks
+         * @description Returns only the authenticated member's own private marks scoped to the edition's live PDF ID. Never exposes another member's annotations.
+         */
+        get: operations["getEditionPdfAnnotations"];
+        /**
+         * Save personal private PDF annotations, highlights, and bookmarks
+         * @description Replaces the authenticated member's own private marks for the live PDF ID using optimistic versioning.
+         */
+        put: operations["putEditionPdfAnnotations"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/sign-in/social": {
         parameters: {
             query?: never;
@@ -1793,6 +1824,41 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
             upload: components["schemas"]["PDFSignedRequest"];
+        };
+        PDFAnnotationBookmark: {
+            page: number;
+            label?: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        PDFAnnotationStroke: {
+            id: string;
+            /** @enum {string} */
+            tool: "pen" | "pencil" | "highlighter";
+            color: string;
+            width: number;
+            opacity: number;
+            points: number[][];
+        };
+        PDFAnnotations: {
+            /** Format: uuid */
+            pdf_id: string;
+            version: components["schemas"]["Version"];
+            bookmarks: components["schemas"]["PDFAnnotationBookmark"][];
+            pages: {
+                [key: string]: components["schemas"]["PDFAnnotationStroke"][];
+            };
+            /** Format: date-time */
+            updated_at?: string;
+        };
+        PutPDFAnnotationsInput: {
+            /** Format: uuid */
+            pdf_id: string;
+            version: components["schemas"]["Version"];
+            bookmarks: components["schemas"]["PDFAnnotationBookmark"][];
+            pages: {
+                [key: string]: components["schemas"]["PDFAnnotationStroke"][];
+            };
         };
         PDFCompleteInput: {
             /** Format: uuid */
@@ -5783,6 +5849,84 @@ export interface operations {
             };
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getEditionPdfAnnotations: {
+        parameters: {
+            query?: {
+                /** @description Expected EditionPDF UUID; returns 409 stale_version if the edition's live PDF was replaced. */
+                pdf_id?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Personal annotations and bookmarks for the authenticated member. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PDFAnnotations"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    putEditionPdfAnnotations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutPDFAnnotationsInput"];
+            };
+        };
+        responses: {
+            /** @description Saved personal annotations with incremented version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PDFAnnotations"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            500: components["responses"]["InternalError"];
             default: components["responses"]["Error"];
         };
     };

@@ -2,6 +2,12 @@ import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 
 export type EditionPDF = components["schemas"]["EditionPDF"];
+export type PDFAnnotations = components["schemas"]["PDFAnnotations"];
+export type PDFAnnotationBookmark = components["schemas"]["PDFAnnotationBookmark"];
+export type PDFAnnotationStroke = components["schemas"]["PDFAnnotationStroke"];
+export type PutPDFAnnotationsInput = components["schemas"]["PutPDFAnnotationsInput"];
+export type Edition = components["schemas"]["Edition"];
+export type Chapter = components["schemas"]["Chapter"];
 
 export const MAX_PDF_BYTES = 50 * 1024 * 1024;
 const FORBIDDEN_UPLOAD_HEADERS = new Set(["content-length", "host"]);
@@ -219,4 +225,82 @@ export async function deleteEditionPdf(
       signal,
     },
   );
+}
+
+export async function getEditionPdfAnnotations(
+  spaceId: string,
+  bookId: string,
+  editionId: string,
+  pdfId: string,
+  signal?: AbortSignal,
+): Promise<PDFAnnotations> {
+  const { data } = await api.GET(
+    "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/annotations",
+    {
+      params: {
+        path: { spaceId, bookId, editionId },
+        query: { pdf_id: pdfId },
+      },
+      signal,
+    },
+  );
+  if (!data) {
+    throw new Error("Could not load personal PDF annotations.");
+  }
+  return data;
+}
+
+export async function putEditionPdfAnnotations(
+  spaceId: string,
+  bookId: string,
+  editionId: string,
+  body: PutPDFAnnotationsInput,
+  signal?: AbortSignal,
+): Promise<PDFAnnotations> {
+  const { data } = await api.PUT(
+    "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/annotations",
+    {
+      params: { path: { spaceId, bookId, editionId } },
+      body,
+      signal,
+    },
+  );
+  if (!data) {
+    throw new Error("Could not save personal PDF annotations.");
+  }
+  return data;
+}
+
+export async function replaceEditionChapters(params: {
+  spaceId: string;
+  bookId: string;
+  editionId: string;
+  version: string;
+  chapters: Array<{ id?: string; title: string; start_page?: number | null }>;
+  confirmRemoval?: string;
+  signal?: AbortSignal;
+}): Promise<Edition> {
+  const { data } = await api.PUT(
+    "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters",
+    {
+      params: {
+        path: {
+          spaceId: params.spaceId,
+          bookId: params.bookId,
+          editionId: params.editionId,
+        },
+      },
+      body: {
+        version: params.version,
+        toc_source: "manual",
+        chapters: params.chapters,
+        ...(params.confirmRemoval ? { confirm_removal: params.confirmRemoval } : {}),
+      },
+      signal: params.signal,
+    },
+  );
+  if (!data) {
+    throw new Error("Could not save edition chapters.");
+  }
+  return data;
 }
