@@ -648,7 +648,7 @@ describe("PrivatePdfReaderModal", () => {
       const trigger = screen.getByRole("button", { name: /book & light settings/i });
       fireEvent.click(trigger);
       const preferences = screen.getByRole("dialog", { name: /book and light preferences/i });
-      const controls = Array.from(preferences.querySelectorAll<HTMLElement>("button,input"));
+      const controls = Array.from(preferences.querySelectorAll<HTMLElement>("button,input,select"));
       expect(controls[0]).toHaveFocus();
       controls.at(-1)!.focus(); fireEvent.keyDown(controls.at(-1)!, { key: "Tab" }); expect(controls[0]).toHaveFocus();
       fireEvent.keyDown(controls[0]!, { key: "Tab", shiftKey: true }); expect(controls.at(-1)).toHaveFocus();
