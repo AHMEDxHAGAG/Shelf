@@ -3,14 +3,16 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditionPDF } from "./api";
 
-const threeMock = vi.hoisted(() => ({
+const folioMock = vi.hoisted(() => ({
   throwWebGL: false,
-  rendererInstances: 0,
-  disposedRenderers: 0,
-  textureUpdates: 0,
-  createdTextures: 0,
-  disposedTextures: 0,
-  materials: [] as Array<{ map: unknown; needsUpdate: boolean }>,
+  instances: 0,
+  disposed: 0,
+  lastLighting: "",
+  lastZoom: 1,
+  lastPage: 1,
+  lastAnnotationsCount: 0,
+  onPageChange: null as null | ((page: number) => void),
+  activeTask: null as null | { cancel: () => void; promise: Promise<unknown> },
 }));
 
 const pdfMock = vi.hoisted(() => ({
@@ -32,103 +34,86 @@ vi.mock("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({
   default: "/pdf.worker.min.mjs",
 }));
 
-vi.mock("three", () => {
-  class MockWebGLRenderer {
-    domElement = document.createElement("canvas");
-    constructor() {
-      if (threeMock.throwWebGL) {
-        throw new Error("WebGL unavailable");
-      }
-      threeMock.rendererInstances += 1;
+vi.mock("./FolioBookView", () => ({
+  createFolioBookView: (opts: {
+    container: HTMLElement;
+    lighting: string;
+    zoom: number;
+    initialPage: number;
+    onPageChange: (p: number) => void;
+    onWebGLUnavailable?: () => void;
+  }) => {
+    if (folioMock.throwWebGL) {
+      opts.onWebGLUnavailable?.();
+      return null;
     }
-    setPixelRatio() {}
-    setSize() {}
-    render() {}
-    dispose() {
-      threeMock.disposedRenderers += 1;
-    }
-  }
-  class MockCanvasTexture {
-    id = ++threeMock.createdTextures;
-    colorSpace = "";
-    anisotropy = 1;
-    image: HTMLCanvasElement;
-    constructor(canvas: HTMLCanvasElement) {
-      this.image = canvas;
-    }
-    set needsUpdate(val: boolean) {
-      if (val) threeMock.textureUpdates += 1;
-    }
-    dispose() {
-      threeMock.disposedTextures += 1;
-    }
-  }
-  class MockGeometry {
-    attributes = {
-      position: {
-        count: 4,
-        getX: () => 0,
-        setX: () => {},
-        setZ: () => {},
-        needsUpdate: false,
+    folioMock.instances += 1;
+    folioMock.lastLighting = opts.lighting;
+    folioMock.lastZoom = opts.zoom;
+    folioMock.lastPage = opts.initialPage;
+    folioMock.onPageChange = opts.onPageChange;
+    const canvas = document.createElement("canvas");
+    opts.container.innerHTML = "";
+    opts.container.appendChild(canvas);
+
+    let disposed = false;
+    return {
+      setDocument: async (doc: {
+        getPage: (n: number) => Promise<{
+          getViewport: (o: { scale: number }) => { width: number; height: number };
+          render: () => { promise: Promise<void>; cancel: () => void };
+          cleanup: () => void;
+        }>;
+      }) => {
+        for (const p of [1, 2]) {
+          if (disposed) return;
+          const page = await doc.getPage(p);
+          try {
+            const vp = page.getViewport({ scale: 1 });
+            const scale = computeCappedScale(vp.width, vp.height, 1.5);
+            if (scale !== null) page.getViewport({ scale });
+            const task = page.render();
+            folioMock.activeTask = task;
+            await task.promise.catch(() => {});
+            folioMock.activeTask = null;
+          } finally {
+            page.cleanup();
+          }
+        }
+      },
+      goToPage: (p: number) => {
+        folioMock.lastPage = p;
+      },
+      turnBy: (d: number) => {
+        folioMock.lastPage += d * 2;
+      },
+      setLighting: (l: string) => {
+        folioMock.lastLighting = l;
+      },
+      setZoom: (z: number) => {
+        folioMock.lastZoom = z;
+      },
+      setAnnotations: (pages: Record<string, unknown[]>) => {
+        folioMock.lastAnnotationsCount = Object.values(pages).reduce((s, a) => s + a.length, 0);
+      },
+      resize: () => {},
+      dispose: () => {
+        if (disposed) return;
+        disposed = true;
+        folioMock.disposed += 1;
+        try {
+          folioMock.activeTask?.cancel();
+        } catch {
+          // ignore
+        }
+        folioMock.activeTask = null;
+        if (canvas.parentNode === opts.container) {
+          opts.container.removeChild(canvas);
+        }
       },
     };
-    computeVertexNormals() {}
-    dispose() {}
-  }
-  class MockMaterial {
-    map: unknown = null;
-    needsUpdate = false;
-    constructor(opts?: { map?: unknown }) {
-      this.map = opts?.map ?? null;
-      threeMock.materials.push(this);
-    }
-    dispose() {}
-  }
-  class MockColor {
-    setHex() {}
-  }
-  class MockLight {
-    color = new MockColor();
-    intensity = 1;
-    position = { set() {} };
-  }
-  class MockScene {
-    background: unknown = null;
-    add() {}
-  }
-  class MockCamera {
-    aspect = 1;
-    position = { set() {} };
-    lookAt() {}
-    updateProjectionMatrix() {}
-  }
-  class MockGroup {
-    rotation = { x: 0, y: 0 };
-    position = { set() {} };
-    visible = true;
-    add() {}
-  }
-  class MockMesh {
-    position = { set() {} };
-  }
-  return {
-    WebGLRenderer: MockWebGLRenderer,
-    CanvasTexture: MockCanvasTexture,
-    SRGBColorSpace: "srgb",
-    DoubleSide: 2,
-    Scene: MockScene,
-    PerspectiveCamera: MockCamera,
-    Color: MockColor,
-    AmbientLight: MockLight,
-    DirectionalLight: MockLight,
-    Group: MockGroup,
-    BoxGeometry: MockGeometry,
-    PlaneGeometry: MockGeometry,
-    MeshStandardMaterial: MockMaterial,
-    Mesh: MockMesh,
-  };
-});
+  },
+}));
 
 const apiMock = vi.hoisted(() => ({
   getAnnotations: vi.fn(),
@@ -245,13 +230,15 @@ const samplePdf: EditionPDF = {
 };
 
 beforeEach(() => {
-  threeMock.throwWebGL = false;
-  threeMock.rendererInstances = 0;
-  threeMock.disposedRenderers = 0;
-  threeMock.textureUpdates = 0;
-  threeMock.createdTextures = 0;
-  threeMock.disposedTextures = 0;
-  threeMock.materials = [];
+  folioMock.throwWebGL = false;
+  folioMock.instances = 0;
+  folioMock.disposed = 0;
+  folioMock.lastLighting = "";
+  folioMock.lastZoom = 1;
+  folioMock.lastPage = 1;
+  folioMock.lastAnnotationsCount = 0;
+  folioMock.onPageChange = null;
+  folioMock.activeTask = null;
   pdfMock.mode = "resolve";
   pdfMock.numPages = 10;
   pdfMock.hugePage = false;
@@ -320,15 +307,14 @@ describe("PrivatePdfReaderModal", () => {
     );
 
     await waitFor(() => {
-      expect(threeMock.rendererInstances).toBe(1);
+      expect(folioMock.instances).toBe(1);
       expect(pdfMock.renderedPages).toEqual([1, 2]);
-      expect(threeMock.textureUpdates).toBeGreaterThanOrEqual(4);
     });
     expect(screen.getByTestId("pdf-reader-3d-mount").querySelector("canvas")).not.toBeNull();
   });
 
   it("falls back to usable 2D canvas mode when WebGL initialization fails", async () => {
-    threeMock.throwWebGL = true;
+    folioMock.throwWebGL = true;
     render(
       <PrivatePdfReaderModal
         spaceId="s1"
@@ -392,7 +378,7 @@ describe("PrivatePdfReaderModal", () => {
     await waitFor(() => {
       expect(pdfMock.cancelledTasks).toBeGreaterThanOrEqual(1);
       expect(pdfMock.cleanedPages).toBeGreaterThanOrEqual(1);
-      expect(threeMock.disposedRenderers).toBe(1);
+      expect(folioMock.disposed).toBe(1);
     });
   });
 
@@ -418,7 +404,7 @@ describe("PrivatePdfReaderModal", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/access revoked/i);
     expect(screen.queryByText(/streaming private pdf/i)).not.toBeInTheDocument();
     expect(pdfMock.destroyedTasks).toBeGreaterThanOrEqual(1);
-    expect(threeMock.disposedRenderers).toBe(1);
+    expect(folioMock.disposed).toBe(1);
   });
 
   it("deduplicates progress sync across parent rerenders with fresh inline callbacks and surfaces save failures", async () => {
@@ -639,7 +625,7 @@ describe("PrivatePdfReaderModal", () => {
     expect(onEditionUpdated).toHaveBeenCalledTimes(1);
   });
 
-  it("turns pages via interactive right-margin pointer drag", async () => {
+  it("turns pages via interactive right-margin pointer drag in 2D mode", async () => {
     render(
       <PrivatePdfReaderModal
         spaceId="s1"
@@ -654,8 +640,8 @@ describe("PrivatePdfReaderModal", () => {
     await waitFor(() => expect(screen.queryByText(/streaming private pdf/i)).not.toBeInTheDocument());
     expect(screen.getByText(/page 1 of 10/i)).toBeInTheDocument();
 
-    const mount3d = screen.getByTestId("pdf-reader-3d-mount");
-    const stage = mount3d.parentElement!;
+    fireEvent.click(screen.getByRole("button", { name: /2d mode/i }));
+    const stage = screen.getByTestId("pdf-reader-2d-canvas").closest("div.relative.flex.flex-1")!;
     vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
       left: 0,
       top: 0,
@@ -672,7 +658,7 @@ describe("PrivatePdfReaderModal", () => {
     fireEvent.pointerMove(stage, { pointerId: 1, clientX: 600, clientY: 300 });
     fireEvent.pointerUp(stage, { pointerId: 1, clientX: 600, clientY: 300 });
 
-    await waitFor(() => expect(screen.getByText(/page 3 of 10/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/page 2 of 10/i)).toBeInTheDocument());
   });
 
   it("flushes pending annotation edits immediately on Close/Escape instead of losing them", async () => {
@@ -977,9 +963,8 @@ describe("PrivatePdfReaderModal", () => {
     expect(screen.queryByText(/match 1 of 1/i)).not.toBeInTheDocument();
   });
 
-  it("recreates 3D CanvasTextures when rendered PDF page dimensions differ from the initial placeholder", async () => {
-    // Mock PDF page dimensions are 600x800, so scale 1.5 renders at 900x1200 (!= 768x1024 placeholder).
-    const { unmount } = render(
+  it("syncs Folio 3D page turns back to modal state and forwards lighting changes", async () => {
+    render(
       <PrivatePdfReaderModal
         spaceId="s1"
         bookId="b1"
@@ -990,21 +975,15 @@ describe("PrivatePdfReaderModal", () => {
       />,
     );
 
-    await waitFor(() => {
-      // 2 initial placeholder textures + 2 recreated textures at 900x1200.
-      expect(threeMock.createdTextures).toBe(4);
-      expect(threeMock.disposedTextures).toBe(2);
+    await waitFor(() => expect(folioMock.instances).toBe(1));
+    expect(folioMock.lastLighting).toBe("daylight");
+
+    fireEvent.click(screen.getByRole("button", { name: /candle/i }));
+    await waitFor(() => expect(folioMock.lastLighting).toBe("candle"));
+
+    act(() => {
+      folioMock.onPageChange?.(4);
     });
-
-    // Materials: [coverMat, leftMat, rightMat, turnMat].
-    const [, leftMat, rightMat, turnMat] = threeMock.materials;
-    expect(leftMat?.map).toBeTruthy();
-    expect(rightMat?.map).toBeTruthy();
-    // Hinged turning page must share the newly allocated right-page texture.
-    expect(turnMat?.map).toBe(rightMat?.map);
-
-    unmount();
-    // Both active replacement textures are disposed on unmount.
-    expect(threeMock.disposedTextures).toBe(4);
+    expect(screen.getByText(/page 4 of 10/i)).toBeInTheDocument();
   });
 });

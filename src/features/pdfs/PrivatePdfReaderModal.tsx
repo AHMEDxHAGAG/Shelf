@@ -30,12 +30,12 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import * as THREE from "three";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import { ApiError, onSessionInvalidated } from "@/api/client";
 import { Button } from "@/ui";
+import { createFolioBookView, type FolioBookView } from "./FolioBookView";
 import {
   PDFJS_DOCUMENT_OPTIONS,
   getEditionPdfAnnotations,
@@ -152,30 +152,6 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 }
 
-function createCurvedPageGeometry(
-  side: "left" | "right",
-  width: number,
-  height: number,
-  shiftToSpine = false,
-): THREE.PlaneGeometry {
-  const geom = new THREE.PlaneGeometry(width, height, 28, 6);
-  const pos = geom.attributes.position;
-  if (!pos) return geom;
-  for (let i = 0; i < pos.count; i += 1) {
-    const x = pos.getX(i);
-    const u = side === "left" ? (width / 2 - x) / width : (x + width / 2) / width;
-    const clamped = Math.max(0, Math.min(1, u));
-    const z = Math.sin(clamped * Math.PI) * 0.16 - (1 - clamped) * (1 - clamped) * 0.14;
-    pos.setZ(i, z);
-    if (shiftToSpine) {
-      pos.setX(i, x + width / 2);
-    }
-  }
-  pos.needsUpdate = true;
-  geom.computeVertexNormals();
-  return geom;
-}
-
 export function computeCappedScale(
   baseWidth: number,
   baseHeight: number,
@@ -206,16 +182,6 @@ function clearCanvas(canvas: HTMLCanvasElement | null, fillStyle = "#1b1916") {
   if (!ctx) return;
   ctx.fillStyle = fillStyle;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-}
-
-function createPageTexture(canvas: HTMLCanvasElement, maxAnisotropy: number): THREE.CanvasTexture {
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  if (maxAnisotropy > 1) {
-    tex.anisotropy = Math.min(8, maxAnisotropy);
-  }
-  tex.needsUpdate = true;
-  return tex;
 }
 
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
@@ -325,8 +291,14 @@ export default function PrivatePdfReaderModal({
   const canvas2DRef = useRef<HTMLCanvasElement | null>(null);
   const overlay2DRef = useRef<HTMLCanvasElement | null>(null);
   const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const leftCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const rightCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const folioViewRef = useRef<FolioBookView | null>(null);
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const lightingRef = useRef(lighting);
+  lightingRef.current = lighting;
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const folioSyncedPageRef = useRef<number | null>(null);
 
   const activeTasksRef = useRef<Set<RenderTask>>(new Set());
   const renderSerialRef = useRef(0);
@@ -369,17 +341,6 @@ export default function PrivatePdfReaderModal({
     page: initialLogicalPage,
   });
 
-  const threeStateRef = useRef<{
-    renderer: THREE.WebGLRenderer;
-    scene: THREE.Scene;
-    camera: THREE.PerspectiveCamera;
-    ambient: THREE.AmbientLight;
-    keyLight: THREE.DirectionalLight;
-    updatePageTexture: (side: "left" | "right", canvas: HTMLCanvasElement) => void;
-    turnPivot: THREE.Group;
-    dispose: () => void;
-  } | null>(null);
-
   const annotations = annHistory.present;
   const annHistoryRef = useRef(annHistory);
   annHistoryRef.current = annHistory;
@@ -418,13 +379,11 @@ export default function PrivatePdfReaderModal({
     exportControllerRef.current = null;
     textCacheRef.current.clear();
 
-    const state = threeStateRef.current;
-    threeStateRef.current = null;
-    if (state) {
-      state.dispose();
+    const view = folioViewRef.current;
+    folioViewRef.current = null;
+    if (view) {
+      view.dispose();
     }
-    clearCanvas(leftCanvasRef.current);
-    clearCanvas(rightCanvasRef.current);
     clearCanvas(canvas2DRef.current);
     clearCanvas(overlay2DRef.current, "transparent");
   }, []);
@@ -770,220 +729,93 @@ export default function PrivatePdfReaderModal({
     }
   };
 
-  // Set up & explicitly dispose Three.js 3D open-book scene whenever 3D container is mounted.
+  // Mount & explicitly dispose the real Folio 3D open-book engine whenever 3D mode is active.
   useEffect(() => {
     if (mode !== "3d" || error || !mount3DRef.current) return;
     const container = mount3DRef.current;
+    folioSyncedPageRef.current = null;
 
-    let renderer: THREE.WebGLRenderer;
-    try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "default" });
-    } catch {
-      setMode("2d");
-      return;
-    }
-
-    const preset = LIGHTING[lighting];
-    const initialPaper = preset.invert ? "#1d1f22" : "#faf6ee";
-
-    const leftCanvas = document.createElement("canvas");
-    const rightCanvas = document.createElement("canvas");
-    leftCanvas.width = 768;
-    leftCanvas.height = 1024;
-    rightCanvas.width = 768;
-    rightCanvas.height = 1024;
-    clearCanvas(leftCanvas, initialPaper);
-    clearCanvas(rightCanvas, initialPaper);
-    leftCanvasRef.current = leftCanvas;
-    rightCanvasRef.current = rightCanvas;
-
-    const maxAnisotropy =
-      typeof renderer.capabilities?.getMaxAnisotropy === "function"
-        ? renderer.capabilities.getMaxAnisotropy()
-        : 1;
-    let currentLeftTex = createPageTexture(leftCanvas, maxAnisotropy);
-    let currentRightTex = createPageTexture(rightCanvas, maxAnisotropy);
-    let currentLeftSize = { width: leftCanvas.width, height: leftCanvas.height };
-    let currentRightSize = { width: rightCanvas.width, height: rightCanvas.height };
-
-    const scene = new THREE.Scene();
-    const width = Math.max(1, container.clientWidth || 800);
-    const height = Math.max(1, container.clientHeight || 600);
-    const camera = new THREE.PerspectiveCamera(36, width / height, 0.1, 50);
-    camera.position.set(0, 0.35, 5.2 / zoom);
-    camera.lookAt(0, 0, 0);
-
-    scene.background = new THREE.Color(preset.bg);
-    const ambient = new THREE.AmbientLight(preset.ambient, preset.ambientIntensity);
-    const keyLight = new THREE.DirectionalLight(preset.key, preset.keyIntensity);
-    keyLight.position.set(2.5, 4.0, 4.5);
-    scene.add(ambient, keyLight);
-
-    const bookGroup = new THREE.Group();
-    const pageW = 1.65;
-    const pageH = 2.25;
-    const coverGeo = new THREE.BoxGeometry(pageW * 2 + 0.16, pageH + 0.14, 0.08);
-    const coverMat = new THREE.MeshStandardMaterial({ color: 0x3b2c22, roughness: 0.82 });
-    const coverMesh = new THREE.Mesh(coverGeo, coverMat);
-    coverMesh.position.set(0, 0, -0.17);
-
-    const leftGeo = createCurvedPageGeometry("left", pageW, pageH);
-    const rightGeo = createCurvedPageGeometry("right", pageW, pageH);
-    const leftMat = new THREE.MeshStandardMaterial({ map: currentLeftTex, roughness: 0.88, metalness: 0.0 });
-    const rightMat = new THREE.MeshStandardMaterial({ map: currentRightTex, roughness: 0.88, metalness: 0.0 });
-
-    const leftMesh = new THREE.Mesh(leftGeo, leftMat);
-    leftMesh.position.set(-pageW / 2 - 0.01, 0, 0);
-    const rightMesh = new THREE.Mesh(rightGeo, rightMat);
-    rightMesh.position.set(pageW / 2 + 0.01, 0, 0);
-
-    // Interactive hinged turning-page mesh (original clean-room geometry)
-    const turnGeo = createCurvedPageGeometry("right", pageW, pageH, true);
-    const turnMat = new THREE.MeshStandardMaterial({
-      map: currentRightTex,
-      roughness: 0.84,
-      metalness: 0.0,
-      side: THREE.DoubleSide,
+    const view = createFolioBookView({
+      container,
+      bookId,
+      bookTitle,
+      pageCount: Math.max(1, numPages),
+      initialPage: pageRef.current,
+      lighting: lightingRef.current,
+      zoom: zoomRef.current,
+      maxCanvasDim: MAX_CANVAS_DIM,
+      maxCanvasPixels: MAX_CANVAS_PIXELS,
+      onPageChange: (nextPage) => {
+        folioSyncedPageRef.current = nextPage;
+        hasNavigatedRef.current = true;
+        setPage(nextPage);
+      },
+      onRenderError: (msg) => setRenderError(msg),
+      onWebGLUnavailable: () => setMode("2d"),
     });
-    const turnMesh = new THREE.Mesh(turnGeo, turnMat);
-    const turnPivot = new THREE.Group();
-    turnPivot.position.set(0, 0, 0.025);
-    turnPivot.visible = false;
-    turnPivot.add(turnMesh);
+    if (!view) return;
 
-    // Three.js WebGL2 allocates immutable texStorage2D per CanvasTexture; recreate the
-    // texture whenever canvas dimensions change so texSubImage2D never overflows and stalls black.
-    const updatePageTexture = (side: "left" | "right", canvas: HTMLCanvasElement) => {
-      if (disposed) return;
-      if (side === "left") {
-        if (currentLeftSize.width === canvas.width && currentLeftSize.height === canvas.height) {
-          currentLeftTex.needsUpdate = true;
-          return;
-        }
-        const prev = currentLeftTex;
-        currentLeftTex = createPageTexture(canvas, maxAnisotropy);
-        currentLeftSize = { width: canvas.width, height: canvas.height };
-        leftMat.map = currentLeftTex;
-        leftMat.needsUpdate = true;
-        prev.dispose();
-        return;
-      }
-      if (currentRightSize.width === canvas.width && currentRightSize.height === canvas.height) {
-        currentRightTex.needsUpdate = true;
-        return;
-      }
-      const prev = currentRightTex;
-      currentRightTex = createPageTexture(canvas, maxAnisotropy);
-      currentRightSize = { width: canvas.width, height: canvas.height };
-      rightMat.map = currentRightTex;
-      rightMat.needsUpdate = true;
-      turnMat.map = currentRightTex;
-      turnMat.needsUpdate = true;
-      prev.dispose();
-    };
-
-    bookGroup.add(coverMesh, leftMesh, rightMesh, turnPivot);
-    bookGroup.rotation.x = -0.14;
-    scene.add(bookGroup);
-
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(width, height);
-    container.innerHTML = "";
-    container.appendChild(renderer.domElement);
-
-    const onResize = () => {
-      const w = Math.max(1, container.clientWidth || 800);
-      const h = Math.max(1, container.clientHeight || 600);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
-    };
-    window.addEventListener("resize", onResize);
-
-    let frameId = 0;
-    const animate = () => {
-      frameId = window.requestAnimationFrame(animate);
-
-      const drag = dragTurnRef.current;
-      const anim = animTurnRef.current;
-      if (drag && drag.progress > 0.005) {
-        turnPivot.visible = true;
-        const p = drag.progress;
-        turnPivot.rotation.y = drag.direction === 1 ? -p * Math.PI : -(1 - p) * Math.PI;
-      } else if (anim.active) {
-        anim.progress += (anim.target - anim.progress) * 0.24;
-        if (Math.abs(anim.target - anim.progress) < 0.02) {
-          anim.active = false;
-          anim.progress = 0;
-          turnPivot.visible = false;
-        } else {
-          turnPivot.visible = true;
-          const p = Math.max(0, Math.min(1, anim.progress));
-          turnPivot.rotation.y = anim.direction === 1 ? -p * Math.PI : -(1 - p) * Math.PI;
-        }
-      } else {
-        turnPivot.visible = false;
-      }
-
-      renderer.render(scene, camera);
-    };
-    animate();
-
-    let disposed = false;
-    const dispose = () => {
-      if (disposed) return;
-      disposed = true;
-      window.cancelAnimationFrame(frameId);
-      window.removeEventListener("resize", onResize);
-      coverGeo.dispose();
-      coverMat.dispose();
-      leftGeo.dispose();
-      rightGeo.dispose();
-      turnGeo.dispose();
-      leftMat.dispose();
-      rightMat.dispose();
-      turnMat.dispose();
-      currentLeftTex.dispose();
-      currentRightTex.dispose();
-      renderer.dispose();
-      if (renderer.domElement.parentNode === container) {
-        container.removeChild(renderer.domElement);
-      }
-      leftCanvasRef.current = null;
-      rightCanvasRef.current = null;
-    };
-
-    threeStateRef.current = {
-      renderer,
-      scene,
-      camera,
-      ambient,
-      keyLight,
-      updatePageTexture,
-      turnPivot,
-      dispose,
-    };
+    folioViewRef.current = view;
     setSceneReady((n) => n + 1);
 
     return () => {
-      threeStateRef.current = null;
-      dispose();
+      folioViewRef.current = null;
+      view.dispose();
     };
-  }, [mode, error]);
+  }, [mode, error, bookId, bookTitle]);
 
-  // Update 3D lighting and camera zoom without rebuilding the WebGL context.
+  // Attach Shelf's authenticated Range PDFDocumentProxy once loaded.
   useEffect(() => {
-    const state = threeStateRef.current;
-    if (!state) return;
-    const preset = LIGHTING[lighting];
-    state.scene.background = new THREE.Color(preset.bg);
-    state.ambient.color.setHex(preset.ambient);
-    state.ambient.intensity = preset.ambientIntensity;
-    state.keyLight.color.setHex(preset.key);
-    state.keyLight.intensity = preset.keyIntensity;
-    state.camera.position.set(0, 0.35, 5.2 / zoom);
-    state.camera.lookAt(0, 0, 0);
-  }, [lighting, zoom, sceneReady]);
+    const view = folioViewRef.current;
+    const doc = docRef.current;
+    if (mode !== "3d" || !view || !doc || loading || error) return;
+
+    let active = true;
+    void doc
+      .getPage(1)
+      .then((firstPage) => {
+        try {
+          if (!active || folioViewRef.current !== view) return;
+          const vp = firstPage.getViewport({ scale: 1 });
+          const aspect = vp.height > 0 ? vp.width / vp.height : 0.72;
+          view.setDocument(doc, doc.numPages, aspect, pageRef.current);
+          view.setAnnotations(annotations.pages);
+        } finally {
+          firstPage.cleanup();
+        }
+      })
+      .catch((cause: unknown) => {
+        if (!active || folioViewRef.current !== view) return;
+        setRenderError(cause instanceof Error ? cause.message : "Could not open this page.");
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [mode, loading, error, sceneReady]);
+
+  // Sync lighting, zoom, page jumps, and personal annotations into Folio 3D view.
+  useEffect(() => {
+    folioViewRef.current?.setLighting(lighting);
+  }, [lighting, sceneReady]);
+
+  useEffect(() => {
+    folioViewRef.current?.setZoom(zoom);
+  }, [zoom, sceneReady]);
+
+  useEffect(() => {
+    folioViewRef.current?.setAnnotations(annotations.pages);
+  }, [annotations.pages, sceneReady]);
+
+  useEffect(() => {
+    const view = folioViewRef.current;
+    if (!view || mode !== "3d") return;
+    if (folioSyncedPageRef.current === page) {
+      folioSyncedPageRef.current = null;
+      return;
+    }
+    view.goToPage(page);
+  }, [page, mode, sceneReady]);
 
   // Draw personal strokes onto the 2D overlay canvas whenever strokes or activeStroke change.
   const drawOverlay2D = useCallback(() => {
@@ -1082,22 +914,7 @@ export default function PrivatePdfReaderModal({
       if (runId !== renderSerialRef.current) return;
       setRenderError(null);
 
-      if (mode === "3d") {
-        const leftCanvas = leftCanvasRef.current;
-        const rightCanvas = rightCanvasRef.current;
-        const state = threeStateRef.current;
-        if (!leftCanvas || !rightCanvas || !state) return;
-        const leftPage = page % 2 === 0 ? page : Math.max(1, page);
-        const rightPage = leftPage + 1;
-        await renderSinglePage(leftPage, leftCanvas, 1.5, true);
-        if (runId === renderSerialRef.current && threeStateRef.current === state) {
-          state.updatePageTexture("left", leftCanvas);
-        }
-        await renderSinglePage(rightPage, rightCanvas, 1.5, true);
-        if (runId === renderSerialRef.current && threeStateRef.current === state) {
-          state.updatePageTexture("right", rightCanvas);
-        }
-      } else if (canvas2DRef.current) {
+      if (mode === "2d" && canvas2DRef.current) {
         await renderSinglePage(page, canvas2DRef.current, 1.4 * zoom, false);
         if (runId === renderSerialRef.current) {
           drawOverlay2D();
@@ -1119,9 +936,10 @@ export default function PrivatePdfReaderModal({
     };
   }, [page, mode, lighting, zoom, loading, error, sceneReady, annotations.pages, cancelActiveRenders, drawOverlay2D]);
 
-  // Margin drag handlers for interactive page turning (both 3D and 2D).
+  // Margin drag handlers for interactive page turning in 2D mode (Folio handles 3D corner peel & drag directly).
   const handleStagePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (error || loading || tool !== "read" || loupeEnabled) return;
+    if (mode === "3d") return;
     const rect = event.currentTarget.getBoundingClientRect();
     const width = Math.max(1, rect.width);
     const relX = (event.clientX - rect.left) / width;
