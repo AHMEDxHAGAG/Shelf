@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -33,12 +34,19 @@ export async function renderBrowser({ url, html, width = 760, height = 500, scre
     let spawnError;
     child.on("error", (error) => { spawnError = error; });
     const portFile = join(profile, "DevToolsActivePort");
-    for (let attempt = 0; !existsSync(portFile); attempt += 1) {
+    let port, endpoint;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
       if (spawnError) throw spawnError;
-      if (child.exitCode !== null || attempt >= 100) throw new Error(`Chromium did not start: ${stderr}`);
+      if (child.exitCode !== null) throw new Error(`Chromium did not start: ${stderr}`);
+      try {
+        const lines = readFileSync(portFile, "utf8").trim().split(/\r?\n/);
+        if (/^\d+$/.test(lines[0]) && lines[1]?.startsWith("/devtools/browser/")) { [port, endpoint] = lines; break; }
+      } catch (error) {
+        if (!["ENOENT", "EBUSY", "EPERM", "EACCES"].includes(error.code)) throw error;
+      }
       await pause(100);
     }
-    const [port, endpoint] = readFileSync(portFile, "utf8").trim().split(/\r?\n/);
+    if (!port || !endpoint) throw new Error(`Chromium did not publish a debug endpoint: ${stderr}`);
     socket = new WebSocket(`ws://127.0.0.1:${port}${endpoint}`);
     await new Promise((resolve, reject) => {
       socket.addEventListener("open", resolve, { once: true });
@@ -81,17 +89,23 @@ export async function renderBrowser({ url, html, width = 760, height = 500, scre
     }
     return dom.result.value;
   } finally {
-    if (process.platform === "win32" && child?.pid && child.exitCode === null) {
-      // Terminate only this spawned browser tree, including Crashpad's profile handles.
-      try { execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", timeout: 5000 }); } catch {}
-    } else if (socket?.readyState === WebSocket.OPEN) {
+    if (socket?.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ id: 1_000_000, method: "Browser.close" }));
     }
     socket?.close();
-    if (child?.pid) { await pause(500); if (child.exitCode === null) child.kill("SIGKILL"); }
+    if (child?.pid) {
+      for (let attempt = 0; child.exitCode === null && attempt < 20; attempt += 1) await pause(50);
+      if (child.exitCode === null) {
+        // Terminate only this spawned browser tree if graceful shutdown stalled.
+        if (process.platform === "win32") {
+          try { execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", timeout: 5000 }); } catch {}
+        } else child.kill("SIGKILL");
+      }
+    }
     const target = resolve(directory);
     if (!target.startsWith(`${resolve(tmpdir())}${sep}`)) throw new Error("Unexpected browser test directory");
-    rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    // Async retries let process/antivirus handles close on Windows between attempts.
+    await rm(target, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
   }
 }
 
