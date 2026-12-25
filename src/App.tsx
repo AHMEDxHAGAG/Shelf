@@ -1119,7 +1119,7 @@ function SpaceWorkspace({
                   chapterId: continueReading.reader.current_chapter_id ?? null,
                 });
               }}
-              className="group inline-flex w-full items-center justify-between gap-4 rounded-lg border border-line/85 border-l-2 border-l-accent bg-surface/75 py-2 pl-2.5 pr-3.5 text-left transition-colors hover:border-line hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto sm:max-w-lg"
+              className="group flex w-full items-center justify-between gap-4 rounded-r-lg border-l-2 border-l-accent bg-surface/65 py-2.5 pl-3 pr-4 text-left transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:inline-flex sm:w-auto sm:min-w-[22rem] sm:max-w-lg"
             >
               <span className="flex min-w-0 items-center gap-3">
                 <BookCover
@@ -1128,22 +1128,16 @@ function SpaceWorkspace({
                   cover={continueReading.book.cover}
                   size="sm"
                   decorative
-                  className="h-10 w-7 shrink-0 rounded-[2px] shadow-xs"
+                  className="h-11 w-[30px] shrink-0 rounded-[2px] shadow-xs"
                 />
-                <span className="min-w-0">
-                  <span className="flex items-baseline gap-2">
-                    <span className="shrink-0 text-[11px] font-medium text-accent">
-                      Continue reading
-                    </span>
-                    <span dir="auto" className="truncate font-serif text-[15px] leading-snug font-medium text-ink">
-                      {continueReading.book.title}
-                    </span>
+                <span className="min-w-0 space-y-0.5">
+                  <span dir="auto" className="block truncate font-serif text-[15.5px] leading-tight font-medium text-ink">
+                    {continueReading.book.title}
                   </span>
-                  {continueReading.meta && (
-                    <span dir="auto" className="block truncate text-[11.5px] text-muted tabular-nums">
-                      {continueReading.meta}
-                    </span>
-                  )}
+                  <span dir="auto" className="block truncate text-[12px] leading-snug text-muted tabular-nums">
+                    <span className="text-accent/90">Continue reading</span>
+                    {continueReading.meta ? ` · ${continueReading.meta}` : ""}
+                  </span>
                 </span>
               </span>
               <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted transition-colors group-hover:text-accent">

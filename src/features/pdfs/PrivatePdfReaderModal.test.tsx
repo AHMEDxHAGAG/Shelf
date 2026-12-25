@@ -12,7 +12,9 @@ const folioMock = vi.hoisted(() => ({
   lastPage: 1,
   lastAnnotationsCount: 0,
   lastBookmarkCount: 0,
-  lastAppearance: { material: "cloth", cloth: "#5c1f22", paper: "wove", tiltDeg: 22 },
+  lastAppearance: { material: "cloth", cloth: "#5c1f22", paper: "wove", tiltDeg: 0 },
+  lastTool: "read",
+  lastInkColor: "#1d4ed8",
   resetCalls: 0,
   onPageChange: null as null | ((page: number) => void),
   onZoomChange: null as null | ((zoom: number) => void),
@@ -39,7 +41,7 @@ vi.mock("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({
 }));
 
 vi.mock("./FolioBookView", () => ({
-  DEFAULT_TILT_DEG: 22,
+  DEFAULT_TILT_DEG: 0,
   FOLIO_VIEW_ANGLES: [
     { label: "Overhead", tiltDeg: 0 },
     { label: "Balanced", tiltDeg: 11 },
@@ -111,6 +113,10 @@ vi.mock("./FolioBookView", () => ({
       },
       setAppearance: (a: { material?: string; cloth?: string; paper?: string; tiltDeg?: number }) => {
         folioMock.lastAppearance = { ...folioMock.lastAppearance, ...a };
+      },
+      setTool: (tool: string, color: string) => {
+        folioMock.lastTool = tool;
+        folioMock.lastInkColor = color;
       },
       setBookmarks: (b: unknown[]) => {
         folioMock.lastBookmarkCount = b.length;
@@ -267,7 +273,9 @@ beforeEach(() => {
   folioMock.lastPage = 1;
   folioMock.lastAnnotationsCount = 0;
   folioMock.lastBookmarkCount = 0;
-  folioMock.lastAppearance = { material: "cloth", cloth: "#5c1f22", paper: "wove", tiltDeg: 22 };
+  folioMock.lastAppearance = { material: "cloth", cloth: "#5c1f22", paper: "wove", tiltDeg: 0 };
+  folioMock.lastTool = "read";
+  folioMock.lastInkColor = "#1d4ed8";
   folioMock.resetCalls = 0;
   folioMock.onPageChange = null;
   folioMock.onZoomChange = null;
@@ -1046,14 +1054,21 @@ describe("PrivatePdfReaderModal", () => {
     expect(screen.getByText("600%")).toBeInTheDocument();
     expect(zoomInBtn).toBeDisabled();
 
-    // Quick Top view toggle switches smoothly to overhead 0° and back to classic 22°.
-    fireEvent.click(screen.getByRole("button", { name: /switch to overhead top view/i }));
-    await waitFor(() => expect(folioMock.lastAppearance.tiltDeg).toBe(0));
+    // Top view (0°) is the default; clicking switches to classic 22° angled view and back.
+    expect(folioMock.lastAppearance.tiltDeg).toBe(0);
     fireEvent.click(screen.getByRole("button", { name: /switch to angled 3d view/i }));
     await waitFor(() => expect(folioMock.lastAppearance.tiltDeg).toBe(22));
+    fireEvent.click(screen.getByRole("button", { name: /switch to overhead top view/i }));
+    await waitFor(() => expect(folioMock.lastAppearance.tiltDeg).toBe(0));
 
     // Slider inside Book & light popover allows fine-grained viewing angle selection.
     fireEvent.change(screen.getByLabelText(/3d book viewing angle/i), { target: { value: "9" } });
     await waitFor(() => expect(folioMock.lastAppearance.tiltDeg).toBe(9));
+
+    // Picking a drawing tool stays in 3D mode and forwards the tool to FolioBookView.
+    await waitFor(() => expect(screen.getByRole("button", { name: /pen tool/i })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: /pen tool/i }));
+    await waitFor(() => expect(folioMock.lastTool).toBe("pen"));
+    expect(screen.getByTestId("pdf-reader-3d-mount")).toBeInTheDocument();
   });
 });

@@ -755,6 +755,46 @@
   justify-content: center;
   align-items: center;
   pointer-events: none;
+  transition: opacity 150ms ease;
+}
+
+/* Clear the tilted spine typography when a book swings open; readers appear
+   cleanly inside the archival bookplate tooltip instead. */
+.shelf3d-slot:not([data-resting]):is([data-hovered], [data-selected], :has(.shelf3d-hit:focus-visible)) .shelf3d-readers {
+  opacity: 0;
+}
+
+@media (any-hover: hover) {
+  .shelf3d-slot:not([data-resting]):has(.shelf3d-hit:hover) .shelf3d-readers {
+    opacity: 0;
+  }
+}
+
+.shelf3d-tooltip-readers {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--shelf-line);
+}
+
+.shelf3d-tooltip-avatars {
+  display: flex;
+  align-items: center;
+}
+
+.shelf3d-tooltip-avatars > * + * {
+  margin-left: -4px;
+}
+
+.shelf3d-tooltip-reader-names {
+  overflow: hidden;
+  color: var(--shelf-muted);
+  font-size: 10px;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .shelf3d-slot[data-has-emblem] .shelf3d-readers {

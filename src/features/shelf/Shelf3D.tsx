@@ -695,6 +695,30 @@ export function Shelf3D({
                     <span className="shelf3d-tooltip" aria-hidden="true">
                       <strong dir="auto">{book.title}</strong>
                       <span dir="auto">{book.author}</span>
+                      {live && book.readers.length > 0 && (
+                        <span className="shelf3d-tooltip-readers">
+                          <span className="shelf3d-tooltip-avatars">
+                            {book.readers.slice(0, 3).map((reader) => {
+                              const profile = membersById?.[reader.user_id]?.profile;
+                              return (
+                                <ReaderBadge
+                                  key={`${reader.user_id}:${profile?.avatar_url ?? ""}`}
+                                  name={profile?.display_name ?? "Reader"}
+                                  avatar={profile?.avatar_url}
+                                  reader={reader}
+                                />
+                              );
+                            })}
+                          </span>
+                          <span className="shelf3d-tooltip-reader-names">
+                            {book.readers
+                              .slice(0, 2)
+                              .map((r) => membersById?.[r.user_id]?.profile?.display_name?.split(" ")[0] ?? "Reader")
+                              .join(", ")}
+                            {book.readers.length > 2 ? ` +${book.readers.length - 2}` : ""}
+                          </span>
+                        </span>
+                      )}
                     </span>
 
                     {live && (

@@ -93,7 +93,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 type LightingPreset = FolioLightingPreset;
 type SidePanel = "none" | "search" | "outline" | "bookmarks";
 
-const APPEARANCE_STORAGE_PREFIX = "shelf.folio.appearance.";
+const APPEARANCE_STORAGE_PREFIX = "shelf.folio.appearance.v2.";
 
 function loadSavedAppearance(bookId: string): FolioBookAppearance {
   const fallback: FolioBookAppearance = {
@@ -414,6 +414,9 @@ export default function PrivatePdfReaderModal({
   onSyncPageRef.current = onSyncPage;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const applyAnnotationMutationRef = useRef<
+    ((updater: (prev: typeof annotations) => typeof annotations) => void) | null
+  >(null);
   const onEditionUpdatedRef = useRef(onEditionUpdated);
   onEditionUpdatedRef.current = onEditionUpdated;
 
@@ -842,6 +845,31 @@ export default function PrivatePdfReaderModal({
         folioSyncedZoomRef.current = nextZoom;
         setZoom(nextZoom);
       },
+      onCommitStroke: (strokePage, stroke) => {
+        applyAnnotationMutationRef.current?.((prev) => {
+          const key = String(strokePage);
+          const list = prev.pages[key] ?? [];
+          return {
+            ...prev,
+            pages: {
+              ...prev.pages,
+              [key]: [...list, stroke],
+            },
+          };
+        });
+      },
+      onEraseStroke: (strokePage, strokeId) => {
+        applyAnnotationMutationRef.current?.((prev) => {
+          const key = String(strokePage);
+          const list = prev.pages[key] ?? [];
+          const next = list.filter((item) => item.id !== strokeId);
+          if (next.length === list.length) return prev;
+          const pages = { ...prev.pages };
+          if (next.length > 0) pages[key] = next;
+          else delete pages[key];
+          return { ...prev, pages };
+        });
+      },
       onRenderError: (msg) => setRenderError(msg),
       onWebGLUnavailable: () => setMode("2d"),
     });
@@ -905,6 +933,10 @@ export default function PrivatePdfReaderModal({
   useEffect(() => {
     folioViewRef.current?.setAnnotations(annotations.pages);
   }, [annotations.pages, sceneReady]);
+
+  useEffect(() => {
+    folioViewRef.current?.setTool(canEditAnnotations ? tool : "read", inkColor);
+  }, [tool, inkColor, canEditAnnotations, sceneReady]);
 
   useEffect(() => {
     const view = folioViewRef.current;
@@ -1086,14 +1118,11 @@ export default function PrivatePdfReaderModal({
     }
   };
 
-  // Annotation pointer handlers on the 2D overlay canvas.
+  // Annotation pointer handlers (works natively in both 3D curved-page mode and 2D mode).
   const selectTool = (nextTool: AnnotationTool) => {
     setTool(nextTool);
     if (nextTool !== "read") {
       setLoupeEnabled(false);
-      if (mode === "3d") {
-        setMode("2d");
-      }
       if (nextTool === "pen" || nextTool === "pencil" || nextTool === "highlighter") {
         setInkColor(TOOL_DEFAULTS[nextTool].color);
       }
@@ -1120,6 +1149,7 @@ export default function PrivatePdfReaderModal({
     },
     [],
   );
+  applyAnnotationMutationRef.current = applyAnnotationMutation;
 
   const handleOverlayPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (tool === "read" || error || loading || !canEditAnnotations) return;
@@ -1564,73 +1594,6 @@ export default function PrivatePdfReaderModal({
         </div>
 
         <div className="flex flex-wrap items-center gap-1 lg:shrink-0 lg:flex-nowrap">
-          {/* Drawing tools (2D mode only; keeps 3D reading bar calm and uncluttered) */}
-          {mode === "2d" ? (
-            <>
-              {(
-                [
-                  ["pen", Pen, "Pen tool"],
-                  ["pencil", Pencil, "Pencil tool"],
-                  ["highlighter", Highlighter, "Highlighter tool"],
-                  ["eraser", Eraser, "Eraser tool"],
-                ] as const
-              ).map(([id, Icon, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  disabled={!canEditAnnotations}
-                  onClick={() => selectTool(tool === id ? "read" : id)}
-                  aria-label={label}
-                  aria-pressed={tool === id}
-                  title={label}
-                  className={`rounded-lg p-1.5 text-xs transition disabled:opacity-35 ${
-                    tool === id ? chrome.btnAccent : chrome.btnIdle
-                  }`}
-                >
-                  <Icon className="h-4 w-4" aria-hidden="true" />
-                </button>
-              ))}
-
-              {tool === "pen" || tool === "pencil" || tool === "highlighter" ? (
-                <div className="mx-1 flex items-center gap-1" role="group" aria-label="Ink color">
-                  {INK_COLORS.map((swatch) => (
-                    <button
-                      key={swatch.value}
-                      type="button"
-                      aria-label={`Color ${swatch.label}`}
-                      aria-pressed={inkColor === swatch.value}
-                      onClick={() => setInkColor(swatch.value)}
-                      style={{ backgroundColor: swatch.value }}
-                      className={`h-4 w-4 rounded-full border ${
-                        inkColor === swatch.value ? chrome.swatchActive : chrome.swatchIdle
-                      }`}
-                    />
-                  ))}
-                </div>
-              ) : null}
-
-              <button
-                type="button"
-                onClick={handleUndo}
-                disabled={!canEditAnnotations || annHistory.past.length === 0}
-                aria-label="Undo annotation"
-                title="Undo"
-                className={`rounded-lg p-1.5 transition disabled:opacity-35 ${chrome.btnIdle}`}
-              >
-                <Undo2 className="h-4 w-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={handleRedo}
-                disabled={!canEditAnnotations || annHistory.future.length === 0}
-                aria-label="Redo annotation"
-                title="Redo"
-                className={`rounded-lg p-1.5 transition disabled:opacity-35 ${chrome.btnIdle}`}
-              >
-                <Redo2 className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </>
-          ) : null}
           <button
             type="button"
             onClick={handleToggleBookmark}
@@ -1779,7 +1742,7 @@ export default function PrivatePdfReaderModal({
               onClick={() =>
                 setAppearance((prev) => ({
                   ...prev,
-                  tiltDeg: prev.tiltDeg <= 4 ? DEFAULT_TILT_DEG : 0,
+                  tiltDeg: prev.tiltDeg <= 4 ? 22 : 0,
                 }))
               }
               aria-label={appearance.tiltDeg <= 4 ? "Switch to angled 3D view" : "Switch to overhead top view"}
@@ -1988,11 +1951,90 @@ export default function PrivatePdfReaderModal({
                 className="h-full w-full touch-none"
               />
               {!loading ? (
-                <div className={`pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full px-3 py-1 text-[11px] whitespace-nowrap ${chrome.hint}`}>
-                  Drag corners to turn &middot; Shift+drag to tilt &middot; Scroll or double-click to zoom &middot; Press 0 to reset
+                <div className={`pointer-events-none absolute bottom-14 left-1/2 -translate-x-1/2 rounded-full px-3 py-1 text-[11px] whitespace-nowrap ${chrome.hint}`}>
+                  {tool !== "read"
+                    ? "Drag on page to mark · Shift+drag to tilt · Scroll to zoom · Press 0 to reset"
+                    : "Drag corners to turn · Shift+drag to tilt · Scroll or double-click to zoom · Press 0 to reset"}
                 </div>
               ) : null}
             </>
+          ) : null}
+
+          {/* Floating in-book ink tray (works natively on both curved 3D pages and 2D pages, inspired by Folio #tray) */}
+          {!error ? (
+            <div
+              role="toolbar"
+              aria-label="In-book marking tools"
+              className={`absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full border px-2 py-1 shadow-[var(--shelf-shadow-popover)] backdrop-blur-md ${chrome.popover}`}
+            >
+              {(
+                [
+                  ["pen", Pen, "Pen tool"],
+                  ["pencil", Pencil, "Pencil tool"],
+                  ["highlighter", Highlighter, "Highlighter tool"],
+                  ["eraser", Eraser, "Eraser tool"],
+                ] as const
+              ).map(([id, Icon, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  disabled={!canEditAnnotations}
+                  onClick={() => selectTool(tool === id ? "read" : id)}
+                  aria-label={label}
+                  aria-pressed={tool === id}
+                  title={label}
+                  className={`rounded-full p-1.5 text-xs transition disabled:opacity-35 ${
+                    tool === id ? chrome.btnAccent : chrome.btnIdle
+                  }`}
+                >
+                  <Icon className="h-4 w-4" aria-hidden="true" />
+                </button>
+              ))}
+
+              {tool === "pen" || tool === "pencil" || tool === "highlighter" ? (
+                <>
+                  <span className={`mx-0.5 h-4 w-px ${chrome.divider}`} aria-hidden="true" />
+                  <div className="flex items-center gap-1 px-0.5" role="group" aria-label="Ink color">
+                    {INK_COLORS.map((swatch) => (
+                      <button
+                        key={swatch.value}
+                        type="button"
+                        aria-label={`Color ${swatch.label}`}
+                        aria-pressed={inkColor === swatch.value}
+                        onClick={() => setInkColor(swatch.value)}
+                        style={{ backgroundColor: swatch.value }}
+                        className={`h-4 w-4 rounded-full border ${
+                          inkColor === swatch.value ? chrome.swatchActive : chrome.swatchIdle
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </>
+              ) : null}
+
+              <span className={`mx-0.5 h-4 w-px ${chrome.divider}`} aria-hidden="true" />
+
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={!canEditAnnotations || annHistory.past.length === 0}
+                aria-label="Undo annotation"
+                title="Undo"
+                className={`rounded-full p-1.5 transition disabled:opacity-35 ${chrome.btnIdle}`}
+              >
+                <Undo2 className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={handleRedo}
+                disabled={!canEditAnnotations || annHistory.future.length === 0}
+                aria-label="Redo annotation"
+                title="Redo"
+                className={`rounded-full p-1.5 transition disabled:opacity-35 ${chrome.btnIdle}`}
+              >
+                <Redo2 className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
           ) : null}
 
           {!error && mode === "2d" ? (
