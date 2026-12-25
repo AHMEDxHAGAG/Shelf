@@ -274,3 +274,37 @@ func TestCoverProjectBudgetsReserveBytesAndWrites(t *testing.T) {
 		t.Fatalf("settled writes should roll out of the 30-day billing window: %v", err)
 	}
 }
+
+func TestStaleAndRetiringStagedCoversDoNotBlockAdmission(t *testing.T) {
+	database := coverDatabase(t)
+	spaces := coverSpaces(t, database)
+	ctx := t.Context()
+
+	insertStaged := func(age string, retiring bool) {
+		t.Helper()
+		var id = uuid.New()
+		path := "covers/" + spaces[0].String() + "/" + id.String() + ".jpg"
+		if _, err := database.Exec(ctx, `INSERT INTO shelf.covers
+			(id,space_id,uploader,blob_path,public_url,mime,bytes,created_at,retiring_at)
+			VALUES ($1,$2,'owner',$3,$4,'image/jpeg',1024,now()-($5::interval),CASE WHEN $6 THEN now() ELSE NULL END)`,
+			id, spaces[0], path, "https://shelf-test.public.blob.vercel-storage.com/"+path, age, retiring); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Five abandoned unattached covers older than 5 minutes must not permanently lock out the user.
+	for range 5 {
+		insertStaged("10 minutes", false)
+	}
+	if _, err := admit(ctx, database, spaces[0], "owner"); err != nil {
+		t.Fatalf("expired staged covers should not block admission: %v", err)
+	}
+
+	// Five fresh unattached covers marked retiring_at must not block admission either.
+	for range 5 {
+		insertStaged("0 seconds", true)
+	}
+	if _, err := admit(ctx, database, spaces[0], "owner"); err != nil {
+		t.Fatalf("retiring staged covers should not block admission: %v", err)
+	}
+}

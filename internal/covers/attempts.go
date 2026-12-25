@@ -65,7 +65,8 @@ func admit(ctx context.Context, database *db.DB, spaceID uuid.UUID, subject stri
 				WHERE started_at>at-interval '30 days' GROUP BY at
 			)
 			SELECT coalesce(recent,0),coalesce(live,0),
-			       (SELECT count(*) FROM shelf.covers c WHERE c.uploader=$1 AND NOT EXISTS
+			       (SELECT count(*) FROM shelf.covers c WHERE c.uploader=$1 AND c.retiring_at IS NULL
+			         AND c.created_at>at-interval '5 minutes' AND NOT EXISTS
 			         (SELECT 1 FROM shelf.books b WHERE b.space_id=c.space_id AND b.cover_id=c.id)),
 			       coalesce(writes,0)+(SELECT count(*) FROM shelf.covers c
 			         WHERE c.created_at>at-interval '30 days' AND NOT EXISTS
