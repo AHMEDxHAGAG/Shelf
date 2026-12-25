@@ -45,6 +45,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/reading-goals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get personal reading goals, streak, monthly cadence, and reading runs */
+        get: operations["getMyReadingGoals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/reading-goals/{year}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                year: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Set or update yearly reading goal */
+        put: operations["upsertMyReadingGoal"];
+        post?: never;
+        /** Delete yearly reading goal */
+        delete: operations["deleteMyReadingGoal"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/reading-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Log a reading run or re-read with editable dates */
+        post: operations["createMyReadingRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/reading-runs/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a reading run */
+        delete: operations["deleteMyReadingRun"];
+        options?: never;
+        head?: never;
+        /** Edit start and finish dates of a reading run */
+        patch: operations["updateMyReadingRun"];
+        trace?: never;
+    };
     "/me/portfolio": {
         parameters: {
             query?: never;
@@ -1438,6 +1512,41 @@ export interface components {
             my_review?: string;
             /** @description Whether the portfolio owner's written review is marked as containing spoilers. */
             my_review_spoilers?: boolean;
+        };
+        ReadingGoal: {
+            year: number;
+            target_books: number;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        MonthlyCount: {
+            month: number;
+            count: number;
+        };
+        ReadingRun: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            space_id: string;
+            /** Format: uuid */
+            book_id: string;
+            /** Format: date */
+            started_at: string | null;
+            /** Format: date */
+            finished_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        GoalsSummary: {
+            year: number;
+            target_books: number | null;
+            finished_this_year: number;
+            current_streak_days: number;
+            monthly_counts: components["schemas"]["MonthlyCount"][];
+            goals: components["schemas"]["ReadingGoal"][];
+            runs: components["schemas"]["ReadingRun"][];
         };
         PortfolioStats: {
             books_finished: number;
@@ -3016,6 +3125,179 @@ export interface operations {
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getMyReadingGoals: {
+        parameters: {
+            query?: {
+                year?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Personal reading goals summary. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalsSummary"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            422: components["responses"]["InvalidInput"];
+            default: components["responses"]["Error"];
+        };
+    };
+    upsertMyReadingGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                year: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    target_books: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Saved goal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadingGoal"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            422: components["responses"]["InvalidInput"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteMyReadingGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                year: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createMyReadingRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    space_id: string;
+                    /** Format: uuid */
+                    book_id: string;
+                    /** Format: date */
+                    started_at?: string | null;
+                    /** Format: date */
+                    finished_at?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Created reading run. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadingRun"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteMyReadingRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateMyReadingRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: date */
+                    started_at?: string | null;
+                    /** Format: date */
+                    finished_at?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated reading run. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadingRun"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
             default: components["responses"]["Error"];
         };
     };
