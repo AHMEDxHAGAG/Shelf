@@ -23,7 +23,7 @@ afterEach(() => vi.restoreAllMocks());
 function reader(): Harness {
   return Object.assign(Object.create(FolioBookView.prototype), {
     d: { from: 1, pages: 500, Wp: 14, Hp: 20 }, s: 0, annotations: { "1": [stroke] },
-    app: { maxAniso: 4 }, maxCanvasDim: 2048, flights: [], lifted: null, fan: null, liveStroke: null,
+    app: { maxAniso: 4 }, maxCanvasDim: 2048, flights: [], lifted: null, fan: null, liveStroke: null, erasedStrokes: new Map(),
     inkLayers: new Map(), leafOf: new Map(),
   }) as Harness;
 }
