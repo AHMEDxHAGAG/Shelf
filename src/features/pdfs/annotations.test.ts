@@ -13,6 +13,8 @@ import {
   extractPdfOutline,
   findChapterForPage,
   searchPdfDocument,
+  selectOutlineBranch,
+  outlinePageWarning,
 } from "./searchAndOutline";
 import {
   buildReplacedChapterRows,
@@ -96,6 +98,24 @@ describe("annotation history and hit-testing", () => {
 });
 
 describe("searchPdfDocument, extractPdfOutline, and findChapterForPage", () => {
+  it("toggles an outline branch through all descendants without changing its siblings", () => {
+    const entries = [0, 1, 2, 3, 1, 0].map((depth, index) => ({ id: String(index), depth, selected: true }));
+    const changed = selectOutlineBranch(entries, "1", false);
+    expect(changed.map((entry) => entry.selected)).toEqual([true, false, false, false, true, true]);
+    expect(entries.every((entry) => entry.selected)).toBe(true);
+    expect(outlinePageWarning([1, 2, 3])).toBeNull();
+    expect(outlinePageWarning([1, 1, 3])).toMatch(/duplicate/);
+    expect(outlinePageWarning([3, 1, 1])).toMatch(/duplicate and out-of-order/);
+  });
+
+  it("resolves deeply nested outlines without recursion and bounds cycles", async () => {
+    type Node = { title: string; dest: number[] | null; items: Node[] };
+    let nested: Node = { title: "Deep chapter", dest: [0], items: [] };
+    for (let i = 0; i < 1500; i += 1) nested = { title: "", dest: null, items: [nested] };
+    const cycle: Node = { title: "", dest: null, items: [] }; cycle.items.push(cycle);
+    const doc = { numPages: 10, getOutline: vi.fn(async () => [nested, cycle]) } as unknown as PDFDocumentProxy;
+    expect(await extractPdfOutline(doc)).toEqual([{ id: "outline-0-1", title: "Deep chapter", startPage: 1, endPage: 10, depth: 1500 }]);
+  });
   it("extracts text lazily, calls cleanup(), caches, and respects AbortSignal", async () => {
     const cleaned: number[] = [];
     const pageTexts = [

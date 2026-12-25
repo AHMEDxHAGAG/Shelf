@@ -18,6 +18,24 @@ export interface PdfOutlineEntry {
 export const MAX_TEXT_CACHE_PAGES = 300;
 export const MAX_SEARCH_MATCHES = 500;
 
+/** Outline order is meaningful; a parent toggle includes its contiguous descendants. */
+export function selectOutlineBranch<T extends { id: string; depth: number; selected: boolean }>(
+  entries: readonly T[], id: string, selected: boolean,
+): T[] {
+  const index = entries.findIndex((entry) => entry.id === id);
+  if (index < 0) return [...entries];
+  let end = index + 1;
+  while (end < entries.length && entries[end]!.depth > entries[index]!.depth) end += 1;
+  return entries.map((entry, i) => i >= index && i < end ? { ...entry, selected } : entry);
+}
+
+export function outlinePageWarning(pages: readonly number[]): string | null {
+  const duplicate = new Set(pages).size !== pages.length;
+  const unordered = pages.some((page, index) => index > 0 && page < pages[index - 1]!);
+  if (!duplicate && !unordered) return null;
+  return `Selected chapters have ${[duplicate && "duplicate", unordered && "out-of-order"].filter(Boolean).join(" and ")} page numbers. Review the selection or sort by page and remove duplicates before importing.`;
+}
+
 function yieldToMain(): Promise<void> {
   return new Promise((resolve) => {
     window.setTimeout(resolve, 0);
@@ -126,19 +144,20 @@ export async function extractPdfOutline(
   if (!raw || raw.length === 0 || signal?.aborted) return [];
 
   const flat: Array<{ title: string; dest: string | unknown[] | null; depth: number }> = [];
-  const walk = (nodes: RawOutlineNode[], depth: number) => {
-    for (const node of nodes) {
-      if (flat.length >= 1000) return;
-      const title = (node.title ?? "").replace(/\s+/g, " ").trim();
-      if (title) {
-        flat.push({ title, dest: node.dest, depth });
-      }
-      if (Array.isArray(node.items) && node.items.length > 0) {
-        walk(node.items, depth + 1);
-      }
+  // Iterative traversal also bounds malformed outlines containing untitled/cyclic nodes.
+  const stack = raw.slice(0, 1000).reverse().map((node) => ({ node, depth: 0 }));
+  const visited = new Set<RawOutlineNode>();
+  while (stack.length && flat.length < 1000 && visited.size < 5000) {
+    const { node, depth } = stack.pop()!;
+    if (visited.has(node)) continue;
+    visited.add(node);
+    const title = (node.title ?? "").replace(/\s+/g, " ").trim();
+    if (title) flat.push({ title, dest: node.dest, depth });
+    if (Array.isArray(node.items)) {
+      const capacity = Math.max(0, 5000 - visited.size - stack.length);
+      for (let i = Math.min(node.items.length, capacity, 1000) - 1; i >= 0; i -= 1) stack.push({ node: node.items[i]!, depth: depth + 1 });
     }
-  };
-  walk(raw, 0);
+  }
 
   const resolved: Array<{ title: string; startPage: number; depth: number }> = [];
   for (const item of flat) {
