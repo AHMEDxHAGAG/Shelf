@@ -23,13 +23,16 @@ type Cover struct {
 }
 
 type Card struct {
-	ID          uuid.UUID         `json:"id"`
-	Title       string            `json:"title"`
-	Author      string            `json:"author"`
-	Cover       *Cover            `json:"cover"`
-	Version     string            `json:"version"`
-	Readers     []progress.Reader `json:"readers"`
-	HasChapters *bool             `json:"has_chapters,omitempty"`
+	ID           uuid.UUID         `json:"id"`
+	Title        string            `json:"title"`
+	Author       string            `json:"author"`
+	Cover        *Cover            `json:"cover"`
+	Version      string            `json:"version"`
+	Readers      []progress.Reader `json:"readers"`
+	HasChapters  *bool             `json:"has_chapters,omitempty"`
+	Tags         []string          `json:"tags"`
+	SeriesName   *string           `json:"series_name"`
+	SeriesNumber *float64          `json:"series_number"`
 }
 
 type Book struct {
@@ -98,9 +101,15 @@ func Register(mux policy.Registrar, database *db.DB) {
 	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters/{chapterId}", r.deleteChapter)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/books/{bookId}", r.get)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/books/{bookId}/editions/{editionId}", r.getEdition)
+	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/collections", r.listCollections)
+	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/collections", r.createCollection)
+	mux.HandleFunc("PATCH /api/v1/spaces/{spaceId}/collections/{collectionId}", r.updateCollection)
+	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/collections/{collectionId}", r.deleteCollection)
+	mux.HandleFunc("PUT /api/v1/spaces/{spaceId}/collections/{collectionId}/books/{bookId}", r.addBookToCollection)
+	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/collections/{collectionId}/books/{bookId}", r.removeBookFromCollection)
 }
 
-const cardColumns = "b.id, b.title, b.author, b.version::text, c.id, c.public_url"
+const cardColumns = "b.id, b.title, b.author, b.version::text, c.id, c.public_url, b.tags, b.series_name, b.series_number::double precision"
 const coverJoin = " LEFT JOIN shelf.covers c ON (c.space_id, c.id) = (b.space_id, b.cover_id)"
 const hasChaptersExpr = `EXISTS (
 	SELECT 1 FROM shelf.editions e
@@ -111,12 +120,15 @@ const hasChaptersExpr = `EXISTS (
 func scanCard(row pgx.Row, card *Card, extra ...any) error {
 	var id *uuid.UUID
 	var publicURL *string
-	err := row.Scan(append([]any{&card.ID, &card.Title, &card.Author, &card.Version, &id, &publicURL}, extra...)...)
+	err := row.Scan(append([]any{&card.ID, &card.Title, &card.Author, &card.Version, &id, &publicURL, &card.Tags, &card.SeriesName, &card.SeriesNumber}, extra...)...)
 	if err != nil {
 		return err
 	}
 	if id != nil {
 		card.Cover = &Cover{ID: *id, PublicURL: *publicURL}
+	}
+	if card.Tags == nil {
+		card.Tags = []string{}
 	}
 	card.Readers = []progress.Reader{}
 	return nil

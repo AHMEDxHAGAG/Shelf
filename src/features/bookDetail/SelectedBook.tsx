@@ -9,6 +9,7 @@ import { resolveReadingStatus } from "@/features/shelf/readingStatus";
 import type { OpenLibraryTocEntry } from "@/lib/toc";
 import { useToast } from "@/ui";
 import { BookDetailDialog } from "./BookDetailDialog";
+import type { Collection } from "@/features/collections";
 import type { BookDetailCache } from "./bookDetailCache";
 
 type Book = components["schemas"]["Book"];
@@ -41,6 +42,8 @@ interface SelectedBookProps {
   onClose: (deleted?: boolean) => void;
   onChanged: () => void;
   onOpenPortfolio?: (handle: string) => void;
+  collections?: Collection[];
+  onCollectionsChange?: (next: Collection[]) => void;
   initialChapterId?: string | null;
   openToChapters?: boolean;
 }
@@ -126,6 +129,8 @@ export function SelectedBook({
   onClose,
   onChanged,
   onOpenPortfolio,
+  collections,
+  onCollectionsChange,
   initialChapterId = null,
   openToChapters = false,
 }: SelectedBookProps) {
@@ -760,6 +765,13 @@ export function SelectedBook({
         currentUserId={userId}
         spaceId={spaceId}
         onOpenPortfolio={onOpenPortfolio}
+        collections={collections}
+        onCollectionsChange={onCollectionsChange}
+        onBookUpdated={(updatedBook) => {
+          updateDetailAndCache((prev) => (prev ? { ...prev, book: updatedBook } : prev));
+          showToast("Tags and series saved");
+          changed();
+        }}
         initialChapterId={initialChapterId}
         openToChapters={openToChapters}
         canTrackProgress={canTrackProgress}

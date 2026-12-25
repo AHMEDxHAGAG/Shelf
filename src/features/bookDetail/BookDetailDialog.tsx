@@ -50,6 +50,7 @@ import { DeleteEditionDialog, EditEditionModal } from "./EditionDialogs";
 import { PageBookmark } from "./PageBookmark";
 import { PrivatePdfPanel } from "@/features/pdfs";
 import { BookReviewsSection } from "@/features/reviews";
+import { BookOrganizationSection, type Collection } from "@/features/collections";
 import {
   READING_STATUS_META,
   READING_STATUS_OPTIONS,
@@ -78,6 +79,9 @@ export interface BookDetailDialogProps {
   canTrackProgress: boolean;
   spaceId?: string;
   onOpenPortfolio?: (handle: string) => void;
+  collections?: Collection[];
+  onCollectionsChange?: (next: Collection[]) => void;
+  onBookUpdated?: (updated: Book) => void;
   initialChapterId?: string | null;
   openToChapters?: boolean;
   canAddBooks?: boolean;
@@ -696,6 +700,9 @@ export function BookDetailDialog({
   canTrackProgress,
   spaceId,
   onOpenPortfolio,
+  collections = [],
+  onCollectionsChange,
+  onBookUpdated,
   initialChapterId = null,
   openToChapters = false,
   canAddBooks = false,
@@ -2583,6 +2590,17 @@ export function BookDetailDialog({
 
               {showAllReaders && visibleReaders.length === 0 ? (
                 <p className="py-4 text-xs text-muted">No matching readers.</p>
+              ) : null}
+
+              {spaceId && book ? (
+                <BookOrganizationSection
+                  spaceId={spaceId}
+                  book={book}
+                  canEditBooks={canEditBooks}
+                  collections={collections}
+                  onBookUpdated={onBookUpdated}
+                  onCollectionsChange={onCollectionsChange}
+                />
               ) : null}
 
               {spaceId && book ? (

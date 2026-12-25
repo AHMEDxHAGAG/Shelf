@@ -18,6 +18,7 @@ const shelfErrorCodes = {
   unavailable: true,
   invite_unavailable: true,
   duplicate_book: true,
+  duplicate_collection: true,
   possible_duplicate: true,
   identity_conflict: true,
   deleted_match: true,

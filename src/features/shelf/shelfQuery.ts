@@ -10,6 +10,7 @@ export type ShelfSort =
   | "recently_added"
   | "title"
   | "author"
+  | "series"
   | "most_active"
   | "my_progress";
 
@@ -22,6 +23,7 @@ export const SHELF_SORT_OPTIONS: readonly {
   { value: "recently_added", label: "Recently added" },
   { value: "title", label: "Title A–Z" },
   { value: "author", label: "Author A–Z" },
+  { value: "series", label: "Series order" },
   { value: "most_active", label: "Most active readers" },
   { value: "my_progress", label: "My progress" },
 ];
@@ -44,6 +46,7 @@ export function parseShelfSort(value: string | null): ShelfSort {
     case "recently_added":
     case "title":
     case "author":
+    case "series":
     case "most_active":
     case "my_progress":
       return value;
@@ -73,18 +76,17 @@ function foldRawSearch(value: string): string {
 }
 
 export function matchesBookSearch(
-  book: Pick<Card, "title" | "author">,
+  book: Pick<Card, "title" | "author" | "tags" | "series_name">,
   rawQuery: string,
 ): boolean {
   const trimmed = rawQuery.trim();
   if (!trimmed) return true;
+  const hay = `${book.title} ${book.author} ${book.series_name ?? ""} ${(book.tags ?? []).join(" ")}`;
   const needle = normalizeSearchKey(trimmed);
   if (!needle) {
-    return foldRawSearch(`${book.title} ${book.author}`).includes(
-      foldRawSearch(trimmed),
-    );
+    return foldRawSearch(hay).includes(foldRawSearch(trimmed));
   }
-  return normalizeSearchKey(`${book.title} ${book.author}`).includes(needle);
+  return normalizeSearchKey(hay).includes(needle);
 }
 
 export function bookHasActiveReaders(book: Pick<Card, "readers">): boolean {
@@ -145,36 +147,54 @@ export interface ShelfQueryOptions {
   statusFilter: ReadingStatusFilter;
   readerFilter: ReaderFilter;
   noChaptersOnly: boolean;
+  tagFilter?: string;
+  collectionBookIds?: ReadonlySet<string> | null;
   sort: ShelfSort;
 }
 
 export function hasActiveShelfFilters(
   options: Pick<
     ShelfQueryOptions,
-    "query" | "statusFilter" | "readerFilter" | "noChaptersOnly"
+    "query" | "statusFilter" | "readerFilter" | "noChaptersOnly" | "tagFilter" | "collectionBookIds"
   >,
 ): boolean {
   return (
     Boolean(options.query.trim()) ||
     options.statusFilter !== "all" ||
     options.readerFilter !== "all" ||
-    options.noChaptersOnly
+    options.noChaptersOnly ||
+    Boolean(options.tagFilter && options.tagFilter !== "all") ||
+    Boolean(options.collectionBookIds)
   );
+}
+
+export function collectShelfTags(books: readonly Card[]): string[] {
+  const seen = new Map<string, string>();
+  for (const book of books) {
+    for (const tag of book.tags ?? []) {
+      const key = tag.toLowerCase();
+      if (!seen.has(key)) seen.set(key, tag);
+    }
+  }
+  return Array.from(seen.values()).sort((a, b) => textCollator.compare(a, b));
 }
 
 export function filterAndSortBooks(
   books: readonly Card[],
   options: ShelfQueryOptions,
 ): Card[] {
-  const { userId, query, statusFilter, readerFilter, noChaptersOnly, sort } =
+  const { userId, query, statusFilter, readerFilter, noChaptersOnly, tagFilter, collectionBookIds, sort } =
     options;
   const isSpecificMember = readerFilter !== "all" && readerFilter !== "active";
+  const normalizedTag = tagFilter && tagFilter !== "all" ? tagFilter.toLowerCase() : null;
 
   const indexed: { book: Card; index: number }[] = [];
   for (let index = 0; index < books.length; index += 1) {
     const book = books[index]!;
     if (!matchesBookSearch(book, query)) continue;
     if (noChaptersOnly && !bookHasNoChapters(book)) continue;
+    if (collectionBookIds && !collectionBookIds.has(book.id)) continue;
+    if (normalizedTag && !(book.tags ?? []).some((t) => t.toLowerCase() === normalizedTag)) continue;
 
     if (readerFilter === "active") {
       if (!bookHasActiveReaders(book)) continue;
@@ -212,6 +232,21 @@ export function filterAndSortBooks(
       case "author": {
         const authorDiff = textCollator.compare(a.book.author, b.book.author);
         if (authorDiff !== 0) return authorDiff;
+        const titleDiff = textCollator.compare(a.book.title, b.book.title);
+        if (titleDiff !== 0) return titleDiff;
+        return b.index - a.index;
+      }
+      case "series": {
+        const aSeries = a.book.series_name?.trim() || "";
+        const bSeries = b.book.series_name?.trim() || "";
+        if (Boolean(aSeries) !== Boolean(bSeries)) return aSeries ? -1 : 1;
+        if (aSeries && bSeries) {
+          const seriesDiff = textCollator.compare(aSeries, bSeries);
+          if (seriesDiff !== 0) return seriesDiff;
+          const aNum = a.book.series_number ?? Number.POSITIVE_INFINITY;
+          const bNum = b.book.series_number ?? Number.POSITIVE_INFINITY;
+          if (aNum !== bNum) return aNum - bNum;
+        }
         const titleDiff = textCollator.compare(a.book.title, b.book.title);
         if (titleDiff !== 0) return titleDiff;
         return b.index - a.index;
