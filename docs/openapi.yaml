@@ -34,6 +34,8 @@ tags:
     description: Replace and reorder an edition's chapter list.
   - name: progress
     description: Read shared progress and update personal tracking.
+  - name: reviews
+    description: Read space ratings and reviews and manage personal reviews.
   - name: pdfs
     description: Manage private user-uploaded PDFs attached to an edition for active space members.
   - name: trash
@@ -2042,6 +2044,103 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/reviews:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+    get:
+      tags: [reviews]
+      summary: Get book ratings and reviews
+      operationId: getBookReviews
+      x-shelf-permission: M
+      responses:
+        '200':
+          description: Space average rating, count, active member reviews, and the actor's review when present.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookReviews'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/reviews/me:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+    put:
+      tags: [reviews]
+      summary: Create or update my book review
+      operationId: upsertMyBookReview
+      x-shelf-permission: M
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertReview'
+      responses:
+        '200':
+          description: The saved review for the authenticated member.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookReview'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [reviews]
+      summary: Delete my book review
+      operationId: deleteMyBookReview
+      x-shelf-permission: M
+      description: Deletes the authenticated member's rating and review for the book. Idempotent when no review exists.
+      responses:
+        '204':
+          description: Review deleted.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters/{chapterId}/check:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
@@ -3431,6 +3530,19 @@ components:
         hidden:
           type: boolean
           description: Whether this book is hidden from the public portfolio. Owner view only.
+        my_rating:
+          type: number
+          minimum: 0.5
+          maximum: 5.0
+          multipleOf: 0.5
+          description: The portfolio owner's personal rating for this book, when present.
+        my_review:
+          type: string
+          maxLength: 4000
+          description: The portfolio owner's written review for this book, when non-empty.
+        my_review_spoilers:
+          type: boolean
+          description: Whether the portfolio owner's written review is marked as containing spoilers.
     PortfolioStats:
       type: object
       additionalProperties: false
@@ -4168,6 +4280,91 @@ components:
           oneOf:
             - $ref: '#/components/schemas/Mine'
             - type: 'null'
+    BookReview:
+      type: object
+      additionalProperties: false
+      required:
+        - user_id
+        - display_name
+        - avatar_url
+        - handle
+        - rating
+        - body
+        - has_spoilers
+        - version
+        - created_at
+        - updated_at
+      properties:
+        user_id:
+          type: string
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        avatar_url:
+          type: [string, 'null']
+        handle:
+          type: [string, 'null']
+          description: Public reading portfolio handle. Only exposed when portfolio_public is true.
+        rating:
+          type: number
+          minimum: 0.5
+          maximum: 5.0
+          multipleOf: 0.5
+        body:
+          type: string
+          maxLength: 4000
+        has_spoilers:
+          type: boolean
+        version:
+          $ref: '#/components/schemas/Version'
+        created_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          format: date-time
+          pattern: Z$
+    BookReviews:
+      type: object
+      additionalProperties: false
+      required: [average_rating, rating_count, mine, reviews]
+      properties:
+        average_rating:
+          type: [number, 'null']
+          minimum: 0.5
+          maximum: 5.0
+        rating_count:
+          type: integer
+          minimum: 0
+        mine:
+          oneOf:
+            - $ref: '#/components/schemas/BookReview'
+            - type: 'null'
+        reviews:
+          type: array
+          items:
+            $ref: '#/components/schemas/BookReview'
+    UpsertReview:
+      type: object
+      additionalProperties: false
+      required: [rating]
+      properties:
+        rating:
+          type: number
+          minimum: 0.5
+          maximum: 5.0
+          multipleOf: 0.5
+        body:
+          type: string
+          maxLength: 4000
+        has_spoilers:
+          type: boolean
+        version:
+          type: string
+          pattern: ^(0|[1-9][0-9]{0,18})$
+          description: Optional optimistic concurrency version. Use "0" to require creating a new review.
     Card:
       type: object
       additionalProperties: false

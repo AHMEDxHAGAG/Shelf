@@ -86,6 +86,9 @@ type PortfolioBook struct {
 	LastReadAt        *time.Time `json:"last_read_at,omitempty"`
 	Pinned            bool       `json:"pinned,omitempty"`
 	Hidden            bool       `json:"hidden,omitempty"`
+	MyRating          *float64   `json:"my_rating,omitempty"`
+	MyReview          *string    `json:"my_review,omitempty"`
+	MyReviewSpoilers  bool       `json:"my_review_spoilers,omitempty"`
 }
 
 type PortfolioStats struct {
@@ -209,6 +212,9 @@ type trackedBookRow struct {
 	LastReadAt        *time.Time
 	CurrentPage       *int
 	Status            string
+	MyRating          *float64
+	MyReview          *string
+	MyReviewSpoilers  bool
 }
 
 type portfolioPrefs struct {
@@ -666,10 +672,14 @@ func loadTrackedBooks(ctx context.Context, q db.Queryer, userID string) ([]track
 			coalesce(chk.completed_chapters, 0),
 			coalesce(chk.last_read_at, CASE WHEN t.current_page > 0 OR t.status = 'finished' THEN t.updated_at END),
 			t.current_page,
-			t.status
+			t.status,
+			rev.rating::double precision,
+			NULLIF(rev.body, ''),
+			coalesce(rev.has_spoilers, false)
 		FROM active_tracking t
 		LEFT JOIN totals tot USING (edition_id)
 		LEFT JOIN checked chk USING (space_id, book_id)
+		LEFT JOIN shelf.book_reviews rev ON (rev.space_id, rev.book_id, rev.user_id) = (t.space_id, t.book_id, t.user_id)
 		ORDER BY t.updated_at DESC, t.space_id, t.book_id
 		LIMIT $2`, userID, maxTrackedBooksQuery)
 	if err != nil {
@@ -695,6 +705,9 @@ func loadTrackedBooks(ctx context.Context, q db.Queryer, userID string) ([]track
 			&row.LastReadAt,
 			&row.CurrentPage,
 			&row.Status,
+			&row.MyRating,
+			&row.MyReview,
+			&row.MyReviewSpoilers,
 		); err != nil {
 			return nil, err
 		}
@@ -837,6 +850,9 @@ func buildPortfolioWithPrefs(profile profileRow, rows []trackedBookRow, prefs po
 				LastReadAt:        lastRead,
 				Pinned:            isPinned,
 				Hidden:            isOwner && bookHidden,
+				MyRating:          row.MyRating,
+				MyReview:          row.MyReview,
+				MyReviewSpoilers:  row.MyReview != nil && row.MyReviewSpoilers,
 			}
 			if existing, ok := finishedByKey[key]; !ok || betterFinished(book, existing) {
 				finishedByKey[key] = book
@@ -864,6 +880,9 @@ func buildPortfolioWithPrefs(profile profileRow, rows []trackedBookRow, prefs po
 			LastReadAt:        lastRead,
 			Pinned:            isPinned,
 			Hidden:            isOwner && bookHidden,
+			MyRating:          row.MyRating,
+			MyReview:          row.MyReview,
+			MyReviewSpoilers:  row.MyReview != nil && row.MyReviewSpoilers,
 		}
 		if existing, ok := readingByKey[key]; !ok || betterReading(book, existing) {
 			readingByKey[key] = book
