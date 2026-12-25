@@ -22,6 +22,7 @@ import { AddBookDialog } from "@/features/bookForm";
 import { CatalogTransferDialog } from "@/features/catalogTransfer";
 import { CollectionsDialogContent, useCollections } from "@/features/collections";
 import { InvitesPanel, JoinSpacePage, clearInviteToken } from "@/features/invites";
+import { PdfUploadTray, pdfUploadManager } from "@/features/pdfs";
 import { ActivityPanel, useActivityUnread } from "@/features/activity";
 import { MembersPanel } from "@/features/members";
 import { PortfolioPage } from "@/features/portfolio";
@@ -134,6 +135,7 @@ export default function App() {
   useEffect(() => onSessionInvalidated(() => {
     cache.clear();
     bookDetailCache.clear();
+    pdfUploadManager.abortAll();
   }), [bookDetailCache, cache]);
 
   const joined = useCallback((space: Space) => {
@@ -204,6 +206,13 @@ export default function App() {
       </ShelfBrandNavigationProvider>
     );
   }
+  const uploadTray = status === "authenticated" && profile ? (
+    <PdfUploadTray
+      currentUserId={profile.id}
+      onOpenBook={(spaceId, bookId) => navigate(spaceId, bookId)}
+    />
+  ) : null;
+
   if (route.portfolioHandle) {
     const authReady = status !== "loading";
     return (
@@ -217,6 +226,7 @@ export default function App() {
         }}
       >
         <OfflineBanner />
+        {uploadTray}
         <PortfolioPage
           mode="public"
           handle={route.portfolioHandle}
@@ -266,6 +276,7 @@ export default function App() {
   return (
     <>
       <OfflineBanner />
+      {uploadTray}
       <AuthenticatedShelf
         key={sessionGeneration}
         profile={profile}
@@ -278,6 +289,7 @@ export default function App() {
         onSignOut={() => {
           cache.clear();
           bookDetailCache.clear();
+          pdfUploadManager.abortAll();
           setJoinedSpace(undefined);
           clearInviteToken();
           navigate(undefined, undefined, true);
@@ -286,6 +298,7 @@ export default function App() {
         onAccountDeleted={() => {
           cache.clear();
           bookDetailCache.clear();
+          pdfUploadManager.abortAll();
           setJoinedSpace(undefined);
           clearInviteToken();
           navigate(undefined, undefined, true);
