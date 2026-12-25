@@ -2,11 +2,31 @@ import * as THREE from "three";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import { renderStrokesOnCanvas } from "./annotations";
 import type { PDFAnnotationStroke } from "./api";
+import {
+  BOOKMARK_FLAG,
+  buildBookmarkFlags,
+  computeInnerOf,
+  createFlagMesh,
+  isRightPage,
+  measureInnerMargin,
+  measureMarginTone,
+  medianToneHex,
+  projectFlagScreenBox,
+  writeFlagMatrix,
+  type FolioFlagItem,
+} from "./folioAnalysis";
 import { bookDims } from "./folio/book3d.js";
 import { OpenBook } from "./folio/openbook.js";
 import { Leaf } from "./folio/leaf.js";
-import { firstInside, leavesOf, pageOf, pagesAt, spreadOf } from "./folio/leaves.js";
-import { END_OF_SKIN, END_TINT, dressOpenBook, edgesPicture, lightUniforms, openBookMaterials } from "./folio/bookmats.js";
+import { firstInside, pageOf, pagesAt, spreadOf } from "./folio/leaves.js";
+import {
+  END_OF_SKIN,
+  END_TINT,
+  dressOpenBook,
+  edgesPicture,
+  lightUniforms,
+  openBookMaterials,
+} from "./folio/bookmats.js";
 import { bindingKind, bindingMaps, loadBindings } from "./folio/binding.js";
 import { PaperMaps } from "./folio/papermaps.js";
 import { applyPaper, reliefOf, resolvePaper } from "./folio/paper.js";
@@ -18,9 +38,33 @@ import { canvasTexture, standInPage } from "./folio/textures.js";
 import { seedOf } from "./folio/years.js";
 import { Turning } from "./folio/turning.js";
 import { DEG, READ_PITCH } from "./folio/reader-common.js";
-import { clamp, lerp, smoothstep } from "./folio/anim.js";
+import { NARC, STATIONS } from "./folio/block.js";
+import { LV, NR } from "./folio/airleaf.js";
+import { clamp, lerp, smoothDamp, smoothstep } from "./folio/anim.js";
 
-export type FolioLightingPreset = "daylight" | "lamp" | "candle" | "dark";
+export type FolioLightingPreset =
+  | "daylight"
+  | "sun"
+  | "rain"
+  | "lamp"
+  | "oil"
+  | "candle"
+  | "fire"
+  | "dark";
+
+export type FolioBindingMaterial = "cloth" | "leather";
+export type FolioPaperMood = "wove" | "bright" | "cream" | "aged";
+
+export interface FolioBookAppearance {
+  material: FolioBindingMaterial;
+  cloth: string;
+  paper: FolioPaperMood;
+}
+
+export interface FolioBookmarkEntry {
+  page: number;
+  label?: string;
+}
 
 export interface FolioBookOptions {
   container: HTMLElement;
@@ -29,10 +73,12 @@ export interface FolioBookOptions {
   pageCount: number;
   initialPage: number;
   lighting: FolioLightingPreset;
+  appearance?: Partial<FolioBookAppearance>;
   zoom: number;
   maxCanvasDim: number;
   maxCanvasPixels: number;
   onPageChange: (page: number) => void;
+  onZoomChange?: (zoom: number) => void;
   onRenderError?: (message: string | null) => void;
   onWebGLUnavailable?: () => void;
 }
@@ -54,36 +100,53 @@ interface FitResult {
 type BookDims = ReturnType<typeof bookDims>;
 type PaperResolved = ReturnType<typeof resolvePaper>;
 
-// Copy Folio's Turning physics methods onto a clean host prototype without duplicating them.
-function applyTurningMixin(target: object) {
-  const props = Object.getOwnPropertyDescriptors(Turning.prototype);
-  const filtered: PropertyDescriptorMap = {};
-  for (const [key, desc] of Object.entries(props)) {
-    if (key !== "constructor") filtered[key] = desc;
-  }
-  Object.defineProperties(target, filtered);
-}
+const ROOM_LIGHT_IDS = ["desk", "oil", "fire", "sun", "rain"] as const;
+const EDGE_BEYOND_CM = 2.5;
+const MIN_ZOOM = 0.75;
+const MAX_ZOOM = 2.5;
 
-const BOOK_CLOTH_PALETTE = [
-  "#5c1f22",
-  "#1d2f52",
-  "#1f4a3d",
-  "#571f30",
-  "#4a3560",
-  "#6a4530",
-  "#2d5a8a",
-  "#5f6b3a",
+export const FOLIO_CLOTH_SWATCHES: ReadonlyArray<{ hex: string; label: string }> = [
+  { hex: "#5c1f22", label: "Morocco red" },
+  { hex: "#1d2f52", label: "Navy" },
+  { hex: "#1f4a3d", label: "Bottle green" },
+  { hex: "#571f30", label: "Burgundy" },
+  { hex: "#4a3560", label: "Aubergine" },
+  { hex: "#6a4530", label: "Chestnut" },
+  { hex: "#8f6b2e", label: "Ochre" },
+  { hex: "#29292c", label: "Obsidian" },
 ];
 
-function pickCloth(id: string): string {
+export function pickDefaultCloth(id: string): string {
   let h = 2166136261;
   for (let i = 0; i < id.length; i += 1) {
     h ^= id.charCodeAt(i);
     h = Math.imul(h, 16777619);
   }
-  return BOOK_CLOTH_PALETTE[(h >>> 0) % BOOK_CLOTH_PALETTE.length]!;
+  return FOLIO_CLOTH_SWATCHES[(h >>> 0) % FOLIO_CLOTH_SWATCHES.length]!.hex;
 }
 
+function paperSettingsForMood(mood: FolioPaperMood): Record<string, unknown> {
+  switch (mood) {
+    case "bright":
+      return { type: "bright", shade: 0.14, surface: 0.56, sheen: 0.2, age: 0, wear: 0 };
+    case "cream":
+      return { type: "antique", shade: 0.72, surface: 0.78, sheen: 0.12, age: 0.08, wear: 0.05 };
+    case "aged":
+      return { type: "antique", shade: 0.84, surface: 0.84, sheen: 0.08, age: 0.45, wear: 0.3 };
+    default:
+      return { type: "wove" };
+  }
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+// Compute safe PDF render scale bounded by max dimension and total pixel budget.
 function computeCappedScale(
   baseWidth: number,
   baseHeight: number,
@@ -107,12 +170,32 @@ function computeCappedScale(
   return Number.isFinite(scale) && scale > 0 ? scale : null;
 }
 
+function diveForInner(inner: number | null): number {
+  if (inner == null) return 0.78;
+  return lerp(0.22, 1, smoothstep(0.05, 0.09, inner));
+}
+
+function applyTurningMixin(target: object) {
+  const props = Object.getOwnPropertyDescriptors(Turning.prototype);
+  const filtered: PropertyDescriptorMap = {};
+  for (const [key, desc] of Object.entries(props)) {
+    if (key !== "constructor") filtered[key] = desc;
+  }
+  Object.defineProperties(target, filtered);
+}
+
 /**
- * Full Folio 3D open-book engine wired to Shelf's authenticated bounded-Range PDFDocumentProxy,
- * personal annotation overlay compositing, lighting presets, and strict resource disposal.
+ * Refined Folio 3D open-book engine wired to Shelf's authenticated bounded-Range PDFDocumentProxy.
+ * Supports:
+ * - Full 8 Folio room lighting modes (daylight, sun, rain, desk lamp, oil lamp, candle, fireside, night)
+ * - Cloth/leather bindings & paper feel moods (zero extra asset downloads)
+ * - Smooth damped cursor-centered wheel zoom, double-click zoom-to-line, drag-to-pan, & zoom-settled crisp re-renders
+ * - Real 3D red paper bookmark flags curling above the head edge (click to jump)
+ * - Background median aspect, inner gutter margin, and scan paper tone sampling
+ * - Portrait single-page auto-fit (solo view)
+ * - CompleteGPU/task/listener disposal with zero localStorage pollution
  */
 export class FolioBookView {
-  // Folio Turning mixin fields
   app!: {
     renderer: THREE.WebGLRenderer;
     scene: THREE.Scene;
@@ -165,7 +248,6 @@ export class FolioBookView {
   gesture: Record<string, unknown> | null = null;
   raycaster = new THREE.Raycaster();
   solo = false;
-  zoomed = false;
   riding: unknown = null;
   active = true;
   phase: "opening" | "reading" | "closing" = "reading";
@@ -180,8 +262,13 @@ export class FolioBookView {
   flew = false;
   reach = 0;
   jumpBlock: { edges: { mesh: THREE.Mesh } } | null = null;
+  isOpen = true;
 
-  // Shelf integration fields
+  get zoomed(): boolean {
+    return this.zoomTarget > this.restZoom() * 1.05;
+  }
+
+  // Shelf integration state
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
@@ -189,7 +276,9 @@ export class FolioBookView {
   private lamps: LampShow;
   private paper: PaperMaps;
   private edges: THREE.Texture;
-  private look: { cloth: string; material: string };
+  private look: FolioBookAppearance;
+  private bookId: string;
+  private bookTitle: string;
   private doc: PDFDocumentProxy | null = null;
   private pages = new Map<number, PageRecord>();
   private placeholder: THREE.Texture;
@@ -206,28 +295,55 @@ export class FolioBookView {
   private visit: object = {};
   private annotations: Record<string, PDFAnnotationStroke[]> = {};
   private annStamp = "0";
+  private bookmarks: FolioBookmarkEntry[] = [];
+  private flags: FolioFlagItem[] = [];
+  private flagMeshes = new Map<string, THREE.Mesh>();
+  private hoveredFlagKey: string | null = null;
   private texH = 1400;
   private texMax = 2048;
   private maxCanvasDim: number;
   private maxCanvasPixels: number;
   private lightingPreset: FolioLightingPreset;
-  private zoomLevel: number;
+  private scanTone: string | null = null;
+  private measuredInner: number | null = null;
+  private targetDive = 0.78;
+  private toneSamples: Array<[number, number, number]> = [];
+  private innerSamples: Array<[number, number]> = [];
+
+  // Damped zoom & pan state (mirrors Folio reader-view.js)
+  private zoomLevel = 1;
+  private zoomTarget = 1;
+  private zoomVel = { v: 0 };
+  private pan = new THREE.Vector2();
+  private panTarget = new THREE.Vector2();
+  private panVelX = { v: 0 };
+  private panVelY = { v: 0 };
+  private soloSide: 0 | 1 = 1;
+  private aloneZoom = 0;
+  private zoomSettleAt = 0;
+  private lastReportedZoom = 1;
+
   private onPageChange: (page: number) => void;
+  private onZoomChange?: (zoom: number) => void;
   private onRenderError?: (message: string | null) => void;
   private rafId = 0;
-  private dirty = 6;
+  private dirty = 8;
   private lastTime = 0;
   private disposed = false;
-  private dragState: {
+
+  private pointerState: {
     pointerId: number;
+    mode: "turn-pending" | "turn-drag" | "pan";
     startX: number;
     startY: number;
     lastX: number;
+    lastY: number;
     lastT: number;
     vx: number;
     dir: 1 | -1;
-    dragging: boolean;
+    panStart: THREE.Vector2;
   } | null = null;
+
   private _plane = new THREE.Plane();
   private _hit = new THREE.Vector3();
   private _ndc = new THREE.Vector2();
@@ -236,10 +352,15 @@ export class FolioBookView {
   private _v = new THREE.Vector3();
   private _e = new THREE.Euler();
   private _q = new THREE.Quaternion();
+  private _P = new THREE.Vector3();
+  private _T = new THREE.Vector3();
+  private _U = new THREE.Vector3();
+  private _N = new THREE.Vector3();
+  private _W = new THREE.Vector3();
+  private _at = { x: 0, z: 0, a: 0 };
   private _lamps: Record<string, unknown> | null = null;
   private currentFit: FitResult | null = null;
 
-  // Turning mixin methods (attached via applyTurningMixin)
   declare syncLeaves: () => void;
   declare layStacks: () => boolean;
   declare updateFlights: (dt: number) => boolean;
@@ -253,12 +374,22 @@ export class FolioBookView {
 
   constructor(opts: FolioBookOptions) {
     this.container = opts.container;
+    this.bookId = opts.bookId;
+    this.bookTitle = opts.bookTitle;
     this.maxCanvasDim = opts.maxCanvasDim;
     this.maxCanvasPixels = opts.maxCanvasPixels;
     this.lightingPreset = opts.lighting;
-    this.zoomLevel = Math.max(0.75, Math.min(2.5, opts.zoom || 1));
+    this.zoomLevel = this.zoomTarget = clamp(opts.zoom || 1, MIN_ZOOM, MAX_ZOOM);
+    this.lastReportedZoom = this.zoomLevel;
     this.onPageChange = opts.onPageChange;
+    this.onZoomChange = opts.onZoomChange;
     this.onRenderError = opts.onRenderError;
+
+    this.look = {
+      material: opts.appearance?.material ?? "cloth",
+      cloth: opts.appearance?.cloth ?? pickDefaultCloth(opts.bookId),
+      paper: opts.appearance?.paper ?? "wove",
+    };
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -280,7 +411,7 @@ export class FolioBookView {
     const width = Math.max(1, this.container.clientWidth || 960);
     const height = Math.max(1, this.container.clientHeight || 640);
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(18, width / height, 0.5, 400);
+    const camera = new THREE.PerspectiveCamera(18, width / height, 0.5, 450);
     camera.position.set(0, 0, 120);
     this.scene = scene;
     this.camera = camera;
@@ -288,7 +419,6 @@ export class FolioBookView {
     this.root = new THREE.Group();
     this.root.name = "folio-reader";
     scene.add(this.root);
-
     this.lightFrame.matrixAutoUpdate = false;
 
     const palette = new Palette();
@@ -308,13 +438,11 @@ export class FolioBookView {
       },
       shelf: { lampFrame: () => null },
       stage: null,
-      ui: {
-        toast: () => {},
-        syncLight: () => {},
-      },
+      ui: { toast: () => {}, syncLight: () => {} },
       invalidate: () => this.invalidate(),
     });
-    // Start cleanly without mutating user's persisted Folio light prefs from other apps.
+    // Never pollute localStorage with folio.light.v1 from Shelf's modal reader.
+    lighting.save = () => {};
     lighting.store.room = null;
     lighting.store.dark = false;
     lighting.store.day = 1;
@@ -339,12 +467,7 @@ export class FolioBookView {
       palette,
       shelf: { lampFrame: () => null },
       reader: this,
-      ui: {
-        nudge: () => {},
-        restChrome: () => {},
-        toast: () => {},
-        syncLight: () => {},
-      },
+      ui: { nudge: () => {}, restChrome: () => {}, toast: () => {}, syncLight: () => {} },
       invalidate: () => this.invalidate(),
       clearPeek: () => {},
     };
@@ -370,17 +493,17 @@ export class FolioBookView {
     });
 
     this.light = new BookLight(this.app);
-    this.look = { cloth: pickCloth(opts.bookId), material: "cloth" };
-    this.paperRes = resolvePaper({ type: "wove" });
     this.d = bookDims(Math.max(1, opts.pageCount), 0.72, 1, 1);
+    this.paperRes = resolvePaper(paperSettingsForMood(this.look.paper));
     this.past = {
       seed: seedOf({ id: opts.bookId, title: opts.bookTitle }),
       leaves: this.d.leaves,
       W: this.d.Wp,
       H: this.d.Hp,
-      leather: false,
+      leather: this.look.material === "leather",
     };
-    this.s = clamp(spreadOf(1, Math.max(1, opts.initialPage)), 0, this.d.leaves - 1);
+    // Spread index ranges 0..d.leaves inclusive (d.leaves shows the final even page on the left).
+    this.s = clamp(spreadOf(1, Math.max(1, opts.initialPage)), 0, this.d.leaves);
 
     this.placeholder = canvasTexture(standInPage(this.d.Wp / this.d.Hp, { lines: true }), {
       aniso: maxAniso,
@@ -393,7 +516,6 @@ export class FolioBookView {
     this.applyLightingPreset(opts.lighting, true);
     this.resize(width, height);
 
-    // Load cloth/leather normal maps & wove paper fibres asynchronously.
     void loadBindings(renderer, () => {
       if (!this.disposed) this.invalidate();
     });
@@ -414,18 +536,32 @@ export class FolioBookView {
 
   private setupBook() {
     this.model.use(this.d, null);
-    // Center the open book on x=0, y=0 (d.center is for the closed book on the shelf).
+    // Center the open spread at (0, 0) instead of d.center (which is for the closed shelf book).
     this.model.group.position.set(0, 0, -this.d.tp / 2);
     this.reach = OpenBook.reach(this.d);
-    this.d.dive = 0.72;
+    this.d.dive = this.targetDive;
+    this.applyAppearanceUniforms();
+    this.layStacks();
+    this.measureSoloMode();
+    this.placeReadingPose();
+    this.placeLightFrame();
+    this.rigNow();
+    this.model.relight(true);
+    this.syncLeaves();
+    this.rebuildFlagMeshes();
+  }
+
+  private applyAppearanceUniforms() {
+    this.paperRes = resolvePaper(paperSettingsForMood(this.look.paper), {
+      scanTone: this.scanTone,
+    });
     this.past = {
-      ...this.past,
+      seed: seedOf({ id: this.bookId, title: this.bookTitle }),
       leaves: this.d.leaves,
       W: this.d.Wp,
       H: this.d.Hp,
-      leather: bindingKind(this.look) === "leather",
+      leather: this.look.material === "leather",
     };
-
     applyPaper(this.paper.u, this.paperRes, this.d.Wp, this.d.Hp);
     dressOpenBook(this.model.mats, {
       cloth: this.look.cloth,
@@ -433,24 +569,18 @@ export class FolioBookView {
       paper: this.paperRes,
       book: this.past,
     });
+    for (const leaf of this.leafOf.values()) {
+      this.ageLeaf(leaf);
+    }
     this.ends.forEach((leaf, sd) => {
       leaf.u.leafTint.value.copy(this.paperRes.skin ? END_OF_SKIN : END_TINT);
       this.ageLeaf(leaf, sd ? -1 : this.d.leaves);
     });
-    this.layStacks();
-    this.placeReadingPose();
-    this.placeLightFrame();
-    this.rigNow();
-    this.model.relight(true);
-    this.syncLeaves();
+    this.lightStale = true;
+    this.invalidate(6);
   }
 
   // ---- Folio Turning mixin hooks ----
-  isOpen = true;
-  get isOpenFlag() {
-    return !this.disposed;
-  }
-
   sidesOf(k: number): [number | null, number | null] {
     if (k < 0) return [null, null];
     const from = this.d.from;
@@ -502,26 +632,76 @@ export class FolioBookView {
     return !this.disposed && this.active && this.phase === "reading" && !this.fan;
   }
 
-  // ---- Framing & lighting ----
+  // ---- Framing, solo portrait mode, zoom/pan, and lighting ----
+  private hasTableLamp(): boolean {
+    return this.lightingPreset === "candle" || this.lightingPreset === "oil" || this.lightingPreset === "lamp";
+  }
+
+  private restZoom(): number {
+    return this.solo && this.aloneZoom > 1 ? this.aloneZoom : 1;
+  }
+
+  private measureSoloMode() {
+    const W = this.app.width;
+    const H = this.app.height;
+    if (H > 1.05 * W) {
+      this.solo = true;
+      const singleW = this.d.Wp + this.d.ov + 1.0;
+      const openW = 2 * (this.d.Wp + this.d.ov + this.reach) + 1.0;
+      this.aloneZoom = clamp((openW / singleW) * 0.9, 1.35, 2.2);
+    } else {
+      this.solo = false;
+      this.aloneZoom = 0;
+    }
+  }
+
   private fullFit(): FitResult {
     const W = this.app.width;
     const H = this.app.height;
     const tanH = Math.tan((this.camera.fov * DEG) / 2);
-    const padX = Math.max(48, W * 0.08);
-    const padY = Math.max(36, H * 0.08);
+    // Reserve generous top headroom when a candle/oil/banker's lamp stands above the book,
+    // and room above the head edge for bookmark flags.
+    const lampPad = this.hasTableLamp() ? Math.max(24, H * 0.08) : 0;
+    const flagPad = this.flags.length > 0 ? 18 : 0;
+    const padX = Math.max(40, W * 0.07);
+    const padTop = Math.max(30, H * 0.065) + lampPad + flagPad;
+    const padBottom = Math.max(28, H * 0.06);
     const availW = Math.max(120, W - 2 * padX);
-    const availH = Math.max(120, H - 2 * padY);
+    const availH = Math.max(120, H - padTop - padBottom);
     const openW = 2 * (this.d.Wp + this.d.ov + this.reach) + 1.0;
     const projH = this.d.Hc * Math.cos(READ_PITCH) + this.d.tp * 0.4 + 1.6;
     const need = Math.max(
       projH / ((2 * tanH * availH) / H),
       openW / ((2 * tanH * (W / H) * availW) / W),
     );
-    const dist = need / this.zoomLevel;
-    const pos = new THREE.Vector3(0, 0, this.app.cameraBase.z - dist);
+    const effectiveZoom = Math.max(MIN_ZOOM, this.zoomLevel);
+    const dist = need / effectiveZoom;
+    const yCenterPx = (padTop + (H - padBottom)) / 2;
+    const yOff = ((H / 2 - yCenterPx) / H) * 2 * tanH * dist;
+    const pos = new THREE.Vector3(-this.pan.x, yOff - this.pan.y, this.app.cameraBase.z - dist);
     const fit: FitResult = { pos, scale: 1, dist, need };
     this.currentFit = fit;
     return fit;
+  }
+
+  private worldPerPx(z = this.zoomLevel): number {
+    const fit = this.currentFit || this.fullFit();
+    const dist = fit.need / Math.max(MIN_ZOOM, z);
+    return (2 * Math.tan((this.camera.fov * DEG) / 2) * dist) / Math.max(1, this.app.height);
+  }
+
+  private clampPan() {
+    const z = this.zoomTarget;
+    if (z <= 1.01) {
+      this.panTarget.set(0, 0);
+      return;
+    }
+    const halfW = this.d.Wp + this.d.ov + this.reach;
+    const halfH = this.d.Hc / 2 + 0.6;
+    const limX = halfW * Math.max(0, 1 - 0.55 / z) + 0.8;
+    const limY = halfH * Math.max(0, 1 - 0.6 / z) + 0.8;
+    this.panTarget.x = clamp(this.panTarget.x, -limX, limX);
+    this.panTarget.y = clamp(this.panTarget.y, -limY, limY);
   }
 
   private placeReadingPose() {
@@ -589,7 +769,7 @@ export class FolioBookView {
     F.foot = (l: { cone?: unknown; foot: number }, side: number) => {
       const r = l.foot;
       if (l.cone) return (F.at as THREE.Vector3).set(side * 5, h + 2, -this.d.bt);
-      return (F.at as THREE.Vector3).set(side * (halfW + 0.82 * r), h + 0.68 * r, -this.d.bt);
+      return (F.at as THREE.Vector3).set(side * (halfW + 0.65 * r), h + 0.45 * r, -this.d.bt);
     };
     return F;
   }
@@ -597,15 +777,23 @@ export class FolioBookView {
   private computeTexHeight() {
     const fit = this.currentFit || this.fullFit();
     const onScreen =
-      (this.d.Hp / (2 * Math.tan((this.camera.fov * DEG) / 2) * fit.dist)) *
+      (this.d.Hp / (2 * Math.tan((this.camera.fov * DEG) / 2) * Math.max(10, fit.dist))) *
       this.app.height *
       this.renderer.getPixelRatio();
-    const maxTex = Math.min(
-      this.renderer.capabilities?.maxTextureSize || 2048,
-      this.maxCanvasDim,
-    );
+    const maxTex = Math.min(this.renderer.capabilities?.maxTextureSize || 2048, this.maxCanvasDim);
     this.texMax = maxTex;
-    this.texH = Math.round(clamp(onScreen * 1.5, 960, Math.min(maxTex, 1800)));
+    this.texH = Math.round(clamp(onScreen * 1.45, 960, Math.min(maxTex, 1850)));
+  }
+
+  private sharpenVisibleSpread() {
+    if (!this.doc || this.disposed) return;
+    const want = Math.round(
+      clamp(this.texH * Math.max(1, this.zoomLevel * 0.92), 960, this.texMax),
+    );
+    if (want <= this.texH * 1.08) return;
+    const { left, right } = pagesAt(this.d.from, this.d.pages, this.s);
+    if (left) this.requestPage(left, 0, want);
+    if (right) this.requestPage(right, 0, want);
   }
 
   // ---- Public API ----
@@ -614,12 +802,17 @@ export class FolioBookView {
     this.doc = doc;
     this.visit = {};
     this.renderQueue = [];
+    this.toneSamples = [];
+    this.innerSamples = [];
+    this.scanTone = null;
+    this.measuredInner = null;
+    this.targetDive = 0.78;
     this.clearPageTextures();
 
     const safePages = Math.max(1, pageCount);
     const safeAspect = clamp(aspect || 0.72, 0.42, 2.2);
     this.d = bookDims(safePages, safeAspect, 1, 1);
-    this.s = clamp(spreadOf(1, Math.max(1, currentPage)), 0, Math.max(0, this.d.leaves - 1));
+    this.s = clamp(spreadOf(1, Math.max(1, currentPage)), 0, this.d.leaves);
 
     this.placeholder.dispose();
     this.blankPaper.dispose();
@@ -632,7 +825,7 @@ export class FolioBookView {
 
     this.setupBook();
     this.computeTexHeight();
-    // Queue the visible spread's pages at highest priority before attaching leaf textures.
+    // Queue the visible spread first so both open pages render ahead of neighbours.
     this.prefetchSpread(this.s, 0);
     this.refreshAllLeafTextures();
     this.invalidate(10);
@@ -640,9 +833,14 @@ export class FolioBookView {
 
   goToPage(page: number) {
     if (this.disposed) return;
-    const target = clamp(spreadOf(this.d.from, Math.max(1, page)), 0, Math.max(0, this.d.leaves - 1));
+    const target = clamp(spreadOf(this.d.from, Math.max(1, page)), 0, this.d.leaves);
     if (target === this.s) return;
     this.finishFlights(true);
+    if (prefersReducedMotion()) {
+      this.s = target;
+      this.onSpreadChanged();
+      return;
+    }
     const delta = target - this.s;
     if (Math.abs(delta) === 1) {
       this.turnOne(delta > 0 ? 1 : -1);
@@ -654,19 +852,69 @@ export class FolioBookView {
 
   turnBy(delta: 1 | -1) {
     if (this.disposed) return;
+    if (prefersReducedMotion()) {
+      const next = clamp(this.s + delta, 0, this.d.leaves);
+      if (next !== this.s) {
+        this.s = next;
+        this.onSpreadChanged();
+      }
+      return;
+    }
     this.turnOne(delta);
     this.invalidate(8);
   }
 
-  setZoom(zoom: number) {
+  setZoom(zoom: number, immediate = false) {
     if (this.disposed) return;
-    const next = Math.max(0.75, Math.min(2.5, zoom));
-    if (Math.abs(next - this.zoomLevel) < 0.001) return;
-    this.zoomLevel = next;
-    this.placeReadingPose();
-    this.placeLightFrame();
-    this.computeTexHeight();
+    const next = clamp(zoom, MIN_ZOOM, MAX_ZOOM);
+    if (Math.abs(next - this.zoomTarget) < 0.002 && !immediate) return;
+    this.zoomTarget = next;
+    this.lastReportedZoom = next;
+    this.clampPan();
+    if (immediate || prefersReducedMotion()) {
+      this.zoomLevel = next;
+      this.pan.copy(this.panTarget);
+      this.placeReadingPose();
+      this.placeLightFrame();
+      this.computeTexHeight();
+      this.sharpenVisibleSpread();
+    } else {
+      this.zoomSettleAt = this.app.clock + 0.28;
+    }
     this.invalidate(8);
+  }
+
+  resetView() {
+    this.setZoom(1, false);
+    this.panTarget.set(0, 0);
+    this.onZoomChange?.(1);
+    this.invalidate(8);
+  }
+
+  setAppearance(appearance: Partial<FolioBookAppearance>) {
+    if (this.disposed) return;
+    const next: FolioBookAppearance = {
+      material: appearance.material ?? this.look.material,
+      cloth: appearance.cloth ?? this.look.cloth,
+      paper: appearance.paper ?? this.look.paper,
+    };
+    if (
+      next.material === this.look.material &&
+      next.cloth === this.look.cloth &&
+      next.paper === this.look.paper
+    ) {
+      return;
+    }
+    this.look = next;
+    this.applyAppearanceUniforms();
+  }
+
+  setBookmarks(bookmarks: FolioBookmarkEntry[]) {
+    if (this.disposed) return;
+    this.bookmarks = bookmarks;
+    this.rebuildFlagMeshes();
+    this.placeReadingPose();
+    this.invalidate(6);
   }
 
   setAnnotations(pages: Record<string, PDFAnnotationStroke[]>) {
@@ -693,31 +941,68 @@ export class FolioBookView {
   private applyLightingPreset(preset: FolioLightingPreset, immediate: boolean) {
     this.lightingPreset = preset;
     const l = this.app.lighting;
-    if (preset === "daylight") {
-      l.snuffCandle();
-      l.toggle("desk", false);
-      l.store.dark = false;
-      l.store.day = 1;
-      this.app.palette.set("light", this.look, immediate);
-    } else if (preset === "lamp") {
-      l.snuffCandle();
-      l.store.dark = false;
-      l.store.day = 0.28;
-      l.toggle("desk", true);
-      this.app.palette.set("light", this.look, immediate);
-    } else if (preset === "candle") {
-      l.toggle("desk", false);
-      l.store.dark = false;
-      l.store.day = 0.22;
+    const wantsCandle = preset === "candle";
+    const targetRoom: (typeof ROOM_LIGHT_IDS)[number] | null =
+      preset === "sun"
+        ? "sun"
+        : preset === "rain"
+          ? "rain"
+          : preset === "lamp"
+            ? "desk"
+            : preset === "oil"
+              ? "oil"
+              : preset === "fire"
+                ? "fire"
+                : null;
+
+    if (wantsCandle) {
       l.lightCandle(30);
-      this.app.palette.set("light", this.look, immediate);
     } else {
       l.snuffCandle();
-      l.toggle("desk", false);
+    }
+    for (const id of ROOM_LIGHT_IDS) {
+      l.toggle(id, targetRoom === id);
+    }
+    // Clear fading inactive light props immediately so switching candle -> oil lamp or sun
+    // never renders two fixtures overlapping on the same corner of the table.
+    const keepId = wantsCandle ? "candle" : targetRoom;
+    const sources = (l as unknown as {
+      sources?: Record<
+        string,
+        { state: string; dim: number; level: number; fire: number; placed: boolean }
+      >;
+    }).sources;
+    if (sources) {
+      for (const [id, src] of Object.entries(sources)) {
+        if (id !== keepId && src) {
+          src.state = "off";
+          src.dim = 0;
+          src.level = 0;
+          src.fire = 0;
+          src.placed = false;
+        }
+      }
+    }
+
+    if (preset === "dark") {
       l.store.dark = true;
       l.store.day = 0.25;
       this.app.palette.set("dark", this.look, immediate);
+    } else {
+      l.store.dark = false;
+      l.store.day =
+        preset === "daylight"
+          ? 1
+          : preset === "sun"
+            ? 0.72
+            : preset === "rain"
+              ? 0.52
+              : preset === "lamp"
+                ? 0.28
+                : 0.2;
+      this.app.palette.set("light", this.look, immediate);
     }
+
     l.at = 1;
     l.update(immediate ? 1 : 0.016);
     if (immediate) {
@@ -725,6 +1010,8 @@ export class FolioBookView {
       this.app.palette.update(10, l.evening);
       this.container.style.backgroundColor = `#${this.app.palette.bg.getHexString()}`;
     }
+    this.placeReadingPose();
+    this.placeLightFrame();
     this.rigNow();
     this.lightStale = true;
     this.invalidate(10);
@@ -739,10 +1026,163 @@ export class FolioBookView {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.measureSoloMode();
+    this.clampPan();
     this.placeReadingPose();
     this.placeLightFrame();
     this.computeTexHeight();
     this.invalidate(6);
+  }
+
+  // ---- Bookmark paper flags ----
+  private rebuildFlagMeshes() {
+    for (const mesh of this.flagMeshes.values()) {
+      if (mesh.parent) mesh.parent.remove(mesh);
+    }
+    this.flagMeshes.clear();
+    this.flags = buildBookmarkFlags(this.bookmarks, this.d.from, this.d.pages, this.d.leaves);
+    for (const flag of this.flags) {
+      const mesh = createFlagMesh(flag);
+      this.flagMeshes.set(flag.key, mesh);
+      this.model.group.add(mesh);
+    }
+    this.updateBookmarkFlags(0);
+  }
+
+  private updateBookmarkFlags(dt: number): boolean {
+    if (this.flags.length === 0) return false;
+    let busy = false;
+    const N = this.d.leaves;
+    const { shape } = this.model;
+    for (const flag of this.flags) {
+      const mesh = this.flagMeshes.get(flag.key);
+      if (!mesh) continue;
+      const wantLift = this.hoveredFlagKey === flag.key ? BOOKMARK_FLAG.LIFT : 0;
+      const curLift = (mesh.userData.lift as number) || 0;
+      let nextLift = curLift;
+      if (Math.abs(curLift - wantLift) > 0.002 && dt > 0) {
+        nextLift = curLift + (wantLift - curLift) * (1 - Math.exp(-dt * 16));
+        busy = true;
+      } else {
+        nextLift = wantLift;
+      }
+      mesh.userData.lift = nextLift;
+
+      const leaf = this.leafOf.get(flag.k);
+      if (leaf) {
+        const P = leaf.P;
+        const n = NARC + 1;
+        let i = 1;
+        while (i < NARC - 1 && STATIONS[i]! < flag.u) i += 1;
+        const top = (NR - 1) * n;
+        const readAt = (idx: number, out: THREE.Vector3) =>
+          out.set(P[idx * 3]!, P[idx * 3 + 1]!, P[idx * 3 + 2]!);
+        readAt(top + i, this._P);
+        readAt(top + i + 1, this._T);
+        readAt(top + i - 1, this._W);
+        this._T.sub(this._W).normalize();
+        let j = NR - 2;
+        while (j > 0 && LV[NR - 1]! - LV[j]! < 0.02) j -= 1;
+        readAt(j * n + i, this._W);
+        this._U.copy(this._P).sub(this._W).normalize();
+        this._N.crossVectors(this._T, this._U).normalize();
+      } else {
+        if (this.fan && flag.k >= (this.fan.kMin as number) && flag.k <= (this.fan.kMax as number)) {
+          mesh.visible = false;
+          continue;
+        }
+        const sd = flag.k < this.s ? 1 : 0;
+        const count = sd ? this.s : N - this.s;
+        const depth = sd
+          ? (flag.k + 0.5) / Math.max(count, 0.5)
+          : (N - flag.k - 0.5) / Math.max(count, 0.5);
+        shape.at(
+          sd,
+          Math.min(depth, 1 - 0.05 / Math.max(0.06, shape.side[sd]?.h || 0.06)),
+          flag.u * this.d.Wp,
+          this._at,
+        );
+        this._P.set(this._at.x, this.d.Hp / 2, this._at.z);
+        this._T.set(Math.cos(this._at.a), 0, Math.sin(this._at.a));
+        this._U.set(0, 1, 0);
+        this._N.crossVectors(this._T, this._U).normalize();
+      }
+      mesh.visible = true;
+      writeFlagMatrix(
+        mesh.matrix,
+        this._P,
+        this._T,
+        this._U,
+        this._N,
+        nextLift,
+        flag.front ? 1 : -1,
+      );
+      mesh.matrixWorldNeedsUpdate = true;
+    }
+    return busy;
+  }
+
+  private pickFlag(clientX: number, clientY: number): FolioFlagItem | null {
+    if (this.flags.length === 0 || this.fan) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    let best: { flag: FolioFlagItem; dist: number } | null = null;
+    for (const flag of this.flags) {
+      const mesh = this.flagMeshes.get(flag.key);
+      if (!mesh || !mesh.visible || !mesh.parent) continue;
+      mesh.updateWorldMatrix(true, false);
+      const bx = projectFlagScreenBox(mesh.matrixWorld, this.camera, this.app.width, this.app.height);
+      const pad = 6;
+      if (x < bx.l - pad || x > bx.r + pad || y < bx.t - pad || y > bx.b) continue;
+      const d = Math.hypot(x - (bx.l + bx.r) / 2, (y - (bx.t + bx.b) / 2) * 0.5) + bx.z * 4;
+      if (!best || d < best.dist) best = { flag, dist: d };
+    }
+    return best?.flag ?? null;
+  }
+
+  // ---- Page analysis (gutter fold easing & scan tone detection) ----
+  private sampleRenderedPage(canvas: HTMLCanvasElement, pageNum: number) {
+    if (this.toneSamples.length < 3 && pageNum >= Math.min(3, Math.ceil(this.d.pages / 8))) {
+      try {
+        const tone = measureMarginTone(canvas);
+        if (tone) {
+          this.toneSamples.push(tone);
+          if (this.toneSamples.length === 3) {
+            const hex = medianToneHex(this.toneSamples);
+            if (hex && hex !== this.scanTone) {
+              this.scanTone = hex;
+              this.applyAppearanceUniforms();
+            }
+          }
+        }
+      } catch {
+        // Ignore cross-origin/tainted canvas errors gracefully.
+      }
+    }
+    if (
+      this.measuredInner == null &&
+      this.innerSamples.length < 6 &&
+      pageNum >= Math.min(3, Math.ceil(this.d.pages / 8)) &&
+      !this.innerSamples.some(([p]) => p === pageNum)
+    ) {
+      try {
+        const margin = measureInnerMargin(canvas, isRightPage(this.d.from, pageNum));
+        if (margin != null) {
+          this.innerSamples.push([pageNum, margin]);
+          if (this.innerSamples.length >= 2) {
+            const nextInner = computeInnerOf(this.innerSamples);
+            if (nextInner != null) {
+              this.measuredInner = nextInner;
+              this.targetDive = diveForInner(nextInner);
+              this.invalidate(4);
+            }
+          }
+        }
+      } catch {
+        // Skip inner margin sample if canvas read fails.
+      }
+    }
   }
 
   // ---- Page rendering (Shelf authenticated Range PDFDocumentProxy) ----
@@ -776,7 +1216,7 @@ export class FolioBookView {
     const existing = this.renderQueue.find((j) => j.page === n);
     if (existing) {
       existing.priority = Math.min(existing.priority, priority);
-      existing.height = height;
+      existing.height = Math.max(existing.height, height);
       existing.annKey = annKey;
     } else {
       this.renderQueue.push({ page: n, height, priority, annKey, visit: this.visit });
@@ -858,6 +1298,8 @@ export class FolioBookView {
         return;
       }
 
+      this.sampleRenderedPage(canvas, job.page);
+
       const strokes = this.annotations[String(job.page)];
       if (strokes && strokes.length > 0) {
         renderStrokesOnCanvas(ctx, canvas.width, canvas.height, strokes);
@@ -867,8 +1309,8 @@ export class FolioBookView {
       this.pages.set(job.page, rec);
       if (rec.pending === job.height) rec.pending = 0;
 
-      // Always create a fresh CanvasTexture per rendered page so Three.js WebGL2 never hits
-      // immutable texStorage2D overflow, then free the 2D canvas once uploaded to the GPU.
+      // Always create a fresh CanvasTexture per rendered page so WebGL2 immutable texStorage2D
+      // never overflows, then free the 2D canvas right after GPU upload.
       const tex = canvasTexture(canvas, { aniso: this.app.maxAniso });
       tex.onUpdate = () => {
         canvas.width = canvas.height = 1;
@@ -917,11 +1359,9 @@ export class FolioBookView {
     const lo = (left ?? right ?? 1) - 4;
     const hi = (right ?? left ?? 1) + 4;
     for (const [n, rec] of this.pages) {
-      if (n < lo || n > hi) {
-        if (!this.leafOf.has(this.leafWith(n))) {
-          rec.tex?.dispose();
-          this.pages.delete(n);
-        }
+      if ((n < lo || n > hi) && !this.leafOf.has(this.leafWith(n))) {
+        rec.tex?.dispose();
+        this.pages.delete(n);
       }
     }
   }
@@ -941,12 +1381,26 @@ export class FolioBookView {
     this.pages.clear();
   }
 
-  // ---- Pointer picking & turning (Folio corner peel + drag) ----
+  // ---- Pointer picking, hover peel, zoom, pan, double-click, and flags ----
   ndc(clientX: number, clientY: number): THREE.Vector2 {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const x = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
     const y = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
     return this._ndc.set(x, y);
+  }
+
+  private hitRestingLeaf(clientX: number, clientY: number): { leaf: Leaf; side: 0 | 1; uvx: number } | null {
+    const meshes: THREE.Mesh[] = [];
+    for (const leaf of this.leafOf.values()) {
+      if (leaf.resting) meshes.push(leaf.mesh);
+    }
+    if (meshes.length === 0) return null;
+    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.camera);
+    const hit = this.raycaster.intersectObjects(meshes, false)[0];
+    if (!hit || !hit.uv) return null;
+    const leaf = hit.object.userData.leaf as Leaf | undefined;
+    if (!leaf) return null;
+    return { leaf, side: leaf.side === 0 ? 0 : 1, uvx: hit.uv.x };
   }
 
   bookPoint(clientX: number, clientY: number): { x: number; y: number } | null {
@@ -956,46 +1410,92 @@ export class FolioBookView {
     this.raycaster.ray.applyMatrix4(this._inv);
     this._plane.set(this._v.set(0, 0, 1), -Math.max(this.model.shape.hL, this.model.shape.hR));
     if (!this.raycaster.ray.intersectPlane(this._plane, this._hit)) return null;
-    if (Math.abs(this._hit.y) > this.d.Hp * 0.62 || Math.abs(this._hit.x) > this.d.Wp * 1.18) {
-      return null;
-    }
     return { x: this._hit.x, y: this._hit.y };
+  }
+
+  private hitEdge(clientX: number, clientY: number): 1 | -1 | 0 {
+    const bp = this.bookPoint(clientX, clientY);
+    if (!bp || Math.abs(bp.y) > this.d.Hp / 2 + 1.0) return 0;
+    const halfW = this.d.Wp + this.d.ov + this.reach;
+    const ax = Math.abs(bp.x);
+    if (ax > this.d.Wp * 0.72 && ax < halfW + EDGE_BEYOND_CM) {
+      return bp.x > 0 ? 1 : -1;
+    }
+    return 0;
   }
 
   private onPointerMove = (e: PointerEvent) => {
     if (this.disposed) return;
-    if (this.dragState && e.pointerId === this.dragState.pointerId) {
+    if (this.pointerState && e.pointerId === this.pointerState.pointerId) {
+      const st = this.pointerState;
       const now = performance.now();
-      const dt = Math.max(1, now - this.dragState.lastT);
-      const dx = e.clientX - this.dragState.lastX;
-      this.dragState.vx = (dx / dt) * 1000;
-      this.dragState.lastX = e.clientX;
-      this.dragState.lastT = now;
-      if (!this.dragState.dragging && Math.hypot(e.clientX - this.dragState.startX, e.clientY - this.dragState.startY) > 6) {
-        this.dragState.dragging = true;
-        this.startDrag(this.dragState.dir, this.dragState.startX, this.dragState.startY, false);
+      const dt = Math.max(1, now - st.lastT);
+      st.vx = ((e.clientX - st.lastX) / dt) * 1000;
+      st.lastX = e.clientX;
+      st.lastY = e.clientY;
+      st.lastT = now;
+
+      if (st.mode === "pan") {
+        const wpp = this.worldPerPx(this.zoomTarget);
+        this.panTarget.x = st.panStart.x - (e.clientX - st.startX) * wpp;
+        this.panTarget.y = st.panStart.y + (e.clientY - st.startY) * wpp;
+        this.clampPan();
+        this.renderer.domElement.style.cursor = "grabbing";
+        this.invalidate(4);
+        return;
       }
-      if (this.dragState.dragging) {
+
+      if (
+        st.mode === "turn-pending" &&
+        Math.hypot(e.clientX - st.startX, e.clientY - st.startY) > 6
+      ) {
+        st.mode = "turn-drag";
+        this.startDrag(st.dir, st.startX, st.startY, false);
+      }
+      if (st.mode === "turn-drag") {
         this.updateDrag(e.clientX, e.clientY);
       }
       return;
     }
+
+    // Hover bookmark flag first (sticks out above the head edge).
+    const flag = this.pickFlag(e.clientX, e.clientY);
+    const nextFlagKey = flag ? flag.key : null;
+    if (nextFlagKey !== this.hoveredFlagKey) {
+      this.hoveredFlagKey = nextFlagKey;
+      this.invalidate(6);
+    }
+    if (flag) {
+      this.hover.target = 0;
+      this.renderer.domElement.style.cursor = "pointer";
+      return;
+    }
+
+    if (this.zoomed) {
+      this.hover.target = 0;
+      this.renderer.domElement.style.cursor = "grab";
+      return;
+    }
+
+    const edge = this.hitEdge(e.clientX, e.clientY);
     const bp = this.bookPoint(e.clientX, e.clientY);
-    if (!bp || Math.abs(bp.x) < this.d.Wp * 0.58) {
+    if (!edge || !bp) {
       if (this.hover.target !== 0) {
         this.hover.target = 0;
         this.invalidate(4);
       }
+      this.renderer.domElement.style.cursor = "default";
       return;
     }
-    const dir = bp.x > 0 ? 1 : -1;
-    const k = dir > 0 ? this.s : this.s - 1;
+
+    const k = edge > 0 ? this.s : this.s - 1;
     if (k < 0 || k >= this.d.leaves) {
       this.hover.target = 0;
+      this.renderer.domElement.style.cursor = "default";
       return;
     }
-    this.hover.side = dir;
-    this.hover.gu = clamp((bp.x * dir) / this.d.Wp, 0, 1);
+    this.hover.side = edge;
+    this.hover.gu = clamp((bp.x * edge) / this.d.Wp, 0, 1);
     this.hover.gv = clamp(bp.y / this.d.Hp, -0.5, 0.5);
     this.hover.target = 1;
     this.renderer.domElement.style.cursor = "pointer";
@@ -1004,49 +1504,145 @@ export class FolioBookView {
 
   private onPointerDown = (e: PointerEvent) => {
     if (this.disposed || e.button !== 0 || !this.canTurn()) return;
-    const bp = this.bookPoint(e.clientX, e.clientY);
-    if (!bp || Math.abs(bp.x) < this.d.Wp * 0.15) return;
-    const dir: 1 | -1 = bp.x >= 0 ? 1 : -1;
-    this.dragState = {
+
+    // Clicking a red paper bookmark flag jumps directly to that spread.
+    const flag = this.pickFlag(e.clientX, e.clientY);
+    if (flag) {
+      this.finishFlights(true);
+      this.goToPage(flag.page);
+      return;
+    }
+
+    // Zoomed in: dragging anywhere pans smoothly instead of accidentally turning pages.
+    if (this.zoomed) {
+      this.pointerState = {
+        pointerId: e.pointerId,
+        mode: "pan",
+        startX: e.clientX,
+        startY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        lastT: performance.now(),
+        vx: 0,
+        dir: 1,
+        panStart: this.panTarget.clone(),
+      };
+      this.renderer.domElement.style.cursor = "grabbing";
+      try {
+        this.renderer.domElement.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic capture failures.
+      }
+      return;
+    }
+
+    const hit = this.hitRestingLeaf(e.clientX, e.clientY);
+    const edge = this.hitEdge(e.clientX, e.clientY);
+    const dir: 1 | -1 | 0 = hit
+      ? hit.uvx > 0.25
+        ? hit.side === 0
+          ? 1
+          : -1
+        : 0
+      : edge;
+    if (!dir) return;
+
+    this.pointerState = {
       pointerId: e.pointerId,
+      mode: "turn-pending",
       startX: e.clientX,
       startY: e.clientY,
       lastX: e.clientX,
+      lastY: e.clientY,
       lastT: performance.now(),
       vx: 0,
       dir,
-      dragging: false,
+      panStart: this.panTarget.clone(),
     };
     try {
       this.renderer.domElement.setPointerCapture(e.pointerId);
     } catch {
-      // Ignore synthetic pointer capture errors.
+      // Ignore synthetic capture failures.
     }
   };
 
   private onPointerUp = (e: PointerEvent) => {
-    if (this.disposed || !this.dragState || e.pointerId !== this.dragState.pointerId) return;
-    const st = this.dragState;
-    this.dragState = null;
+    if (this.disposed || !this.pointerState || e.pointerId !== this.pointerState.pointerId) return;
+    const st = this.pointerState;
+    this.pointerState = null;
     try {
       this.renderer.domElement.releasePointerCapture(e.pointerId);
     } catch {
-      // Ignore synthetic pointer release errors.
+      // Ignore synthetic release failures.
     }
-    if (st.dragging) {
+    if (st.mode === "pan") {
+      this.renderer.domElement.style.cursor = this.zoomed ? "grab" : "default";
+      this.invalidate(4);
+      return;
+    }
+    if (st.mode === "turn-drag") {
       this.releaseDrag(e.type === "pointercancel", st.vx);
     } else if (e.type !== "pointercancel") {
-      this.turnOne(st.dir);
+      this.turnBy(st.dir);
     }
     this.invalidate(6);
   };
 
+  private onDoubleClick = (e: MouseEvent) => {
+    if (this.disposed) return;
+    if (this.zoomed) {
+      this.resetView();
+      return;
+    }
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const relX = (e.clientX - rect.left) / Math.max(1, rect.width) - 0.5;
+    const relY = 0.5 - (e.clientY - rect.top) / Math.max(1, rect.height);
+    const nextZoom = 1.85;
+    const wpp = this.worldPerPx(1);
+    this.panTarget.set(relX * this.app.width * wpp * 0.65, relY * this.app.height * wpp * 0.65);
+    this.zoomTarget = nextZoom;
+    this.lastReportedZoom = nextZoom;
+    this.clampPan();
+    this.zoomSettleAt = this.app.clock + 0.28;
+    this.onZoomChange?.(nextZoom);
+    this.invalidate(10);
+  };
+
+  private onWheel = (e: WheelEvent) => {
+    if (this.disposed) return;
+    e.preventDefault();
+    const factor = Math.pow(1.0018, -e.deltaY);
+    const next = clamp(this.zoomTarget * factor, MIN_ZOOM, MAX_ZOOM);
+    if (Math.abs(next - this.zoomTarget) < 0.001) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const cx = e.clientX - rect.left - rect.width / 2;
+    const cy = rect.height / 2 - (e.clientY - rect.top);
+    const wpp0 = this.worldPerPx(this.zoomTarget);
+    const wpp1 = this.worldPerPx(next);
+    this.panTarget.x += cx * (wpp0 - wpp1);
+    this.panTarget.y += cy * (wpp0 - wpp1);
+    this.zoomTarget = next;
+    this.clampPan();
+    this.zoomSettleAt = this.app.clock + 0.25;
+    if (Math.abs(next - this.lastReportedZoom) >= 0.04 || next === MIN_ZOOM || next === MAX_ZOOM) {
+      this.lastReportedZoom = next;
+      this.onZoomChange?.(Number(next.toFixed(2)));
+    }
+    this.invalidate(8);
+  };
+
   private onPointerLeave = () => {
+    let changed = false;
     if (this.hover.target !== 0) {
       this.hover.target = 0;
-      this.renderer.domElement.style.cursor = "default";
-      this.invalidate(4);
+      changed = true;
     }
+    if (this.hoveredFlagKey !== null) {
+      this.hoveredFlagKey = null;
+      changed = true;
+    }
+    this.renderer.domElement.style.cursor = "default";
+    if (changed) this.invalidate(4);
   };
 
   private onWindowResize = () => this.resize();
@@ -1058,6 +1654,8 @@ export class FolioBookView {
     el.addEventListener("pointerup", this.onPointerUp);
     el.addEventListener("pointercancel", this.onPointerUp);
     el.addEventListener("pointerleave", this.onPointerLeave);
+    el.addEventListener("dblclick", this.onDoubleClick);
+    el.addEventListener("wheel", this.onWheel, { passive: false });
     window.addEventListener("resize", this.onWindowResize);
   }
 
@@ -1068,6 +1666,8 @@ export class FolioBookView {
     el.removeEventListener("pointerup", this.onPointerUp);
     el.removeEventListener("pointercancel", this.onPointerUp);
     el.removeEventListener("pointerleave", this.onPointerLeave);
+    el.removeEventListener("dblclick", this.onDoubleClick);
+    el.removeEventListener("wheel", this.onWheel);
     window.removeEventListener("resize", this.onWindowResize);
   }
 
@@ -1084,6 +1684,35 @@ export class FolioBookView {
     this.lastTime = now;
     this.app.clock += dt;
 
+    // Smooth damped zoom & pan.
+    const nextZoom = smoothDamp(this.zoomLevel, this.zoomTarget, this.zoomVel, 0.12, dt);
+    const nextPanX = smoothDamp(this.pan.x, this.panTarget.x, this.panVelX, 0.12, dt);
+    const nextPanY = smoothDamp(this.pan.y, this.panTarget.y, this.panVelY, 0.12, dt);
+    if (
+      Math.abs(nextZoom - this.zoomLevel) > 1e-4 ||
+      Math.abs(nextPanX - this.pan.x) > 1e-4 ||
+      Math.abs(nextPanY - this.pan.y) > 1e-4
+    ) {
+      this.zoomLevel = nextZoom;
+      this.pan.set(nextPanX, nextPanY);
+      this.placeReadingPose();
+      this.placeLightFrame();
+      this.invalidate(2);
+    }
+    if (this.zoomSettleAt > 0 && this.app.clock >= this.zoomSettleAt) {
+      this.zoomSettleAt = 0;
+      this.computeTexHeight();
+      this.sharpenVisibleSpread();
+    }
+
+    // Ease gutter fold depth toward measured inner margin so text never hides in the crease.
+    if (typeof this.d.dive === "number" && Math.abs(this.d.dive - this.targetDive) > 0.004 && !this.fan) {
+      this.d.dive += (this.targetDive - this.d.dive) * (1 - Math.exp(-dt * 7));
+      if (Math.abs(this.d.dive - this.targetDive) <= 0.004) this.d.dive = this.targetDive;
+      this.lightStale = true;
+      this.invalidate(2);
+    }
+
     const lightFps = this.app.lighting.update(dt);
     const palMoved = this.app.palette.update(dt, this.app.lighting.evening);
     if (palMoved) {
@@ -1098,6 +1727,9 @@ export class FolioBookView {
     }
     this.layStacks();
     this.syncLeaves();
+    if (this.updateBookmarkFlags(dt)) {
+      this.invalidate(2);
+    }
 
     if (this.rigStale || this.lightStale) {
       if (!(this.flights.length || this.lifted || this.fan)) {
@@ -1144,7 +1776,13 @@ export class FolioBookView {
     this.renderQueue = [];
     this.clearPageTextures();
     this.app.lighting.snuffCandle();
-    this.app.lighting.toggle("desk", false);
+    for (const id of ROOM_LIGHT_IDS) {
+      this.app.lighting.toggle(id, false);
+    }
+    for (const mesh of this.flagMeshes.values()) {
+      if (mesh.parent) mesh.parent.remove(mesh);
+    }
+    this.flagMeshes.clear();
     this.placeholder.dispose();
     this.blankPaper.dispose();
     this.edges.dispose();
@@ -1152,7 +1790,7 @@ export class FolioBookView {
     this.paper.far.dispose();
     this.paper.cockle.dispose();
     this.model.group.traverse((obj: THREE.Object3D) => {
-      if (obj instanceof THREE.Mesh) {
+      if (obj instanceof THREE.Mesh && !obj.userData?.flag) {
         obj.geometry?.dispose();
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const m of mats) m?.dispose();
@@ -1175,5 +1813,3 @@ export function createFolioBookView(opts: FolioBookOptions): FolioBookView | nul
     return null;
   }
 }
-
-export { lerp };

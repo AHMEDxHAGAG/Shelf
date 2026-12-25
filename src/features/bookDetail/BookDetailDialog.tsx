@@ -230,11 +230,20 @@ function cleanEditionLabel(label: string, bookTitle?: string): string {
   let cleaned = label.replace(/\s*·\s*OL[0-9A-Z]+M$/i, "").trim();
   if (bookTitle) {
     const prefix = bookTitle.trim().toLowerCase();
-    if (cleaned.toLowerCase().startsWith(prefix + " · ")) {
+    const lower = cleaned.toLowerCase();
+    if (lower.startsWith(prefix + " · ")) {
       const rest = cleaned.slice(prefix.length + 3).trim();
       if (rest) cleaned = rest;
+    } else if (lower.startsWith(prefix + ": ")) {
+      // Drop duplicated "Title: Truncated Subtitle," prefixes before the first metadata dot.
+      const dotIdx = cleaned.indexOf(" · ");
+      if (dotIdx > 0) {
+        const afterDot = cleaned.slice(dotIdx + 3).trim();
+        if (afterDot) cleaned = afterDot;
+      }
     }
   }
+  cleaned = cleaned.replace(/[,;]\s*·/g, " ·").replace(/\s+·\s+·\s+/g, " · ").replace(/[,;]\s*$/, "").trim();
   return cleaned || label;
 }
 
@@ -1848,7 +1857,7 @@ export function BookDetailDialog({
                 <div
                   className={cx(
                     "relative flex shrink-0 items-center justify-center rounded-xl bg-[var(--shelf-plinth)] px-3.5 py-3 pr-5",
-                    "xl:w-full xl:px-5 xl:py-6",
+                    "xl:w-full xl:px-5 xl:py-5",
                   )}
                 >
                   <div
@@ -1922,56 +1931,21 @@ export function BookDetailDialog({
                       ) : null}
                     </div>
                   ) : book.editions.length > 0 ? (
-                    <p className="text-xs text-muted">
-                      <span>{displayEditionLabel}</span>
-                      {edition?.pages ? (
-                        <>
-                          <span aria-hidden="true"> · </span>
-                          <span className="tabular-nums">{edition.pages} pages</span>
-                        </>
+                    <div className="space-y-0.5 text-xs leading-snug text-muted">
+                      <p>{displayEditionLabel}</p>
+                      {edition?.pages || edition?.isbn13 ? (
+                        <p className="text-[11px] text-muted/85 tabular-nums">
+                          {edition?.pages ? `${edition.pages} pages` : null}
+                          {edition?.pages && edition?.isbn13 ? " · " : null}
+                          {edition?.isbn13 ? `ISBN ${edition.isbn13}` : null}
+                        </p>
                       ) : null}
-                      {edition?.isbn13 ? (
-                        <>
-                          <span aria-hidden="true"> · </span>
-                          <span className="tabular-nums">ISBN {edition.isbn13}</span>
-                        </>
-                      ) : null}
-                    </p>
+                    </div>
                   ) : null}
                 </div>
               </div>
 
-              {/* Collapsible Synopsis */}
-              {trimmedDescription ? (
-                <div className="mt-4 border-t border-line/70 pt-3">
-                  <p
-                    dir="auto"
-                    className={cx(
-                      "text-[13px] leading-relaxed whitespace-pre-line text-ink/80",
-                      isLongDescription && !descriptionExpanded && "line-clamp-4",
-                    )}
-                  >
-                    {book.description}
-                  </p>
-                  {isLongDescription ? (
-                    <button
-                      type="button"
-                      onClick={() => setDescriptionExpanded((prev) => !prev)}
-                      className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                    >
-                      <span>{descriptionExpanded ? "Show less" : "Read more"}</span>
-                      <ChevronDown
-                        className={cx(
-                          "h-3.5 w-3.5 transition-transform duration-150 reduce-motion",
-                          descriptionExpanded && "rotate-180",
-                        )}
-                        aria-hidden="true"
-                      />
-                    </button>
-                  ) : null}
-                </div>
-              ) : null}
-
+              {/* Hero Reading Action (Private Space PDF) */}
               {spaceId && book && edition ? (
                 <PrivatePdfPanel
                   spaceId={spaceId}
@@ -2009,6 +1983,37 @@ export function BookDetailDialog({
                       : undefined
                   }
                 />
+              ) : null}
+
+              {/* Collapsible Synopsis */}
+              {trimmedDescription ? (
+                <div className="mt-4 border-t border-line/70 pt-3">
+                  <p
+                    dir="auto"
+                    className={cx(
+                      "text-[13px] leading-relaxed whitespace-pre-line text-ink/80",
+                      isLongDescription && !descriptionExpanded && "line-clamp-4",
+                    )}
+                  >
+                    {book.description}
+                  </p>
+                  {isLongDescription ? (
+                    <button
+                      type="button"
+                      onClick={() => setDescriptionExpanded((prev) => !prev)}
+                      className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    >
+                      <span>{descriptionExpanded ? "Show less" : "Read more"}</span>
+                      <ChevronDown
+                        className={cx(
+                          "h-3.5 w-3.5 transition-transform duration-150 reduce-motion",
+                          descriptionExpanded && "rotate-180",
+                        )}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  ) : null}
+                </div>
               ) : null}
 
               {/* Quiet Manage Book Popover Menu */}

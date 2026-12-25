@@ -11,7 +11,11 @@ const folioMock = vi.hoisted(() => ({
   lastZoom: 1,
   lastPage: 1,
   lastAnnotationsCount: 0,
+  lastBookmarkCount: 0,
+  lastAppearance: { material: "cloth", cloth: "#5c1f22", paper: "wove" },
+  resetCalls: 0,
   onPageChange: null as null | ((page: number) => void),
+  onZoomChange: null as null | ((zoom: number) => void),
   activeTask: null as null | { cancel: () => void; promise: Promise<unknown> },
 }));
 
@@ -35,12 +39,19 @@ vi.mock("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({
 }));
 
 vi.mock("./FolioBookView", () => ({
+  FOLIO_CLOTH_SWATCHES: [
+    { hex: "#5c1f22", label: "Morocco red" },
+    { hex: "#1d2f52", label: "Navy" },
+  ],
+  pickDefaultCloth: () => "#5c1f22",
   createFolioBookView: (opts: {
     container: HTMLElement;
     lighting: string;
+    appearance?: { material: string; cloth: string; paper: string };
     zoom: number;
     initialPage: number;
     onPageChange: (p: number) => void;
+    onZoomChange?: (z: number) => void;
     onWebGLUnavailable?: () => void;
   }) => {
     if (folioMock.throwWebGL) {
@@ -49,9 +60,11 @@ vi.mock("./FolioBookView", () => ({
     }
     folioMock.instances += 1;
     folioMock.lastLighting = opts.lighting;
+    if (opts.appearance) folioMock.lastAppearance = { ...opts.appearance };
     folioMock.lastZoom = opts.zoom;
     folioMock.lastPage = opts.initialPage;
     folioMock.onPageChange = opts.onPageChange;
+    folioMock.onZoomChange = opts.onZoomChange ?? null;
     const canvas = document.createElement("canvas");
     opts.container.innerHTML = "";
     opts.container.appendChild(canvas);
@@ -90,8 +103,18 @@ vi.mock("./FolioBookView", () => ({
       setLighting: (l: string) => {
         folioMock.lastLighting = l;
       },
+      setAppearance: (a: { material?: string; cloth?: string; paper?: string }) => {
+        folioMock.lastAppearance = { ...folioMock.lastAppearance, ...a };
+      },
+      setBookmarks: (b: unknown[]) => {
+        folioMock.lastBookmarkCount = b.length;
+      },
       setZoom: (z: number) => {
         folioMock.lastZoom = z;
+      },
+      resetView: () => {
+        folioMock.resetCalls += 1;
+        folioMock.lastZoom = 1;
       },
       setAnnotations: (pages: Record<string, unknown[]>) => {
         folioMock.lastAnnotationsCount = Object.values(pages).reduce((s, a) => s + a.length, 0);
@@ -237,8 +260,13 @@ beforeEach(() => {
   folioMock.lastZoom = 1;
   folioMock.lastPage = 1;
   folioMock.lastAnnotationsCount = 0;
+  folioMock.lastBookmarkCount = 0;
+  folioMock.lastAppearance = { material: "cloth", cloth: "#5c1f22", paper: "wove" };
+  folioMock.resetCalls = 0;
   folioMock.onPageChange = null;
+  folioMock.onZoomChange = null;
   folioMock.activeTask = null;
+  window.localStorage.clear();
   pdfMock.mode = "resolve";
   pdfMock.numPages = 10;
   pdfMock.hugePage = false;
@@ -984,6 +1012,21 @@ describe("PrivatePdfReaderModal", () => {
     act(() => {
       folioMock.onPageChange?.(4);
     });
-    expect(screen.getByText(/page 4 of 10/i)).toBeInTheDocument();
+    expect(screen.getByText(/pages 4–5 of 10/i)).toBeInTheDocument();
+
+    // Book & light popover forwards leather binding, oil lamp lighting, and paper feel to Folio.
+    fireEvent.click(screen.getByRole("button", { name: /book & light settings/i }));
+    fireEvent.click(screen.getByRole("button", { name: /oil lamp/i }));
+    fireEvent.click(screen.getByRole("button", { name: /leather/i }));
+    fireEvent.click(screen.getByRole("button", { name: /warm cream/i }));
+    await waitFor(() => {
+      expect(folioMock.lastLighting).toBe("oil");
+      expect(folioMock.lastAppearance.material).toBe("leather");
+      expect(folioMock.lastAppearance.paper).toBe("cream");
+    });
+
+    // Pressing 0 resets zoom and view back to the resting spread.
+    fireEvent.keyDown(window, { key: "0" });
+    await waitFor(() => expect(folioMock.resetCalls).toBe(1));
   });
 });
