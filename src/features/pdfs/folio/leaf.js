@@ -44,6 +44,11 @@ export class Leaf extends LeafMesh {
     const { u } = this;
     u.mapFront.value = front || blankWhite;
     u.mapBack.value = back || blankWhite;
+    this.setInk(inkFront, inkBack);
+  }
+
+  setInk(inkFront, inkBack) {
+    const { u } = this;
     u.inkFront.value = inkFront || clearInk;
     u.inkBack.value = inkBack || clearInk;
   }

@@ -1,7 +1,58 @@
 import { describe, expect, it, vi } from "vitest";
 import { createBoundedRangeScheduler } from "./rangeTransport";
+import { ApiError } from "@/api/client";
 
 describe("createBoundedRangeScheduler", () => {
+  it.each(["2", "Fri, 25 Dec 2026 00:00:02 GMT"])("honors Retry-After %s without duplicate PDF.js delivery", async (retryAfter) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-25T00:00:00Z"));
+    try {
+      const limited = new ApiError(new Response(null, { status: 429, headers: { "Retry-After": retryAfter } }), { code: "rate_limited", message: "Slow down", request_id: "r1" });
+      const fetchChunk = vi.fn().mockRejectedValueOnce(limited).mockResolvedValue({ start: 0, end: 3, data: new Uint8Array([1, 2, 3, 4]) });
+      const onDataRange = vi.fn(), onFatalError = vi.fn();
+      const scheduler = createBoundedRangeScheduler({ byteSize: 4, maxChunkBytes: 4, fetchChunk, target: { onDataRange }, onFatalError, signal: new AbortController().signal });
+      scheduler.requestDataRange(0, 4);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchChunk).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(fetchChunk).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchChunk).toHaveBeenCalledTimes(2);
+      expect(onDataRange).toHaveBeenCalledExactlyOnceWith(0, new Uint8Array([1, 2, 3, 4]));
+      expect(onFatalError).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("cancels a pending backoff without retrying or reporting an access failure", async () => {
+    vi.useFakeTimers();
+    try {
+      const limited = new ApiError(new Response(null, { status: 429, headers: { "Retry-After": "2" } }), { code: "rate_limited", message: "Slow down", request_id: "r1" });
+      const fetchChunk = vi.fn().mockRejectedValue(limited);
+      const onDataRange = vi.fn(), onFatalError = vi.fn();
+      const scheduler = createBoundedRangeScheduler({ byteSize: 4, maxChunkBytes: 4, fetchChunk, target: { onDataRange }, onFatalError, signal: new AbortController().signal });
+      scheduler.requestDataRange(0, 4);
+      await vi.advanceTimersByTimeAsync(0);
+      scheduler.abort();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(fetchChunk).toHaveBeenCalledTimes(1);
+      expect(onDataRange).not.toHaveBeenCalled();
+      expect(onFatalError).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("stops after three retries instead of retrying persistent throttling forever", async () => {
+    vi.useFakeTimers();
+    try {
+      const limited = new ApiError(new Response(null, { status: 429 }), { code: "rate_limited", message: "Slow down", request_id: "r1" });
+      const fetchChunk = vi.fn().mockRejectedValue(limited), onFatalError = vi.fn();
+      const scheduler = createBoundedRangeScheduler({ byteSize: 4, maxChunkBytes: 4, fetchChunk, target: { onDataRange: vi.fn() }, onFatalError, signal: new AbortController().signal });
+      scheduler.requestDataRange(0, 4);
+      await vi.runAllTimersAsync();
+      expect(fetchChunk).toHaveBeenCalledTimes(4);
+      expect(onFatalError).toHaveBeenCalledExactlyOnceWith(limited);
+    } finally { vi.useRealTimers(); }
+  });
   it("aggregates a >2 MiB request with out-of-order and server-clamped chunks into a single onDataRange(originalBegin, bytes) call", async () => {
     const totalSize = 3 * 1024 * 1024;
     const requestedBegin = 1024;

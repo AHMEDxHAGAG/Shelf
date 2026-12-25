@@ -16,6 +16,20 @@ export interface AnnotationHistory {
 
 export const MAX_HISTORY_ENTRIES = 50;
 
+// Matches internal/pdfs.MaxPointsPerStroke. Bound ink before persistence rather
+// than raising the API limit: coalesced stylus events can generate thousands of
+// samples during a single 3D stroke.
+export const MAX_STROKE_POINTS = 500;
+
+export function boundStrokePoints(points: PDFAnnotationStroke["points"]): PDFAnnotationStroke["points"] {
+  if (points.length <= MAX_STROKE_POINTS) return points;
+  // Keep samples in drawing order, including both endpoints. Even sampling
+  // retains the whole gesture instead of truncating its tail at the limit.
+  return Array.from({ length: MAX_STROKE_POINTS }, (_, i) =>
+    points[Math.round(i * (points.length - 1) / (MAX_STROKE_POINTS - 1))]!,
+  );
+}
+
 export function eraseStrokesFromPages(
   pages: Record<string, PDFAnnotationStroke[]>,
   erased: ReadonlyMap<number, ReadonlySet<string>>,
