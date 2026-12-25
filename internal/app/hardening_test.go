@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -143,6 +144,8 @@ func TestRateLimitingCoversKeyRoutesAndReturns429(t *testing.T) {
 		ChapterSuggest: httpx.RateLimitRule{Name: "chapter_suggest", Limit: 1, Window: time.Minute},
 		ProviderSearch: httpx.RateLimitRule{Name: "provider_search", Limit: 1, Window: time.Minute},
 		HeavyMutation:  httpx.RateLimitRule{Name: "heavy_mutation", Limit: 1, Window: time.Minute},
+		PdfRange:       httpx.RateLimitRule{Name: "pdf_range", Limit: 1, Window: time.Minute},
+		PdfAnnotations: httpx.RateLimitRule{Name: "pdf_annotations", Limit: 1, Window: time.Minute},
 	}
 	h := newHandlerWith(nil, nil, verifier, Handlers{RateLimits: &rlCfg})
 
@@ -157,11 +160,13 @@ func TestRateLimitingCoversKeyRoutesAndReturns429(t *testing.T) {
 		{"provider-search", http.MethodGet, "/api/v1/spaces/11111111-1111-4111-8111-111111111111/search"},
 		{"heavy-mutation-cover", http.MethodPost, "/api/v1/spaces/11111111-1111-4111-8111-111111111111/covers/upload"},
 		{"heavy-mutation-account-delete", http.MethodDelete, "/api/v1/me"},
+		{"pdf-range", http.MethodGet, "/api/v1/spaces/s/books/b/editions/e/pdf/content"},
+		{"pdf-annotations", http.MethodPut, "/api/v1/spaces/s/books/b/editions/e/pdf/annotations"},
 	}
 
 	for i, tc := range routes {
 		t.Run(tc.name, func(t *testing.T) {
-			ip := "203.0.113." + string(rune('1'+i)) + "0"
+			ip := "203.0.113." + strconv.Itoa(i+10)
 			send := func(clientIP string) *httptest.ResponseRecorder {
 				req := httptest.NewRequest(tc.method, tc.path, nil)
 				req.Header.Set("X-Forwarded-For", clientIP+", 10.0.0.1")
@@ -180,7 +185,7 @@ func TestRateLimitingCoversKeyRoutesAndReturns429(t *testing.T) {
 					second.Code, second.Header().Get("Retry-After"), second.Body)
 			}
 			// A different client IP gets its own bucket.
-			other := send("198.51.100." + string(rune('1'+i)) + "0")
+			other := send("198.51.100." + strconv.Itoa(i+10))
 			if other.Code == http.StatusTooManyRequests {
 				t.Fatalf("different IP was rate limited: %d %s", other.Code, other.Body)
 			}
@@ -202,6 +207,35 @@ func TestRateLimitingCoversKeyRoutesAndReturns429(t *testing.T) {
 		h.ServeHTTP(recReady, reqReady)
 		if recReady.Code == http.StatusTooManyRequests {
 			t.Fatalf("/ready should never be rate limited: %d %s", recReady.Code, recReady.Body)
+		}
+	}
+}
+
+func TestPDFRateBudgetsAreIndependent(t *testing.T) {
+	cfg := DefaultRateLimitConfig()
+	rangeRule, ok := matchRateLimitRule(cfg, httptest.NewRequest(http.MethodGet, "/api/v1/spaces/s/books/b/editions/e/pdf/content?pdf_id=p", nil))
+	if !ok {
+		t.Fatal("missing PDF range budget")
+	}
+	annotationRule, ok := matchRateLimitRule(cfg, httptest.NewRequest(http.MethodPut, "/api/v1/spaces/s/books/b/editions/e/pdf/annotations", nil))
+	if !ok {
+		t.Fatal("missing annotation budget")
+	}
+	if rangeRule.Limit <= annotationRule.Limit {
+		t.Fatal("range reads must have a larger budget than annotation writes")
+	}
+	limiter := httpx.NewRateLimiter()
+	for range rangeRule.Limit {
+		if allowed, _ := limiter.Allow(rangeRule, "same-client"); !allowed {
+			t.Fatal("range bucket exhausted early")
+		}
+	}
+	if allowed, _ := limiter.Allow(rangeRule, "same-client"); allowed {
+		t.Fatal("range budget was not enforced")
+	}
+	for _, rule := range []httpx.RateLimitRule{annotationRule, cfg.AuthProxy, cfg.HeavyMutation} {
+		if allowed, _ := limiter.Allow(rule, "same-client"); !allowed {
+			t.Fatalf("range reads consumed %s budget", rule.Name)
 		}
 	}
 }

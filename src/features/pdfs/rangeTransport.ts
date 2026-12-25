@@ -1,4 +1,4 @@
-import { fetchPrivatePdfRange, type PdfRangeChunk } from "@/api/client";
+import { ApiError, fetchPrivatePdfRange, type PdfRangeChunk } from "@/api/client";
 
 export type RangeChunkFetcher = (params: {
   start: number;
@@ -58,6 +58,36 @@ export function createBoundedRangeScheduler(options: {
   const queue: SubrangeJob[] = [];
   let inFlight = 0;
   let failed = false;
+  let retryAt = 0;
+  const waitUntilRetry = async () => {
+    while (retryAt > Date.now()) {
+      combinedSignal.throwIfAborted();
+      await new Promise<void>((resolve, reject) => {
+        const abort = () => { clearTimeout(timer); reject(combinedSignal.reason); };
+        const timer = setTimeout(() => { combinedSignal.removeEventListener("abort", abort); resolve(); }, retryAt - Date.now());
+        combinedSignal.addEventListener("abort", abort, { once: true });
+        if (combinedSignal.aborted) abort();
+      });
+    }
+    combinedSignal.throwIfAborted();
+  };
+  const fetchWithBackoff = async (job: SubrangeJob) => {
+    for (let attempt = 0; ; attempt += 1) {
+      await waitUntilRetry();
+      combinedSignal.throwIfAborted();
+      try {
+        return await fetchChunk({ start: job.start, end: job.end, signal: combinedSignal });
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 429 || attempt >= 3) throw error;
+        const header = error.response.headers.get("Retry-After");
+        const seconds = header !== null && /^\d+(\.\d+)?$/.test(header) ? Number(header) * 1000 : Date.parse(header ?? "") - Date.now();
+        const delay = Number.isFinite(seconds) ? Math.max(250, seconds) : 500 * 2 ** attempt;
+        // Do not retry earlier than the server permits or keep the reader waiting indefinitely.
+        if (delay > 60_000) throw error;
+        retryAt = Math.max(retryAt, Date.now() + delay);
+      }
+    }
+  };
 
   const fail = (cause: unknown) => {
     if (failed || combinedSignal.aborted) return;
@@ -75,7 +105,7 @@ export function createBoundedRangeScheduler(options: {
     while (!failed && !combinedSignal.aborted && inFlight < maxConcurrency && queue.length > 0) {
       const job = queue.shift()!;
       inFlight += 1;
-      void fetchChunk({ start: job.start, end: job.end, signal: combinedSignal })
+      void fetchWithBackoff(job)
         .then((chunk) => {
           inFlight -= 1;
           if (failed || combinedSignal.aborted || job.req.done) return;
