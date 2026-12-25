@@ -127,7 +127,7 @@ const LIGHTING: Record<
   LightingPreset,
   { bg: number; ambient: number; ambientIntensity: number; key: number; keyIntensity: number; invert: boolean }
 > = {
-  daylight: { bg: 0xede7dc, ambient: 0xfffaf0, ambientIntensity: 1.05, key: 0xffffff, keyIntensity: 0.75, invert: false },
+  daylight: { bg: 0xede7dc, ambient: 0xfffaf0, ambientIntensity: 1.75, key: 0xffffff, keyIntensity: 1.15, invert: false },
   lamp: { bg: 0x26211c, ambient: 0xffd7a3, ambientIntensity: 0.85, key: 0xffc67a, keyIntensity: 0.95, invert: false },
   candle: { bg: 0x1a130e, ambient: 0xffae66, ambientIntensity: 0.72, key: 0xff9244, keyIntensity: 0.95, invert: false },
   dark: { bg: 0x141517, ambient: 0xd9e0ea, ambientIntensity: 0.9, key: 0xffffff, keyIntensity: 0.55, invert: true },
@@ -206,6 +206,16 @@ function clearCanvas(canvas: HTMLCanvasElement | null, fillStyle = "#1b1916") {
   if (!ctx) return;
   ctx.fillStyle = fillStyle;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
+}
+
+function createPageTexture(canvas: HTMLCanvasElement, maxAnisotropy: number): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  if (maxAnisotropy > 1) {
+    tex.anisotropy = Math.min(8, maxAnisotropy);
+  }
+  tex.needsUpdate = true;
+  return tex;
 }
 
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
@@ -365,8 +375,7 @@ export default function PrivatePdfReaderModal({
     camera: THREE.PerspectiveCamera;
     ambient: THREE.AmbientLight;
     keyLight: THREE.DirectionalLight;
-    leftTex: THREE.CanvasTexture;
-    rightTex: THREE.CanvasTexture;
+    updatePageTexture: (side: "left" | "right", canvas: HTMLCanvasElement) => void;
     turnPivot: THREE.Group;
     dispose: () => void;
   } | null>(null);
@@ -774,19 +783,28 @@ export default function PrivatePdfReaderModal({
       return;
     }
 
+    const preset = LIGHTING[lighting];
+    const initialPaper = preset.invert ? "#1d1f22" : "#faf6ee";
+
     const leftCanvas = document.createElement("canvas");
     const rightCanvas = document.createElement("canvas");
     leftCanvas.width = 768;
     leftCanvas.height = 1024;
     rightCanvas.width = 768;
     rightCanvas.height = 1024;
+    clearCanvas(leftCanvas, initialPaper);
+    clearCanvas(rightCanvas, initialPaper);
     leftCanvasRef.current = leftCanvas;
     rightCanvasRef.current = rightCanvas;
 
-    const leftTex = new THREE.CanvasTexture(leftCanvas);
-    const rightTex = new THREE.CanvasTexture(rightCanvas);
-    leftTex.colorSpace = THREE.SRGBColorSpace;
-    rightTex.colorSpace = THREE.SRGBColorSpace;
+    const maxAnisotropy =
+      typeof renderer.capabilities?.getMaxAnisotropy === "function"
+        ? renderer.capabilities.getMaxAnisotropy()
+        : 1;
+    let currentLeftTex = createPageTexture(leftCanvas, maxAnisotropy);
+    let currentRightTex = createPageTexture(rightCanvas, maxAnisotropy);
+    let currentLeftSize = { width: leftCanvas.width, height: leftCanvas.height };
+    let currentRightSize = { width: rightCanvas.width, height: rightCanvas.height };
 
     const scene = new THREE.Scene();
     const width = Math.max(1, container.clientWidth || 800);
@@ -795,7 +813,6 @@ export default function PrivatePdfReaderModal({
     camera.position.set(0, 0.35, 5.2 / zoom);
     camera.lookAt(0, 0, 0);
 
-    const preset = LIGHTING[lighting];
     scene.background = new THREE.Color(preset.bg);
     const ambient = new THREE.AmbientLight(preset.ambient, preset.ambientIntensity);
     const keyLight = new THREE.DirectionalLight(preset.key, preset.keyIntensity);
@@ -812,8 +829,8 @@ export default function PrivatePdfReaderModal({
 
     const leftGeo = createCurvedPageGeometry("left", pageW, pageH);
     const rightGeo = createCurvedPageGeometry("right", pageW, pageH);
-    const leftMat = new THREE.MeshStandardMaterial({ map: leftTex, roughness: 0.88, metalness: 0.0 });
-    const rightMat = new THREE.MeshStandardMaterial({ map: rightTex, roughness: 0.88, metalness: 0.0 });
+    const leftMat = new THREE.MeshStandardMaterial({ map: currentLeftTex, roughness: 0.88, metalness: 0.0 });
+    const rightMat = new THREE.MeshStandardMaterial({ map: currentRightTex, roughness: 0.88, metalness: 0.0 });
 
     const leftMesh = new THREE.Mesh(leftGeo, leftMat);
     leftMesh.position.set(-pageW / 2 - 0.01, 0, 0);
@@ -823,7 +840,7 @@ export default function PrivatePdfReaderModal({
     // Interactive hinged turning-page mesh (original clean-room geometry)
     const turnGeo = createCurvedPageGeometry("right", pageW, pageH, true);
     const turnMat = new THREE.MeshStandardMaterial({
-      map: rightTex,
+      map: currentRightTex,
       roughness: 0.84,
       metalness: 0.0,
       side: THREE.DoubleSide,
@@ -833,6 +850,37 @@ export default function PrivatePdfReaderModal({
     turnPivot.position.set(0, 0, 0.025);
     turnPivot.visible = false;
     turnPivot.add(turnMesh);
+
+    // Three.js WebGL2 allocates immutable texStorage2D per CanvasTexture; recreate the
+    // texture whenever canvas dimensions change so texSubImage2D never overflows and stalls black.
+    const updatePageTexture = (side: "left" | "right", canvas: HTMLCanvasElement) => {
+      if (disposed) return;
+      if (side === "left") {
+        if (currentLeftSize.width === canvas.width && currentLeftSize.height === canvas.height) {
+          currentLeftTex.needsUpdate = true;
+          return;
+        }
+        const prev = currentLeftTex;
+        currentLeftTex = createPageTexture(canvas, maxAnisotropy);
+        currentLeftSize = { width: canvas.width, height: canvas.height };
+        leftMat.map = currentLeftTex;
+        leftMat.needsUpdate = true;
+        prev.dispose();
+        return;
+      }
+      if (currentRightSize.width === canvas.width && currentRightSize.height === canvas.height) {
+        currentRightTex.needsUpdate = true;
+        return;
+      }
+      const prev = currentRightTex;
+      currentRightTex = createPageTexture(canvas, maxAnisotropy);
+      currentRightSize = { width: canvas.width, height: canvas.height };
+      rightMat.map = currentRightTex;
+      rightMat.needsUpdate = true;
+      turnMat.map = currentRightTex;
+      turnMat.needsUpdate = true;
+      prev.dispose();
+    };
 
     bookGroup.add(coverMesh, leftMesh, rightMesh, turnPivot);
     bookGroup.rotation.x = -0.14;
@@ -895,8 +943,8 @@ export default function PrivatePdfReaderModal({
       leftMat.dispose();
       rightMat.dispose();
       turnMat.dispose();
-      leftTex.dispose();
-      rightTex.dispose();
+      currentLeftTex.dispose();
+      currentRightTex.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
@@ -911,8 +959,7 @@ export default function PrivatePdfReaderModal({
       camera,
       ambient,
       keyLight,
-      leftTex,
-      rightTex,
+      updatePageTexture,
       turnPivot,
       dispose,
     };
@@ -1043,10 +1090,12 @@ export default function PrivatePdfReaderModal({
         const leftPage = page % 2 === 0 ? page : Math.max(1, page);
         const rightPage = leftPage + 1;
         await renderSinglePage(leftPage, leftCanvas, 1.5, true);
+        if (runId === renderSerialRef.current && threeStateRef.current === state) {
+          state.updatePageTexture("left", leftCanvas);
+        }
         await renderSinglePage(rightPage, rightCanvas, 1.5, true);
         if (runId === renderSerialRef.current && threeStateRef.current === state) {
-          state.leftTex.needsUpdate = true;
-          state.rightTex.needsUpdate = true;
+          state.updatePageTexture("right", rightCanvas);
         }
       } else if (canvas2DRef.current) {
         await renderSinglePage(page, canvas2DRef.current, 1.4 * zoom, false);
