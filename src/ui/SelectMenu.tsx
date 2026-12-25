@@ -1,10 +1,12 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent,
+  type CSSProperties,
 } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { cx } from "./cx";
@@ -35,11 +37,14 @@ export interface SelectMenuProps {
   menuClassName?: string;
 }
 
+const EMPTY_OPTIONS: readonly SelectOption[] = [];
+const EMPTY_GROUPS: readonly SelectOptionGroup[] = [];
+
 export function SelectMenu({
   value,
   onChange,
-  options = [],
-  groups = [],
+  options = EMPTY_OPTIONS,
+  groups = EMPTY_GROUPS,
   placeholder = "Select...",
   id,
   "aria-label": ariaLabel,
@@ -52,6 +57,8 @@ export function SelectMenu({
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [placement, setPlacement] = useState<CSSProperties>({ visibility: "hidden" });
   const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const listboxId = useId();
 
@@ -67,6 +74,41 @@ export function SelectMenu({
     () => flatOptions.find((option) => option.value === value) ?? null,
     [flatOptions, value],
   );
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const trigger = triggerRef.current;
+      const menu = menuRef.current;
+      if (!trigger || !menu) return;
+      const rect = trigger.getBoundingClientRect();
+      const viewport = window.visualViewport;
+      const topEdge = (viewport?.offsetTop ?? 0) + 8;
+      const bottomEdge = (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight) - 8;
+      const leftEdge = (viewport?.offsetLeft ?? 0) + 8;
+      const rightEdge = leftEdge + (viewport?.width ?? window.innerWidth) - 16;
+      const below = Math.max(0, bottomEdge - rect.bottom - 6);
+      const above = Math.max(0, rect.top - topEdge - 6);
+      const height = Math.min(256, menu.scrollHeight);
+      const up = below < height && above > below;
+      const available = up ? above : below;
+      const width = Math.min(Math.max(rect.width, menu.scrollWidth), rightEdge - leftEdge);
+      const left = Math.max(leftEdge, Math.min(align === "right" ? rect.right - width : rect.left, rightEdge - width));
+      setPlacement({ position: "fixed", left, width, minWidth: 0, maxWidth: rightEdge - leftEdge,
+        maxHeight: available, top: up ? Math.max(topEdge, rect.top - 6 - Math.min(height, available)) : rect.bottom + 6 });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    window.visualViewport?.addEventListener("resize", place);
+    window.visualViewport?.addEventListener("scroll", place);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+      window.visualViewport?.removeEventListener("resize", place);
+      window.visualViewport?.removeEventListener("scroll", place);
+    };
+  }, [open, align, flatOptions]);
 
   useEffect(() => {
     if (disabled && open) {
@@ -234,11 +276,12 @@ export function SelectMenu({
       {open ? (
         <div
           id={listboxId}
+          ref={menuRef}
+          style={placement}
           role="listbox"
           aria-label={ariaLabel}
           className={cx(
-            "shelf-menu absolute top-full z-40 mt-1.5 max-h-64 w-max min-w-full max-w-[min(20rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-[var(--shelf-shadow-menu)] editorial-scroll",
-            align === "right" ? "right-0" : "left-0",
+            "shelf-menu z-40 w-max overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-[var(--shelf-shadow-menu)] editorial-scroll",
             menuClassName,
           )}
         >
