@@ -217,6 +217,7 @@ export function leafUniforms() {
     mapBack: { value: blankWhite },
     inkFront: { value: clearInk },
     inkBack: { value: clearInk },
+    readingRtl: { value: 0 },
     paperSeed: { value: new THREE.Vector2() }, // every sheet is cut from a different part of the roll
     laid2: { value: new THREE.Vector3() }, // … and was laid on a little off for its second side: right, up, turned (−1 … 1)
     tStain: { value: CLEAN }, // what years and hands left on it (years.js) …
@@ -278,6 +279,7 @@ uniform sampler2D mapFront;
 uniform sampler2D mapBack;
 uniform sampler2D inkFront;
 uniform sampler2D inkBack;
+uniform float readingRtl;
 uniform sampler2D paperNear;
 uniform sampler2D paperFar;
 ${LEAF_YEARS_GLSL}
@@ -494,6 +496,9 @@ void main() {
   bool front = side < 0.5;
 #endif
   vec2 puv = front ? vUv : vec2(1.0 - vUv.x, vUv.y);
+  // The RTL book is reflected in world space. Undo that reflection for print,
+  // personal ink and show-through together; PDF annotation coordinates stay stable.
+  if (readingRtl > 0.5) puv.x = 1.0 - puv.x;
   vec2 ouv = vec2(1.0 - puv.x, puv.y); // this spot, seen from the other side
   vec2 pcm = vUv * pageSize; // this spot on the sheet, in cm from the gutter's foot (the same on both faces)
   // the sheet: its fibres (the other face is another part of the roll), and its pulp, thicker here and thinner there,

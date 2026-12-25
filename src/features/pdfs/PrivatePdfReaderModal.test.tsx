@@ -14,7 +14,7 @@ const folioMock = vi.hoisted(() => ({
   lastPage: 1,
   lastAnnotationsCount: 0,
   lastBookmarkCount: 0,
-  lastAppearance: { material: "cloth", cloth: "#5c1f22", paper: "wove", tiltDeg: 0 },
+  lastAppearance: { material: "cloth", cloth: "#5c1f22", paper: "wove", tiltDeg: 0, readingDirection: "ltr" },
   lastTool: "read",
   lastInkColor: "#1d4ed8",
   resetCalls: 0,
@@ -282,7 +282,7 @@ beforeEach(() => {
   folioMock.lastPage = 1;
   folioMock.lastAnnotationsCount = 0;
   folioMock.lastBookmarkCount = 0;
-  folioMock.lastAppearance = { material: "cloth", cloth: "#5c1f22", paper: "wove", tiltDeg: 0 };
+  folioMock.lastAppearance = { material: "cloth", cloth: "#5c1f22", paper: "wove", tiltDeg: 0, readingDirection: "ltr" };
   folioMock.lastTool = "read";
   folioMock.lastInkColor = "#1d4ed8";
   folioMock.resetCalls = 0;
@@ -348,6 +348,50 @@ afterEach(() => {
 });
 
 describe("PrivatePdfReaderModal", () => {
+  it("persists RTL per book and reverses arrows while keeping Next and PageDown logical", async () => {
+    const props = { spaceId: "s1", bookId: "b1", editionId: "e1", bookTitle: "Arabic", pdf: samplePdf, onClose: vi.fn() };
+    const first = render(<PrivatePdfReaderModal {...props} />);
+    await waitFor(() => expect(folioMock.instances).toBe(1));
+    fireEvent.click(screen.getByRole("button", { name: /book & light settings/i }));
+    fireEvent.change(screen.getByRole("combobox", { name: /reading direction/i }), { target: { value: "rtl" } });
+    await waitFor(() => expect(folioMock.lastAppearance.readingDirection).toBe("rtl"));
+    expect(JSON.parse(localStorage.getItem("shelf.folio.appearance.v2.b1")!).readingDirection).toBe("rtl");
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(screen.getByText(/page 3 of 10/i)).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByText(/page 1 of 10/i)).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "PageDown" });
+    expect(screen.getByText(/page 3 of 10/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^next$/i }));
+    expect(screen.getByText(/page 5 of 10/i)).toBeInTheDocument();
+    first.unmount();
+    const reopened = render(<PrivatePdfReaderModal {...props} />);
+    await waitFor(() => expect(folioMock.lastAppearance.readingDirection).toBe("rtl"));
+    reopened.unmount();
+    render(<PrivatePdfReaderModal {...props} bookId="other-book" />);
+    await waitFor(() => expect(folioMock.lastAppearance.readingDirection).toBe("ltr"));
+  });
+
+  it("advances RTL single-page mode with a left-margin drag towards the right", async () => {
+    localStorage.setItem("shelf.folio.appearance.v2.rtl-book", JSON.stringify({ readingDirection: "rtl" }));
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="rtl-book" editionId="e1" bookTitle="Manga" pdf={samplePdf} onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByText(/streaming private pdf/i)).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /2d mode/i }));
+    const stage = screen.getByTestId("pdf-reader-2d-canvas").closest("div.relative.flex.flex-1")!;
+    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
+      left: 0, top: 0, width: 1000, height: 600, right: 1000, bottom: 600, x: 0, y: 0, toJSON: () => ({}),
+    });
+    fireEvent.pointerDown(stage, { pointerId: 1, clientX: 100, clientY: 300 });
+    fireEvent.pointerMove(stage, { pointerId: 1, clientX: 500, clientY: 300 });
+    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 500, clientY: 300 });
+    await waitFor(() => expect(screen.getByText(/page 2 of 10/i)).toBeInTheDocument());
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(screen.getByText(/page 3 of 10/i)).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByText(/page 2 of 10/i)).toBeInTheDocument();
+  });
+
   it.each(["pen", "pencil", "highlighter"] as const)("saves an overlong 3D %s stroke within the server point budget", async (tool) => {
     render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Notes" pdf={samplePdf} onClose={vi.fn()} />);
     await waitFor(() => expect(screen.getByRole("button", { name: /pen tool/i })).toBeEnabled());

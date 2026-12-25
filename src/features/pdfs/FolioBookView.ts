@@ -11,6 +11,7 @@ import {
   type AnnotationTool,
 } from "./annotations";
 import type { PDFAnnotationStroke } from "./api";
+import { pageUvToDocument, readingSign, type ReadingDirection } from "./readingDirection";
 import {
   BOOKMARK_FLAG,
   buildBookmarkFlags,
@@ -70,6 +71,7 @@ export interface FolioBookAppearance {
   paper: FolioPaperMood;
   /** Camera viewing tilt in degrees: 0 = overhead top view (subtle 3D depth), 22 = classic desk angle. */
   tiltDeg: number;
+  readingDirection: ReadingDirection;
 }
 
 export interface FolioBookmarkEntry {
@@ -448,6 +450,7 @@ export class FolioBookView {
       cloth: opts.appearance?.cloth ?? pickDefaultCloth(opts.bookId),
       paper: opts.appearance?.paper ?? "wove",
       tiltDeg: clamp(opts.appearance?.tiltDeg ?? DEFAULT_TILT_DEG, MIN_TILT_DEG, MAX_TILT_DEG),
+      readingDirection: opts.appearance?.readingDirection === "rtl" ? "rtl" : "ltr",
     };
     this.pitch = this.pitchTarget = tiltDegToPitchRad(this.look.tiltDeg);
 
@@ -657,6 +660,7 @@ export class FolioBookView {
   }
 
   assignLeafTextures(leaf: Leaf) {
+    leaf.u.readingRtl.value = this.look.readingDirection === "rtl" ? 1 : 0;
     const [front, back] = this.sidesOf(leaf.k ?? -1);
     const pic = (n: number | null) => (n ? this.pageTexture(n) : this.blankPaper);
     const ink = (n: number | null) => (n ? this.inkTexture(n) : null);
@@ -850,7 +854,9 @@ export class FolioBookView {
     this._e.set(this.pitch, 0, 0);
     this._q.setFromEuler(this._e);
     this.root.quaternion.copy(this._q);
-    this.root.scale.setScalar(fit.scale);
+    // Reflect the physical book, including turning leaves and bookmark flags.
+    // The page shader compensates print/ink UVs so PDF content is never mirrored.
+    this.root.scale.set(readingSign(this.look.readingDirection) * fit.scale, fit.scale, fit.scale);
   }
 
   private placeLightFrame() {
@@ -858,7 +864,7 @@ export class FolioBookView {
     this._e.set(this.pitch, 0, 0);
     this._q.setFromEuler(this._e);
     this.lightFrame.matrix
-      .compose(fit.pos, this._q, this._v.setScalar(fit.scale))
+      .compose(fit.pos, this._q, this._v.set(readingSign(this.look.readingDirection) * fit.scale, fit.scale, fit.scale))
       .multiply(this._m.makeTranslation(0, 0, -this.d.tp / 2));
   }
 
@@ -1064,16 +1070,35 @@ export class FolioBookView {
       cloth: appearance.cloth ?? this.look.cloth,
       paper: appearance.paper ?? this.look.paper,
       tiltDeg: nextTilt,
+      readingDirection: appearance.readingDirection ?? this.look.readingDirection,
     };
     const visualChanged =
       next.material !== this.look.material ||
       next.cloth !== this.look.cloth ||
       next.paper !== this.look.paper;
     const tiltChanged = Math.abs(next.tiltDeg - this.look.tiltDeg) > 0.05;
-    if (!visualChanged && !tiltChanged) {
+    const directionChanged = next.readingDirection !== this.look.readingDirection;
+    if (!visualChanged && !tiltChanged && !directionChanged) {
       return;
     }
+    if (directionChanged) {
+      // Resolve the old gesture before changing its coordinate system.
+      if (this.pointerState?.mode === "turn-drag") this.releaseDrag(true);
+      this.pointerState = null;
+      this.liveStroke = null;
+      this.finishFlights(true);
+      this.hover.target = 0;
+    }
     this.look = next;
+    if (directionChanged) {
+      this.measuredInner = null;
+      this.innerSamples = [];
+      this.refreshAllLeafTextures();
+      this.placeReadingPose();
+      this.placeLightFrame();
+      this.lightStale = true;
+      this.invalidate(8);
+    }
     if (visualChanged) {
       this.applyAppearanceUniforms();
     }
@@ -1346,7 +1371,8 @@ export class FolioBookView {
       !this.innerSamples.some(([p]) => p === pageNum)
     ) {
       try {
-        const margin = measureInnerMargin(canvas, isRightPage(this.d.from, pageNum));
+        const right = isRightPage(this.d.from, pageNum);
+        const margin = measureInnerMargin(canvas, this.look.readingDirection === "rtl" ? !right : right);
         if (margin != null) {
           this.innerSamples.push([pageNum, margin]);
           if (this.innerSamples.length >= 2) {
@@ -1606,12 +1632,13 @@ export class FolioBookView {
     const sides = this.sidesOf(leaf.k);
     const page = front ? sides[0] : sides[1];
     if (!page) return null;
+    const documentUV = pageUvToDocument(hit.uv.x, hit.uv.y, front, this.look.readingDirection);
     return {
       leaf,
       page,
       front,
-      u: clampNorm(front ? hit.uv.x : 1 - hit.uv.x),
-      v: clampNorm(1 - hit.uv.y),
+      u: clampNorm(documentUV.u),
+      v: clampNorm(documentUV.v),
       uvx: hit.uv.x,
     };
   }
@@ -1966,7 +1993,7 @@ export class FolioBookView {
       return;
     }
     if (st.mode === "turn-drag") {
-      this.releaseDrag(e.type === "pointercancel", st.vx);
+      this.releaseDrag(e.type === "pointercancel", st.vx * readingSign(this.look.readingDirection));
     } else if (e.type !== "pointercancel") {
       this.turnBy(st.dir);
     }

@@ -378,6 +378,7 @@ export function PrivatePdfPanel({
           )}
         >
           <LazyPrivatePdfReaderModal
+            key={`${bookId}:${pdf.id}`}
             spaceId={spaceId}
             bookId={bookId}
             editionId={editionId}
