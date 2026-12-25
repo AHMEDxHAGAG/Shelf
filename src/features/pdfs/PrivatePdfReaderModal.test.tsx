@@ -340,40 +340,6 @@ afterEach(() => {
 });
 
 describe("PrivatePdfReaderModal", () => {
-  it("reviews nested outline selection, filters depth, and repairs invalid page order before import", async () => {
-    pdfMock.outline = [
-      { title: "Part I", dest: [0], items: [
-        { title: "Chapter A", dest: [0], items: [{ title: "Detail A", dest: [1] }] },
-        { title: "Chapter B", dest: [4] },
-      ] },
-      { title: "Part II", dest: [3] },
-    ];
-    const edition = { id: "e1", label: "Hardcover", isbn13: null, ol_edition_id: null, pages: 10, toc_source: "manual" as const, version: "1", total: 0, chapters: [] };
-    apiMock.replaceChapters.mockResolvedValue(edition);
-    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} edition={edition} canEditBooks onClose={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByText(/streaming private pdf/i)).not.toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: /pdf outline/i }));
-    await waitFor(() => expect(screen.getByText("Part I")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: /import to chapters/i }));
-    expect(screen.queryByRole("checkbox", { name: "Include Detail A" })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Outline depth"), { target: { value: "all" } });
-    fireEvent.click(screen.getByRole("checkbox", { name: "Include Part I" }));
-    for (const title of ["Chapter A", "Detail A", "Chapter B"]) expect(screen.getByRole("checkbox", { name: `Include ${title}` })).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Include Part II" })).toBeChecked();
-    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
-    expect(screen.getAllByRole("checkbox").every((element) => !(element as HTMLInputElement).checked)).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Top-level only" }));
-    expect(screen.getByRole("checkbox", { name: "Include Part I" })).toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Include Chapter A" })).not.toBeChecked();
-    fireEvent.click(screen.getByRole("button", { name: "Select all" }));
-    expect(screen.getByText(/selected chapters have duplicate and out-of-order page numbers/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /save chapters/i }));
-    expect(apiMock.replaceChapters).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: /sort by page and remove duplicates/i }));
-    fireEvent.click(screen.getByRole("button", { name: /save chapters/i }));
-    await waitFor(() => expect(apiMock.replaceChapters).toHaveBeenCalledOnce());
-    expect(apiMock.replaceChapters.mock.calls[0]![0].chapters.map((chapter: { start_page: number }) => chapter.start_page)).toEqual([1, 2, 4, 5]);
-  });
   it("creates the 3D WebGL scene and renders initial spread after async PDF loading completes", async () => {
     render(
       <PrivatePdfReaderModal
@@ -636,6 +602,40 @@ describe("PrivatePdfReaderModal", () => {
     );
   });
 
+  it("reviews nested outline selection, filters depth, and repairs invalid page order before import", async () => {
+    pdfMock.outline = [
+      { title: "Part I", dest: [0], items: [
+        { title: "Chapter A", dest: [0], items: [{ title: "Detail A", dest: [1] }] },
+        { title: "Chapter B", dest: [4] },
+      ] },
+      { title: "Part II", dest: [3] },
+    ];
+    const edition = { id: "e1", label: "Hardcover", isbn13: null, ol_edition_id: null, pages: 10, toc_source: "manual" as const, version: "1", total: 0, chapters: [] };
+    apiMock.replaceChapters.mockResolvedValue(edition);
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} edition={edition} canEditBooks onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByText(/streaming private pdf/i)).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /pdf outline/i }));
+    await waitFor(() => expect(screen.getByText("Part I")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /import to chapters/i }));
+    expect(screen.queryByRole("checkbox", { name: "Include Detail A" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Outline depth"), { target: { value: "all" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include Part I" }));
+    for (const title of ["Chapter A", "Detail A", "Chapter B"]) expect(screen.getByRole("checkbox", { name: `Include ${title}` })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Include Part II" })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    expect(screen.getAllByRole("checkbox").every((element) => !(element as HTMLInputElement).checked)).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Top-level only" }));
+    expect(screen.getByRole("checkbox", { name: "Include Part I" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Include Chapter A" })).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Select all" }));
+    expect(screen.getByText(/selected chapters have duplicate and out-of-order page numbers/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /save chapters/i }));
+    expect(apiMock.replaceChapters).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /sort by page and remove duplicates/i }));
+    fireEvent.click(screen.getByRole("button", { name: /save chapters/i }));
+    await waitFor(() => expect(apiMock.replaceChapters).toHaveBeenCalledOnce());
+    expect(apiMock.replaceChapters.mock.calls[0]![0].chapters.map((chapter: { start_page: number }) => chapter.start_page)).toEqual([1, 2, 4, 5]);
+  });
   it("supports in-book text search, reading loupe/zoom, and outline import with explicit user review", async () => {
     const onEditionUpdated = vi.fn();
     apiMock.replaceChapters.mockResolvedValue({
