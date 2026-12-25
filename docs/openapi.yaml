@@ -18,6 +18,8 @@ tags:
     description: Manage personal reading portfolio settings and view public reading portfolios.
   - name: goals
     description: Manage personal yearly reading goals, streaks, editable reading dates, and re-read history.
+  - name: study
+    description: Track named personal study sessions and view privacy-aware space study leaderboards.
   - name: spaces
     description: Create and manage shared shelves.
   - name: members
@@ -333,6 +335,290 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '404':
           $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /study/active:
+    get:
+      tags: [study]
+      summary: Get active study session and privacy preference
+      operationId: getActiveStudySession
+      x-shelf-permission: U
+      responses:
+        '200':
+          description: Current active study session (if any) and share_study_time preference.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudyActiveResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /study/sessions:
+    get:
+      tags: [study]
+      summary: List completed personal study sessions
+      operationId: listStudySessions
+      x-shelf-permission: U
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+      responses:
+        '200':
+          description: List of completed study sessions owned by the authenticated user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudySessionsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [study]
+      summary: Start a named study session
+      operationId: startStudySession
+      x-shelf-permission: U
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartStudySessionRequest'
+      responses:
+        '201':
+          description: Newly started running study session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudySession'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          description: An active (running or paused) study session already exists for this user.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [error]
+                properties:
+                  error:
+                    $ref: '#/components/schemas/ActiveSessionExistsError'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /study/sessions/{id}/pause:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [study]
+      summary: Pause a running study session
+      operationId: pauseStudySession
+      x-shelf-permission: U
+      responses:
+        '200':
+          description: Paused study session with accumulated seconds updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudySession'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          description: Study session is not in running state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /study/sessions/{id}/resume:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [study]
+      summary: Resume a paused study session
+      operationId: resumeStudySession
+      x-shelf-permission: U
+      responses:
+        '200':
+          description: Resumed running study session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudySession'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          description: Study session is not in paused state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /study/sessions/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    delete:
+      tags: [study]
+      summary: Discard an active study session or delete a completed session
+      operationId: deleteStudySession
+      x-shelf-permission: U
+      responses:
+        '204':
+          description: Study session deleted.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /study/sessions/{id}/finish:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [study]
+      summary: Finish and complete an active study session
+      operationId: finishStudySession
+      x-shelf-permission: U
+      responses:
+        '200':
+          description: Completed study session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudySession'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          description: Study session is already completed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /study/privacy:
+    patch:
+      tags: [study]
+      summary: Update personal study time sharing preference
+      operationId: updateStudyPrivacy
+      x-shelf-permission: U
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StudyPrivacyRequest'
+      responses:
+        '200':
+          description: Updated privacy preference.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudyPrivacyResponse'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /me/portfolio:
@@ -664,6 +950,48 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PageActivityEvent'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/study-leaderboard:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [study]
+      summary: Get privacy-aware study leaderboard for a space
+      operationId: getSpaceStudyLeaderboard
+      x-shelf-permission: M
+      description: Aggregates total study seconds for active space members who have share_study_time enabled. Never exposes private session labels or timestamps.
+      parameters:
+        - name: period
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, week]
+            default: all
+      responses:
+        '200':
+          description: Ranked study leaderboard for opted-in space members.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudyLeaderboardResponse'
         '400':
           $ref: '#/components/responses/Malformed'
         '401':
@@ -6696,6 +7024,7 @@ components:
             - $ref: '#/components/schemas/LastOwnerError'
             - $ref: '#/components/schemas/LastEditionError'
             - $ref: '#/components/schemas/StaleVersionError'
+            - $ref: '#/components/schemas/ActiveSessionExistsError'
             - $ref: '#/components/schemas/TooLargeError'
             - $ref: '#/components/schemas/UnsupportedMediaError'
             - $ref: '#/components/schemas/InvalidInputError'
@@ -7022,3 +7351,150 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ImportRowResult'
+    StudySessionStatus:
+      type: string
+      enum: [running, paused, completed]
+    StudySession:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - user_id
+        - space_id
+        - book_id
+        - label
+        - status
+        - accumulated_seconds
+        - elapsed_seconds
+        - last_resumed_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+        space_id:
+          type: [string, 'null']
+          format: uuid
+        book_id:
+          type: [string, 'null']
+          format: uuid
+        label:
+          type: string
+          maxLength: 120
+        status:
+          $ref: '#/components/schemas/StudySessionStatus'
+        accumulated_seconds:
+          type: integer
+          format: int64
+          minimum: 0
+        elapsed_seconds:
+          type: integer
+          format: int64
+          minimum: 0
+        last_resumed_at:
+          type: [string, 'null']
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    StartStudySessionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        label:
+          type: string
+          maxLength: 120
+        space_id:
+          type: [string, 'null']
+          format: uuid
+        book_id:
+          type: [string, 'null']
+          format: uuid
+    StudyActiveResponse:
+      type: object
+      additionalProperties: false
+      required: [session, share_study_time]
+      properties:
+        session:
+          oneOf:
+            - $ref: '#/components/schemas/StudySession'
+            - type: 'null'
+        share_study_time:
+          type: boolean
+    StudySessionsResponse:
+      type: object
+      additionalProperties: false
+      required: [sessions]
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/StudySession'
+    StudyPrivacyRequest:
+      type: object
+      additionalProperties: false
+      required: [share_study_time]
+      properties:
+        share_study_time:
+          type: boolean
+    StudyPrivacyResponse:
+      type: object
+      additionalProperties: false
+      required: [share_study_time]
+      properties:
+        share_study_time:
+          type: boolean
+    StudyLeaderboardEntry:
+      type: object
+      additionalProperties: false
+      required: [user_id, display_name, avatar_url, total_seconds, rank]
+      properties:
+        user_id:
+          type: string
+        display_name:
+          type: string
+        avatar_url:
+          type: [string, 'null']
+        total_seconds:
+          type: integer
+          format: int64
+          minimum: 0
+        rank:
+          type: integer
+          minimum: 1
+    StudyLeaderboardResponse:
+      type: object
+      additionalProperties: false
+      required: [period, entries, viewer_opted_in]
+      properties:
+        period:
+          type: string
+          enum: [all, week]
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/StudyLeaderboardEntry'
+        viewer_opted_in:
+          type: boolean
+    ActiveSessionExistsError:
+      type: object
+      description: An active (running or paused) study session already exists for this user.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: active_session_exists
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+
