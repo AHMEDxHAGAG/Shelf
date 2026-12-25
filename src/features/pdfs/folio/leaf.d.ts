@@ -4,6 +4,7 @@ export class Leaf {
   side: number;
   resting: boolean;
   u: {
+    readingRtl: { value: number };
     leafTint: { value: import("three").Color };
     paperSeed: { value: import("three").Vector2 };
     [key: string]: { value: unknown };

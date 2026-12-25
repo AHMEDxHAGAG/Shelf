@@ -50,6 +50,7 @@ import {
   type FolioPaperMood,
 } from "./FolioBookView";
 import { sampleBookMetrics } from "./folioAnalysis";
+import { readingSign } from "./readingDirection";
 import {
   PDFJS_DOCUMENT_OPTIONS,
   getEditionPdfAnnotations,
@@ -101,6 +102,7 @@ function loadSavedAppearance(bookId: string): FolioBookAppearance {
     cloth: pickDefaultCloth(bookId),
     paper: "wove",
     tiltDeg: DEFAULT_TILT_DEG,
+    readingDirection: "ltr",
   };
   try {
     const raw = window.localStorage.getItem(APPEARANCE_STORAGE_PREFIX + bookId);
@@ -108,6 +110,7 @@ function loadSavedAppearance(bookId: string): FolioBookAppearance {
     const parsed = JSON.parse(raw) as Partial<FolioBookAppearance>;
     return {
       material: parsed.material === "leather" ? "leather" : "cloth",
+      readingDirection: parsed.readingDirection === "rtl" ? "rtl" : "ltr",
       cloth: typeof parsed.cloth === "string" && /^#[0-9a-fA-F]{6}$/.test(parsed.cloth) ? parsed.cloth : fallback.cloth,
       paper:
         parsed.paper === "bright" || parsed.paper === "cream" || parsed.paper === "aged"
@@ -781,10 +784,10 @@ export default function PrivatePdfReaderModal({
       if (isEditableTarget(event.target)) return;
       if (event.key === "ArrowRight" || event.key === "PageDown") {
         event.preventDefault();
-        navigate(mode === "3d" ? 2 : 1);
+        navigate((mode === "3d" ? 2 : 1) * (event.key === "PageDown" ? 1 : readingSign(appearance.readingDirection)));
       } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
         event.preventDefault();
-        navigate(mode === "3d" ? -2 : -1);
+        navigate((mode === "3d" ? -2 : -1) * (event.key === "PageUp" ? 1 : readingSign(appearance.readingDirection)));
       } else if (event.key === "Home") {
         event.preventDefault();
         jumpToPage(1);
@@ -799,7 +802,7 @@ export default function PrivatePdfReaderModal({
     };
     window.addEventListener("keydown", onWindowKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", onWindowKeyDown, { capture: true });
-  }, [mode, numPages, navigate, jumpToPage]);
+  }, [mode, numPages, navigate, jumpToPage, appearance.readingDirection]);
 
   const handleDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Tab" || !dialogRef.current) return;
@@ -1075,9 +1078,10 @@ export default function PrivatePdfReaderModal({
     const width = Math.max(1, rect.width);
     const relX = (event.clientX - rect.left) / width;
     let direction: 1 | -1 | null = null;
-    if (relX >= 1 - MARGIN_DRAG_RATIO && page < numPages) {
+    const readingX = appearance.readingDirection === "rtl" ? 1 - relX : relX;
+    if (readingX >= 1 - MARGIN_DRAG_RATIO && page < numPages) {
       direction = 1;
-    } else if (relX <= MARGIN_DRAG_RATIO && page > 1) {
+    } else if (readingX <= MARGIN_DRAG_RATIO && page > 1) {
       direction = -1;
     }
     if (!direction) return;
@@ -1100,11 +1104,12 @@ export default function PrivatePdfReaderModal({
     const drag = dragTurnRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     const dx = event.clientX - drag.startX;
-    const signed = drag.direction === 1 ? -dx : dx;
+    const directedDx = dx * readingSign(appearance.readingDirection);
+    const signed = drag.direction === 1 ? -directedDx : directedDx;
     const progress = Math.max(0, Math.min(1, signed / Math.max(80, drag.width * 0.45)));
     drag.progress = progress;
     if (mode === "2d" && !prefersReducedMotion()) {
-      setTurnDragOffset(drag.direction === 1 ? -progress * 48 : progress * 48);
+      setTurnDragOffset((drag.direction === 1 ? -progress * 48 : progress * 48) * readingSign(appearance.readingDirection));
     }
   };
 
@@ -1776,6 +1781,20 @@ export default function PrivatePdfReaderModal({
                   aria-label="Book and light preferences"
                   className={`absolute right-0 top-full z-40 mt-2 w-64 space-y-3 rounded-xl border p-3 text-xs backdrop-blur-md ${chrome.popover}`}
                 >
+                  <label className="flex items-center justify-between gap-2">
+                    <span>Reading direction</span>
+                    <select
+                      aria-label="Reading direction"
+                      value={appearance.readingDirection}
+                      onChange={(event) => setAppearance((prev) => ({
+                        ...prev, readingDirection: event.target.value === "rtl" ? "rtl" : "ltr",
+                      }))}
+                      className={`rounded-md border px-2 py-1 ${chrome.popover}`}
+                    >
+                      <option value="ltr">LTR</option>
+                      <option value="rtl">RTL</option>
+                    </select>
+                  </label>
                   <div className="space-y-1.5">
                     <div className={`flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.12em] ${chrome.popoverLabel}`}>
                       <span>View angle</span>
@@ -2367,9 +2386,10 @@ export default function PrivatePdfReaderModal({
           variant="ghost"
           disabled={page <= 1 || Boolean(error)}
           onClick={() => navigate(-step)}
+          aria-keyshortcuts={appearance.readingDirection === "rtl" ? "ArrowRight" : "ArrowLeft"}
           className={chrome.btnText}
         >
-          <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+          <ChevronLeft className={`h-4 w-4 ${appearance.readingDirection === "rtl" ? "rotate-180" : ""}`} aria-hidden="true" />
           <span>Previous</span>
         </Button>
         <span className={`tabular-nums ${chrome.muted}`}>
@@ -2382,10 +2402,11 @@ export default function PrivatePdfReaderModal({
           variant="ghost"
           disabled={page >= numPages || Boolean(error)}
           onClick={() => navigate(step)}
+          aria-keyshortcuts={appearance.readingDirection === "rtl" ? "ArrowLeft" : "ArrowRight"}
           className={chrome.btnText}
         >
           <span>Next</span>
-          <ChevronRight className="h-4 w-4" aria-hidden="true" />
+          <ChevronRight className={`h-4 w-4 ${appearance.readingDirection === "rtl" ? "rotate-180" : ""}`} aria-hidden="true" />
         </Button>
         {closingFlush || annPersist.saving ? (
           <span className={chrome.subtle}>Saving marks…</span>
