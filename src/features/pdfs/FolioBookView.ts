@@ -4,6 +4,7 @@ import {
   TOOL_DEFAULTS,
   clampNorm,
   generateStrokeId,
+  eraseStrokesFromPages,
   hitTestStroke,
   renderStrokesOnCanvas,
   type AnnotationTool,
@@ -89,7 +90,7 @@ export interface FolioBookOptions {
   onPageChange: (page: number) => void;
   onZoomChange?: (zoom: number) => void;
   onCommitStroke?: (page: number, stroke: PDFAnnotationStroke) => void;
-  onEraseStroke?: (page: number, strokeId: string) => void;
+  onEraseStrokes?: (erased: ReadonlyMap<number, ReadonlySet<string>>) => void;
   onRenderError?: (message: string | null) => void;
   onWebGLUnavailable?: () => void;
 }
@@ -363,7 +364,8 @@ export class FolioBookView {
   private onPageChange: (page: number) => void;
   private onZoomChange?: (zoom: number) => void;
   private onCommitStroke?: (page: number, stroke: PDFAnnotationStroke) => void;
-  private onEraseStroke?: (page: number, strokeId: string) => void;
+  private onEraseStrokes?: FolioBookOptions["onEraseStrokes"];
+  private erasedStrokes = new Map<number, Set<string>>();
   private onRenderError?: (message: string | null) => void;
   private rafId = 0;
   private dirty = 8;
@@ -435,7 +437,7 @@ export class FolioBookView {
     this.onPageChange = opts.onPageChange;
     this.onZoomChange = opts.onZoomChange;
     this.onCommitStroke = opts.onCommitStroke;
-    this.onEraseStroke = opts.onEraseStroke;
+    this.onEraseStrokes = opts.onEraseStrokes;
     this.onRenderError = opts.onRenderError;
 
     this.look = {
@@ -660,7 +662,7 @@ export class FolioBookView {
   }
 
   private inkTexture(page: number): THREE.CanvasTexture | null {
-    const strokes = this.annotations[String(page)];
+    const strokes = this.annotations[String(page)]?.filter((stroke) => !this.erasedStrokes.get(page)?.has(stroke.id));
     const hasLive = this.liveStroke && this.liveStroke.page === page;
     if ((!strokes || strokes.length === 0) && !hasLive) {
       const existing = this.inkLayers.get(page);
@@ -696,7 +698,7 @@ export class FolioBookView {
       if (!layer.dirty) continue;
       const { ctx, canvas } = layer;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      const strokes = this.annotations[String(page)];
+      const strokes = this.annotations[String(page)]?.filter((stroke) => !this.erasedStrokes.get(page)?.has(stroke.id));
       if (strokes && strokes.length > 0) {
         renderStrokesOnCanvas(ctx, canvas.width, canvas.height, strokes);
       }
@@ -1592,13 +1594,28 @@ export class FolioBookView {
   }
 
   private tryEraseAt(page: number, u: number, v: number) {
-    const list = this.annotations[String(page)];
+    const list = this.annotations[String(page)]?.filter((stroke) => !this.erasedStrokes.get(page)?.has(stroke.id));
     if (!list || list.length === 0) return;
     const id = hitTestStroke(list, u, v);
     if (id && id !== this.lastErasedId) {
       this.lastErasedId = id;
-      this.onEraseStroke?.(page, id);
+      const erased = this.erasedStrokes.get(page) ?? new Set<string>();
+      erased.add(id);
+      this.erasedStrokes.set(page, erased);
+      this.markInkDirty(page);
     }
+  }
+
+  private finishEraseGesture(cancelled: boolean) {
+    const erased = this.erasedStrokes;
+    this.erasedStrokes = new Map();
+    this.lastErasedId = null;
+    if (!cancelled && erased.size > 0 && this.onEraseStrokes) {
+      // Retain the visual result until React delivers the committed snapshot.
+      this.annotations = eraseStrokesFromPages(this.annotations, erased);
+      this.onEraseStrokes(erased);
+    }
+    for (const page of erased.keys()) this.markInkDirty(page);
   }
 
   bookPoint(clientX: number, clientY: number): { x: number; y: number } | null {
@@ -1915,7 +1932,7 @@ export class FolioBookView {
       return;
     }
     if (st.mode === "erase") {
-      this.lastErasedId = null;
+      this.finishEraseGesture(e.type === "pointercancel");
       this.renderer.domElement.style.cursor = "crosshair";
       this.invalidate(4);
       return;
