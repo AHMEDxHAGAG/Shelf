@@ -35,6 +35,7 @@ import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import type { AccountInfo } from "@/auth/AuthProvider";
 import { Shelf3D } from "@/features/shelf/Shelf3D";
+import { StarRatingDisplay } from "@/features/reviews";
 import type { Card } from "@/features/shelf/types";
 import { ShelfBrand } from "@/features/spaces/ShelfBookplate";
 import { resizeCover } from "@/lib/images";
@@ -997,6 +998,11 @@ function SelectedBookPanel({
   const canJumpToSpace =
     mode === "self" && Boolean(book.space_id && (onOpenBook || onOpenSpace));
   const finishedMonthYear = formatMonthYear(book.finished_at);
+  const [spoilerRevealed, setSpoilerRevealed] = useState(false);
+
+  useEffect(() => {
+    setSpoilerRevealed(false);
+  }, [book.book_id]);
 
   return (
     <aside
@@ -1057,7 +1063,40 @@ function SelectedBookPanel({
             {mode === "self" && spaceName ? (
               <span className="text-muted/80">Space: {spaceName}</span>
             ) : null}
+            {typeof book.my_rating === "number" ? (
+              <StarRatingDisplay rating={book.my_rating} size="sm" />
+            ) : null}
           </div>
+
+          {book.my_review ? (
+            book.my_review_spoilers && !spoilerRevealed ? (
+              <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-[var(--shelf-warning-border)] bg-[var(--shelf-warning-soft)] px-3 py-1.5 text-xs text-warning-text">
+                <span>Review contains spoilers</span>
+                <button
+                  type="button"
+                  onClick={() => setSpoilerRevealed(true)}
+                  className="font-semibold hover:underline"
+                >
+                  Show spoiler
+                </button>
+              </div>
+            ) : (
+              <div className="mt-2.5 space-y-1">
+                <p dir="auto" className="text-xs leading-relaxed whitespace-pre-line text-ink/85 wrap-anywhere">
+                  {book.my_review}
+                </p>
+                {book.my_review_spoilers ? (
+                  <button
+                    type="button"
+                    onClick={() => setSpoilerRevealed(false)}
+                    className="text-[11px] font-medium text-warning-text hover:underline"
+                  >
+                    Hide spoiler
+                  </button>
+                ) : null}
+              </div>
+            )
+          ) : null}
 
           {mode === "self" ? (
             <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -2239,6 +2278,9 @@ export function PortfolioPage({
                                     />
                                     <span className="truncate">{formatCompletionLine(book)}</span>
                                   </p>
+                                  {typeof book.my_rating === "number" ? (
+                                    <StarRatingDisplay rating={book.my_rating} size="sm" className="pt-0.5" />
+                                  ) : null}
                                 </div>
                               </button>
                             </article>

@@ -49,6 +49,7 @@ import { handleTabKeys } from "@/ui/tabKeys";
 import { DeleteEditionDialog, EditEditionModal } from "./EditionDialogs";
 import { PageBookmark } from "./PageBookmark";
 import { PrivatePdfPanel } from "@/features/pdfs";
+import { BookReviewsSection } from "@/features/reviews";
 import {
   READING_STATUS_META,
   READING_STATUS_OPTIONS,
@@ -2582,6 +2583,15 @@ export function BookDetailDialog({
 
               {showAllReaders && visibleReaders.length === 0 ? (
                 <p className="py-4 text-xs text-muted">No matching readers.</p>
+              ) : null}
+
+              {spaceId && book ? (
+                <BookReviewsSection
+                  spaceId={spaceId}
+                  bookId={book.id}
+                  currentUserId={currentUserId}
+                  onOpenPortfolio={onOpenPortfolio}
+                />
               ) : null}
             </section>
 

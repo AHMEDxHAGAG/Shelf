@@ -822,6 +822,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/spaces/{spaceId}/books/{bookId}/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        /** Get book ratings and reviews */
+        get: operations["getBookReviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/books/{bookId}/reviews/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Create or update my book review */
+        put: operations["upsertMyBookReview"];
+        post?: never;
+        /**
+         * Delete my book review
+         * @description Deletes the authenticated member's rating and review for the book. Idempotent when no review exists.
+         */
+        delete: operations["deleteMyBookReview"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters/{chapterId}/check": {
         parameters: {
             query?: never;
@@ -1152,6 +1200,12 @@ export interface components {
             pinned?: boolean;
             /** @description Whether this book is hidden from the public portfolio. Owner view only. */
             hidden?: boolean;
+            /** @description The portfolio owner's personal rating for this book, when present. */
+            my_rating?: number;
+            /** @description The portfolio owner's written review for this book, when non-empty. */
+            my_review?: string;
+            /** @description Whether the portfolio owner's written review is marked as containing spoilers. */
+            my_review_spoilers?: boolean;
         };
         PortfolioStats: {
             books_finished: number;
@@ -1454,6 +1508,34 @@ export interface components {
         Progress: {
             readers: components["schemas"]["Reader"][];
             mine: components["schemas"]["Mine"] | null;
+        };
+        BookReview: {
+            user_id: string;
+            display_name: string;
+            avatar_url: string | null;
+            /** @description Public reading portfolio handle. Only exposed when portfolio_public is true. */
+            handle: string | null;
+            rating: number;
+            body: string;
+            has_spoilers: boolean;
+            version: components["schemas"]["Version"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        BookReviews: {
+            average_rating: number | null;
+            rating_count: number;
+            mine: components["schemas"]["BookReview"] | null;
+            reviews: components["schemas"]["BookReview"][];
+        };
+        UpsertReview: {
+            rating: number;
+            body?: string;
+            has_spoilers?: boolean;
+            /** @description Optional optimistic concurrency version. Use "0" to require creating a new review. */
+            version?: string;
         };
         Card: {
             /** Format: uuid */
@@ -4382,6 +4464,108 @@ export interface operations {
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getBookReviews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Space average rating, count, active member reviews, and the actor's review when present. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookReviews"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    upsertMyBookReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertReview"];
+            };
+        };
+        responses: {
+            /** @description The saved review for the authenticated member. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookReview"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteMyBookReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Review deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
             404: components["responses"]["Unavailable"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
