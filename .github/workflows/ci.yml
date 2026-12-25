@@ -100,6 +100,17 @@ jobs:
       - name: Build production bundle
         run: npm run build
 
+      - name: Check dark-page ink in Chromium WebGL
+        run: npm run test:reader-contrast
+
+      - name: Upload dark-page ink screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reader-dark-ink
+          path: test-results/reader-dark-ink.png
+          if-no-files-found: ignore
+
   contract:
     name: OpenAPI Contract Lint
     runs-on: ubuntu-latest
