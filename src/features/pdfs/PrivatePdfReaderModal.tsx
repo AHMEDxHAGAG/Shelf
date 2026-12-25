@@ -875,6 +875,7 @@ export default function PrivatePdfReaderModal({
         folioSyncedZoomRef.current = nextZoom;
         setZoom(nextZoom);
       },
+      onTiltChange: (tiltDeg) => setAppearance((prev) => ({ ...prev, tiltDeg })),
       onCommitStroke: (strokePage, stroke) => {
         applyAnnotationMutationRef.current?.((prev) => {
           const key = String(strokePage);

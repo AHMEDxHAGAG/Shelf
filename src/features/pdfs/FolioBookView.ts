@@ -90,6 +90,7 @@ export interface FolioBookOptions {
   maxCanvasPixels: number;
   onPageChange: (page: number) => void;
   onZoomChange?: (zoom: number) => void;
+  onTiltChange?: (tiltDeg: number) => void;
   onCommitStroke?: (page: number, stroke: PDFAnnotationStroke) => void;
   onEraseStroke?: (page: number, strokeId: string) => void;
   onRenderError?: (message: string | null) => void;
@@ -364,6 +365,7 @@ export class FolioBookView {
 
   private onPageChange: (page: number) => void;
   private onZoomChange?: (zoom: number) => void;
+  private onTiltChange?: (tiltDeg: number) => void;
   private onCommitStroke?: (page: number, stroke: PDFAnnotationStroke) => void;
   private onEraseStroke?: (page: number, strokeId: string) => void;
   private onRenderError?: (message: string | null) => void;
@@ -436,6 +438,7 @@ export class FolioBookView {
     this.lastReportedZoom = this.zoomLevel;
     this.onPageChange = opts.onPageChange;
     this.onZoomChange = opts.onZoomChange;
+    this.onTiltChange = opts.onTiltChange;
     this.onCommitStroke = opts.onCommitStroke;
     this.onEraseStroke = opts.onEraseStroke;
     this.onRenderError = opts.onRenderError;
@@ -1952,6 +1955,7 @@ export class FolioBookView {
       return;
     }
     if (st.mode === "tilt") {
+      this.onTiltChange?.(this.look.tiltDeg);
       this.renderer.domElement.style.cursor = this.zoomed ? "grab" : "default";
       this.invalidate(4);
       return;
