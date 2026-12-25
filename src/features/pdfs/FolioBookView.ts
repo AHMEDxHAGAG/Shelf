@@ -59,6 +59,8 @@ export interface FolioBookAppearance {
   material: FolioBindingMaterial;
   cloth: string;
   paper: FolioPaperMood;
+  /** Camera viewing tilt in degrees: 0 = overhead top view (subtle 3D depth), 22 = classic desk angle. */
+  tiltDeg: number;
 }
 
 export interface FolioBookmarkEntry {
@@ -104,6 +106,20 @@ const ROOM_LIGHT_IDS = ["desk", "oil", "fire", "sun", "rain"] as const;
 const EDGE_BEYOND_CM = 2.5;
 const MIN_ZOOM = 0.75;
 const MAX_ZOOM = 2.5;
+const MIN_TILT_DEG = 0;
+const MAX_TILT_DEG = 32;
+export const DEFAULT_TILT_DEG = 22;
+export const FOLIO_VIEW_ANGLES: ReadonlyArray<{ label: string; tiltDeg: number }> = [
+  { label: "Overhead", tiltDeg: 0 },
+  { label: "Balanced", tiltDeg: 11 },
+  { label: "Classic", tiltDeg: 22 },
+];
+
+// Keep a tiny 1-degree pitch even at 0° overhead so spine curves, page-edge stacks, and shadows retain 3D depth.
+function tiltDegToPitchRad(tiltDeg: number): number {
+  const clamped = clamp(Number.isFinite(tiltDeg) ? tiltDeg : DEFAULT_TILT_DEG, MIN_TILT_DEG, MAX_TILT_DEG);
+  return -Math.max(1, clamped) * DEG;
+}
 
 export const FOLIO_CLOTH_SWATCHES: ReadonlyArray<{ hex: string; label: string }> = [
   { hex: "#5c1f22", label: "Morocco red" },
@@ -310,10 +326,13 @@ export class FolioBookView {
   private toneSamples: Array<[number, number, number]> = [];
   private innerSamples: Array<[number, number]> = [];
 
-  // Damped zoom & pan state (mirrors Folio reader-view.js)
+  // Damped zoom, pan & viewing tilt state (mirrors Folio reader-view.js)
   private zoomLevel = 1;
   private zoomTarget = 1;
   private zoomVel = { v: 0 };
+  private pitch = READ_PITCH;
+  private pitchTarget = READ_PITCH;
+  private pitchVel = { v: 0 };
   private pan = new THREE.Vector2();
   private panTarget = new THREE.Vector2();
   private panVelX = { v: 0 };
@@ -333,7 +352,7 @@ export class FolioBookView {
 
   private pointerState: {
     pointerId: number;
-    mode: "turn-pending" | "turn-drag" | "pan";
+    mode: "turn-pending" | "turn-drag" | "pan" | "tilt";
     startX: number;
     startY: number;
     lastX: number;
@@ -342,6 +361,7 @@ export class FolioBookView {
     vx: number;
     dir: 1 | -1;
     panStart: THREE.Vector2;
+    tiltStartDeg: number;
   } | null = null;
 
   private _plane = new THREE.Plane();
@@ -389,7 +409,9 @@ export class FolioBookView {
       material: opts.appearance?.material ?? "cloth",
       cloth: opts.appearance?.cloth ?? pickDefaultCloth(opts.bookId),
       paper: opts.appearance?.paper ?? "wove",
+      tiltDeg: clamp(opts.appearance?.tiltDeg ?? DEFAULT_TILT_DEG, MIN_TILT_DEG, MAX_TILT_DEG),
     };
+    this.pitch = this.pitchTarget = tiltDegToPitchRad(this.look.tiltDeg);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -661,15 +683,15 @@ export class FolioBookView {
     const tanH = Math.tan((this.camera.fov * DEG) / 2);
     // Reserve generous top headroom when a candle/oil/banker's lamp stands above the book,
     // and room above the head edge for bookmark flags.
-    const lampPad = this.hasTableLamp() ? Math.max(24, H * 0.08) : 0;
+    const lampPad = this.hasTableLamp() ? Math.max(20, H * 0.065) : 0;
     const flagPad = this.flags.length > 0 ? 18 : 0;
-    const padX = Math.max(40, W * 0.07);
-    const padTop = Math.max(30, H * 0.065) + lampPad + flagPad;
-    const padBottom = Math.max(28, H * 0.06);
+    const padX = Math.max(36, W * 0.065);
+    const padTop = Math.max(26, H * 0.055) + lampPad + flagPad;
+    const padBottom = Math.max(24, H * 0.05);
     const availW = Math.max(120, W - 2 * padX);
     const availH = Math.max(120, H - padTop - padBottom);
     const openW = 2 * (this.d.Wp + this.d.ov + this.reach) + 1.0;
-    const projH = this.d.Hc * Math.cos(READ_PITCH) + this.d.tp * 0.4 + 1.6;
+    const projH = this.d.Hc * Math.cos(this.pitch) + this.d.tp * Math.abs(Math.sin(this.pitch)) * 0.9 + 1.4;
     const need = Math.max(
       projH / ((2 * tanH * availH) / H),
       openW / ((2 * tanH * (W / H) * availW) / W),
@@ -707,7 +729,7 @@ export class FolioBookView {
   private placeReadingPose() {
     const fit = this.fullFit();
     this.root.position.copy(fit.pos);
-    this._e.set(READ_PITCH, 0, 0);
+    this._e.set(this.pitch, 0, 0);
     this._q.setFromEuler(this._e);
     this.root.quaternion.copy(this._q);
     this.root.scale.setScalar(fit.scale);
@@ -715,7 +737,7 @@ export class FolioBookView {
 
   private placeLightFrame() {
     const fit = this.currentFit || this.fullFit();
-    this._e.set(READ_PITCH, 0, 0);
+    this._e.set(this.pitch, 0, 0);
     this._q.setFromEuler(this._e);
     this.lightFrame.matrix
       .compose(fit.pos, this._q, this._v.setScalar(fit.scale))
@@ -891,22 +913,55 @@ export class FolioBookView {
     this.invalidate(8);
   }
 
+  setTiltDeg(tiltDeg: number, immediate = false) {
+    if (this.disposed) return;
+    const nextDeg = clamp(
+      Number.isFinite(tiltDeg) ? tiltDeg : DEFAULT_TILT_DEG,
+      MIN_TILT_DEG,
+      MAX_TILT_DEG,
+    );
+    this.look = { ...this.look, tiltDeg: nextDeg };
+    const nextPitch = tiltDegToPitchRad(nextDeg);
+    this.pitchTarget = nextPitch;
+    if (immediate || prefersReducedMotion()) {
+      this.pitch = nextPitch;
+      this.pitchVel.v = 0;
+      this.placeReadingPose();
+      this.placeLightFrame();
+      this.rigNow();
+      this.lightStale = true;
+    }
+    this.invalidate(10);
+  }
+
   setAppearance(appearance: Partial<FolioBookAppearance>) {
     if (this.disposed) return;
+    const nextTilt = clamp(
+      appearance.tiltDeg ?? this.look.tiltDeg,
+      MIN_TILT_DEG,
+      MAX_TILT_DEG,
+    );
     const next: FolioBookAppearance = {
       material: appearance.material ?? this.look.material,
       cloth: appearance.cloth ?? this.look.cloth,
       paper: appearance.paper ?? this.look.paper,
+      tiltDeg: nextTilt,
     };
-    if (
-      next.material === this.look.material &&
-      next.cloth === this.look.cloth &&
-      next.paper === this.look.paper
-    ) {
+    const visualChanged =
+      next.material !== this.look.material ||
+      next.cloth !== this.look.cloth ||
+      next.paper !== this.look.paper;
+    const tiltChanged = Math.abs(next.tiltDeg - this.look.tiltDeg) > 0.05;
+    if (!visualChanged && !tiltChanged) {
       return;
     }
     this.look = next;
-    this.applyAppearanceUniforms();
+    if (visualChanged) {
+      this.applyAppearanceUniforms();
+    }
+    if (tiltChanged) {
+      this.setTiltDeg(next.tiltDeg, false);
+    }
   }
 
   setBookmarks(bookmarks: FolioBookmarkEntry[]) {
@@ -1435,6 +1490,13 @@ export class FolioBookView {
       st.lastY = e.clientY;
       st.lastT = now;
 
+      if (st.mode === "tilt") {
+        const nextTilt = clamp(st.tiltStartDeg + (e.clientY - st.startY) * 0.14, MIN_TILT_DEG, MAX_TILT_DEG);
+        this.setTiltDeg(nextTilt, false);
+        this.renderer.domElement.style.cursor = "ns-resize";
+        return;
+      }
+
       if (st.mode === "pan") {
         const wpp = this.worldPerPx(this.zoomTarget);
         this.panTarget.x = st.panStart.x - (e.clientX - st.startX) * wpp;
@@ -1503,7 +1565,34 @@ export class FolioBookView {
   };
 
   private onPointerDown = (e: PointerEvent) => {
-    if (this.disposed || e.button !== 0 || !this.canTurn()) return;
+    if (this.disposed || !this.canTurn()) return;
+
+    // Shift + drag (or middle-button drag) tilts smoothly between overhead top view and classic angle.
+    if (e.button === 1 || (e.button === 0 && e.shiftKey)) {
+      e.preventDefault();
+      this.pointerState = {
+        pointerId: e.pointerId,
+        mode: "tilt",
+        startX: e.clientX,
+        startY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        lastT: performance.now(),
+        vx: 0,
+        dir: 1,
+        panStart: this.panTarget.clone(),
+        tiltStartDeg: this.look.tiltDeg,
+      };
+      this.renderer.domElement.style.cursor = "ns-resize";
+      try {
+        this.renderer.domElement.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic capture failures.
+      }
+      return;
+    }
+
+    if (e.button !== 0) return;
 
     // Clicking a red paper bookmark flag jumps directly to that spread.
     const flag = this.pickFlag(e.clientX, e.clientY);
@@ -1526,6 +1615,7 @@ export class FolioBookView {
         vx: 0,
         dir: 1,
         panStart: this.panTarget.clone(),
+        tiltStartDeg: this.look.tiltDeg,
       };
       this.renderer.domElement.style.cursor = "grabbing";
       try {
@@ -1558,6 +1648,7 @@ export class FolioBookView {
       vx: 0,
       dir,
       panStart: this.panTarget.clone(),
+      tiltStartDeg: this.look.tiltDeg,
     };
     try {
       this.renderer.domElement.setPointerCapture(e.pointerId);
@@ -1574,6 +1665,11 @@ export class FolioBookView {
       this.renderer.domElement.releasePointerCapture(e.pointerId);
     } catch {
       // Ignore synthetic release failures.
+    }
+    if (st.mode === "tilt") {
+      this.renderer.domElement.style.cursor = this.zoomed ? "grab" : "default";
+      this.invalidate(4);
+      return;
     }
     if (st.mode === "pan") {
       this.renderer.domElement.style.cursor = this.zoomed ? "grab" : "default";
@@ -1684,19 +1780,23 @@ export class FolioBookView {
     this.lastTime = now;
     this.app.clock += dt;
 
-    // Smooth damped zoom & pan.
+    // Smooth damped zoom, pan & camera viewing tilt.
     const nextZoom = smoothDamp(this.zoomLevel, this.zoomTarget, this.zoomVel, 0.12, dt);
     const nextPanX = smoothDamp(this.pan.x, this.panTarget.x, this.panVelX, 0.12, dt);
     const nextPanY = smoothDamp(this.pan.y, this.panTarget.y, this.panVelY, 0.12, dt);
+    const nextPitch = smoothDamp(this.pitch, this.pitchTarget, this.pitchVel, 0.14, dt);
     if (
       Math.abs(nextZoom - this.zoomLevel) > 1e-4 ||
       Math.abs(nextPanX - this.pan.x) > 1e-4 ||
-      Math.abs(nextPanY - this.pan.y) > 1e-4
+      Math.abs(nextPanY - this.pan.y) > 1e-4 ||
+      Math.abs(nextPitch - this.pitch) > 1e-4
     ) {
       this.zoomLevel = nextZoom;
       this.pan.set(nextPanX, nextPanY);
+      this.pitch = nextPitch;
       this.placeReadingPose();
       this.placeLightFrame();
+      this.rigNow();
       this.invalidate(2);
     }
     if (this.zoomSettleAt > 0 && this.app.clock >= this.zoomSettleAt) {
