@@ -28,6 +28,7 @@ import (
 	"github.com/AHMEDxHAGAG/Shelf/internal/providers"
 	"github.com/AHMEDxHAGAG/Shelf/internal/reviews"
 	"github.com/AHMEDxHAGAG/Shelf/internal/spaces"
+	"github.com/AHMEDxHAGAG/Shelf/internal/study"
 )
 
 type verifyFunc func(context.Context, string) (string, error)
@@ -355,6 +356,7 @@ func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *htt
 		reviews.Register(router, database)
 		discussions.Register(router, database)
 		goals.Register(router, database)
+		study.Register(router, database)
 		portfolio.Register(router, database)
 		origin := func(r *http.Request) string {
 			if proxy == nil {

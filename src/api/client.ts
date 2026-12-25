@@ -27,6 +27,7 @@ const shelfErrorCodes = {
   last_owner: true,
   last_edition: true,
   stale_version: true,
+  active_session_exists: true,
   handle_taken: true,
   too_large: true,
   unsupported_media: true,

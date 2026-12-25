@@ -8,7 +8,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { ArrowLeftRight, ArrowRight, Bell, BookOpen, ChevronDown, FolderOpen, Keyboard, Library, List, Mail, Pencil, Plus, Search, Settings2, Trash2, Users, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, Bell, BookOpen, ChevronDown, FolderOpen, Keyboard, Library, List, Mail, Pencil, Plus, Search, Settings2, Timer, Trash2, Trophy, Users, Volume2, VolumeX } from "lucide-react";
 import { animate } from "motion";
 import { ApiError, api, onSessionInvalidated } from "@/api/client";
 import type { components } from "@/api/generated/schema";
@@ -55,6 +55,12 @@ import {
   ShelfBrandNavigationProvider,
   SpaceSwitcher,
 } from "@/features/spaces";
+import {
+  SpaceStudyLeaderboard,
+  StudyTimerPanel,
+  formatClock,
+  useStudyTimer,
+} from "@/features/study";
 import { TrashPanel, useTrashCount } from "@/features/trash";
 import { createBookSounds, prefersReducedMotion, type BookSounds } from "@/lib/audio";
 import { useShelfPolling, type ShelfCache } from "@/queries/useShelfPolling";
@@ -82,7 +88,7 @@ type Space = components["schemas"]["Space"];
 type Profile = components["schemas"]["Profile"];
 type Invite = components["schemas"]["Invite"];
 type Card = components["schemas"]["Card"];
-type ModalPanel = "rename" | "delete-space" | "transfer" | "activity" | "collections";
+type ModalPanel = "rename" | "delete-space" | "transfer" | "activity" | "collections" | "study-timer" | "study-leaderboard";
 type Panel = RoutePanel | ModalPanel;
 type ShelfView = "shelf" | "index";
 type Navigation = ReturnType<typeof useShelfRoute>["navigate"];
@@ -703,6 +709,8 @@ function SpaceWorkspace({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const shortcutsButtonRef = useRef<HTMLButtonElement>(null);
   const activityButtonRef = useRef<HTMLButtonElement>(null);
+  const studyTimerButtonRef = useRef<HTMLButtonElement>(null);
+  const leaderboardButtonRef = useRef<HTMLButtonElement>(null);
   const manageRef = useRef<HTMLDivElement>(null);
   const manageButtonRef = useRef<HTMLButtonElement>(null);
   const manageMenuRef = useRef<HTMLDivElement>(null);
@@ -715,6 +723,8 @@ function SpaceWorkspace({
   const closeSoundRef = useRef(onBookCloseSound);
   const lastMemberRevision = useRef<string>(null);
   const lostAccess = unavailable || directory.unavailable;
+  const studyTimer = useStudyTimer({ enabled: !lostAccess, spaceId: space.id });
+  const [leaderboardRefreshKey, setLeaderboardRefreshKey] = useState(0);
   const canSeeInvites = flags.can_invite || membership.is_owner;
   const canExportCatalog = membership.is_owner || flags.can_edit_books;
   const canTransferCatalog = canExportCatalog || flags.can_add_books;
@@ -1300,6 +1310,41 @@ function SpaceWorkspace({
           )}
 
           <Button
+            ref={studyTimerButtonRef}
+            size="sm"
+            variant={studyTimer.session ? "secondary" : "ghost"}
+            aria-label={
+              studyTimer.session
+                ? `Study timer, ${formatClock(studyTimer.elapsedSeconds)}`
+                : "Study timer"
+            }
+            title="Study timer"
+            onClick={() => setModalPanel("study-timer")}
+            className={
+              studyTimer.session
+                ? "gap-1.5 border-accent/35 bg-accent/[0.08] px-2.5 text-xs font-semibold text-accent shadow-none tabular-nums"
+                : "gap-1.5 px-2.5 text-xs font-medium text-muted hover:text-ink"
+            }
+          >
+            <Timer size={15} aria-hidden="true" />
+            <span className="font-mono tabular-nums">
+              {studyTimer.session ? formatClock(studyTimer.elapsedSeconds) : "Study"}
+            </span>
+          </Button>
+
+          <Button
+            ref={leaderboardButtonRef}
+            size="sm"
+            variant="ghost"
+            aria-label="Study leaderboard"
+            title="Study leaderboard"
+            onClick={() => setModalPanel("study-leaderboard")}
+            className="px-2 text-muted hover:text-ink"
+          >
+            <Trophy size={16} aria-hidden="true" />
+          </Button>
+
+          <Button
             ref={activityButtonRef}
             size="sm"
             variant="ghost"
@@ -1605,6 +1650,46 @@ function SpaceWorkspace({
               closePanel();
               selectBook(bookId);
             }}
+          />
+        </Dialog>
+      )}
+      {!selectedBookId && panel === "study-timer" && (
+        <Dialog open onClose={() => closePanel()} returnFocusRef={studyTimerButtonRef} title="Study timer" size="md">
+          <StudyTimerPanel
+            session={studyTimer.session}
+            elapsedSeconds={studyTimer.elapsedSeconds}
+            shareStudyTime={studyTimer.shareStudyTime}
+            history={studyTimer.history}
+            busy={studyTimer.busy}
+            error={studyTimer.error}
+            onStart={(label) => studyTimer.start(label)}
+            onPause={() => studyTimer.pause()}
+            onResume={() => studyTimer.resume()}
+            onFinish={async () => {
+              const finished = await studyTimer.finish();
+              if (finished) {
+                setLeaderboardRefreshKey((k) => k + 1);
+                showToast("Study session saved");
+              }
+              return finished;
+            }}
+            onTogglePrivacy={async (nextShare) => {
+              const updated = await studyTimer.setPrivacy(nextShare);
+              if (updated !== null) {
+                setLeaderboardRefreshKey((k) => k + 1);
+                showToast(updated ? "Study time shared on leaderboards" : "Study time hidden from leaderboards");
+              }
+              return updated;
+            }}
+          />
+        </Dialog>
+      )}
+      {!selectedBookId && panel === "study-leaderboard" && (
+        <Dialog open onClose={() => closePanel()} returnFocusRef={leaderboardButtonRef} title="Study leaderboard" size="md">
+          <SpaceStudyLeaderboard
+            spaceId={space.id}
+            currentUserId={profile.id}
+            refreshKey={leaderboardRefreshKey}
           />
         </Dialog>
       )}
