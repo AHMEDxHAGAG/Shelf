@@ -45,12 +45,15 @@ func (r routes) rename(w http.ResponseWriter, req *http.Request) {
 		}
 		nextName := strings.TrimSpace(input.Name)
 		if nextName == currentName {
-			space = Space{ID: id, Name: currentName, Revision: httpx.Version(current), Membership: member}
-			return nil
+			space, err = Load(ctx, tx, id, member)
+			return err
 		}
-		space = Space{ID: id, Name: nextName, Membership: member}
-		return tx.QueryRow(ctx, `UPDATE shelf.spaces SET name=$2, revision=revision+1
-			WHERE id=$1 RETURNING revision::text`, id, space.Name).Scan(&space.Revision)
+		if _, err := tx.Exec(ctx, `UPDATE shelf.spaces SET name=$2, revision=revision+1
+			WHERE id=$1`, id, nextName); err != nil {
+			return err
+		}
+		space, err = Load(ctx, tx, id, member)
+		return err
 	})
 	if err != nil {
 		httpx.WriteError(w, req, policy.Missing(err))
@@ -155,11 +158,14 @@ func (r routes) depart(w http.ResponseWriter, req *http.Request, target string, 
 				return false, err
 			}
 		}
-		_, err := tx.Exec(ctx, `UPDATE shelf.members SET left_at=now(), is_owner=false,
+		_, err := tx.Exec(ctx, `UPDATE shelf.members SET left_at=now(), room_slot=NULL, is_owner=false,
 			can_add_books=false, can_edit_books=false, can_delete_books=false,
 			can_invite=false, can_track_progress=false, version=version+1
 			WHERE space_id=$1 AND user_id=$2`, id, target)
 		if err != nil {
+			return false, err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM shelf.presence_leases WHERE space_id=$1 AND user_id=$2`, id, target); err != nil {
 			return false, err
 		}
 		return true, revokeOutstanding(ctx, tx, id, target)

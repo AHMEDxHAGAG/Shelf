@@ -24,6 +24,7 @@ import (
 	"github.com/AHMEDxHAGAG/Shelf/internal/pdfs"
 	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
 	"github.com/AHMEDxHAGAG/Shelf/internal/portfolio"
+	"github.com/AHMEDxHAGAG/Shelf/internal/presence"
 	"github.com/AHMEDxHAGAG/Shelf/internal/progress"
 	"github.com/AHMEDxHAGAG/Shelf/internal/providers"
 	"github.com/AHMEDxHAGAG/Shelf/internal/reviews"
@@ -44,6 +45,7 @@ type RateLimitConfig struct {
 	ChapterSuggest httpx.RateLimitRule
 	ProviderSearch httpx.RateLimitRule
 	HeavyMutation  httpx.RateLimitRule
+	Presence       httpx.RateLimitRule
 }
 
 func DefaultRateLimitConfig() RateLimitConfig {
@@ -55,6 +57,7 @@ func DefaultRateLimitConfig() RateLimitConfig {
 		ChapterSuggest: httpx.RateLimitRule{Name: "chapter_suggest", Limit: 20, Window: time.Minute},
 		ProviderSearch: httpx.RateLimitRule{Name: "provider_search", Limit: 60, Window: time.Minute},
 		HeavyMutation:  httpx.RateLimitRule{Name: "heavy_mutation", Limit: 60, Window: time.Minute},
+		Presence:       httpx.RateLimitRule{Name: "presence", Limit: 180, Window: time.Minute},
 	}
 }
 
@@ -205,6 +208,8 @@ func matchRateLimitRule(cfg RateLimitConfig, r *http.Request) (httpx.RateLimitRu
 		return cfg.ChapterSuggest, true
 	case isRead && strings.HasPrefix(p, "/api/v1/spaces/") && (strings.HasSuffix(p, "/search") || strings.Contains(p, "/providers/")):
 		return cfg.ProviderSearch, true
+	case strings.HasPrefix(p, "/api/v1/spaces/") && (strings.HasSuffix(p, "/presence") || strings.Contains(p, "/presence/")):
+		return cfg.Presence, true
 	case isHeavyMutation(m, p):
 		return cfg.HeavyMutation, true
 	default:
@@ -350,6 +355,7 @@ func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *htt
 	if database != nil {
 		router := policy.Router{Mux: api, DB: database, Subject: auth.Subject}
 		spaces.Register(router, database)
+		presence.Register(router, database)
 		activity.Register(router, database)
 		books.Register(router, database)
 		progress.Register(router, database)

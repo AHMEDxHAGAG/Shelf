@@ -40,6 +40,7 @@ const invitePreviewBodyLimit = 4 << 10
 const columns = "id, creator, expires_at, revoked_at, max_uses, uses, created_at"
 
 var unavailable = &httpx.Error{Status: 404, Code: "invite_unavailable", Message: "The invite is unavailable."}
+var spaceFull = &httpx.Error{Status: 409, Code: "space_full", Message: "This space has all 20 members. A spot opens when someone leaves."}
 
 func scan(row pgx.Row) (Invite, error) {
 	var item Invite
@@ -304,16 +305,38 @@ func (r routes) accept(w http.ResponseWriter, req *http.Request) {
 		}
 		member, err := policy.Require(ctx, tx, id, sub, policy.Membership)
 		if errors.Is(err, httpx.Unavailable) {
+			var activeCount int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM shelf.members
+				WHERE space_id=$1 AND left_at IS NULL`, id).Scan(&activeCount); err != nil {
+				return err
+			}
+			if activeCount >= spaces.MaxSpaceMembers {
+				return spaceFull
+			}
+			var slot int
+			if err := tx.QueryRow(ctx, `SELECT s.slot
+				FROM generate_series(0, $2 - 1) AS s(slot)
+				WHERE NOT EXISTS (
+					SELECT 1 FROM shelf.members m
+					WHERE m.space_id=$1 AND m.left_at IS NULL AND m.room_slot=s.slot
+				)
+				ORDER BY s.slot
+				LIMIT 1`, id, spaces.MaxSpaceMembers).Scan(&slot); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return spaceFull
+				}
+				return err
+			}
 			// A bearer subject may accept before syncing their display profile.
 			// Profile sync replaces this default without affecting membership.
 			if _, err := tx.Exec(ctx, `INSERT INTO shelf.profiles (id,display_name)
 				VALUES ($1,'Shelf reader') ON CONFLICT (id) DO NOTHING`, sub); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO shelf.members (space_id,user_id,can_track_progress)
-				VALUES ($1,$2,true) ON CONFLICT (space_id,user_id) DO UPDATE SET left_at=NULL, joined_at=now(),
-				is_owner=false, can_add_books=false, can_edit_books=false, can_delete_books=false,
-				can_invite=false, can_track_progress=true, version=shelf.members.version+1`, id, sub); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO shelf.members (space_id,user_id,can_track_progress,room_slot)
+				VALUES ($1,$2,true,$3) ON CONFLICT (space_id,user_id) DO UPDATE SET left_at=NULL, joined_at=now(),
+				room_slot=$3, is_owner=false, can_add_books=false, can_edit_books=false, can_delete_books=false,
+				can_invite=false, can_track_progress=true, version=shelf.members.version+1`, id, sub, slot); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(ctx, "UPDATE shelf.invites SET uses=uses+1 WHERE id=$1", inviteID); err != nil {

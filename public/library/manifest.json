@@ -1,0 +1,5597 @@
+{
+  "schema_version": 1,
+  "units": "metres",
+  "coordinate_system": "gltf_y_up",
+  "source_master": "art/library/out/final/library.blend",
+  "assets": {
+    "room_glb": "/library/room.glb",
+    "reader_glb": "/library/reader.glb",
+    "poster": "/library/poster.webp"
+  },
+  "room_bounds": {
+    "min": [
+      0.0,
+      -0.08,
+      -6.38
+    ],
+    "max": [
+      18.8,
+      4.36,
+      13.2
+    ]
+  },
+  "landmarks": {
+    "stained_glass_center": [
+      -0.21,
+      2.09,
+      2.395
+    ],
+    "spiral_stair_axis": [
+      13.34,
+      0.0,
+      0.45
+    ],
+    "desk_R1": [
+      4.32,
+      0.012,
+      2.86
+    ],
+    "wingback_H4": [
+      15.78,
+      0.012,
+      3.29
+    ],
+    "globe_center": [
+      7.56,
+      1.54,
+      8.26
+    ],
+    "sconces": {
+      "sconce_west": [
+        0.57,
+        1.78,
+        6.76
+      ],
+      "sconce_lower_left": [
+        1.55,
+        1.43,
+        0.32
+      ],
+      "sconce_lower_right": [
+        9.4,
+        1.48,
+        0.3
+      ],
+      "sconce_upper_left": [
+        1.55,
+        3.67,
+        -0.58
+      ],
+      "sconce_upper_right": [
+        11.93,
+        3.67,
+        -0.58
+      ]
+    }
+  },
+  "cameras": {
+    "home": {
+      "id": "home",
+      "label": "Room overview",
+      "type": "ortho",
+      "position": [
+        19.4226,
+        17.6831,
+        21.9099
+      ],
+      "target": [
+        5.2205,
+        0.0,
+        2.2729
+      ],
+      "ortho_width": 17.77778,
+      "reference": "W"
+    },
+    "detail": {
+      "id": "detail",
+      "label": "Reading desks",
+      "type": "ortho",
+      "position": [
+        22.9649,
+        17.6831,
+        26.8037
+      ],
+      "target": [
+        8.7628,
+        0.0,
+        7.1668
+      ],
+      "ortho_width": 7.76688,
+      "reference": "D"
+    },
+    "eye_level": {
+      "id": "eye_level",
+      "label": "Eye level",
+      "type": "persp",
+      "position": [
+        13.5075,
+        1.6211,
+        9.7284
+      ],
+      "target": [
+        4.5405,
+        0.5903,
+        5.6175
+      ],
+      "fov": 41.54,
+      "lens_mm": 35.801,
+      "reference": "P"
+    },
+    "presets": [
+      {
+        "id": "home",
+        "label": "Home",
+        "type": "ortho",
+        "position": [
+          19.4226,
+          17.6831,
+          21.9099
+        ],
+        "target": [
+          5.2205,
+          0.0,
+          2.2729
+        ],
+        "ortho_width": 17.77778
+      },
+      {
+        "id": "stacks",
+        "label": "Stacks",
+        "type": "persp",
+        "position": [
+          5.6,
+          2.05,
+          5.2
+        ],
+        "target": [
+          4.8,
+          1.15,
+          -0.0
+        ],
+        "fov": 42
+      },
+      {
+        "id": "gallery",
+        "label": "Gallery",
+        "type": "persp",
+        "position": [
+          6.8,
+          3.65,
+          5.6
+        ],
+        "target": [
+          6.0,
+          3.15,
+          -0.8
+        ],
+        "fov": 40
+      },
+      {
+        "id": "desks",
+        "label": "Desks",
+        "type": "ortho",
+        "position": [
+          16.2,
+          12.6,
+          16.8
+        ],
+        "target": [
+          7.5,
+          0.4,
+          3.8
+        ],
+        "ortho_width": 9.8
+      },
+      {
+        "id": "lounge",
+        "label": "Lounge",
+        "type": "persp",
+        "position": [
+          12.2,
+          3.4,
+          13.2
+        ],
+        "target": [
+          8.0,
+          0.7,
+          9.8
+        ],
+        "fov": 42
+      }
+    ]
+  },
+  "bays": [
+    {
+      "id": "rear_bay_1",
+      "label": "North Stacks \u00b7 Bay 1",
+      "zone": "lower_rear",
+      "level": "lower",
+      "axis": "X",
+      "fill_order": 0,
+      "obstructed_by_rail": false,
+      "bounds": {
+        "min": [
+          1.835,
+          0.0,
+          -0.34
+        ],
+        "max": [
+          2.845,
+          1.96,
+          0.02
+        ]
+      },
+      "front_normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "camera": {
+        "position": [
+          2.46,
+          1.12,
+          2.05
+        ],
+        "target": [
+          2.34,
+          1.03,
+          -0.08
+        ],
+        "fov": 38
+      },
+      "rows": [
+        {
+          "id": "rear_bay_1_r3",
+          "row_index": 3,
+          "fill_order": 0,
+          "start": [
+            1.882,
+            1.169,
+            -0.025
+          ],
+          "end": [
+            2.798,
+            1.169,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 1.169,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_1_r2",
+          "row_index": 2,
+          "fill_order": 1,
+          "start": [
+            1.882,
+            0.801,
+            -0.025
+          ],
+          "end": [
+            2.798,
+            0.801,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.801,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_1_r4",
+          "row_index": 4,
+          "fill_order": 2,
+          "start": [
+            1.882,
+            1.537,
+            -0.025
+          ],
+          "end": [
+            2.798,
+            1.537,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 1.537,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_1_r1",
+          "row_index": 1,
+          "fill_order": 3,
+          "start": [
+            1.882,
+            0.433,
+            -0.025
+          ],
+          "end": [
+            2.798,
+            0.433,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.433,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_1_r0",
+          "row_index": 0,
+          "fill_order": 4,
+          "start": [
+            1.882,
+            0.065,
+            -0.025
+          ],
+          "end": [
+            2.798,
+            0.065,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.065,
+          "nominal_capacity": 18
+        }
+      ],
+      "nominal_capacity": 90
+    },
+    {
+      "id": "rear_bay_2",
+      "label": "North Stacks \u00b7 Bay 2",
+      "zone": "lower_rear",
+      "level": "lower",
+      "axis": "X",
+      "fill_order": 1,
+      "obstructed_by_rail": false,
+      "bounds": {
+        "min": [
+          2.845,
+          0.0,
+          -0.34
+        ],
+        "max": [
+          3.855,
+          1.96,
+          0.02
+        ]
+      },
+      "front_normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "camera": {
+        "position": [
+          3.47,
+          1.12,
+          2.05
+        ],
+        "target": [
+          3.35,
+          1.03,
+          -0.08
+        ],
+        "fov": 38
+      },
+      "rows": [
+        {
+          "id": "rear_bay_2_r3",
+          "row_index": 3,
+          "fill_order": 0,
+          "start": [
+            2.892,
+            1.169,
+            -0.025
+          ],
+          "end": [
+            3.808,
+            1.169,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 1.169,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_2_r2",
+          "row_index": 2,
+          "fill_order": 1,
+          "start": [
+            2.892,
+            0.801,
+            -0.025
+          ],
+          "end": [
+            3.808,
+            0.801,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.801,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_2_r4",
+          "row_index": 4,
+          "fill_order": 2,
+          "start": [
+            2.892,
+            1.537,
+            -0.025
+          ],
+          "end": [
+            3.808,
+            1.537,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 1.537,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_2_r1",
+          "row_index": 1,
+          "fill_order": 3,
+          "start": [
+            2.892,
+            0.433,
+            -0.025
+          ],
+          "end": [
+            3.808,
+            0.433,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.433,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_2_r0",
+          "row_index": 0,
+          "fill_order": 4,
+          "start": [
+            2.892,
+            0.065,
+            -0.025
+          ],
+          "end": [
+            3.808,
+            0.065,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.065,
+          "nominal_capacity": 18
+        }
+      ],
+      "nominal_capacity": 90
+    },
+    {
+      "id": "rear_bay_3",
+      "label": "North Stacks \u00b7 Bay 3",
+      "zone": "lower_rear",
+      "level": "lower",
+      "axis": "X",
+      "fill_order": 2,
+      "obstructed_by_rail": false,
+      "bounds": {
+        "min": [
+          4.425,
+          0.0,
+          -0.34
+        ],
+        "max": [
+          5.435,
+          1.96,
+          0.02
+        ]
+      },
+      "front_normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "camera": {
+        "position": [
+          5.05,
+          1.12,
+          2.05
+        ],
+        "target": [
+          4.93,
+          1.03,
+          -0.08
+        ],
+        "fov": 38
+      },
+      "rows": [
+        {
+          "id": "rear_bay_3_r3",
+          "row_index": 3,
+          "fill_order": 0,
+          "start": [
+            4.472,
+            1.169,
+            -0.025
+          ],
+          "end": [
+            5.388,
+            1.169,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 1.169,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_3_r2",
+          "row_index": 2,
+          "fill_order": 1,
+          "start": [
+            4.472,
+            0.801,
+            -0.025
+          ],
+          "end": [
+            5.388,
+            0.801,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.801,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_3_r4",
+          "row_index": 4,
+          "fill_order": 2,
+          "start": [
+            4.472,
+            1.537,
+            -0.025
+          ],
+          "end": [
+            5.388,
+            1.537,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 1.537,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_3_r1",
+          "row_index": 1,
+          "fill_order": 3,
+          "start": [
+            4.472,
+            0.433,
+            -0.025
+          ],
+          "end": [
+            5.388,
+            0.433,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.433,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_3_r0",
+          "row_index": 0,
+          "fill_order": 4,
+          "start": [
+            4.472,
+            0.065,
+            -0.025
+          ],
+          "end": [
+            5.388,
+            0.065,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.065,
+          "nominal_capacity": 18
+        }
+      ],
+      "nominal_capacity": 90
+    },
+    {
+      "id": "rear_bay_4",
+      "label": "North Stacks \u00b7 Bay 4",
+      "zone": "lower_rear",
+      "level": "lower",
+      "axis": "X",
+      "fill_order": 3,
+      "obstructed_by_rail": false,
+      "bounds": {
+        "min": [
+          5.435,
+          0.0,
+          -0.34
+        ],
+        "max": [
+          6.445,
+          1.96,
+          0.02
+        ]
+      },
+      "front_normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "camera": {
+        "position": [
+          6.06,
+          1.12,
+          2.05
+        ],
+        "target": [
+          5.94,
+          1.03,
+          -0.08
+        ],
+        "fov": 38
+      },
+      "rows": [
+        {
+          "id": "rear_bay_4_r3",
+          "row_index": 3,
+          "fill_order": 0,
+          "start": [
+            5.482,
+            1.169,
+            -0.025
+          ],
+          "end": [
+            6.398,
+            1.169,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 1.169,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_4_r2",
+          "row_index": 2,
+          "fill_order": 1,
+          "start": [
+            5.482,
+            0.801,
+            -0.025
+          ],
+          "end": [
+            6.398,
+            0.801,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.801,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_4_r4",
+          "row_index": 4,
+          "fill_order": 2,
+          "start": [
+            5.482,
+            1.537,
+            -0.025
+          ],
+          "end": [
+            6.398,
+            1.537,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 1.537,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_4_r1",
+          "row_index": 1,
+          "fill_order": 3,
+          "start": [
+            5.482,
+            0.433,
+            -0.025
+          ],
+          "end": [
+            6.398,
+            0.433,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.433,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_4_r0",
+          "row_index": 0,
+          "fill_order": 4,
+          "start": [
+            5.482,
+            0.065,
+            -0.025
+          ],
+          "end": [
+            6.398,
+            0.065,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.065,
+          "nominal_capacity": 18
+        }
+      ],
+      "nominal_capacity": 90
+    },
+    {
+      "id": "rear_bay_5",
+      "label": "North Stacks \u00b7 Bay 5",
+      "zone": "lower_rear",
+      "level": "lower",
+      "axis": "X",
+      "fill_order": 4,
+      "obstructed_by_rail": false,
+      "bounds": {
+        "min": [
+          7.015,
+          0.0,
+          -0.34
+        ],
+        "max": [
+          8.025,
+          1.96,
+          0.02
+        ]
+      },
+      "front_normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "camera": {
+        "position": [
+          7.64,
+          1.12,
+          2.05
+        ],
+        "target": [
+          7.52,
+          1.03,
+          -0.08
+        ],
+        "fov": 38
+      },
+      "rows": [
+        {
+          "id": "rear_bay_5_r3",
+          "row_index": 3,
+          "fill_order": 0,
+          "start": [
+            7.062,
+            1.169,
+            -0.025
+          ],
+          "end": [
+            7.978,
+            1.169,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 1.169,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_5_r2",
+          "row_index": 2,
+          "fill_order": 1,
+          "start": [
+            7.062,
+            0.801,
+            -0.025
+          ],
+          "end": [
+            7.978,
+            0.801,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.801,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_5_r4",
+          "row_index": 4,
+          "fill_order": 2,
+          "start": [
+            7.062,
+            1.537,
+            -0.025
+          ],
+          "end": [
+            7.978,
+            1.537,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 1.537,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_5_r1",
+          "row_index": 1,
+          "fill_order": 3,
+          "start": [
+            7.062,
+            0.433,
+            -0.025
+          ],
+          "end": [
+            7.978,
+            0.433,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.433,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_5_r0",
+          "row_index": 0,
+          "fill_order": 4,
+          "start": [
+            7.062,
+            0.065,
+            -0.025
+          ],
+          "end": [
+            7.978,
+            0.065,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.065,
+          "nominal_capacity": 18
+        }
+      ],
+      "nominal_capacity": 90
+    },
+    {
+      "id": "rear_bay_6",
+      "label": "North Stacks \u00b7 Bay 6",
+      "zone": "lower_rear",
+      "level": "lower",
+      "axis": "X",
+      "fill_order": 5,
+      "obstructed_by_rail": false,
+      "bounds": {
+        "min": [
+          8.025,
+          0.0,
+          -0.34
+        ],
+        "max": [
+          9.035,
+          1.96,
+          0.02
+        ]
+      },
+      "front_normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "camera": {
+        "position": [
+          8.65,
+          1.12,
+          2.05
+        ],
+        "target": [
+          8.53,
+          1.03,
+          -0.08
+        ],
+        "fov": 38
+      },
+      "rows": [
+        {
+          "id": "rear_bay_6_r3",
+          "row_index": 3,
+          "fill_order": 0,
+          "start": [
+            8.072,
+            1.169,
+            -0.025
+          ],
+          "end": [
+            8.988,
+            1.169,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 1.169,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_6_r2",
+          "row_index": 2,
+          "fill_order": 1,
+          "start": [
+            8.072,
+            0.801,
+            -0.025
+          ],
+          "end": [
+            8.988,
+            0.801,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.801,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_6_r4",
+          "row_index": 4,
+          "fill_order": 2,
+          "start": [
+            8.072,
+            1.537,
+            -0.025
+          ],
+          "end": [
+            8.988,
+            1.537,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 1.537,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_6_r1",
+          "row_index": 1,
+          "fill_order": 3,
+          "start": [
+            8.072,
+            0.433,
+            -0.025
+          ],
+          "end": [
+            8.988,
+            0.433,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.433,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_6_r0",
+          "row_index": 0,
+          "fill_order": 4,
+          "start": [
+            8.072,
+            0.065,
+            -0.025
+          ],
+          "end": [
+            8.988,
+            0.065,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.065,
+          "nominal_capacity": 18
+        }
+      ],
+      "nominal_capacity": 90
+    },
+    {
+      "id": "rear_bay_7",
+      "label": "North Stacks \u00b7 Bay 7",
+      "zone": "lower_rear",
+      "level": "lower",
+      "axis": "X",
+      "fill_order": 6,
+      "obstructed_by_rail": false,
+      "bounds": {
+        "min": [
+          9.605,
+          0.0,
+          -0.34
+        ],
+        "max": [
+          10.615,
+          1.96,
+          0.02
+        ]
+      },
+      "front_normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "camera": {
+        "position": [
+          10.23,
+          1.12,
+          2.05
+        ],
+        "target": [
+          10.11,
+          1.03,
+          -0.08
+        ],
+        "fov": 38
+      },
+      "rows": [
+        {
+          "id": "rear_bay_7_r3",
+          "row_index": 3,
+          "fill_order": 0,
+          "start": [
+            9.652,
+            1.169,
+            -0.025
+          ],
+          "end": [
+            10.568,
+            1.169,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 1.169,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_7_r2",
+          "row_index": 2,
+          "fill_order": 1,
+          "start": [
+            9.652,
+            0.801,
+            -0.025
+          ],
+          "end": [
+            10.568,
+            0.801,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.801,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_7_r4",
+          "row_index": 4,
+          "fill_order": 2,
+          "start": [
+            9.652,
+            1.537,
+            -0.025
+          ],
+          "end": [
+            10.568,
+            1.537,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 1.537,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_7_r1",
+          "row_index": 1,
+          "fill_order": 3,
+          "start": [
+            9.652,
+            0.433,
+            -0.025
+          ],
+          "end": [
+            10.568,
+            0.433,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.433,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_7_r0",
+          "row_index": 0,
+          "fill_order": 4,
+          "start": [
+            9.652,
+            0.065,
+            -0.025
+          ],
+          "end": [
+            10.568,
+            0.065,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.065,
+          "nominal_capacity": 18
+        }
+      ],
+      "nominal_capacity": 90
+    },
+    {
+      "id": "rear_bay_8",
+      "label": "North Stacks \u00b7 Bay 8",
+      "zone": "lower_rear",
+      "level": "lower",
+      "axis": "X",
+      "fill_order": 7,
+      "obstructed_by_rail": false,
+      "bounds": {
+        "min": [
+          10.615,
+          0.0,
+          -0.34
+        ],
+        "max": [
+          11.625,
+          1.96,
+          0.02
+        ]
+      },
+      "front_normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "camera": {
+        "position": [
+          11.24,
+          1.12,
+          2.05
+        ],
+        "target": [
+          11.12,
+          1.03,
+          -0.08
+        ],
+        "fov": 38
+      },
+      "rows": [
+        {
+          "id": "rear_bay_8_r3",
+          "row_index": 3,
+          "fill_order": 0,
+          "start": [
+            10.662,
+            1.169,
+            -0.025
+          ],
+          "end": [
+            11.578,
+            1.169,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 1.169,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_8_r2",
+          "row_index": 2,
+          "fill_order": 1,
+          "start": [
+            10.662,
+            0.801,
+            -0.025
+          ],
+          "end": [
+            11.578,
+            0.801,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.801,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_8_r4",
+          "row_index": 4,
+          "fill_order": 2,
+          "start": [
+            10.662,
+            1.537,
+            -0.025
+          ],
+          "end": [
+            11.578,
+            1.537,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 1.537,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_8_r1",
+          "row_index": 1,
+          "fill_order": 3,
+          "start": [
+            10.662,
+            0.433,
+            -0.025
+          ],
+          "end": [
+            11.578,
+            0.433,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.433,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "rear_bay_8_r0",
+          "row_index": 0,
+          "fill_order": 4,
+          "start": [
+            10.662,
+            0.065,
+            -0.025
+          ],
+          "end": [
+            11.578,
+            0.065,
+            -0.025
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.285,
+          "clear_height": 0.343,
+          "base_elevation": 0.065,
+          "nominal_capacity": 18
+        }
+      ],
+      "nominal_capacity": 90
+    },
+    {
+      "id": "west_bay_4",
+      "label": "West Wall \u00b7 Bay 1",
+      "zone": "west_wall",
+      "level": "lower",
+      "axis": "Y",
+      "fill_order": 8,
+      "obstructed_by_rail": false,
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          4.7
+        ],
+        "max": [
+          0.37,
+          1.9,
+          5.65
+        ]
+      },
+      "front_normal": [
+        1.0,
+        0.0,
+        -0.0
+      ],
+      "camera": {
+        "position": [
+          2.5,
+          1.09,
+          5.275
+        ],
+        "target": [
+          0.27,
+          1.0,
+          5.175
+        ],
+        "fov": 38
+      },
+      "rows": [
+        {
+          "id": "west_bay_4_r3",
+          "row_index": 3,
+          "fill_order": 0,
+          "start": [
+            0.325,
+            1.133,
+            5.603
+          ],
+          "end": [
+            0.325,
+            1.133,
+            4.747
+          ],
+          "front_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "run_dir": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "usable_width": 0.856,
+          "usable_depth": 0.295,
+          "clear_height": 0.331,
+          "base_elevation": 1.133,
+          "nominal_capacity": 17
+        },
+        {
+          "id": "west_bay_4_r2",
+          "row_index": 2,
+          "fill_order": 1,
+          "start": [
+            0.325,
+            0.777,
+            5.603
+          ],
+          "end": [
+            0.325,
+            0.777,
+            4.747
+          ],
+          "front_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "run_dir": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "usable_width": 0.856,
+          "usable_depth": 0.295,
+          "clear_height": 0.331,
+          "base_elevation": 0.777,
+          "nominal_capacity": 17
+        },
+        {
+          "id": "west_bay_4_r4",
+          "row_index": 4,
+          "fill_order": 2,
+          "start": [
+            0.325,
+            1.489,
+            5.603
+          ],
+          "end": [
+            0.325,
+            1.489,
+            4.747
+          ],
+          "front_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "run_dir": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "usable_width": 0.856,
+          "usable_depth": 0.295,
+          "clear_height": 0.331,
+          "base_elevation": 1.489,
+          "nominal_capacity": 17
+        },
+        {
+          "id": "west_bay_4_r1",
+          "row_index": 1,
+          "fill_order": 3,
+          "start": [
+            0.325,
+            0.421,
+            5.603
+          ],
+          "end": [
+            0.325,
+            0.421,
+            4.747
+          ],
+          "front_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "run_dir": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "usable_width": 0.856,
+          "usable_depth": 0.295,
+          "clear_height": 0.331,
+          "base_elevation": 0.421,
+          "nominal_capacity": 17
+        },
+        {
+          "id": "west_bay_4_r0",
+          "row_index": 0,
+          "fill_order": 4,
+          "start": [
+            0.325,
+            0.065,
+            5.603
+          ],
+          "end": [
+            0.325,
+            0.065,
+            4.747
+          ],
+          "front_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "run_dir": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "usable_width": 0.856,
+          "usable_depth": 0.295,
+          "clear_height": 0.331,
+          "base_elevation": 0.065,
+          "nominal_capacity": 17
+        }
+      ],
+      "nominal_capacity": 85
+    },
+    {
+      "id": "west_bay_3",
+      "label": "West Wall \u00b7 Bay 2",
+      "zone": "west_wall",
+      "level": "lower",
+      "axis": "Y",
+      "fill_order": 9,
+      "obstructed_by_rail": false,
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          5.65
+        ],
+        "max": [
+          0.37,
+          1.9,
+          6.6
+        ]
+      },
+      "front_normal": [
+        1.0,
+        0.0,
+        -0.0
+      ],
+      "camera": {
+        "position": [
+          2.5,
+          1.09,
+          6.225
+        ],
+        "target": [
+          0.27,
+          1.0,
+          6.125
+        ],
+        "fov": 38
+      },
+      "rows": [
+        {
+          "id": "west_bay_3_r3",
+          "row_index": 3,
+          "fill_order": 0,
+          "start": [
+            0.325,
+            1.133,
+            6.553
+          ],
+          "end": [
+            0.325,
+            1.133,
+            5.697
+          ],
+          "front_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "run_dir": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "usable_width": 0.856,
+          "usable_depth": 0.295,
+          "clear_height": 0.331,
+          "base_elevation": 1.133,
+          "nominal_capacity": 17
+        },
+        {
+          "id": "west_bay_3_r2",
+          "row_index": 2,
+          "fill_order": 1,
+          "start": [
+            0.325,
+            0.777,
+            6.553
+          ],
+          "end": [
+            0.325,
+            0.777,
+            5.697
+          ],
+          "front_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "run_dir": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "usable_width": 0.856,
+          "usable_depth": 0.295,
+          "clear_height": 0.331,
+          "base_elevation": 0.777,
+          "nominal_capacity": 17
+        },
+        {
+          "id": "west_bay_3_r4",
+          "row_index": 4,
+          "fill_order": 2,
+          "start": [
+            0.325,
+            1.489,
+            6.553
+          ],
+          "end": [
+            0.325,
+            1.489,
+            5.697
+          ],
+          "front_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "run_dir": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "usable_width": 0.856,
+          "usable_depth": 0.295,
+          "clear_height": 0.331,
+          "base_elevation": 1.489,
+          "nominal_capacity": 17
+        },
+        {
+          "id": "west_bay_3_r1",
+          "row_index": 1,
+          "fill_order": 3,
+          "start": [
+            0.325,
+            0.421,
+            6.553
+          ],
+          "end": [
+            0.325,
+            0.421,
+            5.697
+          ],
+          "front_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "run_dir": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "usable_width": 0.856,
+          "usable_depth": 0.295,
+          "clear_height": 0.331,
+          "base_elevation": 0.421,
+          "nominal_capacity": 17
+        },
+        {
+          "id": "west_bay_3_r0",
+          "row_index": 0,
+          "fill_order": 4,
+          "start": [
+            0.325,
+            0.065,
+            6.553
+          ],
+          "end": [
+            0.325,
+            0.065,
+            5.697
+          ],
+          "front_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "run_dir": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "usable_width": 0.856,
+          "usable_depth": 0.295,
+          "clear_height": 0.331,
+          "base_elevation": 0.065,
+          "nominal_capacity": 17
+        }
+      ],
+      "nominal_capacity": 85
+    },
+    {
+      "id": "west_bay_2",
+      "label": "West Wall \u00b7 Bay 3",
+      "zone": "west_wall",
+      "level": "lower",
+      "axis": "Y",
+      "fill_order": 10,
+      "obstructed_by_rail": false,
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          7.25
+        ],
+        "max": [
+          0.37,
+          1.9,
+          8.22
+        ]
+      },
+      "front_normal": [
+        1.0,
+        0.0,
+        -0.0
+      ],
+      "camera": {
+        "position": [
+          2.5,
+          1.09,
+          7.835
+        ],
+        "target": [
+          0.27,
+          1.0,
+          7.735
+        ],
+        "fov": 38
+      },
+      "rows": [
+        {
+          "id": "west_bay_2_r3",
+          "row_index": 3,
+          "fill_order": 0,
+          "start": [
+            0.325,
+            1.133,
+            8.173
+          ],
+          "end": [
+            0.325,
+            1.133,
+            7.297
+          ],
+          "front_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "run_dir": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "usable_width": 0.876,
+          "usable_depth": 0.295,
+          "clear_height": 0.331,
+          "base_elevation": 1.133,
+          "nominal_capacity": 17
+        },
+        {
+          "id": "west_bay_2_r2",
+          "row_index": 2,
+          "fill_order": 1,
+          "start": [
+            0.325,
+            0.777,
+            8.173
+          ],
+          "end": [
+            0.325,
+            0.777,
+            7.297
+          ],
+          "front_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "run_dir": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "usable_width": 0.876,
+          "usable_depth": 0.295,
+          "clear_height": 0.331,
+          "base_elevation": 0.777,
+          "nominal_capacity": 17
+        },
+        {
+          "id": "west_bay_2_r4",
+          "row_index": 4,
+          "fill_order": 2,
+          "start": [
+            0.325,
+            1.489,
+            8.173
+          ],
+          "end": [
+            0.325,
+            1.489,
+            7.297
+          ],
+          "front_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "run_dir": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "usable_width": 0.876,
+          "usable_depth": 0.295,
+          "clear_height": 0.331,
+          "base_elevation": 1.489,
+          "nominal_capacity": 17
+        },
+        {
+          "id": "west_bay_2_r1",
+          "row_index": 1,
+          "fill_order": 3,
+          "start": [
+            0.325,
+            0.421,
+            8.173
+          ],
+          "end": [
+            0.325,
+            0.421,
+            7.297
+          ],
+          "front_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "run_dir": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "usable_width": 0.876,
+          "usable_depth": 0.295,
+          "clear_height": 0.331,
+          "base_elevation": 0.421,
+          "nominal_capacity": 17
+        },
+        {
+          "id": "west_bay_2_r0",
+          "row_index": 0,
+          "fill_order": 4,
+          "start": [
+            0.325,
+            0.065,
+            8.173
+          ],
+          "end": [
+            0.325,
+            0.065,
+            7.297
+          ],
+          "front_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "run_dir": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "usable_width": 0.876,
+          "usable_depth": 0.295,
+          "clear_height": 0.331,
+          "base_elevation": 0.065,
+          "nominal_capacity": 17
+        }
+      ],
+      "nominal_capacity": 85
+    },
+    {
+      "id": "west_bay_1",
+      "label": "West Wall \u00b7 Bay 4",
+      "zone": "west_wall",
+      "level": "lower",
+      "axis": "Y",
+      "fill_order": 11,
+      "obstructed_by_rail": false,
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          8.22
+        ],
+        "max": [
+          0.37,
+          1.9,
+          9.19
+        ]
+      },
+      "front_normal": [
+        1.0,
+        0.0,
+        -0.0
+      ],
+      "camera": {
+        "position": [
+          2.5,
+          1.09,
+          8.805
+        ],
+        "target": [
+          0.27,
+          1.0,
+          8.705
+        ],
+        "fov": 38
+      },
+      "rows": [
+        {
+          "id": "west_bay_1_r3",
+          "row_index": 3,
+          "fill_order": 0,
+          "start": [
+            0.325,
+            1.133,
+            9.143
+          ],
+          "end": [
+            0.325,
+            1.133,
+            8.267
+          ],
+          "front_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "run_dir": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "usable_width": 0.876,
+          "usable_depth": 0.295,
+          "clear_height": 0.331,
+          "base_elevation": 1.133,
+          "nominal_capacity": 17
+        },
+        {
+          "id": "west_bay_1_r2",
+          "row_index": 2,
+          "fill_order": 1,
+          "start": [
+            0.325,
+            0.777,
+            9.143
+          ],
+          "end": [
+            0.325,
+            0.777,
+            8.267
+          ],
+          "front_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "run_dir": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "usable_width": 0.876,
+          "usable_depth": 0.295,
+          "clear_height": 0.331,
+          "base_elevation": 0.777,
+          "nominal_capacity": 17
+        },
+        {
+          "id": "west_bay_1_r4",
+          "row_index": 4,
+          "fill_order": 2,
+          "start": [
+            0.325,
+            1.489,
+            9.143
+          ],
+          "end": [
+            0.325,
+            1.489,
+            8.267
+          ],
+          "front_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "run_dir": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "usable_width": 0.876,
+          "usable_depth": 0.295,
+          "clear_height": 0.331,
+          "base_elevation": 1.489,
+          "nominal_capacity": 17
+        },
+        {
+          "id": "west_bay_1_r1",
+          "row_index": 1,
+          "fill_order": 3,
+          "start": [
+            0.325,
+            0.421,
+            9.143
+          ],
+          "end": [
+            0.325,
+            0.421,
+            8.267
+          ],
+          "front_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "run_dir": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "usable_width": 0.876,
+          "usable_depth": 0.295,
+          "clear_height": 0.331,
+          "base_elevation": 0.421,
+          "nominal_capacity": 17
+        },
+        {
+          "id": "west_bay_1_r0",
+          "row_index": 0,
+          "fill_order": 4,
+          "start": [
+            0.325,
+            0.065,
+            9.143
+          ],
+          "end": [
+            0.325,
+            0.065,
+            8.267
+          ],
+          "front_normal": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "run_dir": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "usable_width": 0.876,
+          "usable_depth": 0.295,
+          "clear_height": 0.331,
+          "base_elevation": 0.065,
+          "nominal_capacity": 17
+        }
+      ],
+      "nominal_capacity": 85
+    },
+    {
+      "id": "upper_r1_bay_1",
+      "label": "Upper Gallery \u00b7 Bay 1",
+      "zone": "upper_gallery",
+      "level": "upper",
+      "axis": "X",
+      "fill_order": 12,
+      "obstructed_by_rail": true,
+      "bounds": {
+        "min": [
+          1.835,
+          2.22,
+          -1.14
+        ],
+        "max": [
+          2.845,
+          4.18,
+          -0.76
+        ]
+      },
+      "front_normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "camera": {
+        "position": [
+          2.46,
+          3.34,
+          1.47
+        ],
+        "target": [
+          2.34,
+          3.25,
+          -0.86
+        ],
+        "fov": 38
+      },
+      "rows": [
+        {
+          "id": "upper_r1_bay_1_r3",
+          "row_index": 3,
+          "fill_order": 0,
+          "start": [
+            1.882,
+            3.389,
+            -0.805
+          ],
+          "end": [
+            2.798,
+            3.389,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.389,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_1_r2",
+          "row_index": 2,
+          "fill_order": 1,
+          "start": [
+            1.882,
+            3.021,
+            -0.805
+          ],
+          "end": [
+            2.798,
+            3.021,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.021,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_1_r4",
+          "row_index": 4,
+          "fill_order": 2,
+          "start": [
+            1.882,
+            3.757,
+            -0.805
+          ],
+          "end": [
+            2.798,
+            3.757,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.757,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_1_r1",
+          "row_index": 1,
+          "fill_order": 3,
+          "start": [
+            1.882,
+            2.653,
+            -0.805
+          ],
+          "end": [
+            2.798,
+            2.653,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 2.653,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_1_r0",
+          "row_index": 0,
+          "fill_order": 4,
+          "start": [
+            1.882,
+            2.285,
+            -0.805
+          ],
+          "end": [
+            2.798,
+            2.285,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 2.285,
+          "nominal_capacity": 18
+        }
+      ],
+      "nominal_capacity": 90
+    },
+    {
+      "id": "upper_r1_bay_2",
+      "label": "Upper Gallery \u00b7 Bay 2",
+      "zone": "upper_gallery",
+      "level": "upper",
+      "axis": "X",
+      "fill_order": 13,
+      "obstructed_by_rail": true,
+      "bounds": {
+        "min": [
+          2.845,
+          2.22,
+          -1.14
+        ],
+        "max": [
+          3.855,
+          4.18,
+          -0.76
+        ]
+      },
+      "front_normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "camera": {
+        "position": [
+          3.47,
+          3.34,
+          1.47
+        ],
+        "target": [
+          3.35,
+          3.25,
+          -0.86
+        ],
+        "fov": 38
+      },
+      "rows": [
+        {
+          "id": "upper_r1_bay_2_r3",
+          "row_index": 3,
+          "fill_order": 0,
+          "start": [
+            2.892,
+            3.389,
+            -0.805
+          ],
+          "end": [
+            3.808,
+            3.389,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.389,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_2_r2",
+          "row_index": 2,
+          "fill_order": 1,
+          "start": [
+            2.892,
+            3.021,
+            -0.805
+          ],
+          "end": [
+            3.808,
+            3.021,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.021,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_2_r4",
+          "row_index": 4,
+          "fill_order": 2,
+          "start": [
+            2.892,
+            3.757,
+            -0.805
+          ],
+          "end": [
+            3.808,
+            3.757,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.757,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_2_r1",
+          "row_index": 1,
+          "fill_order": 3,
+          "start": [
+            2.892,
+            2.653,
+            -0.805
+          ],
+          "end": [
+            3.808,
+            2.653,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 2.653,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_2_r0",
+          "row_index": 0,
+          "fill_order": 4,
+          "start": [
+            2.892,
+            2.285,
+            -0.805
+          ],
+          "end": [
+            3.808,
+            2.285,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 2.285,
+          "nominal_capacity": 18
+        }
+      ],
+      "nominal_capacity": 90
+    },
+    {
+      "id": "upper_r1_bay_3",
+      "label": "Upper Gallery \u00b7 Bay 3",
+      "zone": "upper_gallery",
+      "level": "upper",
+      "axis": "X",
+      "fill_order": 14,
+      "obstructed_by_rail": true,
+      "bounds": {
+        "min": [
+          4.425,
+          2.22,
+          -1.14
+        ],
+        "max": [
+          5.435,
+          4.18,
+          -0.76
+        ]
+      },
+      "front_normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "camera": {
+        "position": [
+          5.05,
+          3.34,
+          1.47
+        ],
+        "target": [
+          4.93,
+          3.25,
+          -0.86
+        ],
+        "fov": 38
+      },
+      "rows": [
+        {
+          "id": "upper_r1_bay_3_r3",
+          "row_index": 3,
+          "fill_order": 0,
+          "start": [
+            4.472,
+            3.389,
+            -0.805
+          ],
+          "end": [
+            5.388,
+            3.389,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.389,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_3_r2",
+          "row_index": 2,
+          "fill_order": 1,
+          "start": [
+            4.472,
+            3.021,
+            -0.805
+          ],
+          "end": [
+            5.388,
+            3.021,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.021,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_3_r4",
+          "row_index": 4,
+          "fill_order": 2,
+          "start": [
+            4.472,
+            3.757,
+            -0.805
+          ],
+          "end": [
+            5.388,
+            3.757,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.757,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_3_r1",
+          "row_index": 1,
+          "fill_order": 3,
+          "start": [
+            4.472,
+            2.653,
+            -0.805
+          ],
+          "end": [
+            5.388,
+            2.653,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 2.653,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_3_r0",
+          "row_index": 0,
+          "fill_order": 4,
+          "start": [
+            4.472,
+            2.285,
+            -0.805
+          ],
+          "end": [
+            5.388,
+            2.285,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 2.285,
+          "nominal_capacity": 18
+        }
+      ],
+      "nominal_capacity": 90
+    },
+    {
+      "id": "upper_r1_bay_4",
+      "label": "Upper Gallery \u00b7 Bay 4",
+      "zone": "upper_gallery",
+      "level": "upper",
+      "axis": "X",
+      "fill_order": 15,
+      "obstructed_by_rail": true,
+      "bounds": {
+        "min": [
+          5.435,
+          2.22,
+          -1.14
+        ],
+        "max": [
+          6.445,
+          4.18,
+          -0.76
+        ]
+      },
+      "front_normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "camera": {
+        "position": [
+          6.06,
+          3.34,
+          1.47
+        ],
+        "target": [
+          5.94,
+          3.25,
+          -0.86
+        ],
+        "fov": 38
+      },
+      "rows": [
+        {
+          "id": "upper_r1_bay_4_r3",
+          "row_index": 3,
+          "fill_order": 0,
+          "start": [
+            5.482,
+            3.389,
+            -0.805
+          ],
+          "end": [
+            6.398,
+            3.389,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.389,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_4_r2",
+          "row_index": 2,
+          "fill_order": 1,
+          "start": [
+            5.482,
+            3.021,
+            -0.805
+          ],
+          "end": [
+            6.398,
+            3.021,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.021,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_4_r4",
+          "row_index": 4,
+          "fill_order": 2,
+          "start": [
+            5.482,
+            3.757,
+            -0.805
+          ],
+          "end": [
+            6.398,
+            3.757,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.757,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_4_r1",
+          "row_index": 1,
+          "fill_order": 3,
+          "start": [
+            5.482,
+            2.653,
+            -0.805
+          ],
+          "end": [
+            6.398,
+            2.653,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 2.653,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_4_r0",
+          "row_index": 0,
+          "fill_order": 4,
+          "start": [
+            5.482,
+            2.285,
+            -0.805
+          ],
+          "end": [
+            6.398,
+            2.285,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 2.285,
+          "nominal_capacity": 18
+        }
+      ],
+      "nominal_capacity": 90
+    },
+    {
+      "id": "upper_r1_bay_5",
+      "label": "Upper Gallery \u00b7 Bay 5",
+      "zone": "upper_gallery",
+      "level": "upper",
+      "axis": "X",
+      "fill_order": 16,
+      "obstructed_by_rail": true,
+      "bounds": {
+        "min": [
+          7.015,
+          2.22,
+          -1.14
+        ],
+        "max": [
+          8.025,
+          4.18,
+          -0.76
+        ]
+      },
+      "front_normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "camera": {
+        "position": [
+          7.64,
+          3.34,
+          1.47
+        ],
+        "target": [
+          7.52,
+          3.25,
+          -0.86
+        ],
+        "fov": 38
+      },
+      "rows": [
+        {
+          "id": "upper_r1_bay_5_r3",
+          "row_index": 3,
+          "fill_order": 0,
+          "start": [
+            7.062,
+            3.389,
+            -0.805
+          ],
+          "end": [
+            7.978,
+            3.389,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.389,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_5_r2",
+          "row_index": 2,
+          "fill_order": 1,
+          "start": [
+            7.062,
+            3.021,
+            -0.805
+          ],
+          "end": [
+            7.978,
+            3.021,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.021,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_5_r4",
+          "row_index": 4,
+          "fill_order": 2,
+          "start": [
+            7.062,
+            3.757,
+            -0.805
+          ],
+          "end": [
+            7.978,
+            3.757,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.757,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_5_r1",
+          "row_index": 1,
+          "fill_order": 3,
+          "start": [
+            7.062,
+            2.653,
+            -0.805
+          ],
+          "end": [
+            7.978,
+            2.653,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 2.653,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_5_r0",
+          "row_index": 0,
+          "fill_order": 4,
+          "start": [
+            7.062,
+            2.285,
+            -0.805
+          ],
+          "end": [
+            7.978,
+            2.285,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 2.285,
+          "nominal_capacity": 18
+        }
+      ],
+      "nominal_capacity": 90
+    },
+    {
+      "id": "upper_r1_bay_6",
+      "label": "Upper Gallery \u00b7 Bay 6",
+      "zone": "upper_gallery",
+      "level": "upper",
+      "axis": "X",
+      "fill_order": 17,
+      "obstructed_by_rail": true,
+      "bounds": {
+        "min": [
+          8.025,
+          2.22,
+          -1.14
+        ],
+        "max": [
+          9.035,
+          4.18,
+          -0.76
+        ]
+      },
+      "front_normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "camera": {
+        "position": [
+          8.65,
+          3.34,
+          1.47
+        ],
+        "target": [
+          8.53,
+          3.25,
+          -0.86
+        ],
+        "fov": 38
+      },
+      "rows": [
+        {
+          "id": "upper_r1_bay_6_r3",
+          "row_index": 3,
+          "fill_order": 0,
+          "start": [
+            8.072,
+            3.389,
+            -0.805
+          ],
+          "end": [
+            8.988,
+            3.389,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.389,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_6_r2",
+          "row_index": 2,
+          "fill_order": 1,
+          "start": [
+            8.072,
+            3.021,
+            -0.805
+          ],
+          "end": [
+            8.988,
+            3.021,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.021,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_6_r4",
+          "row_index": 4,
+          "fill_order": 2,
+          "start": [
+            8.072,
+            3.757,
+            -0.805
+          ],
+          "end": [
+            8.988,
+            3.757,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.757,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_6_r1",
+          "row_index": 1,
+          "fill_order": 3,
+          "start": [
+            8.072,
+            2.653,
+            -0.805
+          ],
+          "end": [
+            8.988,
+            2.653,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 2.653,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_6_r0",
+          "row_index": 0,
+          "fill_order": 4,
+          "start": [
+            8.072,
+            2.285,
+            -0.805
+          ],
+          "end": [
+            8.988,
+            2.285,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 2.285,
+          "nominal_capacity": 18
+        }
+      ],
+      "nominal_capacity": 90
+    },
+    {
+      "id": "upper_r1_bay_7",
+      "label": "Upper Gallery \u00b7 Bay 7",
+      "zone": "upper_gallery",
+      "level": "upper",
+      "axis": "X",
+      "fill_order": 18,
+      "obstructed_by_rail": true,
+      "bounds": {
+        "min": [
+          9.605,
+          2.22,
+          -1.14
+        ],
+        "max": [
+          10.615,
+          4.18,
+          -0.76
+        ]
+      },
+      "front_normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "camera": {
+        "position": [
+          10.23,
+          3.34,
+          1.47
+        ],
+        "target": [
+          10.11,
+          3.25,
+          -0.86
+        ],
+        "fov": 38
+      },
+      "rows": [
+        {
+          "id": "upper_r1_bay_7_r3",
+          "row_index": 3,
+          "fill_order": 0,
+          "start": [
+            9.652,
+            3.389,
+            -0.805
+          ],
+          "end": [
+            10.568,
+            3.389,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.389,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_7_r2",
+          "row_index": 2,
+          "fill_order": 1,
+          "start": [
+            9.652,
+            3.021,
+            -0.805
+          ],
+          "end": [
+            10.568,
+            3.021,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.021,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_7_r4",
+          "row_index": 4,
+          "fill_order": 2,
+          "start": [
+            9.652,
+            3.757,
+            -0.805
+          ],
+          "end": [
+            10.568,
+            3.757,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.757,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_7_r1",
+          "row_index": 1,
+          "fill_order": 3,
+          "start": [
+            9.652,
+            2.653,
+            -0.805
+          ],
+          "end": [
+            10.568,
+            2.653,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 2.653,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_7_r0",
+          "row_index": 0,
+          "fill_order": 4,
+          "start": [
+            9.652,
+            2.285,
+            -0.805
+          ],
+          "end": [
+            10.568,
+            2.285,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 2.285,
+          "nominal_capacity": 18
+        }
+      ],
+      "nominal_capacity": 90
+    },
+    {
+      "id": "upper_r1_bay_8",
+      "label": "Upper Gallery \u00b7 Bay 8",
+      "zone": "upper_gallery",
+      "level": "upper",
+      "axis": "X",
+      "fill_order": 19,
+      "obstructed_by_rail": true,
+      "bounds": {
+        "min": [
+          10.615,
+          2.22,
+          -1.14
+        ],
+        "max": [
+          11.625,
+          4.18,
+          -0.76
+        ]
+      },
+      "front_normal": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "camera": {
+        "position": [
+          11.24,
+          3.34,
+          1.47
+        ],
+        "target": [
+          11.12,
+          3.25,
+          -0.86
+        ],
+        "fov": 38
+      },
+      "rows": [
+        {
+          "id": "upper_r1_bay_8_r3",
+          "row_index": 3,
+          "fill_order": 0,
+          "start": [
+            10.662,
+            3.389,
+            -0.805
+          ],
+          "end": [
+            11.578,
+            3.389,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.389,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_8_r2",
+          "row_index": 2,
+          "fill_order": 1,
+          "start": [
+            10.662,
+            3.021,
+            -0.805
+          ],
+          "end": [
+            11.578,
+            3.021,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.021,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_8_r4",
+          "row_index": 4,
+          "fill_order": 2,
+          "start": [
+            10.662,
+            3.757,
+            -0.805
+          ],
+          "end": [
+            11.578,
+            3.757,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 3.757,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_8_r1",
+          "row_index": 1,
+          "fill_order": 3,
+          "start": [
+            10.662,
+            2.653,
+            -0.805
+          ],
+          "end": [
+            11.578,
+            2.653,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 2.653,
+          "nominal_capacity": 18
+        },
+        {
+          "id": "upper_r1_bay_8_r0",
+          "row_index": 0,
+          "fill_order": 4,
+          "start": [
+            10.662,
+            2.285,
+            -0.805
+          ],
+          "end": [
+            11.578,
+            2.285,
+            -0.805
+          ],
+          "front_normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "run_dir": [
+            1.0,
+            0.0,
+            -0.0
+          ],
+          "usable_width": 0.916,
+          "usable_depth": 0.305,
+          "clear_height": 0.343,
+          "base_elevation": 2.285,
+          "nominal_capacity": 18
+        }
+      ],
+      "nominal_capacity": 90
+    }
+  ],
+  "seats": [
+    {
+      "id": "R3.chair_L",
+      "kind": "windsor",
+      "desk_id": "R3",
+      "node_name": "R3.chair_L",
+      "rest_position": [
+        6.11,
+        0.012,
+        2.8916
+      ],
+      "occupied_chair_position": [
+        5.92,
+        0.012,
+        2.8889
+      ],
+      "position": [
+        5.94,
+        0.012,
+        2.8892
+      ],
+      "facing_yaw": 1.55642,
+      "facing_dir": [
+        0.9999,
+        0.0,
+        0.01438
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.442,
+      "hip_lift_y": 0.0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        6.293,
+        0.812,
+        2.8943
+      ],
+      "pull_back_m": 0.19,
+      "conflicting_props": [
+        "R3.paper_1"
+      ],
+      "slot": 0
+    },
+    {
+      "id": "R4.chair_R",
+      "kind": "windsor",
+      "desk_id": "R4",
+      "node_name": "R4.chair_R",
+      "rest_position": [
+        7.09,
+        0.012,
+        4.7638
+      ],
+      "occupied_chair_position": [
+        7.2798,
+        0.012,
+        4.7542
+      ],
+      "position": [
+        7.2598,
+        0.012,
+        4.7552
+      ],
+      "facing_yaw": -1.52004,
+      "facing_dir": [
+        -0.99871,
+        0.0,
+        0.05073
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.442,
+      "hip_lift_y": 0.0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        6.9072,
+        0.812,
+        4.7731
+      ],
+      "pull_back_m": 0.19,
+      "conflicting_props": [],
+      "slot": 1
+    },
+    {
+      "id": "R1.chair_R",
+      "kind": "windsor",
+      "desk_id": "R1",
+      "node_name": "R1.chair_R",
+      "rest_position": [
+        4.79,
+        0.012,
+        2.9234
+      ],
+      "occupied_chair_position": [
+        4.9797,
+        0.012,
+        2.9128
+      ],
+      "position": [
+        4.9597,
+        0.012,
+        2.9139
+      ],
+      "facing_yaw": -1.5149,
+      "facing_dir": [
+        -0.99844,
+        0.0,
+        0.05587
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.442,
+      "hip_lift_y": 0.0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        4.6073,
+        0.812,
+        2.9337
+      ],
+      "pull_back_m": 0.19,
+      "conflicting_props": [],
+      "slot": 2
+    },
+    {
+      "id": "H1",
+      "kind": "wingback",
+      "desk_id": null,
+      "node_name": "H1",
+      "rest_position": [
+        5.94,
+        0.012,
+        12.12
+      ],
+      "occupied_chair_position": [
+        5.94,
+        0.012,
+        12.12
+      ],
+      "position": [
+        6.0066,
+        0.012,
+        12.0984
+      ],
+      "facing_yaw": 1.88496,
+      "facing_dir": [
+        0.95106,
+        0.0,
+        -0.30902
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.477,
+      "hip_lift_y": 0.03,
+      "knee_clearance": 0.45,
+      "book_hold_point": [
+        6.3423,
+        0.842,
+        11.9893
+      ],
+      "pull_back_m": 0.0,
+      "conflicting_props": [],
+      "slot": 3
+    },
+    {
+      "id": "R5.chair_L",
+      "kind": "windsor",
+      "desk_id": "R5",
+      "node_name": "R5.chair_L",
+      "rest_position": [
+        8.38,
+        0.012,
+        2.9216
+      ],
+      "occupied_chair_position": [
+        8.1909,
+        0.012,
+        2.9397
+      ],
+      "position": [
+        8.2108,
+        0.012,
+        2.9378
+      ],
+      "facing_yaw": 1.66627,
+      "facing_dir": [
+        0.99545,
+        0.0,
+        -0.09533
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.442,
+      "hip_lift_y": 0.0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        8.5622,
+        0.812,
+        2.9041
+      ],
+      "pull_back_m": 0.19,
+      "conflicting_props": [],
+      "slot": 4
+    },
+    {
+      "id": "R6.chair_R",
+      "kind": "windsor",
+      "desk_id": "R6",
+      "node_name": "R6.chair_R",
+      "rest_position": [
+        9.31,
+        0.012,
+        4.7908
+      ],
+      "occupied_chair_position": [
+        9.4994,
+        0.012,
+        4.8062
+      ],
+      "position": [
+        9.4794,
+        0.012,
+        4.8045
+      ],
+      "facing_yaw": -1.65153,
+      "facing_dir": [
+        -0.99674,
+        0.0,
+        -0.08065
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.442,
+      "hip_lift_y": 0.0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        9.1276,
+        0.812,
+        4.7761
+      ],
+      "pull_back_m": 0.19,
+      "conflicting_props": [
+        "R6.paper_1"
+      ],
+      "slot": 5
+    },
+    {
+      "id": "H2",
+      "kind": "wingback",
+      "desk_id": null,
+      "node_name": "H2",
+      "rest_position": [
+        9.53,
+        0.012,
+        12.05
+      ],
+      "occupied_chair_position": [
+        9.53,
+        0.012,
+        12.05
+      ],
+      "position": [
+        9.4706,
+        0.012,
+        12.0129
+      ],
+      "facing_yaw": -2.1293,
+      "facing_dir": [
+        -0.84805,
+        0.0,
+        -0.52992
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.477,
+      "hip_lift_y": 0.03,
+      "knee_clearance": 0.45,
+      "book_hold_point": [
+        9.1713,
+        0.842,
+        11.8258
+      ],
+      "pull_back_m": 0.0,
+      "conflicting_props": [],
+      "slot": 6
+    },
+    {
+      "id": "R2.chair_R",
+      "kind": "windsor",
+      "desk_id": "R2",
+      "node_name": "R2.chair_R",
+      "rest_position": [
+        4.8605,
+        0.012,
+        4.7067
+      ],
+      "occupied_chair_position": [
+        5.05,
+        0.012,
+        4.6928
+      ],
+      "position": [
+        5.03,
+        0.012,
+        4.6943
+      ],
+      "facing_yaw": -1.49783,
+      "facing_dir": [
+        -0.99734,
+        0.0,
+        0.0729
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.442,
+      "hip_lift_y": 0.0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        4.678,
+        0.812,
+        4.72
+      ],
+      "pull_back_m": 0.19,
+      "conflicting_props": [],
+      "slot": 7
+    },
+    {
+      "id": "R7.chair_L",
+      "kind": "windsor",
+      "desk_id": "R7",
+      "node_name": "R7.chair_L",
+      "rest_position": [
+        10.63,
+        0.012,
+        2.9833
+      ],
+      "occupied_chair_position": [
+        10.4402,
+        0.012,
+        2.9928
+      ],
+      "position": [
+        10.4602,
+        0.012,
+        2.9918
+      ],
+      "facing_yaw": 1.62118,
+      "facing_dir": [
+        0.99873,
+        0.0,
+        -0.05037
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.442,
+      "hip_lift_y": 0.0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        10.8128,
+        0.812,
+        2.974
+      ],
+      "pull_back_m": 0.19,
+      "conflicting_props": [
+        "R7.closed_1"
+      ],
+      "slot": 8
+    },
+    {
+      "id": "H3",
+      "kind": "wingback",
+      "desk_id": null,
+      "node_name": "H3",
+      "rest_position": [
+        15.84,
+        0.012,
+        5.47
+      ],
+      "occupied_chair_position": [
+        15.84,
+        0.012,
+        5.47
+      ],
+      "position": [
+        15.8195,
+        0.012,
+        5.4031
+      ],
+      "facing_yaw": -2.84489,
+      "facing_dir": [
+        -0.29237,
+        0.0,
+        -0.9563
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.477,
+      "hip_lift_y": 0.03,
+      "knee_clearance": 0.45,
+      "book_hold_point": [
+        15.7163,
+        0.842,
+        5.0655
+      ],
+      "pull_back_m": 0.0,
+      "conflicting_props": [],
+      "slot": 9
+    },
+    {
+      "id": "R3.chair_R",
+      "kind": "windsor",
+      "desk_id": "R3",
+      "node_name": "R3.chair_R",
+      "rest_position": [
+        7.05,
+        0.012,
+        2.8975
+      ],
+      "occupied_chair_position": [
+        7.2398,
+        0.012,
+        2.907
+      ],
+      "position": [
+        7.2198,
+        0.012,
+        2.906
+      ],
+      "facing_yaw": -1.62127,
+      "facing_dir": [
+        -0.99873,
+        0.0,
+        -0.05045
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.442,
+      "hip_lift_y": 0.0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        6.8672,
+        0.812,
+        2.8882
+      ],
+      "pull_back_m": 0.19,
+      "conflicting_props": [
+        "R3.paper_1"
+      ],
+      "slot": 10
+    },
+    {
+      "id": "R4.chair_L",
+      "kind": "windsor",
+      "desk_id": "R4",
+      "node_name": "R4.chair_L",
+      "rest_position": [
+        6.15,
+        0.012,
+        4.7233
+      ],
+      "occupied_chair_position": [
+        5.9606,
+        0.012,
+        4.7085
+      ],
+      "position": [
+        5.9805,
+        0.012,
+        4.71
+      ],
+      "facing_yaw": 1.49242,
+      "facing_dir": [
+        0.99693,
+        0.0,
+        0.07829
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.442,
+      "hip_lift_y": 0.0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        6.3324,
+        0.812,
+        4.7377
+      ],
+      "pull_back_m": 0.19,
+      "conflicting_props": [],
+      "slot": 11
+    },
+    {
+      "id": "R1.chair_L",
+      "kind": "windsor",
+      "desk_id": "R1",
+      "node_name": "R1.chair_L",
+      "rest_position": [
+        3.85,
+        0.012,
+        2.8804
+      ],
+      "occupied_chair_position": [
+        3.6607,
+        0.012,
+        2.8972
+      ],
+      "position": [
+        3.6807,
+        0.012,
+        2.8954
+      ],
+      "facing_yaw": 1.65905,
+      "facing_dir": [
+        0.99611,
+        0.0,
+        -0.08813
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.442,
+      "hip_lift_y": 0.0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        4.0323,
+        0.812,
+        2.8643
+      ],
+      "pull_back_m": 0.19,
+      "conflicting_props": [],
+      "slot": 12
+    },
+    {
+      "id": "R5.chair_R",
+      "kind": "windsor",
+      "desk_id": "R5",
+      "node_name": "R5.chair_R",
+      "rest_position": [
+        9.32,
+        0.012,
+        3.0038
+      ],
+      "occupied_chair_position": [
+        9.51,
+        0.012,
+        3.0072
+      ],
+      "position": [
+        9.49,
+        0.012,
+        3.0069
+      ],
+      "facing_yaw": -1.58875,
+      "facing_dir": [
+        -0.99984,
+        0.0,
+        -0.01796
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.442,
+      "hip_lift_y": 0.0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        9.137,
+        0.812,
+        3.0005
+      ],
+      "pull_back_m": 0.19,
+      "conflicting_props": [],
+      "slot": 13
+    },
+    {
+      "id": "R8.chair_L",
+      "kind": "windsor",
+      "desk_id": "R8",
+      "node_name": "R8.chair_L",
+      "rest_position": [
+        10.61,
+        0.012,
+        4.8137
+      ],
+      "occupied_chair_position": [
+        10.4203,
+        0.012,
+        4.8237
+      ],
+      "position": [
+        10.4402,
+        0.012,
+        4.8226
+      ],
+      "facing_yaw": 1.62344,
+      "facing_dir": [
+        0.99861,
+        0.0,
+        -0.05262
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.442,
+      "hip_lift_y": 0.0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        10.7927,
+        0.812,
+        4.8041
+      ],
+      "pull_back_m": 0.19,
+      "conflicting_props": [],
+      "slot": 14
+    },
+    {
+      "id": "H4",
+      "kind": "wingback",
+      "desk_id": null,
+      "node_name": "H4",
+      "rest_position": [
+        15.78,
+        0.012,
+        3.29
+      ],
+      "occupied_chair_position": [
+        15.78,
+        0.012,
+        3.29
+      ],
+      "position": [
+        15.7572,
+        0.012,
+        3.3562
+      ],
+      "facing_yaw": -0.33161,
+      "facing_dir": [
+        -0.32557,
+        0.0,
+        0.94552
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.477,
+      "hip_lift_y": 0.03,
+      "knee_clearance": 0.45,
+      "book_hold_point": [
+        15.6423,
+        0.842,
+        3.69
+      ],
+      "pull_back_m": 0.0,
+      "conflicting_props": [],
+      "slot": 15
+    },
+    {
+      "id": "R2.chair_L",
+      "kind": "windsor",
+      "desk_id": "R2",
+      "node_name": "R2.chair_L",
+      "rest_position": [
+        3.9197,
+        0.012,
+        4.794
+      ],
+      "occupied_chair_position": [
+        3.7297,
+        0.012,
+        4.7951
+      ],
+      "position": [
+        3.7497,
+        0.012,
+        4.7949
+      ],
+      "facing_yaw": 1.57658,
+      "facing_dir": [
+        0.99998,
+        0.0,
+        -0.00578
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.442,
+      "hip_lift_y": 0.0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        4.1027,
+        0.812,
+        4.7929
+      ],
+      "pull_back_m": 0.19,
+      "conflicting_props": [
+        "R2.closed_0"
+      ],
+      "slot": 16
+    },
+    {
+      "id": "R6.chair_L",
+      "kind": "windsor",
+      "desk_id": "R6",
+      "node_name": "R6.chair_L",
+      "rest_position": [
+        8.37,
+        0.012,
+        4.8056
+      ],
+      "occupied_chair_position": [
+        8.1802,
+        0.012,
+        4.8132
+      ],
+      "position": [
+        8.2001,
+        0.012,
+        4.8124
+      ],
+      "facing_yaw": 1.61097,
+      "facing_dir": [
+        0.99919,
+        0.0,
+        -0.04016
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.442,
+      "hip_lift_y": 0.0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        8.5529,
+        0.812,
+        4.7983
+      ],
+      "pull_back_m": 0.19,
+      "conflicting_props": [
+        "R6.paper_1"
+      ],
+      "slot": 17
+    },
+    {
+      "id": "R7.chair_R",
+      "kind": "windsor",
+      "desk_id": "R7",
+      "node_name": "R7.chair_R",
+      "rest_position": [
+        11.57,
+        0.012,
+        2.995
+      ],
+      "occupied_chair_position": [
+        11.76,
+        0.012,
+        2.9908
+      ],
+      "position": [
+        11.74,
+        0.012,
+        2.9913
+      ],
+      "facing_yaw": -1.54875,
+      "facing_dir": [
+        -0.99976,
+        0.0,
+        0.02204
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.442,
+      "hip_lift_y": 0.0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        11.387,
+        0.812,
+        2.999
+      ],
+      "pull_back_m": 0.19,
+      "conflicting_props": [
+        "R7.closed_1"
+      ],
+      "slot": 18
+    },
+    {
+      "id": "R8.chair_R",
+      "kind": "windsor",
+      "desk_id": "R8",
+      "node_name": "R8.chair_R",
+      "rest_position": [
+        11.55,
+        0.012,
+        4.9057
+      ],
+      "occupied_chair_position": [
+        11.7396,
+        0.012,
+        4.9174
+      ],
+      "position": [
+        11.7197,
+        0.012,
+        4.9162
+      ],
+      "facing_yaw": -1.63228,
+      "facing_dir": [
+        -0.99811,
+        0.0,
+        -0.06145
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.442,
+      "hip_lift_y": 0.0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        11.3673,
+        0.812,
+        4.8945
+      ],
+      "pull_back_m": 0.19,
+      "conflicting_props": [
+        "R8.closed_1"
+      ],
+      "slot": 19
+    }
+  ],
+  "stands": [
+    {
+      "id": "stand_rear_1",
+      "slot": 0,
+      "bay_id": "rear_bay_1",
+      "level": "lower",
+      "position": [
+        2.34,
+        0.012,
+        0.58
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 0.012,
+      "reach_target": [
+        2.34,
+        1.05,
+        -0.04
+      ]
+    },
+    {
+      "id": "stand_rear_2",
+      "slot": 1,
+      "bay_id": "rear_bay_2",
+      "level": "lower",
+      "position": [
+        3.35,
+        0.012,
+        0.58
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 0.012,
+      "reach_target": [
+        3.35,
+        1.05,
+        -0.04
+      ]
+    },
+    {
+      "id": "stand_rear_3",
+      "slot": 2,
+      "bay_id": "rear_bay_3",
+      "level": "lower",
+      "position": [
+        4.93,
+        0.012,
+        0.58
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 0.012,
+      "reach_target": [
+        4.93,
+        1.05,
+        -0.04
+      ]
+    },
+    {
+      "id": "stand_west_4",
+      "slot": 3,
+      "bay_id": "west_bay_4",
+      "level": "lower",
+      "position": [
+        0.93,
+        0.012,
+        5.175
+      ],
+      "facing_yaw": -1.5708,
+      "facing_dir": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "floor_y": 0.012,
+      "reach_target": [
+        0.31,
+        1.02,
+        5.175
+      ]
+    },
+    {
+      "id": "stand_rear_4",
+      "slot": 4,
+      "bay_id": "rear_bay_4",
+      "level": "lower",
+      "position": [
+        5.94,
+        0.012,
+        0.58
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 0.012,
+      "reach_target": [
+        5.94,
+        1.05,
+        -0.04
+      ]
+    },
+    {
+      "id": "stand_rear_5",
+      "slot": 5,
+      "bay_id": "rear_bay_5",
+      "level": "lower",
+      "position": [
+        7.36,
+        0.012,
+        0.58
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 0.012,
+      "reach_target": [
+        7.36,
+        1.05,
+        -0.04
+      ]
+    },
+    {
+      "id": "stand_west_3",
+      "slot": 6,
+      "bay_id": "west_bay_3",
+      "level": "lower",
+      "position": [
+        0.93,
+        0.012,
+        6.125
+      ],
+      "facing_yaw": -1.5708,
+      "facing_dir": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "floor_y": 0.012,
+      "reach_target": [
+        0.31,
+        1.02,
+        6.125
+      ]
+    },
+    {
+      "id": "stand_rear_6",
+      "slot": 7,
+      "bay_id": "rear_bay_6",
+      "level": "lower",
+      "position": [
+        8.66,
+        0.012,
+        0.58
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 0.012,
+      "reach_target": [
+        8.66,
+        1.05,
+        -0.04
+      ]
+    },
+    {
+      "id": "stand_rear_7",
+      "slot": 8,
+      "bay_id": "rear_bay_7",
+      "level": "lower",
+      "position": [
+        10.11,
+        0.012,
+        0.58
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 0.012,
+      "reach_target": [
+        10.11,
+        1.05,
+        -0.04
+      ]
+    },
+    {
+      "id": "stand_west_2",
+      "slot": 9,
+      "bay_id": "west_bay_2",
+      "level": "lower",
+      "position": [
+        0.93,
+        0.012,
+        7.735
+      ],
+      "facing_yaw": -1.5708,
+      "facing_dir": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "floor_y": 0.012,
+      "reach_target": [
+        0.31,
+        1.02,
+        7.735
+      ]
+    },
+    {
+      "id": "stand_rear_8",
+      "slot": 10,
+      "bay_id": "rear_bay_8",
+      "level": "lower",
+      "position": [
+        11.12,
+        0.012,
+        0.58
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 0.012,
+      "reach_target": [
+        11.12,
+        1.05,
+        -0.04
+      ]
+    },
+    {
+      "id": "stand_west_1",
+      "slot": 11,
+      "bay_id": "west_bay_1",
+      "level": "lower",
+      "position": [
+        0.93,
+        0.012,
+        8.705
+      ],
+      "facing_yaw": -1.5708,
+      "facing_dir": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "floor_y": 0.012,
+      "reach_target": [
+        0.31,
+        1.02,
+        8.705
+      ]
+    },
+    {
+      "id": "stand_upper_1",
+      "slot": 12,
+      "bay_id": "upper_r1_bay_1",
+      "level": "upper",
+      "position": [
+        2.34,
+        2.228,
+        -0.24
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        2.34,
+        3.27,
+        -0.82
+      ]
+    },
+    {
+      "id": "stand_upper_2",
+      "slot": 13,
+      "bay_id": "upper_r1_bay_2",
+      "level": "upper",
+      "position": [
+        3.35,
+        2.228,
+        -0.24
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        3.35,
+        3.27,
+        -0.82
+      ]
+    },
+    {
+      "id": "stand_upper_3",
+      "slot": 14,
+      "bay_id": "upper_r1_bay_3",
+      "level": "upper",
+      "position": [
+        4.93,
+        2.228,
+        -0.24
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        4.93,
+        3.27,
+        -0.82
+      ]
+    },
+    {
+      "id": "stand_upper_4",
+      "slot": 15,
+      "bay_id": "upper_r1_bay_4",
+      "level": "upper",
+      "position": [
+        5.94,
+        2.228,
+        -0.24
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        5.94,
+        3.27,
+        -0.82
+      ]
+    },
+    {
+      "id": "stand_upper_5",
+      "slot": 16,
+      "bay_id": "upper_r1_bay_5",
+      "level": "upper",
+      "position": [
+        7.52,
+        2.228,
+        -0.24
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        7.52,
+        3.27,
+        -0.82
+      ]
+    },
+    {
+      "id": "stand_upper_6",
+      "slot": 17,
+      "bay_id": "upper_r1_bay_6",
+      "level": "upper",
+      "position": [
+        8.53,
+        2.228,
+        -0.24
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        8.53,
+        3.27,
+        -0.82
+      ]
+    },
+    {
+      "id": "stand_upper_7",
+      "slot": 18,
+      "bay_id": "upper_r1_bay_7",
+      "level": "upper",
+      "position": [
+        10.11,
+        2.228,
+        -0.24
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        10.11,
+        3.27,
+        -0.82
+      ]
+    },
+    {
+      "id": "stand_upper_8",
+      "slot": 19,
+      "bay_id": "upper_r1_bay_8",
+      "level": "upper",
+      "position": [
+        11.12,
+        2.228,
+        -0.24
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        11.12,
+        3.27,
+        -0.82
+      ]
+    }
+  ],
+  "interactives": [
+    {
+      "id": "globe",
+      "action": "spaces",
+      "label": "Switch space",
+      "node_name": "Globe",
+      "center": [
+        7.56,
+        1.3188,
+        8.26
+      ],
+      "bounds": {
+        "min": [
+          7.0044,
+          0.7,
+          7.7259
+        ],
+        "max": [
+          8.1156,
+          1.9975,
+          8.7941
+        ]
+      }
+    },
+    {
+      "id": "lectern_main",
+      "action": "search",
+      "label": "Search catalog & index",
+      "node_name": "L2",
+      "center": [
+        10.1698,
+        0.7407,
+        7.5219
+      ],
+      "bounds": {
+        "min": [
+          9.7529,
+          0.0,
+          7.1029
+        ],
+        "max": [
+          10.5867,
+          1.5614,
+          7.9408
+        ]
+      }
+    },
+    {
+      "id": "lectern_north",
+      "action": "search",
+      "label": "Search catalog & index",
+      "node_name": "L1",
+      "center": [
+        2.9513,
+        0.7527,
+        1.8387
+      ],
+      "bounds": {
+        "min": [
+          2.5769,
+          0.0,
+          1.45
+        ],
+        "max": [
+          3.3257,
+          1.5734,
+          2.2273
+        ]
+      }
+    },
+    {
+      "id": "desk_R1",
+      "action": "study",
+      "label": "Study desk R1",
+      "node_name": "R1.lamp",
+      "center": [
+        4.47,
+        0.9124,
+        2.48
+      ],
+      "bounds": {
+        "min": [
+          4.255,
+          0.72,
+          2.2079
+        ],
+        "max": [
+          4.685,
+          1.2248,
+          2.7521
+        ]
+      }
+    },
+    {
+      "id": "desk_R3",
+      "action": "study",
+      "label": "Study desk R3",
+      "node_name": "R3.lamp",
+      "center": [
+        6.84,
+        0.9124,
+        3.01
+      ],
+      "bounds": {
+        "min": [
+          6.625,
+          0.72,
+          2.7379
+        ],
+        "max": [
+          7.055,
+          1.2248,
+          3.2821
+        ]
+      }
+    },
+    {
+      "id": "desk_R4",
+      "action": "study",
+      "label": "Study desk R4",
+      "node_name": "R4.lamp",
+      "center": [
+        6.81,
+        0.9124,
+        5.17
+      ],
+      "bounds": {
+        "min": [
+          6.595,
+          0.72,
+          4.8979
+        ],
+        "max": [
+          7.025,
+          1.2248,
+          5.4421
+        ]
+      }
+    },
+    {
+      "id": "desk_R7",
+      "action": "study",
+      "label": "Study desk R7",
+      "node_name": "R7.lamp",
+      "center": [
+        11.04,
+        0.9124,
+        3.25
+      ],
+      "bounds": {
+        "min": [
+          10.825,
+          0.72,
+          2.9779
+        ],
+        "max": [
+          11.255,
+          1.2248,
+          3.5221
+        ]
+      }
+    },
+    {
+      "id": "desk_R8",
+      "action": "study",
+      "label": "Study desk R8",
+      "node_name": "R8.lamp",
+      "center": [
+        11.28,
+        0.9124,
+        5.4
+      ],
+      "bounds": {
+        "min": [
+          11.065,
+          0.72,
+          5.1279
+        ],
+        "max": [
+          11.495,
+          1.2248,
+          5.6721
+        ]
+      }
+    }
+  ],
+  "slot_summary": {
+    "nominal_pitch_m": 0.05,
+    "total_bays": 20,
+    "total_rows": 100,
+    "total_nominal_slots": 1780,
+    "rejected_spans": [
+      {
+        "id": "rear_east_ext",
+        "reason": "obstructed_by_spiral_stair_and_cutaway_edge",
+        "span_blender_x": [
+          16.8,
+          18.6
+        ]
+      },
+      {
+        "id": "upper_r2_bay_1",
+        "reason": "occluded_deep_upper_aisle",
+        "center_y_blender": 3.46
+      },
+      {
+        "id": "upper_r2_bay_2",
+        "reason": "occluded_deep_upper_aisle",
+        "center_y_blender": 3.46
+      },
+      {
+        "id": "upper_r2_bay_3",
+        "reason": "occluded_deep_upper_aisle",
+        "center_y_blender": 3.46
+      },
+      {
+        "id": "upper_r2_bay_4",
+        "reason": "occluded_deep_upper_aisle",
+        "center_y_blender": 3.46
+      },
+      {
+        "id": "upper_r2_bay_5",
+        "reason": "occluded_deep_upper_aisle",
+        "center_y_blender": 3.46
+      },
+      {
+        "id": "upper_r2_bay_6",
+        "reason": "occluded_deep_upper_aisle",
+        "center_y_blender": 3.46
+      },
+      {
+        "id": "upper_r2_bay_7",
+        "reason": "occluded_deep_upper_aisle",
+        "center_y_blender": 3.46
+      },
+      {
+        "id": "upper_r2_bay_8",
+        "reason": "occluded_deep_upper_aisle",
+        "center_y_blender": 3.46
+      },
+      {
+        "id": "upper_r3_bay_1",
+        "reason": "occluded_deep_upper_aisle",
+        "center_y_blender": 5.96
+      },
+      {
+        "id": "upper_r3_bay_2",
+        "reason": "occluded_deep_upper_aisle",
+        "center_y_blender": 5.96
+      },
+      {
+        "id": "upper_r3_bay_3",
+        "reason": "occluded_deep_upper_aisle",
+        "center_y_blender": 5.96
+      },
+      {
+        "id": "upper_r3_bay_4",
+        "reason": "occluded_deep_upper_aisle",
+        "center_y_blender": 5.96
+      },
+      {
+        "id": "upper_r3_bay_5",
+        "reason": "occluded_deep_upper_aisle",
+        "center_y_blender": 5.96
+      },
+      {
+        "id": "upper_r3_bay_6",
+        "reason": "occluded_deep_upper_aisle",
+        "center_y_blender": 5.96
+      },
+      {
+        "id": "upper_r3_bay_7",
+        "reason": "occluded_deep_upper_aisle",
+        "center_y_blender": 5.96
+      },
+      {
+        "id": "upper_r3_bay_8",
+        "reason": "occluded_deep_upper_aisle",
+        "center_y_blender": 5.96
+      }
+    ]
+  }
+}

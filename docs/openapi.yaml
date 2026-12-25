@@ -24,6 +24,8 @@ tags:
     description: Create and manage shared shelves.
   - name: members
     description: View members and manage their access.
+  - name: presence
+    description: Temporary live room presence leases for active space members.
   - name: invites
     description: Create, revoke and accept invitations.
   - name: providers
@@ -1056,6 +1058,104 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/presence:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [presence]
+      summary: Get live room presence
+      operationId: getSpacePresence
+      x-shelf-permission: M
+      description: Returns the active members currently present in the space library with their coarse activity state and stable room slot.
+      responses:
+        '200':
+          description: Current visible presence roster.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PresenceSnapshot'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/presence/{sessionId}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/PresenceSessionId'
+    put:
+      tags: [presence]
+      summary: Renew or update tab presence lease
+      operationId: putSpacePresence
+      x-shelf-permission: M
+      description: Joins, renews, or transitions the caller's tab lease and returns the authoritative visible roster.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PutPresenceRequest'
+      responses:
+        '200':
+          description: Authoritative visible presence roster after updating the caller's lease.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PresenceSnapshot'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [presence]
+      summary: Release tab presence lease
+      operationId: deleteSpacePresence
+      x-shelf-permission: M
+      description: Idempotently releases only the caller's tab presence lease.
+      responses:
+        '204':
+          description: Tab lease released.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /spaces/{spaceId}/members:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
@@ -1333,6 +1433,8 @@ paths:
           $ref: '#/components/responses/Malformed'
         '404':
           $ref: '#/components/responses/InviteUnavailable'
+        '409':
+          $ref: '#/components/responses/SpaceFull'
         '413':
           $ref: '#/components/responses/TooLarge'
         '415':
@@ -1372,6 +1474,8 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '404':
           $ref: '#/components/responses/InviteUnavailable'
+        '409':
+          $ref: '#/components/responses/SpaceFull'
         '413':
           $ref: '#/components/responses/TooLarge'
         '415':
@@ -3909,6 +4013,16 @@ components:
         type: string
         minLength: 1
         description: Opaque cursor bound to the space and query.
+    PresenceSessionId:
+      name: sessionId
+      in: path
+      required: true
+      description: Unpredictable per-tab presence session identifier.
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 64
+        pattern: '^[A-Za-z0-9_-]{16,64}$'
     Limit:
       name: limit
       in: query
@@ -4377,6 +4491,17 @@ components:
                 oneOf:
                   - $ref: '#/components/schemas/LastOwnerError'
                   - $ref: '#/components/schemas/StaleVersionError'
+    SpaceFull:
+      description: The space already has all 20 current members.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error]
+            properties:
+              error:
+                $ref: '#/components/schemas/SpaceFullError'
     AuthError:
       description: The proxy or upstream rejected the request.
       headers:
@@ -4835,7 +4960,7 @@ components:
     Space:
       type: object
       additionalProperties: false
-      required: [id, name, revision, my_membership]
+      required: [id, name, revision, my_membership, member_count, max_members]
       properties:
         id:
           type: string
@@ -4849,6 +4974,14 @@ components:
           $ref: '#/components/schemas/Version'
         my_membership:
           $ref: '#/components/schemas/Member'
+        member_count:
+          type: integer
+          minimum: 0
+          description: Current active member count, including the owner and offline members.
+        max_members:
+          type: integer
+          minimum: 1
+          description: Maximum allowed current members in the space (20).
     Member:
       type: object
       additionalProperties: false
@@ -4866,6 +4999,54 @@ components:
           type: string
           format: date-time
           pattern: Z$
+        room_slot:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 19
+          description: Stable server-assigned room slot (0..19) mapping to a unique chair and standing anchor, or null for legacy overflow members.
+    PresenceState:
+      type: string
+      enum: [browsing, reading]
+    PutPresenceRequest:
+      type: object
+      additionalProperties: false
+      required: [state, seq]
+      properties:
+        state:
+          $ref: '#/components/schemas/PresenceState'
+        seq:
+          type: integer
+          minimum: 0
+    PresenceEntry:
+      type: object
+      additionalProperties: false
+      required: [user_id, state, slot]
+      properties:
+        user_id:
+          type: string
+          minLength: 1
+        state:
+          $ref: '#/components/schemas/PresenceState'
+        slot:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 19
+    PresenceSnapshot:
+      type: object
+      additionalProperties: false
+      required: [server_time, lease_ttl_seconds, members]
+      properties:
+        server_time:
+          type: string
+          format: date-time
+          pattern: Z$
+        lease_ttl_seconds:
+          type: integer
+          minimum: 1
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/PresenceEntry'
     Invite:
       type: object
       description: Uses never exceeds max_uses. Expiration is within 720 hours of creation.
@@ -6969,6 +7150,21 @@ components:
         request_id:
           type: string
           minLength: 1
+    SpaceFullError:
+      type: object
+      description: The space already has all 20 current members.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: space_full
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
     TemporarilyUnavailableError:
       type: object
       description: The service is temporarily unavailable.
@@ -7015,6 +7211,7 @@ components:
             - $ref: '#/components/schemas/HandleTakenError'
             - $ref: '#/components/schemas/DuplicateCollectionError'
             - $ref: '#/components/schemas/InviteUnavailableError'
+            - $ref: '#/components/schemas/SpaceFullError'
             - $ref: '#/components/schemas/DuplicateBookError'
             - $ref: '#/components/schemas/PossibleDuplicateError'
             - $ref: '#/components/schemas/IdentityConflictError'

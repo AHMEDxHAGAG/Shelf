@@ -67,6 +67,7 @@ func (r routes) delete(w http.ResponseWriter, req *http.Request) {
 			"DELETE FROM shelf.books WHERE space_id=$1",
 			"DELETE FROM shelf.covers WHERE space_id=$1",
 			"DELETE FROM shelf.invites WHERE space_id=$1",
+			"DELETE FROM shelf.presence_leases WHERE space_id=$1",
 			"DELETE FROM shelf.members WHERE space_id=$1",
 			"DELETE FROM shelf.spaces WHERE id=$1",
 		} {

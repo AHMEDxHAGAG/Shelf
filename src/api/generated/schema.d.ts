@@ -414,6 +414,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/spaces/{spaceId}/presence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get live room presence
+         * @description Returns the active members currently present in the space library with their coarse activity state and stable room slot.
+         */
+        get: operations["getSpacePresence"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/presence/{sessionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Unpredictable per-tab presence session identifier. */
+                sessionId: components["parameters"]["PresenceSessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Renew or update tab presence lease
+         * @description Joins, renews, or transitions the caller's tab lease and returns the authoritative visible roster.
+         */
+        put: operations["putSpacePresence"];
+        post?: never;
+        /**
+         * Release tab presence lease
+         * @description Idempotently releases only the caller's tab presence lease.
+         */
+        delete: operations["deleteSpacePresence"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spaces/{spaceId}/members": {
         parameters: {
             query?: never;
@@ -1796,6 +1848,10 @@ export interface components {
             name: string;
             revision: components["schemas"]["Version"];
             my_membership: components["schemas"]["Member"];
+            /** @description Current active member count, including the owner and offline members. */
+            member_count: number;
+            /** @description Maximum allowed current members in the space (20). */
+            max_members: number;
         };
         Member: {
             profile: components["schemas"]["Profile"];
@@ -1804,6 +1860,25 @@ export interface components {
             version: components["schemas"]["Version"];
             /** Format: date-time */
             joined_at: string;
+            /** @description Stable server-assigned room slot (0..19) mapping to a unique chair and standing anchor, or null for legacy overflow members. */
+            room_slot?: number | null;
+        };
+        /** @enum {string} */
+        PresenceState: "browsing" | "reading";
+        PutPresenceRequest: {
+            state: components["schemas"]["PresenceState"];
+            seq: number;
+        };
+        PresenceEntry: {
+            user_id: string;
+            state: components["schemas"]["PresenceState"];
+            slot: number | null;
+        };
+        PresenceSnapshot: {
+            /** Format: date-time */
+            server_time: string;
+            lease_ttl_seconds: number;
+            members: components["schemas"]["PresenceEntry"][];
         };
         /** @description Uses never exceeds max_uses. Expiration is within 720 hours of creation. */
         Invite: {
@@ -2660,6 +2735,13 @@ export interface components {
             message: string;
             request_id: string;
         };
+        /** @description The space already has all 20 current members. */
+        SpaceFullError: {
+            /** @constant */
+            code: "space_full";
+            message: string;
+            request_id: string;
+        };
         /** @description The service is temporarily unavailable. */
         TemporarilyUnavailableError: {
             /** @constant */
@@ -2675,7 +2757,7 @@ export interface components {
             request_id: string;
         };
         ErrorResponse: {
-            error: components["schemas"]["MalformedError"] | components["schemas"]["QueryTooShortError"] | components["schemas"]["UnauthenticatedError"] | components["schemas"]["ForbiddenError"] | components["schemas"]["UnavailableError"] | components["schemas"]["NotFoundError"] | components["schemas"]["HandleTakenError"] | components["schemas"]["DuplicateCollectionError"] | components["schemas"]["InviteUnavailableError"] | components["schemas"]["DuplicateBookError"] | components["schemas"]["PossibleDuplicateError"] | components["schemas"]["IdentityConflictError"] | components["schemas"]["DeletedMatchError"] | components["schemas"]["RestoreConflictError"] | components["schemas"]["ConfirmationRequiredError"] | components["schemas"]["LastOwnerError"] | components["schemas"]["LastEditionError"] | components["schemas"]["StaleVersionError"] | components["schemas"]["ActiveSessionExistsError"] | components["schemas"]["TooLargeError"] | components["schemas"]["UnsupportedMediaError"] | components["schemas"]["InvalidInputError"] | components["schemas"]["RateLimitedError"] | components["schemas"]["ProviderFailureError"] | components["schemas"]["TemporarilyUnavailableError"] | components["schemas"]["InternalErrorError"];
+            error: components["schemas"]["MalformedError"] | components["schemas"]["QueryTooShortError"] | components["schemas"]["UnauthenticatedError"] | components["schemas"]["ForbiddenError"] | components["schemas"]["UnavailableError"] | components["schemas"]["NotFoundError"] | components["schemas"]["HandleTakenError"] | components["schemas"]["DuplicateCollectionError"] | components["schemas"]["InviteUnavailableError"] | components["schemas"]["SpaceFullError"] | components["schemas"]["DuplicateBookError"] | components["schemas"]["PossibleDuplicateError"] | components["schemas"]["IdentityConflictError"] | components["schemas"]["DeletedMatchError"] | components["schemas"]["RestoreConflictError"] | components["schemas"]["ConfirmationRequiredError"] | components["schemas"]["LastOwnerError"] | components["schemas"]["LastEditionError"] | components["schemas"]["StaleVersionError"] | components["schemas"]["ActiveSessionExistsError"] | components["schemas"]["TooLargeError"] | components["schemas"]["UnsupportedMediaError"] | components["schemas"]["InvalidInputError"] | components["schemas"]["RateLimitedError"] | components["schemas"]["ProviderFailureError"] | components["schemas"]["TemporarilyUnavailableError"] | components["schemas"]["InternalErrorError"];
         };
         SocialSignIn: {
             /** @constant */
@@ -3201,6 +3283,17 @@ export interface components {
                 };
             };
         };
+        /** @description The space already has all 20 current members. */
+        SpaceFull: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    error: components["schemas"]["SpaceFullError"];
+                };
+            };
+        };
         /** @description The proxy or upstream rejected the request. */
         AuthError: {
             headers: {
@@ -3276,6 +3369,8 @@ export interface components {
         SpaceRevision: components["schemas"]["Version"];
         /** @description Cursor returned by the corresponding page. */
         Cursor: string;
+        /** @description Unpredictable per-tab presence session identifier. */
+        PresenceSessionId: string;
         /** @description Maximum items per page. */
         Limit: number;
         /** @description Maximum items per page for list endpoints. */
@@ -4260,6 +4355,106 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getSpacePresence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current visible presence roster. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresenceSnapshot"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    putSpacePresence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Unpredictable per-tab presence session identifier. */
+                sessionId: components["parameters"]["PresenceSessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutPresenceRequest"];
+            };
+        };
+        responses: {
+            /** @description Authoritative visible presence roster after updating the caller's lease. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresenceSnapshot"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteSpacePresence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Unpredictable per-tab presence session identifier. */
+                sessionId: components["parameters"]["PresenceSessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tab lease released. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
     listMembers: {
         parameters: {
             query?: {
@@ -4534,6 +4729,7 @@ export interface operations {
             };
             400: components["responses"]["Malformed"];
             404: components["responses"]["InviteUnavailable"];
+            409: components["responses"]["SpaceFull"];
             413: components["responses"]["TooLarge"];
             415: components["responses"]["UnsupportedMedia"];
             429: components["responses"]["RateLimited"];
@@ -4567,6 +4763,7 @@ export interface operations {
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["InviteUnavailable"];
+            409: components["responses"]["SpaceFull"];
             413: components["responses"]["TooLarge"];
             415: components["responses"]["UnsupportedMedia"];
             422: components["responses"]["InvalidInput"];

@@ -33,18 +33,19 @@ type Member struct {
 	Flags    Flags     `json:"flags"`
 	Version  string    `json:"version"`
 	JoinedAt time.Time `json:"joined_at"`
+	RoomSlot *int      `json:"room_slot"`
 }
 
 const MemberColumns = `p.id, p.display_name, p.avatar_url,
 	CASE WHEN p.portfolio_public THEN p.handle ELSE NULL END, p.portfolio_public,
 	m.is_owner, m.can_add_books, m.can_edit_books, m.can_delete_books,
-	m.can_invite, m.can_track_progress, m.version::text, m.joined_at`
+	m.can_invite, m.can_track_progress, m.version::text, m.joined_at, m.room_slot`
 
 func (m *Member) ScanTargets() []any {
 	return []any{&m.Profile.ID, &m.Profile.DisplayName, &m.Profile.AvatarURL,
 		&m.Profile.Handle, &m.Profile.PortfolioPublic,
 		&m.Owner, &m.Flags.Add, &m.Flags.Edit, &m.Flags.Trash,
-		&m.Flags.Invite, &m.Flags.Track, &m.Version, &m.JoinedAt}
+		&m.Flags.Invite, &m.Flags.Track, &m.Version, &m.JoinedAt, &m.RoomSlot}
 }
 
 type Capability int

@@ -749,6 +749,10 @@ func testIntegrationDB(t *testing.T) *db.DB {
 	if _, err := database.Exec(t.Context(), string(up)); err != nil {
 		t.Fatal(err)
 	}
+	presenceDown, err := migrations.Migrations.ReadFile("migrations/0018_live_library_presence.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
 	activityDown, err := migrations.Migrations.ReadFile("migrations/0014_activity.down.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -756,6 +760,9 @@ func testIntegrationDB(t *testing.T) *db.DB {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if _, err := database.Exec(ctx, string(presenceDown)); err != nil {
+			t.Error(err)
+		}
 		if _, err := database.Exec(ctx, string(activityDown)); err != nil {
 			t.Error(err)
 		}
@@ -796,6 +803,13 @@ func testIntegrationDB(t *testing.T) *db.DB {
 		t.Fatal(err)
 	}
 	if _, err := database.Exec(t.Context(), string(activityMigration)); err != nil {
+		t.Fatal(err)
+	}
+	presenceMigration, err := migrations.Migrations.ReadFile("migrations/0018_live_library_presence.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(presenceMigration)); err != nil {
 		t.Fatal(err)
 	}
 	return database

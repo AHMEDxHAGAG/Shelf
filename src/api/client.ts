@@ -17,6 +17,7 @@ const shelfErrorCodes = {
   not_found: true,
   unavailable: true,
   invite_unavailable: true,
+  space_full: true,
   duplicate_book: true,
   duplicate_collection: true,
   possible_duplicate: true,
@@ -330,63 +331,91 @@ type ShelfSnapshotResult =
   | { status: 200; etag: string | null; snapshot: components["schemas"]["Snapshot"] }
   | { status: 304; etag: string | null };
 
-const maxShelfSnapshotPages = 10;
+const maxShelfSnapshotPages = 40;
+const maxShelfRevisionRetries = 3;
 
 export async function getShelfSnapshot(
   spaceId: string,
   { etag, signal }: { etag?: string; signal?: AbortSignal } = {},
 ): Promise<ShelfSnapshotResult> {
-  const { data, response } = await api.GET("/spaces/{spaceId}/shelf", {
-    params: {
-      path: { spaceId },
-      header: etag ? { "If-None-Match": etag } : undefined,
-    },
-    cache: "no-store",
-    signal,
-  });
-  if (response.status === 304) {
-    return { status: 304, etag: response.headers.get("ETag") ?? etag ?? null };
-  }
-  if (response.status !== 200 || !data) {
-    throw new ApiError(response, { code: "unexpected_response", message: "Missing shelf snapshot" });
-  }
-  const firstEtag = response.headers.get("ETag");
-  let nextCursor: string | null = data.next_cursor ?? null;
-  if (!nextCursor) {
-    return { status: 200, etag: firstEtag, snapshot: data };
-  }
-  const books = [...data.books];
-  let pagesFetched = 1;
-  while (nextCursor && pagesFetched < maxShelfSnapshotPages) {
-    const cursor: string = nextCursor;
-    const page: { data?: components["schemas"]["Snapshot"]; response: Response } =
-      await api.GET("/spaces/{spaceId}/shelf", {
-        params: {
-          path: { spaceId },
-          query: { cursor },
-        },
-        cache: "no-store",
-        signal,
-      });
-    if (page.response.status !== 200 || !page.data) {
-      throw new ApiError(page.response, { code: "unexpected_response", message: "Missing shelf snapshot page" });
+  let attemptEtag = etag;
+  for (let attempt = 0; attempt < maxShelfRevisionRetries; attempt += 1) {
+    const { data, response } = await api.GET("/spaces/{spaceId}/shelf", {
+      params: {
+        path: { spaceId },
+        header: attemptEtag ? { "If-None-Match": attemptEtag } : undefined,
+      },
+      cache: "no-store",
+      signal,
+    });
+    if (response.status === 304) {
+      return { status: 304, etag: response.headers.get("ETag") ?? attemptEtag ?? null };
     }
-    if (page.data.revision !== data.revision) {
+    if (response.status !== 200 || !data) {
+      throw new ApiError(response, { code: "unexpected_response", message: "Missing shelf snapshot" });
+    }
+    const firstEtag = response.headers.get("ETag");
+    let nextCursor: string | null = data.next_cursor ?? null;
+    if (!nextCursor) {
+      return { status: 200, etag: firstEtag, snapshot: data };
+    }
+
+    const books = [...data.books];
+    const seenCursors = new Set<string>();
+    let pagesFetched = 1;
+    let revisionChanged = false;
+
+    while (nextCursor) {
+      if (seenCursors.has(nextCursor)) {
+        throw new ApiError(response, {
+          code: "unexpected_response",
+          message: "Could not load a coherent shelf snapshot (repeated cursor).",
+        });
+      }
+      if (pagesFetched >= maxShelfSnapshotPages) {
+        throw new ApiError(response, {
+          code: "unexpected_response",
+          message: "Could not load the complete shelf snapshot (page limit reached).",
+        });
+      }
+      seenCursors.add(nextCursor);
+      const cursor: string = nextCursor;
+      const page: { data?: components["schemas"]["Snapshot"]; response: Response } =
+        await api.GET("/spaces/{spaceId}/shelf", {
+          params: {
+            path: { spaceId },
+            query: { cursor },
+          },
+          cache: "no-store",
+          signal,
+        });
+      if (page.response.status !== 200 || !page.data) {
+        throw new ApiError(page.response, { code: "unexpected_response", message: "Missing shelf snapshot page" });
+      }
+      if (page.data.revision !== data.revision) {
+        revisionChanged = true;
+        break;
+      }
+      books.push(...page.data.books);
+      nextCursor = page.data.next_cursor ?? null;
+      pagesFetched += 1;
+    }
+
+    if (!revisionChanged) {
       return {
         status: 200,
-        etag: null,
-        snapshot: { revision: page.data.revision, books: [...books, ...page.data.books] },
+        etag: firstEtag,
+        snapshot: { revision: data.revision, books },
       };
     }
-    books.push(...page.data.books);
-    nextCursor = page.data.next_cursor ?? null;
-    pagesFetched += 1;
+    // Revision changed mid-pagination: restart cleanly from page 1 without stale ETag.
+    attemptEtag = undefined;
   }
-  return {
-    status: 200,
-    etag: nextCursor ? null : firstEtag,
-    snapshot: { revision: data.revision, books },
-  };
+
+  throw new ApiError(new Response(null, { status: 409 }), {
+    code: "unexpected_response",
+    message: "The shelf changed repeatedly while loading. Please retry.",
+  });
 }
 
 export interface PdfRangeChunk {

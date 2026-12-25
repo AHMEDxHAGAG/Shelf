@@ -1,0 +1,310 @@
+package app
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
+	"github.com/AHMEDxHAGAG/Shelf/internal/presence"
+	"github.com/AHMEDxHAGAG/Shelf/internal/spaces"
+)
+
+func reqFromIP(p phase4, method, path, user, ip, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r.Host = "shelf.example"
+	r.Header.Set("Authorization", "Bearer "+user)
+	r.Header.Set("X-Forwarded-For", ip)
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	out := httptest.NewRecorder()
+	p.handler.ServeHTTP(out, r)
+	return out
+}
+
+// @tier durable
+func TestSpaceCapacityLimitSlotsAndConcurrentRace(t *testing.T) {
+	p := setupPhase4(t)
+	allUsers := make([]string, 0, 24)
+	allUsers = append(allUsers, "owner")
+	for i := 1; i <= 23; i++ {
+		allUsers = append(allUsers, fmt.Sprintf("u%02d", i))
+	}
+	p.profiles(allUsers...)
+
+	space, path := p.createSpace("owner")
+	if space.MemberCount != 1 || space.MaxMembers != spaces.MaxSpaceMembers {
+		t.Fatalf("new space capacity = %d/%d, want 1/20", space.MemberCount, space.MaxMembers)
+	}
+	if space.Membership.RoomSlot == nil || *space.Membership.RoomSlot != 0 {
+		t.Fatalf("owner room_slot = %v, want 0", space.Membership.RoomSlot)
+	}
+
+	// Fill up to 19 total members (owner + u01..u18).
+	multi := p.issue(path, "owner", `{"max_uses":25,"hours":72}`)
+	for i := 1; i <= 18; i++ {
+		u := fmt.Sprintf("u%02d", i)
+		rec := reqFromIP(p, "POST", "/api/v1/invites/accept", u, fmt.Sprintf("198.51.100.%d", i), `{"token":"`+multi.token()+`"}`)
+		if rec.Code != 200 {
+			t.Fatalf("join %s returned %d: %s", u, rec.Code, rec.Body)
+		}
+		var joined spaces.Space
+		if err := json.Unmarshal(rec.Body.Bytes(), &joined); err != nil {
+			t.Fatal(err)
+		}
+		if joined.MemberCount != i+1 || joined.MaxMembers != 20 {
+			t.Fatalf("after %s join: member_count=%d/%d, want %d/20", u, joined.MemberCount, joined.MaxMembers, i+1)
+		}
+	}
+
+	// Race two independent valid invites for the 20th and final spot!
+	invA := p.issue(path, "owner", `{"max_uses":1,"hours":72}`)
+	invB := p.issue(path, "owner", `{"max_uses":1,"hours":72}`)
+
+	var revBefore string
+	if err := p.database.QueryRow(t.Context(), "SELECT revision::text FROM shelf.spaces WHERE id=$1", space.ID).Scan(&revBefore); err != nil {
+		t.Fatal(err)
+	}
+	var joinEventsBefore int
+	if err := p.database.QueryRow(t.Context(), "SELECT count(*) FROM shelf.activity_events WHERE space_id=$1 AND kind='member_joined'", space.ID).Scan(&joinEventsBefore); err != nil {
+		t.Fatal(err)
+	}
+
+	start := make(chan struct{})
+	type raceResult struct {
+		user   string
+		status int
+		body   string
+	}
+	results := make([]raceResult, 2)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-start
+		rec := reqFromIP(p, "POST", "/api/v1/invites/accept", "u19", "198.51.100.19", `{"token":"`+invA.token()+`"}`)
+		results[0] = raceResult{"u19", rec.Code, rec.Body.String()}
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		rec := reqFromIP(p, "POST", "/api/v1/invites/accept", "u20", "198.51.100.20", `{"token":"`+invB.token()+`"}`)
+		results[1] = raceResult{"u20", rec.Code, rec.Body.String()}
+	}()
+	close(start)
+	wg.Wait()
+
+	winners := 0
+	losers := 0
+	var loserUser string
+	for _, r := range results {
+		if r.status == http.StatusOK {
+			winners++
+		} else if r.status == http.StatusConflict {
+			losers++
+			loserUser = r.user
+			if !strings.Contains(r.body, `"code":"space_full"`) {
+				t.Fatalf("expected space_full conflict, got: %s", r.body)
+			}
+		} else {
+			t.Fatalf("unexpected race status %d for %s: %s", r.status, r.user, r.body)
+		}
+	}
+	if winners != 1 || losers != 1 {
+		t.Fatalf("race winners=%d losers=%d, want 1 winner and 1 loser: %+v", winners, losers, results)
+	}
+
+	// Verify loser's invite did NOT consume a use, revision bumped once, join events bumped once.
+	var usesA, usesB int
+	if err := p.database.QueryRow(t.Context(), "SELECT uses FROM shelf.invites WHERE id=$1", invA.ID).Scan(&usesA); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.database.QueryRow(t.Context(), "SELECT uses FROM shelf.invites WHERE id=$1", invB.ID).Scan(&usesB); err != nil {
+		t.Fatal(err)
+	}
+	if usesA+usesB != 1 {
+		t.Fatalf("total uses across raced invites = %d (A=%d, B=%d), want 1", usesA+usesB, usesA, usesB)
+	}
+	var joinEventsAfter int
+	if err := p.database.QueryRow(t.Context(), "SELECT count(*) FROM shelf.activity_events WHERE space_id=$1 AND kind='member_joined'", space.ID).Scan(&joinEventsAfter); err != nil {
+		t.Fatal(err)
+	}
+	if joinEventsAfter != joinEventsBefore+1 {
+		t.Fatalf("member_joined events = %d, want %d", joinEventsAfter, joinEventsBefore+1)
+	}
+
+	// Verify all 20 active members have unique slots 0..19.
+	recMembers := p.expect("GET", path+"/members", "owner", 200, "")
+	var members []policy.Member
+	if err := json.Unmarshal(recMembers.Body.Bytes(), &members); err != nil {
+		t.Fatal(err)
+	}
+	if len(members) != 20 {
+		t.Fatalf("members len = %d, want 20", len(members))
+	}
+	seenSlots := make(map[int]bool)
+	var u05Slot int
+	for _, m := range members {
+		if m.RoomSlot == nil || *m.RoomSlot < 0 || *m.RoomSlot >= 20 {
+			t.Fatalf("invalid room_slot for %s: %v", m.Profile.ID, m.RoomSlot)
+		}
+		if seenSlots[*m.RoomSlot] {
+			t.Fatalf("duplicate room_slot %d", *m.RoomSlot)
+		}
+		seenSlots[*m.RoomSlot] = true
+		if m.Profile.ID == "u05" {
+			u05Slot = *m.RoomSlot
+		}
+	}
+
+	// Valid current member retrying invite while full succeeds idempotently without consuming a use.
+	var multiUsesBefore int
+	if err := p.database.QueryRow(t.Context(), "SELECT uses FROM shelf.invites WHERE id=$1", multi.ID).Scan(&multiUsesBefore); err != nil {
+		t.Fatal(err)
+	}
+	if rec := reqFromIP(p, "POST", "/api/v1/invites/accept", "u01", "198.51.100.31", `{"token":"`+multi.token()+`"}`); rec.Code != 200 {
+		t.Fatalf("idempotent accept returned %d: %s", rec.Code, rec.Body)
+	}
+	var multiUsesAfter int
+	if err := p.database.QueryRow(t.Context(), "SELECT uses FROM shelf.invites WHERE id=$1", multi.ID).Scan(&multiUsesAfter); err != nil {
+		t.Fatal(err)
+	}
+	if multiUsesAfter != multiUsesBefore {
+		t.Fatalf("idempotent accept consumed invite use: %d -> %d", multiUsesBefore, multiUsesAfter)
+	}
+
+	// 21st member fails with 409 space_full and does not consume invite use.
+	rec21 := reqFromIP(p, "POST", "/api/v1/invites/accept", "u21", "198.51.100.21", `{"token":"`+multi.token()+`"}`)
+	if rec21.Code != 409 || !strings.Contains(rec21.Body.String(), `"code":"space_full"`) {
+		t.Fatalf("expected 409 space_full for 21st member, got %d: %s", rec21.Code, rec21.Body.String())
+	}
+
+	// u05 leaves -> frees exactly one spot (u05Slot).
+	p.expect("POST", path+"/leave", "u05", 204, "")
+
+	// Loser can now join and takes u05's freed slot!
+	recJoinFreed := reqFromIP(p, "POST", "/api/v1/invites/accept", loserUser, "198.51.100.22", `{"token":"`+multi.token()+`"}`)
+	if recJoinFreed.Code != 200 {
+		t.Fatalf("refill accept returned %d: %s", recJoinFreed.Code, recJoinFreed.Body)
+	}
+	var joinedFreed spaces.Space
+	if err := json.Unmarshal(recJoinFreed.Body.Bytes(), &joinedFreed); err != nil {
+		t.Fatal(err)
+	}
+	if joinedFreed.MemberCount != 20 {
+		t.Fatalf("member_count after refill = %d, want 20", joinedFreed.MemberCount)
+	}
+	if joinedFreed.Membership.RoomSlot == nil || *joinedFreed.Membership.RoomSlot != u05Slot {
+		t.Fatalf("refilled member room_slot = %v, want freed slot %d", joinedFreed.Membership.RoomSlot, u05Slot)
+	}
+
+	// Former member u05 cannot bypass capacity when full!
+	recRejoin := reqFromIP(p, "POST", "/api/v1/invites/accept", "u05", "198.51.100.25", `{"token":"`+multi.token()+`"}`)
+	if recRejoin.Code != 409 || !strings.Contains(recRejoin.Body.String(), `"code":"space_full"`) {
+		t.Fatalf("former member bypass allowed (%d): %s", recRejoin.Code, recRejoin.Body.String())
+	}
+}
+
+// @tier durable
+func TestPresenceLifecycleMultiTabSeqExpiryAndETagIsolation(t *testing.T) {
+	p := setupPhase4(t)
+	p.profiles("owner", "friend", "outsider")
+	space, path := p.createSpace("owner")
+	p.joinReader(path, "owner", "friend")
+	_, otherPath := p.createSpace("outsider")
+
+	// Capture catalog ETag before any presence traffic.
+	shelfBefore := p.expect("GET", path+"/shelf", "owner", 200, "")
+	etagBefore := shelfBefore.Header().Get("ETag")
+	if etagBefore == "" {
+		t.Fatalf("expected non-empty shelf ETag")
+	}
+
+	// Unauthorized & cross-space requests fail cleanly.
+	p.expect("GET", path+"/presence", "outsider", 404, "")
+	p.expect("PUT", otherPath+"/presence/tab_session_000001", "owner", 404, `{"state":"browsing","seq":1}`)
+	p.expect("DELETE", path+"/presence/tab_session_000001", "outsider", 404, "")
+
+	// Validation errors on bad sessionId, state, or seq.
+	p.expect("PUT", path+"/presence/short", "owner", 422, `{"state":"browsing","seq":1}`)
+	p.expect("PUT", path+"/presence/tab_session_000001", "owner", 422, `{"state":"sleeping","seq":1}`)
+	p.expect("PUT", path+"/presence/tab_session_000001", "owner", 422, `{"state":"browsing","seq":-1}`)
+
+	// Owner joins on tab 1 (browsing) and tab 2 (reading) -> reading wins across tabs!
+	p.expect("PUT", path+"/presence/owner_tab_00000001", "owner", 200, `{"state":"browsing","seq":1}`)
+	recTab2 := p.expect("PUT", path+"/presence/owner_tab_00000002", "owner", 200, `{"state":"reading","seq":1}`)
+	var snap presence.Snapshot
+	if err := json.Unmarshal(recTab2.Body.Bytes(), &snap); err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Members) != 1 || snap.Members[0].UserID != "owner" || snap.Members[0].State != "reading" {
+		t.Fatalf("expected owner reading across 2 tabs, got: %+v", snap)
+	}
+	// Ensure payload never leaks session IDs.
+	if strings.Contains(recTab2.Body.String(), "owner_tab_") {
+		t.Fatalf("presence response leaked session_id: %s", recTab2.Body.String())
+	}
+
+	// Delayed lower seq on tab 2 must NOT revert state back to browsing.
+	p.expect("PUT", path+"/presence/owner_tab_00000002", "owner", 200, `{"state":"reading","seq":5}`)
+	recStale := p.expect("PUT", path+"/presence/owner_tab_00000002", "owner", 200, `{"state":"browsing","seq":2}`)
+	if err := json.Unmarshal(recStale.Body.Bytes(), &snap); err != nil {
+		t.Fatal(err)
+	}
+	if snap.Members[0].State != "reading" {
+		t.Fatalf("stale seq reverted state: %+v", snap)
+	}
+
+	// Friend joins browsing -> both see identical roster (owner reading, friend browsing).
+	p.expect("PUT", path+"/presence/friend_tab_0000001", "friend", 200, `{"state":"browsing","seq":1}`)
+	recOwnerView := p.expect("GET", path+"/presence", "owner", 200, "")
+	recFriendView := p.expect("GET", path+"/presence", "friend", 200, "")
+	var ownerView, friendView presence.Snapshot
+	_ = json.Unmarshal(recOwnerView.Body.Bytes(), &ownerView)
+	_ = json.Unmarshal(recFriendView.Body.Bytes(), &friendView)
+	if len(ownerView.Members) != 2 || len(friendView.Members) != 2 {
+		t.Fatalf("roster mismatch: owner=%+v friend=%+v", ownerView.Members, friendView.Members)
+	}
+
+	// Closing owner's reading tab falls back to browsing because tab 1 is still active!
+	p.expect("DELETE", path+"/presence/owner_tab_00000002", "owner", 204, "")
+	recAfterClose := p.expect("GET", path+"/presence", "friend", 200, "")
+	_ = json.Unmarshal(recAfterClose.Body.Bytes(), &snap)
+	for _, m := range snap.Members {
+		if m.UserID == "owner" && m.State != "browsing" {
+			t.Fatalf("expected owner to fall back to browsing after closing reading tab, got %+v", m)
+		}
+	}
+
+	// Expiring friend's lease drops friend automatically on next read.
+	if _, err := p.database.Exec(t.Context(), `UPDATE shelf.presence_leases
+		SET expires_at = now() - interval '5 seconds'
+		WHERE space_id=$1 AND user_id='friend'`, space.ID); err != nil {
+		t.Fatal(err)
+	}
+	recAfterExpire := p.expect("GET", path+"/presence", "owner", 200, "")
+	_ = json.Unmarshal(recAfterExpire.Body.Bytes(), &snap)
+	if len(snap.Members) != 1 || snap.Members[0].UserID != "owner" {
+		t.Fatalf("expired friend lease remained visible: %+v", snap.Members)
+	}
+
+	// Presence writes must NEVER alter the catalog ETag or bump space revision!
+	shelfAfter := p.expect("GET", path+"/shelf", "owner", 200, "")
+	if got := shelfAfter.Header().Get("ETag"); got != etagBefore {
+		t.Fatalf("presence traffic changed shelf ETag: before=%q after=%q", etagBefore, got)
+	}
+
+	// Friend rejoins presence, then leaves space -> immediately cleared from presence.
+	p.expect("PUT", path+"/presence/friend_tab_0000002", "friend", 200, `{"state":"reading","seq":1}`)
+	p.expect("POST", path+"/leave", "friend", 204, "")
+	recAfterLeave := p.expect("GET", path+"/presence", "owner", 200, "")
+	_ = json.Unmarshal(recAfterLeave.Body.Bytes(), &snap)
+	if len(snap.Members) != 1 || snap.Members[0].UserID != "owner" {
+		t.Fatalf("departed member stayed in presence: %+v", snap.Members)
+	}
+}

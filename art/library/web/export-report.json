@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "room_glb_bytes": 14032616,
+  "room_glb_mib": 13.383,
+  "reader_glb_bytes": 355612,
+  "poster_bytes": 97796,
+  "removed": {
+    "review_markers": 23,
+    "cycles_helpers": 6,
+    "lights_cameras": 15
+  },
+  "batching": {
+    "joined_source_meshes": 1412,
+    "exported_mesh_objects": 107,
+    "exported_triangles": 215434
+  },
+  "bays_exported": 20,
+  "rows_exported": 100,
+  "total_nominal_slots": 1780,
+  "seats_exported": 20,
+  "stands_exported": 20,
+  "rejected_spans_count": 17
+}

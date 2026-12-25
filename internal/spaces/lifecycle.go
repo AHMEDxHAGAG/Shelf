@@ -85,13 +85,20 @@ func (r routes) transferOwnership(w http.ResponseWriter, req *http.Request) {
 		if input.Action != "stay_owner" {
 			tag, err := tx.Exec(ctx, `UPDATE shelf.members SET is_owner=false,can_add_books=false,can_edit_books=false,
 				can_delete_books=false,can_invite=false,can_track_progress=$3,
-				left_at=CASE WHEN $3 THEN NULL ELSE now() END,version=version+1
+				left_at=CASE WHEN $3 THEN NULL ELSE now() END,
+				room_slot=CASE WHEN $3 THEN room_slot ELSE NULL END,
+				version=version+1
 				WHERE space_id=$1 AND user_id=$2 AND left_at IS NULL AND is_owner`, id, sub, input.Action == "reader")
 			if err != nil {
 				return err
 			}
 			if tag.RowsAffected() != 1 {
 				return httpx.Forbidden
+			}
+			if input.Action == "leave" {
+				if _, err := tx.Exec(ctx, `DELETE FROM shelf.presence_leases WHERE space_id=$1 AND user_id=$2`, id, sub); err != nil {
+					return err
+				}
 			}
 			if err := revokeOutstanding(ctx, tx, id, sub); err != nil {
 				return err
