@@ -17,17 +17,17 @@ import (
 )
 
 type stubStore struct {
-	livePDF       storedPDF
-	liveErr       error
-	admitAttempt  uploadAttempt
-	admitErr      error
-	failCalled    bool
-	failMayUpload bool
-	pending       uploadAttempt
-	pendingErr    error
-	commitPDF     EditionPDF
-	commitErr     error
-	commitCalled  bool
+	livePDF           storedPDF
+	liveErr           error
+	admitAttempt      uploadAttempt
+	admitErr          error
+	failCalled        bool
+	failMayUpload     bool
+	pending           uploadAttempt
+	pendingErr        error
+	commitPDF         EditionPDF
+	commitErr         error
+	commitCalled      bool
 	retireErr         error
 	retireCalled      bool
 	annotations       PDFAnnotations
@@ -73,17 +73,17 @@ func (s *stubStore) SaveAnnotations(_ context.Context, _, _, _ uuid.UUID, _ stri
 }
 
 type stubObjects struct {
-	presignResp   SignedRequest
-	presignErr    error
-	verifyETag    string
-	verifyErr     error
-	verifyCalled  bool
-	rangeData     []byte
-	rangeErr      error
-	rangeCalls    int
-	lastStart     int64
-	lastEnd       int64
-	deleteErr     error
+	presignResp  SignedRequest
+	presignErr   error
+	verifyETag   string
+	verifyErr    error
+	verifyCalled bool
+	rangeData    []byte
+	rangeErr     error
+	rangeCalls   int
+	lastStart    int64
+	lastEnd      int64
+	deleteErr    error
 }
 
 func (o *stubObjects) PresignUpload(_ context.Context, _ string, _ UploadInput) (SignedRequest, error) {
@@ -418,6 +418,20 @@ func TestAnnotationsValidationAndHandlers(t *testing.T) {
 	if norm.Pages["2"][0].Color != "#fde047" {
 		t.Fatalf("expected lowercase hex color, got %q", norm.Pages["2"][0].Color)
 	}
+
+	t.Run("stroke point budget boundary", func(t *testing.T) {
+		in := validInput()
+		in.Pages["2"][0].Points = make([][2]float64, MaxPointsPerStroke)
+		if _, err := in.validate(10); err != nil {
+			t.Fatalf("500-point stroke rejected: %v", err)
+		}
+		in.Pages["2"][0].Points = append(in.Pages["2"][0].Points, [2]float64{1, 1})
+		_, err := in.validate(10)
+		var apiErr *httpx.Error
+		if !errors.As(err, &apiErr) || apiErr.Status != 422 || !strings.Contains(apiErr.Message, "500-point") {
+			t.Fatalf("expected actionable 422 for overlong stroke, got %v", err)
+		}
+	})
 
 	for name, mutate := range map[string]func(*PutAnnotationsInput){
 		"bad pdf_id":        func(in *PutAnnotationsInput) { in.PDFID = "not-a-uuid" },

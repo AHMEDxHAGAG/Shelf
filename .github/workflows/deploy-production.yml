@@ -1,0 +1,74 @@
+name: Deploy Production (manual / tag)
+
+# Production deploys are intentionally NOT triggered by pushes or merges.
+# Automatic Vercel Git deployments are disabled in vercel.json
+# (git.deploymentEnabled: false). Deploy by pushing a version tag (v*)
+# or by running this workflow manually from the Actions tab.
+# See AGENTS.md ("Deployment") for the full procedure.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shelf-deploy-production
+  cancel-in-progress: false
+
+env:
+  VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+  VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+  VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+
+jobs:
+  deploy:
+    name: Deploy to Production (Vercel)
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Check Vercel settings are configured
+        run: |
+          missing=0
+          if [ -z "$VERCEL_TOKEN" ]; then
+            echo "::error::VERCEL_TOKEN secret is not set. Add it under Settings > Secrets and variables > Actions (see AGENTS.md)."
+            missing=1
+          fi
+          if [ -z "$VERCEL_ORG_ID" ]; then
+            echo "::error::VERCEL_ORG_ID variable is not set. Add it under Settings > Secrets and variables > Actions > Variables (see AGENTS.md)."
+            missing=1
+          fi
+          if [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "::error::VERCEL_PROJECT_ID variable is not set. Add it under Settings > Secrets and variables > Actions > Variables (see AGENTS.md)."
+            missing=1
+          fi
+          exit "$missing"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install Vercel CLI
+        run: npm install --global vercel@latest
+
+      - name: Pull Vercel production settings
+        run: vercel pull --yes --environment=production
+
+      - name: Build project artifacts
+        run: vercel build --prod
+
+      - name: Deploy project artifacts to Vercel
+        id: deploy
+        run: |
+          url="$(vercel deploy --prebuilt --prod)"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "### Production deployed 🚀" >> "$GITHUB_STEP_SUMMARY"
+          echo "$url" >> "$GITHUB_STEP_SUMMARY"

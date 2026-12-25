@@ -1,0 +1,20 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { browserResult, renderBrowser, startVite } from "./browser-utils.mjs";
+
+test("reader mobile header stays one row with accessible overflow at 360-480px", { timeout: 180_000 }, async () => {
+  const server = await startVite(5187);
+  try {
+    for (const width of [360, 390, 480]) {
+      const result = browserResult(await renderBrowser({ url: `${server.url}/tests/fixtures/mobile-reader.html?width=${width}`, width, height: 800, screenshot: `test-results/reader-mobile-${width}.png` }));
+      assert.equal(result.error, undefined);
+      assert.equal(result.viewport, width);
+      assert.ok(result.closedHeight <= 60, `header at ${width}px is ${result.closedHeight}px tall`);
+      assert.equal(result.openHeight, result.closedHeight, "overflow must not squeeze the reading viewport");
+      assert.deepEqual(result.closed.map((item) => item.label).sort(), ["Search in book", "More reader controls", "2D mode", "Close reader"].sort());
+      for (const control of result.closed) assert.ok(control.width >= 40 && control.height >= 40, `${control.label} is too small`);
+      for (const control of result.overflow) assert.ok(control.visible, `${control.label} is missing from overflow`);
+      assert.equal(result.scrollWidth, width, "header must not create horizontal scrolling");
+    }
+  } finally { server.stop(); }
+});

@@ -19,6 +19,7 @@ export class Leaf {
     inkBack: import("three").Texture | null,
   ): void;
   setPast(past: unknown, cockle?: number): void;
+    setInk(front: import("three").Texture | null, back: import("three").Texture | null): void;
   rest(rest: unknown, sd: number, H: number): void;
   stick(rest: unknown, sd: number, H: number, over: number): void;
   fly(chart: number, order: number): void;
