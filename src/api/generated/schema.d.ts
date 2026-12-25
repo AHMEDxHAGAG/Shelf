@@ -45,6 +45,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/reading-goals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get personal reading goals, streak, monthly cadence, and reading runs */
+        get: operations["getMyReadingGoals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/reading-goals/{year}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                year: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Set or update yearly reading goal */
+        put: operations["upsertMyReadingGoal"];
+        post?: never;
+        /** Delete yearly reading goal */
+        delete: operations["deleteMyReadingGoal"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/reading-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Log a reading run or re-read with editable dates */
+        post: operations["createMyReadingRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/reading-runs/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a reading run */
+        delete: operations["deleteMyReadingRun"];
+        options?: never;
+        head?: never;
+        /** Edit start and finish dates of a reading run */
+        patch: operations["updateMyReadingRun"];
+        trace?: never;
+    };
     "/me/portfolio": {
         parameters: {
             query?: never;
@@ -141,6 +215,29 @@ export interface paths {
         head?: never;
         /** Rename a space */
         patch: operations["updateSpace"];
+        trace?: never;
+    };
+    "/spaces/{spaceId}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List space activity events
+         * @description Returns newest-first cursor-paginated activity events for active members, excluding events tied to soft-deleted books.
+         */
+        get: operations["listActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/spaces/{spaceId}/transfer-ownership": {
@@ -473,6 +570,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/spaces/{spaceId}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Export full space catalog
+         * @description Exports all active books in the space along with editions, ISBNs, chapter counts, and active member reading progress as JSON or spreadsheet-safe CSV (RFC-4180 escaped with formula-injection neutralization).
+         */
+        get: operations["exportSpaceCatalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spaces/{spaceId}/books": {
         parameters: {
             query?: never;
@@ -488,6 +608,29 @@ export interface paths {
         put?: never;
         /** Create a book with its first edition */
         post: operations["createBook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/books/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk import books into a space
+         * @description Validates and imports up to 100 books in a single request. When `dry_run` is true, checks validation and duplicates (against active shelf books and earlier rows in the batch) without modifying data. When `dry_run` is false, inserts unique valid rows, optionally records the importing member's reading status when `can_track_progress` is granted, and returns per-row outcomes.
+         */
+        post: operations["importBooks"];
         delete?: never;
         options?: never;
         head?: never;
@@ -774,6 +917,194 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/books/{bookId}/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        /** Get book ratings and reviews */
+        get: operations["getBookReviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/books/{bookId}/reviews/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Create or update my book review */
+        put: operations["upsertMyBookReview"];
+        post?: never;
+        /**
+         * Delete my book review
+         * @description Deletes the authenticated member's rating and review for the book. Idempotent when no review exists.
+         */
+        delete: operations["deleteMyBookReview"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/books/{bookId}/discussions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        /** Get chapter comments, counts, and visible notes for a book */
+        get: operations["getBookDiscussions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters/{chapterId}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+                /** @description Chapter UUID. */
+                chapterId: components["parameters"]["ChapterId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post a comment on a chapter */
+        post: operations["createChapterComment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/books/{bookId}/comments/{commentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a chapter comment */
+        delete: operations["deleteChapterComment"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/books/{bookId}/comments/{commentId}/reactions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Toggle a reaction on a chapter comment */
+        put: operations["toggleCommentReaction"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/books/{bookId}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create a personal reading note or highlight */
+        post: operations["createReadingNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/books/{bookId}/notes/{noteId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                noteId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a personal reading note */
+        delete: operations["deleteReadingNote"];
+        options?: never;
+        head?: never;
+        /** Update a personal reading note */
+        patch: operations["updateReadingNote"];
         trace?: never;
     };
     "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters/{chapterId}/check": {
@@ -1066,6 +1397,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/spaces/{spaceId}/collections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        /** List collections in a space */
+        get: operations["listCollections"];
+        put?: never;
+        /** Create a collection in a space */
+        post: operations["createCollection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/collections/{collectionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Collection UUID. */
+                collectionId: components["parameters"]["CollectionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a collection */
+        delete: operations["deleteCollection"];
+        options?: never;
+        head?: never;
+        /** Update a collection */
+        patch: operations["updateCollection"];
+        trace?: never;
+    };
+    "/spaces/{spaceId}/collections/{collectionId}/books/{bookId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Collection UUID. */
+                collectionId: components["parameters"]["CollectionId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Add a book to a collection */
+        put: operations["addBookToCollection"];
+        post?: never;
+        /** Remove a book from a collection */
+        delete: operations["removeBookFromCollection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ready": {
         parameters: {
             query?: never;
@@ -1106,9 +1506,20 @@ export interface components {
             /** @description Whether the member's reading portfolio is publicly accessible. */
             portfolio_public?: boolean;
         };
+        PortfolioSpace: {
+            /** Format: uuid */
+            space_id: string;
+            name: string;
+            hidden: boolean;
+        };
         PortfolioBook: {
             /** Format: uuid */
             book_id: string;
+            /**
+             * Format: uuid
+             * @description Space containing this book. Only returned on GET/PATCH /me/portfolio for the owner.
+             */
+            space_id?: string;
             title: string;
             author: string;
             /** Format: uri */
@@ -1122,6 +1533,51 @@ export interface components {
             finished_at?: string;
             /** Format: date-time */
             last_read_at?: string;
+            /** @description Whether this book is pinned/featured on the portfolio showcase. */
+            pinned?: boolean;
+            /** @description Whether this book is hidden from the public portfolio. Owner view only. */
+            hidden?: boolean;
+            /** @description The portfolio owner's personal rating for this book, when present. */
+            my_rating?: number;
+            /** @description The portfolio owner's written review for this book, when non-empty. */
+            my_review?: string;
+            /** @description Whether the portfolio owner's written review is marked as containing spoilers. */
+            my_review_spoilers?: boolean;
+        };
+        ReadingGoal: {
+            year: number;
+            target_books: number;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        MonthlyCount: {
+            month: number;
+            count: number;
+        };
+        ReadingRun: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            space_id: string;
+            /** Format: uuid */
+            book_id: string;
+            /** Format: date */
+            started_at: string | null;
+            /** Format: date */
+            finished_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        GoalsSummary: {
+            year: number;
+            target_books: number | null;
+            finished_this_year: number;
+            current_streak_days: number;
+            monthly_counts: components["schemas"]["MonthlyCount"][];
+            goals: components["schemas"]["ReadingGoal"][];
+            runs: components["schemas"]["ReadingRun"][];
         };
         PortfolioStats: {
             books_finished: number;
@@ -1136,22 +1592,52 @@ export interface components {
             handle: string | null;
             bio: string | null;
             portfolio_public: boolean;
+            /** @description Whether currently reading books are shown publicly. */
+            show_currently_reading?: boolean;
+            /** @description Whether reading statistics are shown publicly. */
+            show_stats?: boolean;
+            /** @description Whether completion and reading dates are shown publicly. */
+            show_dates?: boolean;
+            /** @description Whether the owner has overridden their Google display name. Owner view only. */
+            custom_display_name?: boolean;
+            version?: components["schemas"]["Version"];
+            /** @description Active spaces belonging to the owner with visibility flags. Owner view only. */
+            spaces?: components["schemas"]["PortfolioSpace"][];
+            /** @description Space IDs excluded from the public portfolio. Owner view only. */
+            hidden_space_ids?: string[];
+            /** @description Book IDs excluded from the public portfolio. Owner view only. */
+            hidden_book_ids?: string[];
+            /** @description Ordered book IDs pinned/featured on the portfolio. Owner view only. */
+            pinned_book_ids?: string[];
             stats: components["schemas"]["PortfolioStats"];
             finished_books: components["schemas"]["PortfolioBook"][];
             currently_reading: components["schemas"]["PortfolioBook"][];
         };
         /** @description Partial update for personal reading portfolio settings. */
         UpdatePortfolio: {
-            /** @description Display name to use in Shelf. */
-            display_name?: string;
-            /** @description Base64-encoded JPEG at most 384 pixels per side and 96 KB before encoding. */
-            avatar_jpeg?: string;
+            version?: components["schemas"]["Version"];
+            /** @description Display name to use in Shelf, or null to reset to the Google profile name on next sync. */
+            display_name?: string | null;
+            /** @description Base64-encoded JPEG at most 384 pixels per side and 96 KB before encoding, or null to remove the custom photo. */
+            avatar_jpeg?: string | null;
             /** @description Custom public handle slug, or empty/null to clear when private or auto-generate when public. */
             handle?: string | null;
             /** @description Short reader bio up to 280 characters. Empty or null clears the bio. */
             bio?: string | null;
             /** @description Whether the reading portfolio is publicly accessible at /portfolios/{handle}. */
             portfolio_public?: boolean;
+            /** @description Whether currently reading books are exposed on the public portfolio. */
+            show_currently_reading?: boolean;
+            /** @description Whether reading totals are exposed on the public portfolio. */
+            show_stats?: boolean;
+            /** @description Whether completion and last-read dates are exposed on the public portfolio. */
+            show_dates?: boolean;
+            /** @description Replaces the list of spaces hidden from the public portfolio. */
+            hidden_space_ids?: string[];
+            /** @description Replaces the list of books hidden from the public portfolio. */
+            hidden_book_ids?: string[];
+            /** @description Replaces the ordered list of pinned/featured books on the portfolio. */
+            pinned_book_ids?: string[];
         };
         Space: {
             /** Format: uuid */
@@ -1219,6 +1705,9 @@ export interface components {
             description?: components["schemas"]["Metadata"]["description"];
             ol_work_id?: components["schemas"]["Metadata"]["ol_work_id"];
             cover_id?: components["schemas"]["Metadata"]["cover_id"];
+            tags?: string[];
+            series_name?: string | null;
+            series_number?: number | null;
         };
         Decision: {
             confirm_distinct?: boolean;
@@ -1430,6 +1919,97 @@ export interface components {
             readers: components["schemas"]["Reader"][];
             mine: components["schemas"]["Mine"] | null;
         };
+        BookReview: {
+            user_id: string;
+            display_name: string;
+            avatar_url: string | null;
+            /** @description Public reading portfolio handle. Only exposed when portfolio_public is true. */
+            handle: string | null;
+            rating: number;
+            body: string;
+            has_spoilers: boolean;
+            version: components["schemas"]["Version"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        BookReviews: {
+            average_rating: number | null;
+            rating_count: number;
+            mine: components["schemas"]["BookReview"] | null;
+            reviews: components["schemas"]["BookReview"][];
+        };
+        ReactionSummary: {
+            /** @enum {string} */
+            emoji: "heart" | "lightbulb" | "laugh" | "bookmark";
+            count: number;
+            mine: boolean;
+        };
+        ChapterComment: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            edition_id: string;
+            /** Format: uuid */
+            chapter_id: string;
+            user_id: string;
+            display_name: string;
+            avatar_url: string | null;
+            body: string;
+            reactions: components["schemas"]["ReactionSummary"][];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ReadingNote: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            edition_id: string | null;
+            /** Format: uuid */
+            chapter_id: string | null;
+            user_id: string;
+            display_name: string;
+            avatar_url: string | null;
+            /** @enum {string} */
+            kind: "note" | "highlight";
+            body: string;
+            quote: string | null;
+            page_number: number | null;
+            is_shared: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        CreateReadingNote: {
+            /** @enum {string} */
+            kind: "note" | "highlight";
+            body: string;
+            quote?: string | null;
+            page_number?: number | null;
+            /** Format: uuid */
+            edition_id?: string | null;
+            /** Format: uuid */
+            chapter_id?: string | null;
+            is_shared?: boolean;
+        };
+        BookDiscussions: {
+            comment_counts: {
+                [key: string]: number;
+            };
+            comments: components["schemas"]["ChapterComment"][];
+            notes: components["schemas"]["ReadingNote"][];
+        };
+        UpsertReview: {
+            rating: number;
+            body?: string;
+            has_spoilers?: boolean;
+            /** @description Optional optimistic concurrency version. Use "0" to require creating a new review. */
+            version?: string;
+        };
         Card: {
             /** Format: uuid */
             id: string;
@@ -1439,6 +2019,9 @@ export interface components {
             version: components["schemas"]["Version"];
             readers: components["schemas"]["Reader"][];
             has_chapters?: boolean;
+            tags?: string[];
+            series_name?: string | null;
+            series_number?: number | null;
         };
         DeletedCard: {
             /** Format: uuid */
@@ -1448,6 +2031,10 @@ export interface components {
             cover: components["schemas"]["Cover"] | null;
             version: components["schemas"]["Version"];
             readers: components["schemas"]["Reader"][];
+            has_chapters?: boolean;
+            tags?: string[];
+            series_name?: string | null;
+            series_number?: number | null;
             /** Format: date-time */
             deleted_at: string;
             deleted_by: string;
@@ -1460,6 +2047,10 @@ export interface components {
             cover: components["schemas"]["Cover"] | null;
             version: components["schemas"]["Version"];
             readers: components["schemas"]["Reader"][];
+            has_chapters?: boolean;
+            tags?: string[];
+            series_name?: string | null;
+            series_number?: number | null;
             description: string | null;
             ol_work_id: string | null;
             editions: components["schemas"]["EditionSummary"][];
@@ -1467,6 +2058,8 @@ export interface components {
         Snapshot: {
             revision: components["schemas"]["Version"];
             books: components["schemas"]["Card"][];
+            /** @description Opaque cursor to fetch the next shelf snapshot page when capped. */
+            next_cursor?: string | null;
         };
         Hit: {
             /** @enum {string} */
@@ -1505,6 +2098,32 @@ export interface components {
         Candidate: {
             book: components["schemas"]["Card"];
             editions: components["schemas"]["EditionSummary"][];
+        };
+        /** @enum {string} */
+        ActivityKind: "book_added" | "book_restored" | "member_joined" | "book_started" | "book_finished" | "chapter_milestone";
+        ActivityEvent: {
+            /** @description Monotonic event sequence identifier. */
+            id: string;
+            /** Format: uuid */
+            space_id: string;
+            kind: components["schemas"]["ActivityKind"];
+            actor_id: string | null;
+            actor_name: string | null;
+            actor_avatar_url: string | null;
+            /** Format: uuid */
+            book_id: string | null;
+            book_title: string | null;
+            book_author: string | null;
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            created_at: string;
+        };
+        PageActivityEvent: {
+            items: components["schemas"]["ActivityEvent"][];
+            /** @description Opaque cursor bound to the space. */
+            next_cursor: string | null;
         };
         PageCard: {
             items: components["schemas"]["Card"][];
@@ -1563,6 +2182,31 @@ export interface components {
             provider: "ol" | "google";
             /** @description Open Library numeric cover ID as a string or a Google volume ID. Supply the provider reference from a hit. */
             cover_ref: string;
+        };
+        Collection: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            space_id: string;
+            name: string;
+            description: string | null;
+            position: number;
+            book_count: number;
+            book_ids: string[];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        CreateCollection: {
+            name: string;
+            description?: string | null;
+            position?: number;
+        };
+        UpdateCollection: {
+            name?: string;
+            description?: string | null;
+            position?: number;
         };
         UpdateBook: {
             version: components["schemas"]["Version"];
@@ -1698,6 +2342,13 @@ export interface components {
         HandleTakenError: {
             /** @constant */
             code: "handle_taken";
+            message: string;
+            request_id: string;
+        };
+        /** @description A collection with this name already exists in this space. */
+        DuplicateCollectionError: {
+            /** @constant */
+            code: "duplicate_collection";
             message: string;
             request_id: string;
         };
@@ -1873,7 +2524,7 @@ export interface components {
             request_id: string;
         };
         ErrorResponse: {
-            error: components["schemas"]["MalformedError"] | components["schemas"]["QueryTooShortError"] | components["schemas"]["UnauthenticatedError"] | components["schemas"]["ForbiddenError"] | components["schemas"]["UnavailableError"] | components["schemas"]["NotFoundError"] | components["schemas"]["HandleTakenError"] | components["schemas"]["InviteUnavailableError"] | components["schemas"]["DuplicateBookError"] | components["schemas"]["PossibleDuplicateError"] | components["schemas"]["IdentityConflictError"] | components["schemas"]["DeletedMatchError"] | components["schemas"]["RestoreConflictError"] | components["schemas"]["ConfirmationRequiredError"] | components["schemas"]["LastOwnerError"] | components["schemas"]["LastEditionError"] | components["schemas"]["StaleVersionError"] | components["schemas"]["TooLargeError"] | components["schemas"]["UnsupportedMediaError"] | components["schemas"]["InvalidInputError"] | components["schemas"]["RateLimitedError"] | components["schemas"]["ProviderFailureError"] | components["schemas"]["TemporarilyUnavailableError"] | components["schemas"]["InternalErrorError"];
+            error: components["schemas"]["MalformedError"] | components["schemas"]["QueryTooShortError"] | components["schemas"]["UnauthenticatedError"] | components["schemas"]["ForbiddenError"] | components["schemas"]["UnavailableError"] | components["schemas"]["NotFoundError"] | components["schemas"]["HandleTakenError"] | components["schemas"]["DuplicateCollectionError"] | components["schemas"]["InviteUnavailableError"] | components["schemas"]["DuplicateBookError"] | components["schemas"]["PossibleDuplicateError"] | components["schemas"]["IdentityConflictError"] | components["schemas"]["DeletedMatchError"] | components["schemas"]["RestoreConflictError"] | components["schemas"]["ConfirmationRequiredError"] | components["schemas"]["LastOwnerError"] | components["schemas"]["LastEditionError"] | components["schemas"]["StaleVersionError"] | components["schemas"]["TooLargeError"] | components["schemas"]["UnsupportedMediaError"] | components["schemas"]["InvalidInputError"] | components["schemas"]["RateLimitedError"] | components["schemas"]["ProviderFailureError"] | components["schemas"]["TemporarilyUnavailableError"] | components["schemas"]["InternalErrorError"];
         };
         SocialSignIn: {
             /** @constant */
@@ -1938,6 +2589,94 @@ export interface components {
             message: string;
         };
         AuthErrorResponse: components["schemas"]["UpstreamAuthError"] | components["schemas"]["ErrorResponse"];
+        ExportEdition: {
+            /** Format: uuid */
+            id: string;
+            label: string;
+            isbn13: string | null;
+            ol_edition_id: string | null;
+            pages: number | null;
+            toc_source: string;
+            chapter_count: number;
+        };
+        ExportReader: {
+            user_id: string;
+            display_name: string;
+            /** Format: uuid */
+            edition_id: string;
+            status?: components["schemas"]["ReadingStatus"];
+            done: number;
+            total: number;
+            percent: number | null;
+            current_page?: number | null;
+        };
+        ExportBook: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            author: string;
+            description: string | null;
+            ol_work_id: string | null;
+            version: string;
+            /** Format: date-time */
+            created_at: string;
+            editions: components["schemas"]["ExportEdition"][];
+            readers: components["schemas"]["ExportReader"][];
+        };
+        CatalogExport: {
+            /** Format: uuid */
+            space_id: string;
+            space_name: string;
+            revision: string;
+            /** Format: date-time */
+            exported_at: string;
+            books: components["schemas"]["ExportBook"][];
+        };
+        ImportBookInput: {
+            title: string;
+            author: string;
+            isbn13?: string | null;
+            pages?: number | null;
+            label?: string | null;
+            description?: string | null;
+            ol_work_id?: string | null;
+            ol_edition_id?: string | null;
+            status?: string | null;
+        };
+        ImportBooksRequest: {
+            /** @default false */
+            dry_run: boolean;
+            books: components["schemas"]["ImportBookInput"][];
+        };
+        ImportRowResult: {
+            index: number;
+            title: string;
+            author: string;
+            /** @enum {string} */
+            outcome: "would_add" | "added" | "skipped_duplicate" | "failed";
+            /** Format: uuid */
+            book_id?: string;
+            status_applied?: boolean;
+            /** @enum {string} */
+            matched_by?: "ol_work_id" | "isbn13" | "ol_edition_id" | "title_author";
+            /** Format: uuid */
+            existing_book_id?: string;
+            existing_title?: string;
+            existing_author?: string;
+            existing_row?: number;
+            code?: string;
+            fields?: string[];
+            message?: string;
+        };
+        ImportBooksResponse: {
+            dry_run: boolean;
+            total: number;
+            added: number;
+            skipped: number;
+            failed: number;
+            revision: string;
+            results: components["schemas"]["ImportRowResult"][];
+        };
     };
     responses: {
         /** @description The request could not be parsed. */
@@ -2294,6 +3033,8 @@ export interface components {
         EditionId: string;
         /** @description Chapter UUID. */
         ChapterId: string;
+        /** @description Collection UUID. */
+        CollectionId: string;
         /** @description Opaque server-issued confirmation digest required when retiring a checked chapter. */
         ConfirmRemoval: string;
         /** @description Opaque profile subject. */
@@ -2322,6 +3063,10 @@ export interface components {
         Cursor: string;
         /** @description Maximum items per page. */
         Limit: number;
+        /** @description Maximum items per page for list endpoints. */
+        ListLimit: number;
+        /** @description Maximum books returned in a shelf snapshot page. */
+        ShelfLimit: number;
         /** @description Title, author, ISBN or general search text. */
         SearchQuery: string;
         /** @description Optional ISO 639 language code (2-3 letters) or "all" to filter search results. Defaults to unrestricted/all languages. */
@@ -2347,6 +3092,8 @@ export interface components {
         AuthCacheControl: "no-store";
         /** @description Each updated first-party cookie is sent as its own Set-Cookie header. */
         AuthSetCookie: string;
+        /** @description Opaque keyset cursor for fetching the next page when more items remain. */
+        NextCursor: string;
     };
     pathItems: never;
 }
@@ -2447,6 +3194,179 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getMyReadingGoals: {
+        parameters: {
+            query?: {
+                year?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Personal reading goals summary. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalsSummary"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            422: components["responses"]["InvalidInput"];
+            default: components["responses"]["Error"];
+        };
+    };
+    upsertMyReadingGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                year: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    target_books: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Saved goal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadingGoal"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            422: components["responses"]["InvalidInput"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteMyReadingGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                year: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createMyReadingRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    space_id: string;
+                    /** Format: uuid */
+                    book_id: string;
+                    /** Format: date */
+                    started_at?: string | null;
+                    /** Format: date */
+                    finished_at?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Created reading run. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadingRun"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteMyReadingRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateMyReadingRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: date */
+                    started_at?: string | null;
+                    /** Format: date */
+                    finished_at?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated reading run. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadingRun"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            default: components["responses"]["Error"];
+        };
+    };
     getMyPortfolio: {
         parameters: {
             query?: never;
@@ -2498,7 +3418,15 @@ export interface operations {
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["Unavailable"];
-            409: components["responses"]["HandleTaken"];
+            /** @description Portfolio handle is already taken, or the portfolio version is stale. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandleTakenError"] | components["schemas"]["StaleVersionError"];
+                };
+            };
             413: components["responses"]["TooLarge"];
             415: components["responses"]["UnsupportedMedia"];
             422: components["responses"]["InvalidInput"];
@@ -2551,7 +3479,7 @@ export interface operations {
             200: {
                 headers: {
                     /** @description Public cache lifetime for immutable avatar IDs. */
-                    "Cache-Control"?: "public, max-age=3600";
+                    "Cache-Control"?: "public, max-age=31536000, immutable";
                     [name: string]: unknown;
                 };
                 content: {
@@ -2566,7 +3494,12 @@ export interface operations {
     };
     listSpaces: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Cursor returned by the corresponding page. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Maximum items per page for list endpoints. */
+                limit?: components["parameters"]["ListLimit"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2576,13 +3509,16 @@ export interface operations {
             /** @description Spaces where the actor is an active member. */
             200: {
                 headers: {
+                    "X-Next-Cursor": components["headers"]["NextCursor"];
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["Space"][];
                 };
             };
+            400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];
+            422: components["responses"]["InvalidInput"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
@@ -2731,6 +3667,43 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listActivity: {
+        parameters: {
+            query?: {
+                /** @description Cursor returned by the corresponding page. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Maximum items per page. */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of activity events. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageActivityEvent"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
     transferSpaceOwnership: {
         parameters: {
             query?: never;
@@ -2772,7 +3745,12 @@ export interface operations {
     };
     listMembers: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Cursor returned by the corresponding page. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Maximum items per page for list endpoints. */
+                limit?: components["parameters"]["ListLimit"];
+            };
             header?: never;
             path: {
                 /** @description Space UUID. */
@@ -2785,6 +3763,7 @@ export interface operations {
             /** @description Active members and their flags. */
             200: {
                 headers: {
+                    "X-Next-Cursor": components["headers"]["NextCursor"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -2794,6 +3773,7 @@ export interface operations {
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
@@ -2908,7 +3888,12 @@ export interface operations {
     };
     listInvites: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Cursor returned by the corresponding page. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Maximum items per page for list endpoints. */
+                limit?: components["parameters"]["ListLimit"];
+            };
             header?: never;
             path: {
                 /** @description Space UUID. */
@@ -2921,6 +3906,7 @@ export interface operations {
             /** @description Invitations visible to the actor. */
             200: {
                 headers: {
+                    "X-Next-Cursor": components["headers"]["NextCursor"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -2931,6 +3917,7 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
@@ -3302,7 +4289,12 @@ export interface operations {
     };
     getShelf: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Cursor returned by the corresponding page. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Maximum books returned in a shelf snapshot page. */
+                limit?: components["parameters"]["ShelfLimit"];
+            };
             header?: {
                 /** @description Previously returned shelf ETag. */
                 "If-None-Match"?: components["parameters"]["IfNoneMatch"];
@@ -3355,6 +4347,43 @@ export interface operations {
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    exportSpaceCatalog: {
+        parameters: {
+            query?: {
+                /** @description Output format (`json` or `csv`). Defaults to `json`. */
+                format?: "json" | "csv";
+            };
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Full space catalog export. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogExport"];
+                    "text/csv": string;
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
@@ -3450,6 +4479,44 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["Unavailable"];
             409: components["responses"]["CreateBookConflict"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    importBooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportBooksRequest"];
+            };
+        };
+        responses: {
+            /** @description Dry-run preview or per-row import outcomes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportBooksResponse"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
             413: components["responses"]["TooLarge"];
             415: components["responses"]["UnsupportedMedia"];
             422: components["responses"]["InvalidInput"];
@@ -4158,6 +5225,339 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getBookReviews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Space average rating, count, active member reviews, and the actor's review when present. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookReviews"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    upsertMyBookReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertReview"];
+            };
+        };
+        responses: {
+            /** @description The saved review for the authenticated member. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookReview"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteMyBookReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Review deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getBookDiscussions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Chapter comment counts, active member comments, and notes visible to the caller. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookDiscussions"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createChapterComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+                /** @description Chapter UUID. */
+                chapterId: components["parameters"]["ChapterId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    body: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created chapter comment. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChapterComment"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteChapterComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    toggleCommentReaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    emoji: "heart" | "lightbulb" | "laugh" | "bookmark";
+                };
+            };
+        };
+        responses: {
+            /** @description Updated reaction summary for the comment. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReactionSummary"][];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createReadingNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateReadingNote"];
+            };
+        };
+        responses: {
+            /** @description Created note or highlight. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadingNote"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteReadingNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                noteId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateReadingNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                noteId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    body?: string;
+                    is_shared?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated note. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadingNote"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            default: components["responses"]["Error"];
+        };
+    };
     setChapterCheck: {
         parameters: {
             query?: never;
@@ -4706,6 +6106,229 @@ export interface operations {
                 };
             };
             429: components["responses"]["RateLimited"];
+        };
+    };
+    listCollections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Collections ordered by position, creation time, and ID. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Collection"][];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createCollection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCollection"];
+            };
+        };
+        responses: {
+            /** @description The created collection. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Collection"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            /** @description A collection with this name already exists in the space. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteCollection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Collection UUID. */
+                collectionId: components["parameters"]["CollectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Collection deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateCollection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Collection UUID. */
+                collectionId: components["parameters"]["CollectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCollection"];
+            };
+        };
+        responses: {
+            /** @description The updated collection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Collection"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            /** @description A collection with this name already exists in the space. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    addBookToCollection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Collection UUID. */
+                collectionId: components["parameters"]["CollectionId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Book added to collection. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    removeBookFromCollection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Collection UUID. */
+                collectionId: components["parameters"]["CollectionId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Book removed from collection. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
         };
     };
     getReady: {

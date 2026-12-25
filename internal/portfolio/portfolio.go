@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -26,9 +27,13 @@ import (
 )
 
 const (
-	maxHandleLength     = 40
-	maxBioRunes         = 280
-	maxCurrentlyReading = 12
+	maxHandleLength      = 40
+	maxBioRunes          = 280
+	maxCurrentlyReading  = 12
+	maxFinishedBooks     = 100
+	maxTrackedBooksQuery = 2000
+	maxPinnedBooks       = 24
+	maxHiddenIDs         = 500
 )
 
 var (
@@ -60,8 +65,15 @@ var (
 	}
 )
 
+type PortfolioSpace struct {
+	SpaceID uuid.UUID `json:"space_id"`
+	Name    string    `json:"name"`
+	Hidden  bool      `json:"hidden"`
+}
+
 type PortfolioBook struct {
 	BookID            uuid.UUID  `json:"book_id"`
+	SpaceID           *uuid.UUID `json:"space_id,omitempty"`
 	Title             string     `json:"title"`
 	Author            string     `json:"author"`
 	CoverURL          *string    `json:"cover_url"`
@@ -72,6 +84,11 @@ type PortfolioBook struct {
 	Percent           int        `json:"percent"`
 	FinishedAt        *time.Time `json:"finished_at,omitempty"`
 	LastReadAt        *time.Time `json:"last_read_at,omitempty"`
+	Pinned            bool       `json:"pinned,omitempty"`
+	Hidden            bool       `json:"hidden,omitempty"`
+	MyRating          *float64   `json:"my_rating,omitempty"`
+	MyReview          *string    `json:"my_review,omitempty"`
+	MyReviewSpoilers  bool       `json:"my_review_spoilers,omitempty"`
 }
 
 type PortfolioStats struct {
@@ -82,14 +99,23 @@ type PortfolioStats struct {
 }
 
 type Portfolio struct {
-	DisplayName      string          `json:"display_name"`
-	AvatarURL        *string         `json:"avatar_url"`
-	Handle           *string         `json:"handle"`
-	Bio              *string         `json:"bio"`
-	PortfolioPublic  bool            `json:"portfolio_public"`
-	Stats            PortfolioStats  `json:"stats"`
-	FinishedBooks    []PortfolioBook `json:"finished_books"`
-	CurrentlyReading []PortfolioBook `json:"currently_reading"`
+	DisplayName          string           `json:"display_name"`
+	AvatarURL            *string          `json:"avatar_url"`
+	Handle               *string          `json:"handle"`
+	Bio                  *string          `json:"bio"`
+	PortfolioPublic      bool             `json:"portfolio_public"`
+	ShowCurrentlyReading *bool            `json:"show_currently_reading,omitempty"`
+	ShowStats            *bool            `json:"show_stats,omitempty"`
+	ShowDates            *bool            `json:"show_dates,omitempty"`
+	CustomDisplayName    *bool            `json:"custom_display_name,omitempty"`
+	Version              string           `json:"version,omitempty"`
+	Spaces               []PortfolioSpace `json:"spaces,omitempty"`
+	HiddenSpaceIDs       []uuid.UUID      `json:"hidden_space_ids,omitempty"`
+	HiddenBookIDs        []uuid.UUID      `json:"hidden_book_ids,omitempty"`
+	PinnedBookIDs        []uuid.UUID      `json:"pinned_book_ids,omitempty"`
+	Stats                PortfolioStats   `json:"stats"`
+	FinishedBooks        []PortfolioBook  `json:"finished_books"`
+	CurrentlyReading     []PortfolioBook  `json:"currently_reading"`
 }
 
 type optional[T any] struct {
@@ -103,16 +129,30 @@ func (o *optional[T]) UnmarshalJSON(data []byte) error {
 }
 
 type patchInput struct {
-	DisplayName     optional[string] `json:"display_name"`
-	AvatarJPEG      optional[string] `json:"avatar_jpeg"`
-	Handle          optional[string] `json:"handle"`
-	Bio             optional[string] `json:"bio"`
-	PortfolioPublic optional[bool]   `json:"portfolio_public"`
+	Version              optional[string]   `json:"version"`
+	DisplayName          optional[string]   `json:"display_name"`
+	AvatarJPEG           optional[string]   `json:"avatar_jpeg"`
+	Handle               optional[string]   `json:"handle"`
+	Bio                  optional[string]   `json:"bio"`
+	PortfolioPublic      optional[bool]     `json:"portfolio_public"`
+	ShowCurrentlyReading optional[bool]     `json:"show_currently_reading"`
+	ShowStats            optional[bool]     `json:"show_stats"`
+	ShowDates            optional[bool]     `json:"show_dates"`
+	HiddenSpaceIDs       optional[[]string] `json:"hidden_space_ids"`
+	HiddenBookIDs        optional[[]string] `json:"hidden_book_ids"`
+	PinnedBookIDs        optional[[]string] `json:"pinned_book_ids"`
 }
 
 type parsedPatch struct {
+	versionPresent bool
+	version        int64
+
 	displayName        *string
-	avatar             []byte
+	displayNameCleared bool
+
+	avatar        []byte
+	avatarCleared bool
+
 	handlePresent      bool
 	handleCleared      bool
 	userSuppliedHandle bool
@@ -123,17 +163,42 @@ type parsedPatch struct {
 
 	publicPresent bool
 	publicValue   bool
+
+	showReadingPresent bool
+	showReadingValue   bool
+
+	showStatsPresent bool
+	showStatsValue   bool
+
+	showDatesPresent bool
+	showDatesValue   bool
+
+	hiddenSpacesPresent bool
+	hiddenSpaceIDs      []uuid.UUID
+
+	hiddenBooksPresent bool
+	hiddenBookIDs      []uuid.UUID
+
+	pinnedBooksPresent bool
+	pinnedBookIDs      []uuid.UUID
 }
 
 type profileRow struct {
-	DisplayName     string
-	AvatarURL       *string
-	Handle          *string
-	Bio             *string
-	PortfolioPublic bool
+	DisplayName          string
+	AvatarURL            *string
+	AvatarID             *uuid.UUID
+	Handle               *string
+	Bio                  *string
+	PortfolioPublic      bool
+	CustomDisplayName    bool
+	PortfolioVersion     int64
+	ShowCurrentlyReading bool
+	ShowStats            bool
+	ShowDates            bool
 }
 
 type trackedBookRow struct {
+	SpaceID           uuid.UUID
 	BookID            uuid.UUID
 	Title             string
 	Author            string
@@ -147,6 +212,19 @@ type trackedBookRow struct {
 	LastReadAt        *time.Time
 	CurrentPage       *int
 	Status            string
+	MyRating          *float64
+	MyReview          *string
+	MyReviewSpoilers  bool
+}
+
+type portfolioPrefs struct {
+	spaces         []PortfolioSpace
+	hiddenSpaceIDs []uuid.UUID
+	hiddenBookIDs  []uuid.UUID
+	pinnedBookIDs  []uuid.UUID
+	hiddenSpaces   map[uuid.UUID]bool
+	hiddenBooks    map[uuid.UUID]bool
+	pinnedOrder    map[uuid.UUID]int
 }
 
 type routes struct {
@@ -203,14 +281,49 @@ func normalizeBio(raw string) (*string, bool) {
 	return &trimmed, true
 }
 
+func parseUUIDList(raw *[]string, limit int) ([]uuid.UUID, bool) {
+	if raw == nil || len(*raw) > limit {
+		return nil, false
+	}
+	seen := make(map[uuid.UUID]struct{}, len(*raw))
+	out := make([]uuid.UUID, 0, len(*raw))
+	for _, item := range *raw {
+		id, err := uuid.Parse(strings.TrimSpace(item))
+		if err != nil {
+			return nil, false
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out, true
+}
+
 func parsePatchInput(input patchInput) (parsedPatch, []string, bool) {
 	var parsed parsedPatch
 	var invalid []string
 	hasAny := input.DisplayName.present || input.AvatarJPEG.present || input.Handle.present ||
-		input.Bio.present || input.PortfolioPublic.present
+		input.Bio.present || input.PortfolioPublic.present ||
+		input.ShowCurrentlyReading.present || input.ShowStats.present || input.ShowDates.present ||
+		input.HiddenSpaceIDs.present || input.HiddenBookIDs.present || input.PinnedBookIDs.present
+
+	if input.Version.present {
+		if input.Version.value == nil {
+			invalid = append(invalid, "version")
+		} else if ver, ok := httpx.ParseVersion(*input.Version.value, false); !ok {
+			invalid = append(invalid, "version")
+		} else {
+			parsed.versionPresent = true
+			parsed.version = ver
+		}
+	}
 
 	if input.DisplayName.present {
-		if input.DisplayName.value == nil || !httpx.ValidText(strings.TrimSpace(*input.DisplayName.value), 120) ||
+		if input.DisplayName.value == nil {
+			parsed.displayNameCleared = true
+		} else if !httpx.ValidText(strings.TrimSpace(*input.DisplayName.value), 120) ||
 			strings.ContainsAny(*input.DisplayName.value, "\r\n") {
 			invalid = append(invalid, "display_name")
 		} else {
@@ -220,7 +333,7 @@ func parsePatchInput(input patchInput) (parsedPatch, []string, bool) {
 	}
 	if input.AvatarJPEG.present {
 		if input.AvatarJPEG.value == nil {
-			invalid = append(invalid, "avatar_jpeg")
+			parsed.avatarCleared = true
 		} else if avatar, ok := normalizeAvatar(*input.AvatarJPEG.value); ok {
 			parsed.avatar = avatar
 		} else {
@@ -263,6 +376,63 @@ func parsePatchInput(input patchInput) (parsedPatch, []string, bool) {
 		} else {
 			parsed.publicPresent = true
 			parsed.publicValue = *input.PortfolioPublic.value
+		}
+	}
+
+	if input.ShowCurrentlyReading.present {
+		if input.ShowCurrentlyReading.value == nil {
+			invalid = append(invalid, "show_currently_reading")
+		} else {
+			parsed.showReadingPresent = true
+			parsed.showReadingValue = *input.ShowCurrentlyReading.value
+		}
+	}
+
+	if input.ShowStats.present {
+		if input.ShowStats.value == nil {
+			invalid = append(invalid, "show_stats")
+		} else {
+			parsed.showStatsPresent = true
+			parsed.showStatsValue = *input.ShowStats.value
+		}
+	}
+
+	if input.ShowDates.present {
+		if input.ShowDates.value == nil {
+			invalid = append(invalid, "show_dates")
+		} else {
+			parsed.showDatesPresent = true
+			parsed.showDatesValue = *input.ShowDates.value
+		}
+	}
+
+	if input.HiddenSpaceIDs.present {
+		ids, ok := parseUUIDList(input.HiddenSpaceIDs.value, maxHiddenIDs)
+		if !ok {
+			invalid = append(invalid, "hidden_space_ids")
+		} else {
+			parsed.hiddenSpacesPresent = true
+			parsed.hiddenSpaceIDs = ids
+		}
+	}
+
+	if input.HiddenBookIDs.present {
+		ids, ok := parseUUIDList(input.HiddenBookIDs.value, maxHiddenIDs)
+		if !ok {
+			invalid = append(invalid, "hidden_book_ids")
+		} else {
+			parsed.hiddenBooksPresent = true
+			parsed.hiddenBookIDs = ids
+		}
+	}
+
+	if input.PinnedBookIDs.present {
+		ids, ok := parseUUIDList(input.PinnedBookIDs.value, maxPinnedBooks)
+		if !ok {
+			invalid = append(invalid, "pinned_book_ids")
+		} else {
+			parsed.pinnedBooksPresent = true
+			parsed.pinnedBookIDs = ids
 		}
 	}
 
@@ -330,7 +500,7 @@ func isHandleUniqueViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
-func assignAutoHandle(ctx context.Context, tx pgx.Tx, userID, displayName string, bio *string, public bool) (string, error) {
+func assignAutoHandle(ctx context.Context, tx pgx.Tx, userID, displayName string, bio *string, public, showReading, showStats, showDates bool) (string, error) {
 	base := slugifyDisplayName(displayName)
 	candidates := make([]string, 0, 17)
 	candidates = append(candidates, base)
@@ -354,8 +524,9 @@ func assignAutoHandle(ctx context.Context, tx pgx.Tx, userID, displayName string
 			return "", err
 		}
 		_, err = sp.Exec(ctx, `UPDATE shelf.profiles
-			SET handle = $2, bio = $3, portfolio_public = $4
-			WHERE id = $1`, userID, candidate, bio, public)
+			SET handle = $2, bio = $3, portfolio_public = $4,
+				show_currently_reading = $5, show_stats = $6, show_dates = $7
+			WHERE id = $1`, userID, candidate, bio, public, showReading, showStats, showDates)
 		if err == nil {
 			if err := sp.Commit(ctx); err != nil {
 				return "", err
@@ -369,6 +540,99 @@ func assignAutoHandle(ctx context.Context, tx pgx.Tx, userID, displayName string
 		return "", err
 	}
 	return "", httpx.Internal
+}
+
+func loadPortfolioPrefs(ctx context.Context, q db.Queryer, userID string, includeSpaces bool) (portfolioPrefs, error) {
+	prefs := portfolioPrefs{
+		spaces:         make([]PortfolioSpace, 0),
+		hiddenSpaceIDs: make([]uuid.UUID, 0),
+		hiddenBookIDs:  make([]uuid.UUID, 0),
+		pinnedBookIDs:  make([]uuid.UUID, 0),
+		hiddenSpaces:   make(map[uuid.UUID]bool),
+		hiddenBooks:    make(map[uuid.UUID]bool),
+		pinnedOrder:    make(map[uuid.UUID]int),
+	}
+
+	hsRows, err := q.Query(ctx, `
+		SELECT v.space_id
+		FROM shelf.portfolio_space_visibility v
+		JOIN shelf.members m ON m.space_id = v.space_id AND m.user_id = v.user_id
+		WHERE v.user_id = $1 AND v.hidden AND m.left_at IS NULL
+		ORDER BY v.space_id`, userID)
+	if err != nil {
+		return prefs, err
+	}
+	defer hsRows.Close()
+	for hsRows.Next() {
+		var id uuid.UUID
+		if err := hsRows.Scan(&id); err != nil {
+			return prefs, err
+		}
+		prefs.hiddenSpaces[id] = true
+		prefs.hiddenSpaceIDs = append(prefs.hiddenSpaceIDs, id)
+	}
+	if err := hsRows.Err(); err != nil {
+		return prefs, err
+	}
+
+	if includeSpaces {
+		sRows, err := q.Query(ctx, `
+			SELECT s.id, s.name, coalesce(v.hidden, false)
+			FROM shelf.members m
+			JOIN shelf.spaces s ON s.id = m.space_id
+			LEFT JOIN shelf.portfolio_space_visibility v ON v.user_id = m.user_id AND v.space_id = m.space_id
+			WHERE m.user_id = $1 AND m.left_at IS NULL
+			ORDER BY s.name, s.id`, userID)
+		if err != nil {
+			return prefs, err
+		}
+		defer sRows.Close()
+		for sRows.Next() {
+			var item PortfolioSpace
+			if err := sRows.Scan(&item.SpaceID, &item.Name, &item.Hidden); err != nil {
+				return prefs, err
+			}
+			prefs.spaces = append(prefs.spaces, item)
+		}
+		if err := sRows.Err(); err != nil {
+			return prefs, err
+		}
+	}
+
+	bpRows, err := q.Query(ctx, `
+		SELECT p.book_id, p.hidden, p.pinned
+		FROM shelf.portfolio_book_prefs p
+		JOIN shelf.books b ON b.id = p.book_id
+		JOIN shelf.members m ON m.space_id = b.space_id AND m.user_id = p.user_id
+		WHERE p.user_id = $1 AND m.left_at IS NULL AND b.active
+		ORDER BY p.pinned_at DESC NULLS LAST, p.book_id`, userID)
+	if err != nil {
+		return prefs, err
+	}
+	defer bpRows.Close()
+	for bpRows.Next() {
+		var id uuid.UUID
+		var hidden, pinned bool
+		if err := bpRows.Scan(&id, &hidden, &pinned); err != nil {
+			return prefs, err
+		}
+		if hidden {
+			prefs.hiddenBooks[id] = true
+			prefs.hiddenBookIDs = append(prefs.hiddenBookIDs, id)
+		}
+		if pinned {
+			prefs.pinnedOrder[id] = len(prefs.pinnedBookIDs)
+			prefs.pinnedBookIDs = append(prefs.pinnedBookIDs, id)
+		}
+	}
+	if err := bpRows.Err(); err != nil {
+		return prefs, err
+	}
+	sort.Slice(prefs.hiddenBookIDs, func(i, j int) bool {
+		return prefs.hiddenBookIDs[i].String() < prefs.hiddenBookIDs[j].String()
+	})
+
+	return prefs, nil
 }
 
 func loadTrackedBooks(ctx context.Context, q db.Queryer, userID string) ([]trackedBookRow, error) {
@@ -402,16 +666,22 @@ func loadTrackedBooks(ctx context.Context, q db.Queryer, userID string) ([]track
 			WHERE c.retired_at IS NULL
 			GROUP BY t.space_id, t.book_id
 		)
-		SELECT t.book_id, t.title, t.author, t.norm_title, t.norm_author,
+		SELECT t.space_id, t.book_id, t.title, t.author, t.norm_title, t.norm_author,
 			t.cover_url, t.edition_label, t.pages,
 			coalesce(tot.total_chapters, 0),
 			coalesce(chk.completed_chapters, 0),
 			coalesce(chk.last_read_at, CASE WHEN t.current_page > 0 OR t.status = 'finished' THEN t.updated_at END),
 			t.current_page,
-			t.status
+			t.status,
+			rev.rating::double precision,
+			NULLIF(rev.body, ''),
+			coalesce(rev.has_spoilers, false)
 		FROM active_tracking t
 		LEFT JOIN totals tot USING (edition_id)
-		LEFT JOIN checked chk USING (space_id, book_id)`, userID)
+		LEFT JOIN checked chk USING (space_id, book_id)
+		LEFT JOIN shelf.book_reviews rev ON (rev.space_id, rev.book_id, rev.user_id) = (t.space_id, t.book_id, t.user_id)
+		ORDER BY t.updated_at DESC, t.space_id, t.book_id
+		LIMIT $2`, userID, maxTrackedBooksQuery)
 	if err != nil {
 		return nil, err
 	}
@@ -421,6 +691,7 @@ func loadTrackedBooks(ctx context.Context, q db.Queryer, userID string) ([]track
 	for rows.Next() {
 		var row trackedBookRow
 		if err := rows.Scan(
+			&row.SpaceID,
 			&row.BookID,
 			&row.Title,
 			&row.Author,
@@ -434,6 +705,9 @@ func loadTrackedBooks(ctx context.Context, q db.Queryer, userID string) ([]track
 			&row.LastReadAt,
 			&row.CurrentPage,
 			&row.Status,
+			&row.MyRating,
+			&row.MyReview,
+			&row.MyReviewSpoilers,
 		); err != nil {
 			return nil, err
 		}
@@ -465,6 +739,9 @@ func compareTimeDesc(a, b *time.Time) int {
 }
 
 func betterFinished(candidate, current PortfolioBook) bool {
+	if candidate.Pinned != current.Pinned {
+		return candidate.Pinned
+	}
 	if cmp := compareTimeDesc(candidate.LastReadAt, current.LastReadAt); cmp != 0 {
 		return cmp < 0
 	}
@@ -501,11 +778,24 @@ func betterReading(candidate, current PortfolioBook) bool {
 }
 
 func buildPortfolio(profile profileRow, rows []trackedBookRow) Portfolio {
+	profile.ShowCurrentlyReading = true
+	profile.ShowStats = true
+	profile.ShowDates = true
+	return buildPortfolioWithPrefs(profile, rows, portfolioPrefs{}, false)
+}
+
+func buildPortfolioWithPrefs(profile profileRow, rows []trackedBookRow, prefs portfolioPrefs, isOwner bool) Portfolio {
 	chaptersRead := 0
 	finishedByKey := make(map[bookKey]PortfolioBook)
 	readingByKey := make(map[bookKey]PortfolioBook)
 
 	for _, row := range rows {
+		spaceHidden := prefs.hiddenSpaces[row.SpaceID]
+		bookHidden := prefs.hiddenBooks[row.BookID]
+		if !isOwner && (spaceHidden || bookHidden) {
+			continue
+		}
+
 		chaptersRead += row.CompletedChapters
 		hasPageProgress := row.CurrentPage != nil && *row.CurrentPage > 0
 
@@ -527,6 +817,12 @@ func buildPortfolio(profile profileRow, rows []trackedBookRow) Portfolio {
 			t := row.LastReadAt.UTC()
 			lastRead = &t
 		}
+		var spaceIDPtr *uuid.UUID
+		if isOwner && row.SpaceID != uuid.Nil {
+			sid := row.SpaceID
+			spaceIDPtr = &sid
+		}
+		_, isPinned := prefs.pinnedOrder[row.BookID]
 		key := bookKey{normTitle: row.NormTitle, normAuthor: row.NormAuthor}
 
 		if isFinished {
@@ -541,6 +837,7 @@ func buildPortfolio(profile profileRow, rows []trackedBookRow) Portfolio {
 			}
 			book := PortfolioBook{
 				BookID:            row.BookID,
+				SpaceID:           spaceIDPtr,
 				Title:             row.Title,
 				Author:            row.Author,
 				CoverURL:          row.CoverURL,
@@ -551,6 +848,11 @@ func buildPortfolio(profile profileRow, rows []trackedBookRow) Portfolio {
 				Percent:           pct,
 				FinishedAt:        finishedAt,
 				LastReadAt:        lastRead,
+				Pinned:            isPinned,
+				Hidden:            isOwner && bookHidden,
+				MyRating:          row.MyRating,
+				MyReview:          row.MyReview,
+				MyReviewSpoilers:  row.MyReview != nil && row.MyReviewSpoilers,
 			}
 			if existing, ok := finishedByKey[key]; !ok || betterFinished(book, existing) {
 				finishedByKey[key] = book
@@ -566,6 +868,7 @@ func buildPortfolio(profile profileRow, rows []trackedBookRow) Portfolio {
 		}
 		book := PortfolioBook{
 			BookID:            row.BookID,
+			SpaceID:           spaceIDPtr,
 			Title:             row.Title,
 			Author:            row.Author,
 			CoverURL:          row.CoverURL,
@@ -575,6 +878,11 @@ func buildPortfolio(profile profileRow, rows []trackedBookRow) Portfolio {
 			CompletedChapters: row.CompletedChapters,
 			Percent:           pct,
 			LastReadAt:        lastRead,
+			Pinned:            isPinned,
+			Hidden:            isOwner && bookHidden,
+			MyRating:          row.MyRating,
+			MyReview:          row.MyReview,
+			MyReviewSpoilers:  row.MyReview != nil && row.MyReviewSpoilers,
 		}
 		if existing, ok := readingByKey[key]; !ok || betterReading(book, existing) {
 			readingByKey[key] = book
@@ -586,6 +894,16 @@ func buildPortfolio(profile profileRow, rows []trackedBookRow) Portfolio {
 		finished = append(finished, book)
 	}
 	sort.Slice(finished, func(i, j int) bool {
+		if finished[i].Pinned != finished[j].Pinned {
+			return finished[i].Pinned
+		}
+		if finished[i].Pinned && finished[j].Pinned {
+			oi, okI := prefs.pinnedOrder[finished[i].BookID]
+			oj, okJ := prefs.pinnedOrder[finished[j].BookID]
+			if okI && okJ && oi != oj {
+				return oi < oj
+			}
+		}
 		if cmp := compareTimeDesc(finished[i].FinishedAt, finished[j].FinishedAt); cmp != 0 {
 			return cmp < 0
 		}
@@ -623,22 +941,91 @@ func buildPortfolio(profile profileRow, rows []trackedBookRow) Portfolio {
 			pagesRead += *book.Pages
 		}
 	}
-
-	return Portfolio{
-		DisplayName:     profile.DisplayName,
-		AvatarURL:       profile.AvatarURL,
-		Handle:          profile.Handle,
-		Bio:             profile.Bio,
-		PortfolioPublic: profile.PortfolioPublic,
-		Stats: PortfolioStats{
-			BooksFinished:    len(finished),
-			CurrentlyReading: currentlyReadingCount,
-			ChaptersRead:     chaptersRead,
-			PagesRead:        pagesRead,
-		},
-		FinishedBooks:    finished,
-		CurrentlyReading: reading,
+	booksFinishedCount := len(finished)
+	if len(finished) > maxFinishedBooks {
+		finished = finished[:maxFinishedBooks]
 	}
+
+	stats := PortfolioStats{
+		BooksFinished:    booksFinishedCount,
+		CurrentlyReading: currentlyReadingCount,
+		ChaptersRead:     chaptersRead,
+		PagesRead:        pagesRead,
+	}
+
+	if !isOwner {
+		if !profile.ShowDates {
+			for i := range finished {
+				finished[i].FinishedAt = nil
+				finished[i].LastReadAt = nil
+			}
+			for i := range reading {
+				reading[i].LastReadAt = nil
+			}
+		}
+		if !profile.ShowCurrentlyReading {
+			reading = make([]PortfolioBook, 0)
+			stats.CurrentlyReading = 0
+		}
+		if !profile.ShowStats {
+			stats = PortfolioStats{}
+		}
+	}
+
+	showReading := profile.ShowCurrentlyReading
+	showStats := profile.ShowStats
+	showDates := profile.ShowDates
+
+	result := Portfolio{
+		DisplayName:          profile.DisplayName,
+		AvatarURL:            profile.AvatarURL,
+		Handle:               profile.Handle,
+		Bio:                  profile.Bio,
+		PortfolioPublic:      profile.PortfolioPublic,
+		ShowCurrentlyReading: &showReading,
+		ShowStats:            &showStats,
+		ShowDates:            &showDates,
+		Stats:                stats,
+		FinishedBooks:        finished,
+		CurrentlyReading:     reading,
+	}
+
+	if isOwner {
+		customName := profile.CustomDisplayName
+		result.CustomDisplayName = &customName
+		if profile.PortfolioVersion > 0 {
+			result.Version = httpx.Version(profile.PortfolioVersion)
+		}
+		result.Spaces = nonNilSlice(prefs.spaces)
+		result.HiddenSpaceIDs = nonNilSlice(prefs.hiddenSpaceIDs)
+		result.HiddenBookIDs = nonNilSlice(prefs.hiddenBookIDs)
+		result.PinnedBookIDs = nonNilSlice(prefs.pinnedBookIDs)
+	}
+
+	return result
+}
+
+func nonNilSlice[T any](in []T) []T {
+	if in == nil {
+		return make([]T, 0)
+	}
+	return in
+}
+
+func equalUUIDSlicesUnordered(a, b []uuid.UUID) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	setA := make(map[uuid.UUID]struct{}, len(a))
+	for _, id := range a {
+		setA[id] = struct{}{}
+	}
+	for _, id := range b {
+		if _, ok := setA[id]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func (r routes) getMine(w http.ResponseWriter, req *http.Request) {
@@ -654,9 +1041,16 @@ func (r routes) getMine(w http.ResponseWriter, req *http.Request) {
 	var result Portfolio
 	err := r.database.Snapshot(req.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		var profile profileRow
-		err := tx.QueryRow(ctx, `SELECT display_name, avatar_url, handle, bio, portfolio_public
+		err := tx.QueryRow(ctx, `SELECT display_name, avatar_url, avatar_id, handle, bio, portfolio_public,
+				custom_display_name, portfolio_version, show_currently_reading, show_stats, show_dates
 			FROM shelf.profiles WHERE id = $1`, sub).
-			Scan(&profile.DisplayName, &profile.AvatarURL, &profile.Handle, &profile.Bio, &profile.PortfolioPublic)
+			Scan(&profile.DisplayName, &profile.AvatarURL, &profile.AvatarID, &profile.Handle, &profile.Bio,
+				&profile.PortfolioPublic, &profile.CustomDisplayName, &profile.PortfolioVersion,
+				&profile.ShowCurrentlyReading, &profile.ShowStats, &profile.ShowDates)
+		if err != nil {
+			return err
+		}
+		prefs, err := loadPortfolioPrefs(ctx, tx, sub, true)
 		if err != nil {
 			return err
 		}
@@ -664,7 +1058,7 @@ func (r routes) getMine(w http.ResponseWriter, req *http.Request) {
 		if err != nil {
 			return err
 		}
-		result = buildPortfolio(profile, tracked)
+		result = buildPortfolioWithPrefs(profile, tracked, prefs, true)
 		return nil
 	})
 	if err != nil {
@@ -672,6 +1066,90 @@ func (r routes) getMine(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, result)
+}
+
+func uuidStrings(ids []uuid.UUID) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = id.String()
+	}
+	return out
+}
+
+func validateUserSpaces(ctx context.Context, tx pgx.Tx, userID string, ids []uuid.UUID) (bool, error) {
+	if len(ids) == 0 {
+		return true, nil
+	}
+	var count int
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*) FROM shelf.members
+		WHERE user_id = $1 AND left_at IS NULL AND space_id = ANY($2::uuid[])`,
+		userID, uuidStrings(ids)).Scan(&count); err != nil {
+		return false, err
+	}
+	return count == len(ids), nil
+}
+
+func validateUserBooks(ctx context.Context, tx pgx.Tx, userID string, ids []uuid.UUID) (bool, error) {
+	if len(ids) == 0 {
+		return true, nil
+	}
+	var count int
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*) FROM shelf.books b
+		JOIN shelf.members m ON m.space_id = b.space_id AND m.user_id = $1
+		WHERE m.left_at IS NULL AND b.active AND b.id = ANY($2::uuid[])`,
+		userID, uuidStrings(ids)).Scan(&count); err != nil {
+		return false, err
+	}
+	return count == len(ids), nil
+}
+
+func syncBookPrefs(ctx context.Context, tx pgx.Tx, userID string, hiddenIDs, pinnedIDs []uuid.UUID) error {
+	hiddenSet := make(map[uuid.UUID]bool, len(hiddenIDs))
+	for _, id := range hiddenIDs {
+		hiddenSet[id] = true
+	}
+	pinnedSet := make(map[uuid.UUID]bool, len(pinnedIDs))
+	pinnedAt := make(map[uuid.UUID]time.Time, len(pinnedIDs))
+	base := time.Now().UTC()
+	for i, id := range pinnedIDs {
+		pinnedSet[id] = true
+		pinnedAt[id] = base.Add(-time.Duration(i) * time.Millisecond)
+	}
+
+	if _, err := tx.Exec(ctx, `DELETE FROM shelf.portfolio_book_prefs WHERE user_id = $1`, userID); err != nil {
+		return err
+	}
+
+	seen := make(map[uuid.UUID]struct{}, len(hiddenIDs)+len(pinnedIDs))
+	allIDs := make([]uuid.UUID, 0, len(hiddenIDs)+len(pinnedIDs))
+	for _, id := range hiddenIDs {
+		if _, ok := seen[id]; !ok {
+			seen[id] = struct{}{}
+			allIDs = append(allIDs, id)
+		}
+	}
+	for _, id := range pinnedIDs {
+		if _, ok := seen[id]; !ok {
+			seen[id] = struct{}{}
+			allIDs = append(allIDs, id)
+		}
+	}
+	for _, id := range allIDs {
+		var pinTS *time.Time
+		if ts, ok := pinnedAt[id]; ok {
+			t := ts
+			pinTS = &t
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO shelf.portfolio_book_prefs (user_id, book_id, hidden, pinned, pinned_at)
+			VALUES ($1, $2, $3, $4, $5)`,
+			userID, id, hiddenSet[id], pinnedSet[id], pinTS); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r routes) patchMine(w http.ResponseWriter, req *http.Request) {
@@ -686,7 +1164,11 @@ func (r routes) patchMine(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if !hasAny {
-		httpx.WriteError(w, req, httpx.Invalid("display_name", "avatar_jpeg", "handle", "bio", "portfolio_public"))
+		httpx.WriteError(w, req, httpx.Invalid(
+			"display_name", "avatar_jpeg", "handle", "bio", "portfolio_public",
+			"show_currently_reading", "show_stats", "show_dates",
+			"hidden_space_ids", "hidden_book_ids", "pinned_book_ids",
+		))
 		return
 	}
 	sub := auth.Subject(req.Context())
@@ -702,21 +1184,79 @@ func (r routes) patchMine(w http.ResponseWriter, req *http.Request) {
 	var result Portfolio
 	err := r.database.Transaction(req.Context(), pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(ctx context.Context, tx pgx.Tx) error {
 		var profile profileRow
-		err := tx.QueryRow(ctx, `SELECT display_name, avatar_url, handle, bio, portfolio_public
+		err := tx.QueryRow(ctx, `SELECT display_name, avatar_url, avatar_id, handle, bio, portfolio_public,
+				custom_display_name, portfolio_version, show_currently_reading, show_stats, show_dates
 			FROM shelf.profiles WHERE id = $1 FOR UPDATE`, sub).
-			Scan(&profile.DisplayName, &profile.AvatarURL, &profile.Handle, &profile.Bio, &profile.PortfolioPublic)
+			Scan(&profile.DisplayName, &profile.AvatarURL, &profile.AvatarID, &profile.Handle, &profile.Bio,
+				&profile.PortfolioPublic, &profile.CustomDisplayName, &profile.PortfolioVersion,
+				&profile.ShowCurrentlyReading, &profile.ShowStats, &profile.ShowDates)
 		if err != nil {
 			return err
 		}
 
-		if parsed.displayName != nil && *parsed.displayName != profile.DisplayName {
+		if parsed.versionPresent && parsed.version != profile.PortfolioVersion {
+			return httpx.Stale(profile.PortfolioVersion)
+		}
+
+		if parsed.hiddenSpacesPresent {
+			ok, err := validateUserSpaces(ctx, tx, sub, parsed.hiddenSpaceIDs)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return httpx.Invalid("hidden_space_ids")
+			}
+		}
+		if parsed.hiddenBooksPresent {
+			ok, err := validateUserBooks(ctx, tx, sub, parsed.hiddenBookIDs)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return httpx.Invalid("hidden_book_ids")
+			}
+		}
+		if parsed.pinnedBooksPresent {
+			ok, err := validateUserBooks(ctx, tx, sub, parsed.pinnedBookIDs)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return httpx.Invalid("pinned_book_ids")
+			}
+		}
+
+		changed := false
+
+		if parsed.displayNameCleared {
+			if profile.CustomDisplayName {
+				if _, err := tx.Exec(ctx, `UPDATE shelf.profiles SET custom_display_name = false WHERE id = $1`, sub); err != nil {
+					return err
+				}
+				profile.CustomDisplayName = false
+				changed = true
+			}
+		} else if parsed.displayName != nil && (*parsed.displayName != profile.DisplayName || !profile.CustomDisplayName) {
 			if _, err := tx.Exec(ctx, `UPDATE shelf.profiles SET display_name = $2, custom_display_name = true
 				WHERE id = $1`, sub, *parsed.displayName); err != nil {
 				return err
 			}
 			profile.DisplayName = *parsed.displayName
+			profile.CustomDisplayName = true
+			changed = true
 		}
-		if parsed.avatar != nil {
+
+		if parsed.avatarCleared {
+			if profile.AvatarURL != nil || profile.AvatarID != nil {
+				if _, err := tx.Exec(ctx, `UPDATE shelf.profiles SET avatar_url = NULL, avatar_id = NULL, avatar_image = NULL
+					WHERE id = $1`, sub); err != nil {
+					return err
+				}
+				profile.AvatarURL = nil
+				profile.AvatarID = nil
+				changed = true
+			}
+		} else if parsed.avatar != nil {
 			avatarID := uuid.New()
 			url := avatarPath + avatarID.String()
 			if _, err := tx.Exec(ctx, `UPDATE shelf.profiles SET avatar_url = $2, avatar_id = $3, avatar_image = $4
@@ -724,11 +1264,28 @@ func (r routes) patchMine(w http.ResponseWriter, req *http.Request) {
 				return err
 			}
 			profile.AvatarURL = &url
+			profile.AvatarID = &avatarID
+			changed = true
 		}
 
 		nextPublic := profile.PortfolioPublic
 		if parsed.publicPresent {
 			nextPublic = parsed.publicValue
+		}
+
+		nextShowReading := profile.ShowCurrentlyReading
+		if parsed.showReadingPresent {
+			nextShowReading = parsed.showReadingValue
+		}
+
+		nextShowStats := profile.ShowStats
+		if parsed.showStatsPresent {
+			nextShowStats = parsed.showStatsValue
+		}
+
+		nextShowDates := profile.ShowDates
+		if parsed.showDatesPresent {
+			nextShowDates = parsed.showDatesValue
 		}
 
 		nextBio := profile.Bio
@@ -744,31 +1301,92 @@ func (r routes) patchMine(w http.ResponseWriter, req *http.Request) {
 		}
 
 		if nextPublic && nextHandle == nil {
-			generated, err := assignAutoHandle(ctx, tx, sub, profile.DisplayName, nextBio, nextPublic)
+			generated, err := assignAutoHandle(ctx, tx, sub, profile.DisplayName, nextBio, nextPublic, nextShowReading, nextShowStats, nextShowDates)
 			if err != nil {
 				return err
 			}
 			nextHandle = &generated
-		} else if !equalStringPtr(nextHandle, profile.Handle) || !equalStringPtr(nextBio, profile.Bio) || nextPublic != profile.PortfolioPublic {
+			changed = true
+		} else if !equalStringPtr(nextHandle, profile.Handle) ||
+			!equalStringPtr(nextBio, profile.Bio) ||
+			nextPublic != profile.PortfolioPublic ||
+			nextShowReading != profile.ShowCurrentlyReading ||
+			nextShowStats != profile.ShowStats ||
+			nextShowDates != profile.ShowDates {
 			if _, err := tx.Exec(ctx, `UPDATE shelf.profiles
-				SET handle = $2, bio = $3, portfolio_public = $4
-				WHERE id = $1`, sub, nextHandle, nextBio, nextPublic); err != nil {
+				SET handle = $2, bio = $3, portfolio_public = $4,
+					show_currently_reading = $5, show_stats = $6, show_dates = $7
+				WHERE id = $1`, sub, nextHandle, nextBio, nextPublic, nextShowReading, nextShowStats, nextShowDates); err != nil {
 				if isHandleUniqueViolation(err) {
 					return errHandleTaken
 				}
 				return err
 			}
+			changed = true
 		}
 
 		profile.Handle = nextHandle
 		profile.Bio = nextBio
 		profile.PortfolioPublic = nextPublic
+		profile.ShowCurrentlyReading = nextShowReading
+		profile.ShowStats = nextShowStats
+		profile.ShowDates = nextShowDates
 
+		currentPrefs, err := loadPortfolioPrefs(ctx, tx, sub, false)
+		if err != nil {
+			return err
+		}
+
+		if parsed.hiddenSpacesPresent && !equalUUIDSlicesUnordered(parsed.hiddenSpaceIDs, currentPrefs.hiddenSpaceIDs) {
+			if _, err := tx.Exec(ctx, `DELETE FROM shelf.portfolio_space_visibility WHERE user_id = $1`, sub); err != nil {
+				return err
+			}
+			for _, spaceID := range parsed.hiddenSpaceIDs {
+				if _, err := tx.Exec(ctx, `INSERT INTO shelf.portfolio_space_visibility (user_id, space_id, hidden)
+					VALUES ($1, $2, true)`, sub, spaceID); err != nil {
+					return err
+				}
+			}
+			changed = true
+		}
+
+		if parsed.hiddenBooksPresent || parsed.pinnedBooksPresent {
+			nextHiddenBooks := currentPrefs.hiddenBookIDs
+			if parsed.hiddenBooksPresent {
+				nextHiddenBooks = parsed.hiddenBookIDs
+			}
+			nextPinnedBooks := currentPrefs.pinnedBookIDs
+			if parsed.pinnedBooksPresent {
+				nextPinnedBooks = parsed.pinnedBookIDs
+			}
+			hiddenChanged := parsed.hiddenBooksPresent && !equalUUIDSlicesUnordered(nextHiddenBooks, currentPrefs.hiddenBookIDs)
+			pinnedChanged := parsed.pinnedBooksPresent && !slices.Equal(nextPinnedBooks, currentPrefs.pinnedBookIDs)
+			if hiddenChanged || pinnedChanged {
+				if err := syncBookPrefs(ctx, tx, sub, nextHiddenBooks, nextPinnedBooks); err != nil {
+					return err
+				}
+				changed = true
+			}
+		}
+
+		if changed {
+			if err := tx.QueryRow(ctx, `UPDATE shelf.profiles
+				SET portfolio_version = portfolio_version + 1
+				WHERE id = $1
+				RETURNING portfolio_version`, sub).Scan(&profile.PortfolioVersion); err != nil {
+				return err
+			}
+		}
+
+		prefs, err := loadPortfolioPrefs(ctx, tx, sub, true)
+		if err != nil {
+			return err
+		}
 		tracked, err := loadTrackedBooks(ctx, tx, sub)
 		if err != nil {
 			return err
 		}
-		result = buildPortfolio(profile, tracked)
+		result = buildPortfolioWithPrefs(profile, tracked, prefs, true)
 		return nil
 	})
 	if err != nil {
@@ -800,12 +1418,18 @@ func (r routes) getPublic(w http.ResponseWriter, req *http.Request) {
 	err := r.database.Snapshot(req.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		var userID string
 		var profile profileRow
-		err := tx.QueryRow(ctx, `SELECT id, display_name, avatar_url, handle, bio, portfolio_public
+		err := tx.QueryRow(ctx, `SELECT id, display_name, avatar_url, handle, bio, portfolio_public,
+				show_currently_reading, show_stats, show_dates
 			FROM shelf.profiles WHERE handle = $1 AND portfolio_public = true`, handle).
-			Scan(&userID, &profile.DisplayName, &profile.AvatarURL, &profile.Handle, &profile.Bio, &profile.PortfolioPublic)
+			Scan(&userID, &profile.DisplayName, &profile.AvatarURL, &profile.Handle, &profile.Bio,
+				&profile.PortfolioPublic, &profile.ShowCurrentlyReading, &profile.ShowStats, &profile.ShowDates)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound
 		}
+		if err != nil {
+			return err
+		}
+		prefs, err := loadPortfolioPrefs(ctx, tx, userID, false)
 		if err != nil {
 			return err
 		}
@@ -813,7 +1437,7 @@ func (r routes) getPublic(w http.ResponseWriter, req *http.Request) {
 		if err != nil {
 			return err
 		}
-		result = buildPortfolio(profile, tracked)
+		result = buildPortfolioWithPrefs(profile, tracked, prefs, false)
 		return nil
 	})
 	if err != nil {

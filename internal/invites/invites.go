@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/AHMEDxHAGAG/Shelf/internal/activity"
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
@@ -77,6 +78,11 @@ func decodeTokenHash(token string) ([32]byte, bool) {
 	return sha256.Sum256([]byte(token)), true
 }
 
+const (
+	defaultInvitesLimit = 100
+	maxInvitesLimit     = 200
+)
+
 func (r routes) list(w http.ResponseWriter, req *http.Request) {
 	id, err := httpx.PathUUID(req, "spaceId")
 	if err != nil {
@@ -85,22 +91,57 @@ func (r routes) list(w http.ResponseWriter, req *http.Request) {
 	}
 	sub := auth.Subject(req.Context())
 	var items []Invite
+	var nextCursor string
 	err = r.database.Snapshot(req.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		member, err := policy.RequireRoute(ctx, tx, id, sub, req)
 		if err != nil {
 			return err
 		}
+		scope := httpx.CursorScope("invites", id, member.Owner, sub)
+		limit, after, _, hasCursor, err := httpx.ParsePageQuery(req.URL.RawQuery, defaultInvitesLimit, maxInvitesLimit, scope)
+		if err != nil {
+			return err
+		}
+		var afterAt *time.Time
+		afterID := uuid.Nil
+		if hasCursor {
+			parsedID, ok := httpx.ParseUUID(after.ID)
+			if !ok {
+				return httpx.Invalid("cursor")
+			}
+			at := after.At
+			afterAt = &at
+			afterID = parsedID
+		}
 		rows, err := tx.Query(ctx, "SELECT "+columns+` FROM shelf.invites
-			WHERE space_id=$1 AND ($2::boolean OR creator=$3) ORDER BY created_at DESC, id DESC`, id, member.Owner, sub)
+			WHERE space_id=$1 AND ($2::boolean OR creator=$3)
+				AND ($4::timestamptz IS NULL OR (created_at, id) < ($4, $5))
+			ORDER BY created_at DESC, id DESC
+			LIMIT $6`, id, member.Owner, sub, afterAt, afterID, limit+1)
 		if err != nil {
 			return err
 		}
 		items, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Invite, error) { return scan(row) })
-		return err
+		if err != nil {
+			return err
+		}
+		if len(items) > limit {
+			items = items[:limit]
+			last := items[len(items)-1]
+			nextCursor = httpx.EncodeCursor(httpx.PageCursor{
+				Scope: scope,
+				At:    last.CreatedAt,
+				ID:    last.ID.String(),
+			})
+		}
+		return nil
 	})
 	if err != nil {
 		httpx.WriteError(w, req, err)
 		return
+	}
+	if nextCursor != "" {
+		w.Header().Set(httpx.NextCursorHeader, nextCursor)
 	}
 	httpx.JSON(w, http.StatusOK, items)
 }
@@ -279,6 +320,13 @@ func (r routes) accept(w http.ResponseWriter, req *http.Request) {
 				return err
 			}
 			if err := db.BumpRevision(ctx, tx, id); err != nil {
+				return err
+			}
+			if err := activity.Record(ctx, tx, activity.Event{
+				SpaceID: id,
+				ActorID: sub,
+				Kind:    activity.KindMemberJoined,
+			}); err != nil {
 				return err
 			}
 			member, err = policy.Require(ctx, tx, id, sub, policy.Membership)

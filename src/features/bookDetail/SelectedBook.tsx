@@ -4,12 +4,17 @@ import type { components } from "@/api/generated/schema";
 import { EditBookDialog } from "@/features/bookForm";
 import { EditChaptersDialog } from "@/features/chapters";
 import { CoverPicker } from "@/features/search";
+import { clearLastRead, recordLastRead } from "@/features/shelf/continueReading";
+import { resolveReadingStatus } from "@/features/shelf/readingStatus";
 import type { OpenLibraryTocEntry } from "@/lib/toc";
+import { useToast } from "@/ui";
 import {
   BookDetailDialog,
   type PageSyncOptions,
   type PageSyncResult,
 } from "./BookDetailDialog";
+import type { Collection } from "@/features/collections";
+import type { BookDetailCache } from "./bookDetailCache";
 
 type Book = components["schemas"]["Book"];
 type Edition = components["schemas"]["Edition"];
@@ -19,7 +24,12 @@ type Progress = components["schemas"]["Progress"];
 type Reader = components["schemas"]["Reader"];
 type ReadingStatus = components["schemas"]["ReadingStatus"];
 type Detail = { book: Book; progress: Progress; edition: Edition | null };
-type ChapterChange = { id: string; checked: boolean };
+type QueuedChapterCheck = {
+  chapterId: string;
+  checked: boolean;
+  editionId: string;
+  editionVersion: string;
+};
 
 interface SelectedBookProps {
   bookId: string;
@@ -31,9 +41,15 @@ interface SelectedBookProps {
   canEditBooks: boolean;
   canDeleteBooks: boolean;
   shelfRevision?: string;
+  bookDetailCache?: BookDetailCache;
+  onBookTitleLoaded?: (bookId: string, title: string) => void;
   onClose: (deleted?: boolean) => void;
   onChanged: () => void;
   onOpenPortfolio?: (handle: string) => void;
+  collections?: Collection[];
+  onCollectionsChange?: (next: Collection[]) => void;
+  initialChapterId?: string | null;
+  openToChapters?: boolean;
 }
 
 function fetchEdition(spaceId: string, bookId: string, editionId: string, signal: AbortSignal) {
@@ -103,21 +119,94 @@ function applyEdition(prev: Detail, nextEdition: Edition): Detail {
 }
 
 export function SelectedBook({
-  bookId, spaceId, userId, membersById, canTrackProgress,
-  canAddBooks, canEditBooks, canDeleteBooks, shelfRevision, onClose, onChanged, onOpenPortfolio,
+  bookId,
+  spaceId,
+  userId,
+  membersById,
+  canTrackProgress,
+  canAddBooks,
+  canEditBooks,
+  canDeleteBooks,
+  shelfRevision,
+  bookDetailCache,
+  onBookTitleLoaded,
+  onClose,
+  onChanged,
+  onOpenPortfolio,
+  collections,
+  onCollectionsChange,
+  initialChapterId = null,
+  openToChapters = false,
 }: SelectedBookProps) {
-  const [detail, setDetail] = useState<Detail>();
-  const [loading, setLoading] = useState(true);
+  const { showToast } = useToast();
+  const initialCached = bookDetailCache?.get(spaceId, bookId);
+  const [detail, setDetail] = useState<Detail | undefined>(() =>
+    initialCached
+      ? {
+          book: initialCached.book,
+          progress: initialCached.progress,
+          edition: initialCached.edition,
+        }
+      : undefined,
+  );
+  const [loading, setLoading] = useState(!initialCached);
   const [error, setError] = useState<string>();
   const [writing, setWriting] = useState(false);
   const [editor, setEditor] = useState<"metadata" | "chapters">();
   const [olToc, setOlToc] = useState<OpenLibraryTocEntry[]>();
+  const [optimisticChecks, setOptimisticChecks] = useState<Record<string, boolean>>({});
+  const [queuedChapterIds, setQueuedChapterIds] = useState<string[]>([]);
   const viewedEdition = useRef<string>(null);
   const refreshedRevision = useRef(shelfRevision);
-  const [pendingCheck, setPendingCheck] = useState<ChapterChange>();
   const read = useRef<AbortController>(null);
   const writeInProgress = useRef(false);
+  const processingQueueRef = useRef(false);
+  const checkQueueRef = useRef<QueuedChapterCheck[]>([]);
+  const detailRef = useRef<Detail | undefined>(detail);
+  const latestMineRef = useRef<Mine | null>(detail?.progress.mine ?? null);
   const mounted = useRef(false);
+  const onChangedRef = useRef(onChanged);
+  const onBookTitleLoadedRef = useRef(onBookTitleLoaded);
+
+  useEffect(() => {
+    detailRef.current = detail;
+    if (!processingQueueRef.current) {
+      latestMineRef.current = detail?.progress.mine ?? null;
+    }
+  }, [detail]);
+
+  useEffect(() => {
+    onChangedRef.current = onChanged;
+  }, [onChanged]);
+
+  useEffect(() => {
+    onBookTitleLoadedRef.current = onBookTitleLoaded;
+  }, [onBookTitleLoaded]);
+
+  useEffect(() => {
+    if (detail?.book.title) {
+      onBookTitleLoadedRef.current?.(bookId, detail.book.title);
+    }
+  }, [bookId, detail?.book.title]);
+
+  const updateDetailAndCache = useCallback(
+    (updater: (prev: Detail | undefined) => Detail | undefined) => {
+      setDetail((prev) => {
+        const next = updater(prev);
+        detailRef.current = next;
+        if (next && bookDetailCache) {
+          bookDetailCache.set(spaceId, bookId, {
+            book: next.book,
+            progress: next.progress,
+            edition: next.edition,
+            shelfRevision,
+          });
+        }
+        return next;
+      });
+    },
+    [bookDetailCache, bookId, shelfRevision, spaceId],
+  );
 
   const load = useCallback(async (background = false) => {
     read.current?.abort();
@@ -137,12 +226,29 @@ export function SelectedBook({
         progress.mine?.edition_id ?? book.editions[0]?.id;
       const edition = editionId ? await fetchEdition(spaceId, bookId, editionId, signal) : null;
       if (!controller.signal.aborted) {
-        setDetail({ book, progress, edition });
+        const next: Detail = { book, progress, edition };
+        detailRef.current = next;
+        if (!processingQueueRef.current) {
+          latestMineRef.current = progress.mine;
+        }
+        setDetail(next);
+        bookDetailCache?.set(spaceId, bookId, {
+          book,
+          progress,
+          edition,
+          shelfRevision,
+        });
         setError(undefined);
       }
     } catch (cause) {
       if (!controller.signal.aborted) {
-        if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) setDetail(undefined);
+        if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) {
+          if (cause.status === 401) bookDetailCache?.clear();
+          else bookDetailCache?.invalidateBook(spaceId, bookId);
+          setDetail(undefined);
+          detailRef.current = undefined;
+          latestMineRef.current = null;
+        }
         setError(cause instanceof ApiError ? cause.message : "Could not load the book details.");
       }
     } finally {
@@ -152,20 +258,44 @@ export function SelectedBook({
         setLoading(false);
       }
     }
-  }, [spaceId, bookId]);
+  }, [spaceId, bookId, bookDetailCache, shelfRevision]);
 
   useEffect(() => {
     mounted.current = true;
-    void load();
+    const cached = bookDetailCache?.get(spaceId, bookId);
+    if (cached) {
+      const next: Detail = {
+        book: cached.book,
+        progress: cached.progress,
+        edition: cached.edition,
+      };
+      detailRef.current = next;
+      latestMineRef.current = cached.progress.mine;
+      setDetail(next);
+      setLoading(false);
+      void load(true);
+    } else {
+      void load(false);
+    }
     return () => {
       mounted.current = false;
+      checkQueueRef.current = [];
+      processingQueueRef.current = false;
       read.current?.abort();
       read.current = null;
     };
-  }, [load]);
+  }, [bookDetailCache, bookId, load, spaceId]);
 
   useEffect(() => {
-    if (writing || editor || !shelfRevision || shelfRevision === refreshedRevision.current) return;
+    if (
+      writing ||
+      processingQueueRef.current ||
+      editor ||
+      !shelfRevision ||
+      shelfRevision === refreshedRevision.current
+    ) {
+      return;
+    }
     refreshedRevision.current = shelfRevision;
     void load(true);
   }, [editor, load, shelfRevision, writing]);
@@ -200,28 +330,42 @@ export function SelectedBook({
 
   async function saveProgress(
     action: (signal: AbortSignal) => Promise<Mine | undefined>,
-    chapterChange?: ChapterChange,
   ): Promise<boolean> {
-    if (!canTrackProgress || !detail || writeInProgress.current || loading) return false;
+    if (
+      !canTrackProgress ||
+      !detailRef.current ||
+      writeInProgress.current ||
+      processingQueueRef.current ||
+      loading
+    ) {
+      return false;
+    }
     read.current?.abort();
     read.current = null;
     writeInProgress.current = true;
     setWriting(true);
-    setPendingCheck(chapterChange);
     setError(undefined);
-    const currentEditionId = detail.edition?.id;
+    const currentEditionId = detailRef.current.edition?.id;
     const signal = AbortSignal.timeout(20_000);
     try {
       const mine = await action(signal);
       if (!mine) throw new Error("Could not save your progress.");
+      latestMineRef.current = mine;
+      const nextStatus = resolveReadingStatus(mine);
+      if (nextStatus === "finished" || nextStatus === "dnf") {
+        clearLastRead(userId, spaceId, bookId);
+      } else if (nextStatus === "reading" || nextStatus === "paused") {
+        recordLastRead(userId, spaceId, bookId);
+      }
+      bookDetailCache?.invalidateBook(spaceId, bookId);
       onChanged();
       if (!mounted.current) return true;
-      setDetail((prev) => (prev ? { ...prev, progress: withMine(prev.progress, mine) } : prev));
+      updateDetailAndCache((prev) => (prev ? { ...prev, progress: withMine(prev.progress, mine) } : prev));
       if (currentEditionId !== mine.edition_id) {
         try {
           const loadedEdition = await fetchEdition(spaceId, bookId, mine.edition_id, signal);
           if (mounted.current) {
-            setDetail((prev) => (prev ? applyEdition(prev, loadedEdition) : prev));
+            updateDetailAndCache((prev) => (prev ? applyEdition(prev, loadedEdition) : prev));
           }
         } catch (editionErr) {
           if (mounted.current) {
@@ -238,6 +382,7 @@ export function SelectedBook({
       if (!mounted.current) return false;
       if (cause instanceof ApiError && cause.code === "stale_version") {
         setError("Progress changed elsewhere. Review the latest progress and try again.");
+        bookDetailCache?.invalidateBook(spaceId, bookId);
         onChanged();
         await load();
       } else {
@@ -247,11 +392,148 @@ export function SelectedBook({
     } finally {
       writeInProgress.current = false;
       if (mounted.current) {
-        setPendingCheck(undefined);
         setWriting(false);
       }
     }
   }
+
+  const processChapterQueue = useCallback(async () => {
+    if (processingQueueRef.current) return;
+    processingQueueRef.current = true;
+    let hadSuccess = false;
+
+    try {
+      while (checkQueueRef.current.length > 0 && mounted.current) {
+        const nextItem = checkQueueRef.current.shift()!;
+        const currentMine = latestMineRef.current;
+        if (!currentMine || currentMine.edition_id !== nextItem.editionId) {
+          continue;
+        }
+        const signal = AbortSignal.timeout(20_000);
+        try {
+          const { data: updatedMine } = await api.PUT(
+            "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters/{chapterId}/check",
+            {
+              params: {
+                path: {
+                  spaceId,
+                  bookId,
+                  editionId: nextItem.editionId,
+                  chapterId: nextItem.chapterId,
+                },
+              },
+              body: {
+                checked: nextItem.checked,
+                version: currentMine.version,
+                edition_version: nextItem.editionVersion,
+              },
+              signal,
+            },
+          );
+          if (!updatedMine) throw new Error("Could not save your progress.");
+          hadSuccess = true;
+          latestMineRef.current = updatedMine;
+          const nextStatus = resolveReadingStatus(updatedMine);
+          if (nextStatus === "finished" || nextStatus === "dnf") {
+            clearLastRead(userId, spaceId, bookId);
+          } else if (nextStatus === "reading" || nextStatus === "paused") {
+            recordLastRead(userId, spaceId, bookId);
+          }
+          if (!mounted.current) return;
+
+          updateDetailAndCache((prev) =>
+            prev ? { ...prev, progress: withMine(prev.progress, updatedMine) } : prev,
+          );
+
+          const stillQueued = checkQueueRef.current.some(
+            (item) => item.chapterId === nextItem.chapterId,
+          );
+          if (!stillQueued) {
+            setOptimisticChecks((prev) => {
+              if (!Object.hasOwn(prev, nextItem.chapterId)) return prev;
+              const copy = { ...prev };
+              delete copy[nextItem.chapterId];
+              return copy;
+            });
+            setQueuedChapterIds((prev) => prev.filter((id) => id !== nextItem.chapterId));
+          }
+        } catch (cause) {
+          checkQueueRef.current = [];
+          if (!mounted.current) return;
+          setOptimisticChecks({});
+          setQueuedChapterIds([]);
+          if (cause instanceof ApiError && cause.code === "stale_version") {
+            setError("Progress changed elsewhere. Review the latest progress and try again.");
+            bookDetailCache?.invalidateBook(spaceId, bookId);
+            onChangedRef.current();
+            await load(false);
+          } else {
+            if (cause instanceof ApiError && cause.status === 401) {
+              bookDetailCache?.clear();
+            }
+            setError(
+              cause instanceof ApiError
+                ? cause.message
+                : "Could not update your reading progress.",
+            );
+          }
+          return;
+        }
+      }
+    } finally {
+      processingQueueRef.current = false;
+      if (hadSuccess) {
+        onChangedRef.current();
+      }
+    }
+  }, [bookDetailCache, bookId, load, spaceId, updateDetailAndCache, userId]);
+
+  const enqueueChapterChecks = useCallback(
+    (changes: readonly { chapterId: string; checked: boolean }[]) => {
+      const currentDetail = detailRef.current;
+      const edition = currentDetail?.edition;
+      const activeMine = latestMineRef.current ?? currentDetail?.progress.mine;
+      if (
+        !canTrackProgress ||
+        !activeMine ||
+        !edition ||
+        edition.id !== activeMine.edition_id ||
+        writeInProgress.current ||
+        loading ||
+        changes.length === 0
+      ) {
+        return;
+      }
+
+      read.current?.abort();
+      read.current = null;
+      setError(undefined);
+
+      const newItems: QueuedChapterCheck[] = changes.map(({ chapterId, checked }) => ({
+        chapterId,
+        checked,
+        editionId: edition.id,
+        editionVersion: edition.version,
+      }));
+      checkQueueRef.current.push(...newItems);
+
+      setOptimisticChecks((prev) => {
+        const next = { ...prev };
+        for (const item of newItems) {
+          next[item.chapterId] = item.checked;
+        }
+        return next;
+      });
+      setQueuedChapterIds((prev) => {
+        const merged = new Set(prev);
+        for (const item of newItems) merged.add(item.chapterId);
+        return [...merged];
+      });
+
+      void processChapterQueue();
+    },
+    [canTrackProgress, loading, processChapterQueue],
+  );
 
   const mine = detail?.progress.mine;
   function browseEdition(editionId: string) {
@@ -280,7 +562,15 @@ export function SelectedBook({
   }
 
   async function stopTracking(): Promise<boolean> {
-    if (!canTrackProgress || !detail || writeInProgress.current || loading) return false;
+    if (
+      !canTrackProgress ||
+      !detailRef.current ||
+      writeInProgress.current ||
+      processingQueueRef.current ||
+      loading
+    ) {
+      return false;
+    }
     read.current?.abort();
     read.current = null;
     writeInProgress.current = true;
@@ -292,9 +582,12 @@ export function SelectedBook({
         params: { path: { spaceId, bookId } },
         signal,
       });
+      latestMineRef.current = null;
+      clearLastRead(userId, spaceId, bookId);
+      bookDetailCache?.invalidateBook(spaceId, bookId);
       onChanged();
       if (mounted.current) {
-        setDetail((prev) =>
+        updateDetailAndCache((prev) =>
           prev
             ? {
                 ...prev,
@@ -305,6 +598,7 @@ export function SelectedBook({
               }
             : prev,
         );
+        showToast("Stopped tracking book");
       }
       return true;
     } catch (cause) {
@@ -320,15 +614,12 @@ export function SelectedBook({
     }
   }
 
-  async function toggleChapter(chapterId: string, checked: boolean) {
-    const edition = detail?.edition;
-    if (!mine || !edition || edition.id !== mine.edition_id) return;
-    await saveProgress((signal) =>
-      api.PUT("/spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters/{chapterId}/check", {
-        params: { path: { spaceId, bookId, editionId: edition.id, chapterId } },
-        body: { checked, version: mine.version, edition_version: edition.version },
-        signal,
-      }).then(({ data }) => data), { id: chapterId, checked });
+  function toggleChapter(chapterId: string, checked: boolean) {
+    enqueueChapterChecks([{ chapterId, checked }]);
+  }
+
+  function toggleChaptersBatch(changes: readonly { chapterId: string; checked: boolean }[]) {
+    enqueueChapterChecks(changes);
   }
 
   function setChapterPosition(
@@ -351,7 +642,7 @@ export function SelectedBook({
         if (!switched) throw new Error("Could not switch tracking edition.");
         onChanged();
         if (mounted.current) {
-          setDetail((prev) =>
+          updateDetailAndCache((prev) =>
             prev ? { ...prev, progress: withMine(prev.progress, switched) } : prev,
           );
         }
@@ -585,6 +876,7 @@ export function SelectedBook({
 
   function changed() {
     setEditor(undefined);
+    bookDetailCache?.invalidateBook(spaceId, bookId);
     onChanged();
     void load(true);
   }
@@ -601,6 +893,15 @@ export function SelectedBook({
         currentUserId={userId}
         spaceId={spaceId}
         onOpenPortfolio={onOpenPortfolio}
+        collections={collections}
+        onCollectionsChange={onCollectionsChange}
+        onBookUpdated={(updatedBook) => {
+          updateDetailAndCache((prev) => (prev ? { ...prev, book: updatedBook } : prev));
+          showToast("Tags and series saved");
+          changed();
+        }}
+        initialChapterId={initialChapterId}
+        openToChapters={openToChapters}
         canTrackProgress={canTrackProgress}
         canAddBooks={canAddBooks}
         canEditBooks={canEditBooks}
@@ -613,6 +914,7 @@ export function SelectedBook({
         onStopTracking={stopTracking}
         onSelectEdition={browseEdition}
         onToggleChapter={toggleChapter}
+        onToggleChaptersBatch={toggleChaptersBatch}
         onSetPosition={setChapterPosition}
         onSetPageBookmark={setPageBookmark}
         onSyncReadingPage={syncReadingPage}
@@ -621,11 +923,13 @@ export function SelectedBook({
         onEditChapters={() => openEditor("chapters")}
         onEditionCreated={(createdEdition) => {
           viewedEdition.current = createdEdition.id;
-          setDetail((prev) => (prev ? applyEdition(prev, createdEdition) : prev));
+          updateDetailAndCache((prev) => (prev ? applyEdition(prev, createdEdition) : prev));
+          showToast("Edition added");
           changed();
         }}
         onEditionUpdated={(updatedEdition) => {
-          setDetail((prev) => (prev ? applyEdition(prev, updatedEdition) : prev));
+          updateDetailAndCache((prev) => (prev ? applyEdition(prev, updatedEdition) : prev));
+          showToast("Edition updated");
           changed();
         }}
         onEditionDeleted={(deletedEditionId, migratedToEditionId) => {
@@ -634,7 +938,7 @@ export function SelectedBook({
             detail?.book.editions.find((item) => item.id !== deletedEditionId)?.id ??
             null;
           viewedEdition.current = fallbackId;
-          setDetail((prev) => {
+          updateDetailAndCache((prev) => {
             if (!prev) return prev;
             const editions = prev.book.editions.filter((item) => item.id !== deletedEditionId);
             const targetSummary = editions.find((item) => item.id === migratedToEditionId);
@@ -670,14 +974,18 @@ export function SelectedBook({
               edition: prev.edition?.id === deletedEditionId ? null : prev.edition,
             };
           });
+          showToast("Edition deleted");
           changed();
         }}
         onDeleted={() => {
+          bookDetailCache?.invalidateBook(spaceId, bookId);
+          showToast("Moved book to trash");
           onChanged();
           onClose(true);
         }}
-        optimisticCheck={pendingCheck}
-        isTrackingPending={writing && !pendingCheck}
+        optimisticChecks={optimisticChecks}
+        pendingChapterIds={queuedChapterIds}
+        isTrackingPending={writing}
         progressBusy={writing || loading}
       />
       {canEditBooks && editor === "metadata" && detail && (
@@ -685,7 +993,8 @@ export function SelectedBook({
           open spaceId={spaceId} book={detail.book}
           onClose={() => setEditor(undefined)}
           onSaved={(book) => {
-            setDetail((prev) => (prev ? { ...prev, book } : prev));
+            updateDetailAndCache((prev) => (prev ? { ...prev, book } : prev));
+            showToast("Book details saved");
             changed();
           }}
           renderCoverPicker={({ cover, title, onChange, onBusyChange, disabled }) => (
@@ -706,7 +1015,8 @@ export function SelectedBook({
           olEntries={olToc}
           onClose={() => setEditor(undefined)}
           onSaved={(savedEdition) => {
-            setDetail((prev) => (prev ? applyEdition(prev, savedEdition) : prev));
+            updateDetailAndCache((prev) => (prev ? applyEdition(prev, savedEdition) : prev));
+            showToast("Chapters saved");
             changed();
           }}
         />

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
@@ -36,26 +37,75 @@ func Register(mux policy.Registrar, database *db.DB) {
 	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/leave", r.leave)
 }
 
+const (
+	defaultSpacesLimit  = 100
+	maxSpacesLimit      = 200
+	defaultMembersLimit = 100
+	maxMembersLimit     = 200
+)
+
 func (r routes) list(w http.ResponseWriter, req *http.Request) {
 	ctx, cancel := context.WithTimeout(req.Context(), db.Timeout)
 	defer cancel()
-	rows, err := r.database.Query(ctx, `SELECT s.id, s.name, s.revision::text, `+policy.MemberColumns+`
-		FROM shelf.spaces s JOIN shelf.members m ON m.space_id = s.id
-		JOIN shelf.profiles p ON p.id = m.user_id
-		WHERE m.user_id = $1 AND m.left_at IS NULL ORDER BY s.created_at, s.id`, auth.Subject(ctx))
+	sub := auth.Subject(ctx)
+	scope := httpx.CursorScope("spaces", sub)
+	limit, after, _, hasCursor, err := httpx.ParsePageQuery(req.URL.RawQuery, defaultSpacesLimit, maxSpacesLimit, scope)
 	if err != nil {
 		httpx.WriteError(w, req, err)
 		return
 	}
-	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Space, error) {
-		var space Space
-		err := row.Scan(append([]any{&space.ID, &space.Name, &space.Revision}, space.Membership.ScanTargets()...)...)
-		space.Membership.JoinedAt = space.Membership.JoinedAt.UTC()
-		return space, err
+	var afterAt *time.Time
+	afterID := uuid.Nil
+	if hasCursor {
+		parsedID, ok := httpx.ParseUUID(after.ID)
+		if !ok {
+			httpx.WriteError(w, req, httpx.Invalid("cursor"))
+			return
+		}
+		at := after.At
+		afterAt = &at
+		afterID = parsedID
+	}
+	rows, err := r.database.Query(ctx, `SELECT s.id, s.name, s.revision::text, `+policy.MemberColumns+`, s.created_at
+		FROM shelf.spaces s JOIN shelf.members m ON m.space_id = s.id
+		JOIN shelf.profiles p ON p.id = m.user_id
+		WHERE m.user_id = $1 AND m.left_at IS NULL
+			AND ($2::timestamptz IS NULL OR (s.created_at, s.id) > ($2, $3))
+		ORDER BY s.created_at, s.id
+		LIMIT $4`, sub, afterAt, afterID, limit+1)
+	if err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
+	type spaceRow struct {
+		space     Space
+		createdAt time.Time
+	}
+	collected, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (spaceRow, error) {
+		var entry spaceRow
+		targets := append([]any{&entry.space.ID, &entry.space.Name, &entry.space.Revision}, entry.space.Membership.ScanTargets()...)
+		targets = append(targets, &entry.createdAt)
+		err := row.Scan(targets...)
+		entry.space.Membership.JoinedAt = entry.space.Membership.JoinedAt.UTC()
+		entry.createdAt = entry.createdAt.UTC()
+		return entry, err
 	})
 	if err != nil {
 		httpx.WriteError(w, req, err)
 		return
+	}
+	if len(collected) > limit {
+		collected = collected[:limit]
+		last := collected[len(collected)-1]
+		w.Header().Set(httpx.NextCursorHeader, httpx.EncodeCursor(httpx.PageCursor{
+			Scope: scope,
+			At:    last.createdAt,
+			ID:    last.space.ID.String(),
+		}))
+	}
+	items := make([]Space, len(collected))
+	for i, entry := range collected {
+		items[i] = entry.space
 	}
 	httpx.JSON(w, http.StatusOK, items)
 }
@@ -126,14 +176,28 @@ func (r routes) members(w http.ResponseWriter, req *http.Request) {
 		httpx.WriteError(w, req, err)
 		return
 	}
+	scope := httpx.CursorScope("members", id)
 	var members []policy.Member
+	var nextCursor string
 	err = r.database.Snapshot(req.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := policy.RequireRoute(ctx, tx, id, auth.Subject(ctx), req); err != nil {
 			return err
 		}
+		limit, after, _, hasCursor, err := httpx.ParsePageQuery(req.URL.RawQuery, defaultMembersLimit, maxMembersLimit, scope)
+		if err != nil {
+			return err
+		}
+		var afterAt *time.Time
+		if hasCursor {
+			at := after.At
+			afterAt = &at
+		}
 		rows, err := tx.Query(ctx, `SELECT `+policy.MemberColumns+`
 			FROM shelf.members m JOIN shelf.profiles p ON p.id = m.user_id
-			WHERE m.space_id = $1 AND m.left_at IS NULL ORDER BY m.joined_at, m.user_id`, id)
+			WHERE m.space_id = $1 AND m.left_at IS NULL
+				AND ($2::timestamptz IS NULL OR (m.joined_at, m.user_id) > ($2, $3))
+			ORDER BY m.joined_at, m.user_id
+			LIMIT $4`, id, afterAt, after.ID, limit+1)
 		if err != nil {
 			return err
 		}
@@ -143,11 +207,26 @@ func (r routes) members(w http.ResponseWriter, req *http.Request) {
 			member.JoinedAt = member.JoinedAt.UTC()
 			return member, err
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		if len(members) > limit {
+			members = members[:limit]
+			last := members[len(members)-1]
+			nextCursor = httpx.EncodeCursor(httpx.PageCursor{
+				Scope: scope,
+				At:    last.JoinedAt,
+				ID:    last.Profile.ID,
+			})
+		}
+		return nil
 	})
 	if err != nil {
 		httpx.WriteError(w, req, err)
 		return
+	}
+	if nextCursor != "" {
+		w.Header().Set(httpx.NextCursorHeader, nextCursor)
 	}
 	httpx.JSON(w, http.StatusOK, members)
 }

@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
@@ -21,13 +23,16 @@ type Cover struct {
 }
 
 type Card struct {
-	ID          uuid.UUID         `json:"id"`
-	Title       string            `json:"title"`
-	Author      string            `json:"author"`
-	Cover       *Cover            `json:"cover"`
-	Version     string            `json:"version"`
-	Readers     []progress.Reader `json:"readers"`
-	HasChapters *bool             `json:"has_chapters,omitempty"`
+	ID           uuid.UUID         `json:"id"`
+	Title        string            `json:"title"`
+	Author       string            `json:"author"`
+	Cover        *Cover            `json:"cover"`
+	Version      string            `json:"version"`
+	Readers      []progress.Reader `json:"readers"`
+	HasChapters  *bool             `json:"has_chapters,omitempty"`
+	Tags         []string          `json:"tags"`
+	SeriesName   *string           `json:"series_name"`
+	SeriesNumber *float64          `json:"series_number"`
 }
 
 type Book struct {
@@ -62,17 +67,25 @@ type Edition struct {
 }
 
 type Snapshot struct {
-	Revision string `json:"revision"`
-	Books    []Card `json:"books"`
+	Revision   string  `json:"revision"`
+	Books      []Card  `json:"books"`
+	NextCursor *string `json:"next_cursor,omitempty"`
 }
+
+const (
+	defaultShelfLimit = 500
+	maxShelfLimit     = 500
+)
 
 type routes struct{ database *db.DB }
 
 func Register(mux policy.Registrar, database *db.DB) {
 	r := routes{database}
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/shelf", r.shelf)
+	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/export", r.exportCatalog)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/books", r.list)
 	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/books", r.create)
+	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/books/import", r.importBooks)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/trash", r.trash)
 	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/trash", r.emptyTrash)
 	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/trash/{bookId}", r.permanentlyDelete)
@@ -88,9 +101,15 @@ func Register(mux policy.Registrar, database *db.DB) {
 	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/books/{bookId}/editions/{editionId}/chapters/{chapterId}", r.deleteChapter)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/books/{bookId}", r.get)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/books/{bookId}/editions/{editionId}", r.getEdition)
+	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/collections", r.listCollections)
+	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/collections", r.createCollection)
+	mux.HandleFunc("PATCH /api/v1/spaces/{spaceId}/collections/{collectionId}", r.updateCollection)
+	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/collections/{collectionId}", r.deleteCollection)
+	mux.HandleFunc("PUT /api/v1/spaces/{spaceId}/collections/{collectionId}/books/{bookId}", r.addBookToCollection)
+	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/collections/{collectionId}/books/{bookId}", r.removeBookFromCollection)
 }
 
-const cardColumns = "b.id, b.title, b.author, b.version::text, c.id, c.public_url"
+const cardColumns = "b.id, b.title, b.author, b.version::text, c.id, c.public_url, b.tags, b.series_name, b.series_number::double precision"
 const coverJoin = " LEFT JOIN shelf.covers c ON (c.space_id, c.id) = (b.space_id, b.cover_id)"
 const hasChaptersExpr = `EXISTS (
 	SELECT 1 FROM shelf.editions e
@@ -101,12 +120,15 @@ const hasChaptersExpr = `EXISTS (
 func scanCard(row pgx.Row, card *Card, extra ...any) error {
 	var id *uuid.UUID
 	var publicURL *string
-	err := row.Scan(append([]any{&card.ID, &card.Title, &card.Author, &card.Version, &id, &publicURL}, extra...)...)
+	err := row.Scan(append([]any{&card.ID, &card.Title, &card.Author, &card.Version, &id, &publicURL, &card.Tags, &card.SeriesName, &card.SeriesNumber}, extra...)...)
 	if err != nil {
 		return err
 	}
 	if id != nil {
 		card.Cover = &Cover{ID: *id, PublicURL: *publicURL}
+	}
+	if card.Tags == nil {
+		card.Tags = []string{}
 	}
 	card.Readers = []progress.Reader{}
 	return nil
@@ -154,6 +176,7 @@ func (r routes) shelf(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	sub := auth.Subject(req.Context())
+	scope := httpx.CursorScope("shelf", spaceID)
 	var result Snapshot
 	var tag string
 	var unchanged bool
@@ -161,31 +184,81 @@ func (r routes) shelf(w http.ResponseWriter, req *http.Request) {
 		if _, err := policy.RequireRoute(ctx, tx, spaceID, sub, req); err != nil {
 			return err
 		}
+		limit, after, hasLimit, hasCursor, err := httpx.ParsePageQuery(req.URL.RawQuery, defaultShelfLimit, maxShelfLimit, scope)
+		if err != nil {
+			return err
+		}
+		var afterAt *time.Time
+		afterID := uuid.Nil
+		if hasCursor {
+			parsedID, ok := httpx.ParseUUID(after.ID)
+			if !ok {
+				return httpx.Invalid("cursor")
+			}
+			at := after.At
+			afterAt = &at
+			afterID = parsedID
+		}
 		if err := tx.QueryRow(ctx, "SELECT revision::text FROM shelf.spaces WHERE id = $1", spaceID).
 			Scan(&result.Revision); err != nil {
 			return err
 		}
-		tag = `W/"v1:` + spaceID.String() + ":" + url.QueryEscape(sub) + ":" + result.Revision + `"`
+		tag = `W/"v1:` + spaceID.String() + ":" + url.QueryEscape(sub) + ":" + result.Revision
+		if hasLimit || hasCursor {
+			cursorKey := ""
+			if hasCursor {
+				cursorKey = after.At.Format(time.RFC3339Nano) + ":" + after.ID
+			}
+			tag += ":" + strconv.Itoa(limit) + ":" + httpx.CursorScope(cursorKey)
+		}
+		tag += `"`
 		unchanged = matchesETag(req.Header.Values("If-None-Match"), tag)
 		if unchanged {
 			return nil
 		}
-		rows, err := tx.Query(ctx, "SELECT "+cardColumns+", "+hasChaptersExpr+" FROM shelf.books b"+coverJoin+
-			" WHERE b.space_id = $1 AND b.active ORDER BY b.created_at, b.id", spaceID)
+		rows, err := tx.Query(ctx, "SELECT "+cardColumns+", "+hasChaptersExpr+", b.created_at FROM shelf.books b"+coverJoin+`
+			WHERE b.space_id = $1 AND b.active
+				AND ($2::timestamptz IS NULL OR (b.created_at, b.id) > ($2, $3))
+			ORDER BY b.created_at, b.id
+			LIMIT $4`, spaceID, afterAt, afterID, limit+1)
 		if err != nil {
 			return err
 		}
-		result.Books, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Card, error) {
-			var card Card
+		type shelfRow struct {
+			card      Card
+			createdAt time.Time
+		}
+		collected, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (shelfRow, error) {
+			var entry shelfRow
 			var hasChapters bool
-			err := scanCard(row, &card, &hasChapters)
-			card.HasChapters = &hasChapters
-			return card, err
+			err := scanCard(row, &entry.card, &hasChapters, &entry.createdAt)
+			entry.card.HasChapters = &hasChapters
+			entry.createdAt = entry.createdAt.UTC()
+			return entry, err
 		})
-		if err != nil || len(result.Books) == 0 {
+		if err != nil {
 			return err
 		}
-		readers, err := progress.ListReaders(ctx, tx, spaceID, nil)
+		if len(collected) > limit {
+			collected = collected[:limit]
+			last := collected[len(collected)-1]
+			next := httpx.EncodeCursor(httpx.PageCursor{
+				Scope: scope,
+				At:    last.createdAt,
+				ID:    last.card.ID.String(),
+			})
+			result.NextCursor = &next
+		}
+		result.Books = make([]Card, len(collected))
+		ids := make([]uuid.UUID, len(collected))
+		for i, entry := range collected {
+			result.Books[i] = entry.card
+			ids[i] = entry.card.ID
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		readers, err := progress.ListReadersForBooks(ctx, tx, spaceID, ids)
 		for i := range result.Books {
 			if list := readers[result.Books[i].ID]; list != nil {
 				result.Books[i].Readers = list

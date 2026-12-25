@@ -187,6 +187,66 @@ func TestGoogleProfileSyncAfterIdentityMigration(t *testing.T) {
 	if _, err := database.Exec(t.Context(), string(statusScript)); err != nil {
 		t.Fatal(err)
 	}
+	controlsScript, err := migrations.Migrations.ReadFile("migrations/0011_portfolio_controls.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(controlsScript)); err != nil {
+		t.Fatal(err)
+	}
+	collectionsScript, err := migrations.Migrations.ReadFile("migrations/0012_collections.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(collectionsScript)); err != nil {
+		t.Fatal(err)
+	}
+	collectionsDown, err := migrations.Migrations.ReadFile("migrations/0012_collections.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewsScript, err := migrations.Migrations.ReadFile("migrations/0013_reviews.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(reviewsScript)); err != nil {
+		t.Fatal(err)
+	}
+	activityScript, err := migrations.Migrations.ReadFile("migrations/0014_activity.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(activityScript)); err != nil {
+		t.Fatal(err)
+	}
+	activityDown, err := migrations.Migrations.ReadFile("migrations/0014_activity.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewsDown, err := migrations.Migrations.ReadFile("migrations/0013_reviews.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	controlsDown, err := migrations.Migrations.ReadFile("migrations/0011_portfolio_controls.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := database.Exec(ctx, string(activityDown)); err != nil {
+			t.Error(err)
+		}
+		if _, err := database.Exec(ctx, string(reviewsDown)); err != nil {
+			t.Error(err)
+		}
+		if _, err := database.Exec(ctx, string(collectionsDown)); err != nil {
+			t.Error(err)
+		}
+		if _, err := database.Exec(ctx, string(controlsDown)); err != nil {
+			t.Error(err)
+		}
+	})
 	var photo bytes.Buffer
 	if err := jpeg.Encode(&photo, image.NewRGBA(image.Rect(0, 0, 4, 4)), nil); err != nil {
 		t.Fatal(err)
@@ -291,6 +351,9 @@ func TestWalkingSkeleton(t *testing.T) {
 		t.Fatalf("unexpected updated profile: %+v", updated)
 	}
 	wPhoto := request("GET", *updated.AvatarURL, "", "", 200)
+	if gotCC := wPhoto.Header().Get("Cache-Control"); gotCC != "public, max-age=31536000, immutable" {
+		t.Fatalf("avatar Cache-Control = %q, want immutable 1y", gotCC)
+	}
 	if _, err := jpeg.Decode(wPhoto.Body); err != nil {
 		t.Fatal(err)
 	}

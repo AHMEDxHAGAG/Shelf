@@ -9,6 +9,7 @@ import {
   Circle,
   Eye,
   ListOrdered,
+  MessageSquare,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -49,6 +50,9 @@ import { handleTabKeys } from "@/ui/tabKeys";
 import { DeleteEditionDialog, EditEditionModal } from "./EditionDialogs";
 import { PageBookmark } from "./PageBookmark";
 import { PrivatePdfPanel, type PageSyncOptions, type PageSyncResult } from "@/features/pdfs";
+import { BookReviewsSection } from "@/features/reviews";
+import { BookDiscussionsSection } from "@/features/discussions";
+import { BookOrganizationSection, type Collection } from "@/features/collections";
 import {
   READING_STATUS_META,
   READING_STATUS_OPTIONS,
@@ -79,6 +83,11 @@ export interface BookDetailDialogProps {
   canTrackProgress: boolean;
   spaceId?: string;
   onOpenPortfolio?: (handle: string) => void;
+  collections?: Collection[];
+  onCollectionsChange?: (next: Collection[]) => void;
+  onBookUpdated?: (updated: Book) => void;
+  initialChapterId?: string | null;
+  openToChapters?: boolean;
   canAddBooks?: boolean;
   canEditBooks?: boolean;
   canDeleteBooks?: boolean;
@@ -87,6 +96,9 @@ export interface BookDetailDialogProps {
   onRetry?: () => void;
   onTrackProgress?: (editionId: string) => Promise<void> | void;
   onToggleChapter?: (chapterId: string, checked: boolean) => Promise<void> | void;
+  onToggleChaptersBatch?: (
+    changes: readonly { chapterId: string; checked: boolean }[],
+  ) => Promise<void> | void;
   onSetPosition?: (
     mode: ChapterPositionMode,
     chapterId?: string | null,
@@ -107,6 +119,7 @@ export interface BookDetailDialogProps {
   isTrackingPending?: boolean;
   progressBusy?: boolean;
   optimisticCheck?: { id: string; checked: boolean };
+  optimisticChecks?: Readonly<Record<string, boolean>>;
 }
 
 type ReaderTone = {
@@ -692,6 +705,11 @@ export function BookDetailDialog({
   canTrackProgress,
   spaceId,
   onOpenPortfolio,
+  collections = [],
+  onCollectionsChange,
+  onBookUpdated,
+  initialChapterId = null,
+  openToChapters = false,
   canAddBooks = false,
   canEditBooks = false,
   canDeleteBooks = false,
@@ -700,6 +718,7 @@ export function BookDetailDialog({
   onRetry,
   onTrackProgress,
   onToggleChapter,
+  onToggleChaptersBatch,
   onSetPosition,
   onSetStatus,
   onStopTracking,
@@ -717,6 +736,7 @@ export function BookDetailDialog({
   isTrackingPending = false,
   progressBusy = false,
   optimisticCheck,
+  optimisticChecks,
 }: BookDetailDialogProps) {
   const sectionRef = useRef<HTMLElement>(null);
   const manageDetailsRef = useRef<HTMLDetailsElement>(null);
@@ -730,6 +750,11 @@ export function BookDetailDialog({
   const pendingScrollChapterRef = useRef<string | null>(null);
   const autoAnchorKeyRef = useRef<string | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
+  const lastToggledChapterIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    lastToggledChapterIdRef.current = null;
+  }, [book?.id, edition?.id]);
 
   const titleId = useId();
   const authorId = useId();
@@ -758,6 +783,7 @@ export function BookDetailDialog({
   const [bookmarkMenuOpen, setBookmarkMenuOpen] = useState(false);
   const [previewedReaderId, setPreviewedReaderId] = useState<string | null>(null);
   const [showAllReaders, setShowAllReaders] = useState(false);
+  const [commentCounts, setCommentCounts] = useState<Readonly<Record<string, number>>>({});
   const [readerFilter, setReaderFilter] = useState("");
   const [chapterFilter, setChapterFilter] = useState("");
   const [chapterPill, setChapterPill] = useState<"all" | "bookmarked">("all");
@@ -932,14 +958,24 @@ export function BookDetailDialog({
     [mine?.checked_chapter_ids],
   );
 
+  const hasOptimisticChecks = Boolean(
+    optimisticCheck || (optimisticChecks && Object.keys(optimisticChecks).length > 0),
+  );
+
   const effectiveCheckedSet = useMemo(() => {
     const next = new Set(checkedSet);
+    if (optimisticChecks) {
+      for (const [id, checked] of Object.entries(optimisticChecks)) {
+        if (checked) next.add(id);
+        else next.delete(id);
+      }
+    }
     if (optimisticCheck) {
       if (optimisticCheck.checked) next.add(optimisticCheck.id);
       else next.delete(optimisticCheck.id);
     }
     return next;
-  }, [checkedSet, optimisticCheck]);
+  }, [checkedSet, optimisticCheck, optimisticChecks]);
 
   const sortedChapters = useMemo(() => {
     if (!edition) return [];
@@ -965,7 +1001,7 @@ export function BookDetailDialog({
     if (!trackingViewedEdition || !edition || sortedChapters.length === 0 || myFinished) {
       return null;
     }
-    if (!optimisticCheck && mine?.current_chapter_id) {
+    if (!hasOptimisticChecks && mine?.current_chapter_id) {
       const explicit = sortedChapters.find((ch) => ch.id === mine.current_chapter_id);
       if (explicit) return explicit;
     }
@@ -976,9 +1012,9 @@ export function BookDetailDialog({
   }, [
     edition,
     effectiveCheckedSet,
+    hasOptimisticChecks,
     mine?.current_chapter_id,
     myFinished,
-    optimisticCheck,
     sortedChapters,
     trackingViewedEdition,
   ]);
@@ -1004,7 +1040,7 @@ export function BookDetailDialog({
       const isYou = currentUserId !== null && rawReader.user_id === currentUserId;
       const applyOptimistic =
         isYou &&
-        Boolean(optimisticCheck) &&
+        hasOptimisticChecks &&
         Boolean(edition && mine && mine.edition_id === edition.id) &&
         sortedChapters.length > 0;
       const reader = applyOptimistic
@@ -1021,6 +1057,9 @@ export function BookDetailDialog({
         : rawReader;
       const hasChapters = reader.percent !== null && (reader.total > 0 || reader.status === "finished" || reader.current_page !== undefined);
       const tone = getReaderTone(reader.user_id, isYou);
+      const effectiveOptimisticFlag = hasOptimisticChecks
+        ? optimisticCheck ?? { id: "", checked: false }
+        : undefined;
       const chapterStatus = resolveReaderChapter(
         reader,
         isYou,
@@ -1028,7 +1067,7 @@ export function BookDetailDialog({
         edition,
         sortedChapters,
         effectiveCheckedSet,
-        optimisticCheck,
+        effectiveOptimisticFlag,
       );
 
       return {
@@ -1059,6 +1098,7 @@ export function BookDetailDialog({
     edition,
     editionLabelsById,
     effectiveCheckedSet,
+    hasOptimisticChecks,
     membersById,
     mine,
     optimisticCheck,
@@ -1195,8 +1235,13 @@ export function BookDetailDialog({
 
   const anchorKey =
     edition && sortedChapters.length > 0
-      ? `${book?.id ?? ""}:${edition.id}:${trackingViewedEdition ? "t" : "u"}`
+      ? `${book?.id ?? ""}:${edition.id}:${trackingViewedEdition ? "t" : "u"}:${initialChapterId ?? ""}`
       : null;
+
+  const initialChapterIndex = useMemo(() => {
+    if (!initialChapterId || sortedChapters.length === 0) return -1;
+    return sortedChapters.findIndex((ch) => ch.id === initialChapterId);
+  }, [initialChapterId, sortedChapters]);
 
   useEffect(() => {
     if (!anchorKey) return;
@@ -1204,6 +1249,9 @@ export function BookDetailDialog({
       autoAnchorKeyRef.current = anchorKey;
       if (previewedFriendChapterIndex >= 0) {
         setActiveRangeIndex(Math.floor(previewedFriendChapterIndex / CHAPTER_RANGE_SIZE));
+      } else if (initialChapterIndex >= 0) {
+        setActiveRangeIndex(Math.floor(initialChapterIndex / CHAPTER_RANGE_SIZE));
+        pendingScrollChapterRef.current = sortedChapters[initialChapterIndex]!.id;
       } else {
         setActiveRangeIndex(myChapterRangeIndex);
         if (myCurrentChapter) {
@@ -1211,25 +1259,14 @@ export function BookDetailDialog({
         }
       }
     }
-  }, [anchorKey, myChapterRangeIndex, myCurrentChapter, previewedFriendChapterIndex]);
-
-  useEffect(() => {
-    const targetId = pendingScrollChapterRef.current;
-    if (!targetId) return;
-    const container = chapterScrollRef.current;
-    const row = chapterRowRefs.current.get(targetId);
-    if (!container || !row) return;
-    pendingScrollChapterRef.current = null;
-    if (container.scrollHeight > container.clientHeight) {
-      const containerRect = container.getBoundingClientRect();
-      const rowRect = row.getBoundingClientRect();
-      const targetTop =
-        container.scrollTop +
-        (rowRect.top - containerRect.top) -
-        (container.clientHeight - rowRect.height) / 2;
-      container.scrollTop = Math.max(0, targetTop);
-    }
-  }, [activeRangeIndex, sortedChapters]);
+  }, [
+    anchorKey,
+    initialChapterIndex,
+    myChapterRangeIndex,
+    myCurrentChapter,
+    previewedFriendChapterIndex,
+    sortedChapters,
+  ]);
 
   const chapterRanges = useMemo(() => {
     const ranges: {
@@ -1364,12 +1401,33 @@ export function BookDetailDialog({
     if (book?.id && mobileTabOverride?.bookId === book.id) {
       return mobileTabOverride.tab;
     }
+    if (openToChapters || initialChapterId) {
+      return "chapters";
+    }
     if (book?.id) {
       const remembered = mobileTabByBookId.get(book.id);
       if (remembered) return remembered;
     }
     return otherReaders.length ? "circle" : "chapters";
-  }, [book?.id, otherReaders.length, mobileTabOverride]);
+  }, [book?.id, initialChapterId, mobileTabOverride, openToChapters, otherReaders.length]);
+
+  useEffect(() => {
+    const targetId = pendingScrollChapterRef.current;
+    if (!targetId) return;
+    const container = chapterScrollRef.current;
+    const row = chapterRowRefs.current.get(targetId);
+    if (!container || !row) return;
+    pendingScrollChapterRef.current = null;
+    if (container.scrollHeight > container.clientHeight) {
+      const containerRect = container.getBoundingClientRect();
+      const rowRect = row.getBoundingClientRect();
+      const targetTop =
+        container.scrollTop +
+        (rowRect.top - containerRect.top) -
+        (container.clientHeight - rowRect.height) / 2;
+      container.scrollTop = Math.max(0, targetTop);
+    }
+  }, [activeRangeIndex, effectiveMobileTab, sortedChapters]);
 
   function selectMobileTab(tab: "circle" | "chapters") {
     if (book?.id) {
@@ -2549,6 +2607,43 @@ export function BookDetailDialog({
               {showAllReaders && visibleReaders.length === 0 ? (
                 <p className="py-4 text-xs text-muted">No matching readers.</p>
               ) : null}
+
+              {spaceId && book ? (
+                <BookOrganizationSection
+                  spaceId={spaceId}
+                  book={book}
+                  canEditBooks={canEditBooks}
+                  collections={collections}
+                  onBookUpdated={onBookUpdated}
+                  onCollectionsChange={onCollectionsChange}
+                />
+              ) : null}
+
+              {spaceId && book ? (
+                <BookReviewsSection
+                  spaceId={spaceId}
+                  bookId={book.id}
+                  currentUserId={currentUserId}
+                  onOpenPortfolio={onOpenPortfolio}
+                />
+              ) : null}
+
+              {spaceId && book ? (
+                <BookDiscussionsSection
+                  spaceId={spaceId}
+                  bookId={book.id}
+                  editionId={edition?.id ?? null}
+                  chapters={(edition?.chapters ?? []).map((chapter) => ({
+                    id: chapter.id,
+                    title: chapter.title,
+                    position: chapter.position,
+                    checked: checkedSet.has(chapter.id),
+                  }))}
+                  currentUserId={currentUserId}
+                  isOwner={Boolean(currentUserId && membersById[currentUserId]?.is_owner)}
+                  onCommentCountsChange={setCommentCounts}
+                />
+              ) : null}
             </section>
 
             {/* ZONE 3 — Left Chapter Navigator & Pinned Bookmark */}
@@ -3153,10 +3248,18 @@ export function BookDetailDialog({
 
                       <ul aria-label="Chapters" className="divide-y divide-line/65 pb-4">
                         {visibleChapterItems.map(({ chapter, index, number }) => {
-                          const updating = optimisticCheck?.id === chapter.id;
+                          const hasSingleOptimistic = optimisticCheck?.id === chapter.id;
+                          const hasMapOptimistic = Boolean(
+                            optimisticChecks && Object.hasOwn(optimisticChecks, chapter.id),
+                          );
+                          const updating = hasSingleOptimistic || hasMapOptimistic;
                           const isChecked =
                             trackingViewedEdition &&
-                            (updating ? optimisticCheck.checked : checkedSet.has(chapter.id));
+                            (hasSingleOptimistic
+                              ? optimisticCheck.checked
+                              : hasMapOptimistic
+                                ? Boolean(optimisticChecks?.[chapter.id])
+                                : checkedSet.has(chapter.id));
                           const isPending = updating || pendingSet.has(chapter.id);
                           const interactive = trackingViewedEdition && canTrackProgress;
                           const isMyCurrent =
@@ -3219,10 +3322,47 @@ export function BookDetailDialog({
                                     aria-disabled={
                                       !interactive || isPending || progressBusy || !onToggleChapter
                                     }
-                                    onClick={() => {
-                                      if (interactive && !isPending && !progressBusy) {
-                                        void onToggleChapter?.(chapter.id, !isChecked);
+                                    onMouseDown={(event) => {
+                                      if (event.shiftKey) event.preventDefault();
+                                    }}
+                                    onClick={(event) => {
+                                      if (!interactive || isPending || progressBusy || !onToggleChapter) {
+                                        return;
                                       }
+                                      const nextChecked = !isChecked;
+                                      const anchorId = lastToggledChapterIdRef.current;
+                                      lastToggledChapterIdRef.current = chapter.id;
+                                      if (event.shiftKey && anchorId && anchorId !== chapter.id) {
+                                        const anchorIdx = sortedChapters.findIndex((ch) => ch.id === anchorId);
+                                        const currentIdx = sortedChapters.findIndex((ch) => ch.id === chapter.id);
+                                        if (anchorIdx >= 0 && currentIdx >= 0) {
+                                          const start = Math.min(anchorIdx, currentIdx);
+                                          const end = Math.max(anchorIdx, currentIdx);
+                                          const rangeChanges: { chapterId: string; checked: boolean }[] = [];
+                                          for (let i = start; i <= end; i += 1) {
+                                            const item = sortedChapters[i]!;
+                                            const itemPending =
+                                              pendingSet.has(item.id) ||
+                                              optimisticCheck?.id === item.id ||
+                                              Boolean(optimisticChecks && Object.hasOwn(optimisticChecks, item.id));
+                                            if (itemPending) continue;
+                                            if (effectiveCheckedSet.has(item.id) !== nextChecked) {
+                                              rangeChanges.push({ chapterId: item.id, checked: nextChecked });
+                                            }
+                                          }
+                                          if (rangeChanges.length > 0) {
+                                            if (onToggleChaptersBatch) {
+                                              void onToggleChaptersBatch(rangeChanges);
+                                            } else {
+                                              for (const change of rangeChanges) {
+                                                void onToggleChapter(change.chapterId, change.checked);
+                                              }
+                                            }
+                                            return;
+                                          }
+                                        }
+                                      }
+                                      void onToggleChapter(chapter.id, nextChecked);
                                     }}
                                     className={cx(
                                       "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent reduce-motion",
@@ -3284,6 +3424,17 @@ export function BookDetailDialog({
                               )}
 
                               <div className="flex shrink-0 items-center gap-2">
+                                {commentCounts[chapter.id] ? (
+                                  <span
+                                    title={`${commentCounts[chapter.id]} chapter ${commentCounts[chapter.id] === 1 ? "comment" : "comments"}`}
+                                    aria-label={`${commentCounts[chapter.id]} chapter ${commentCounts[chapter.id] === 1 ? "comment" : "comments"}`}
+                                    className="inline-flex items-center gap-1 rounded-full bg-canvas px-1.5 py-0.5 text-[11px] font-medium text-muted tabular-nums"
+                                  >
+                                    <MessageSquare className="h-3 w-3" aria-hidden="true" />
+                                    <span>{commentCounts[chapter.id]}</span>
+                                  </span>
+                                ) : null}
+
                                 {isPreviewedChapter && previewedReader ? (
                                   <span
                                     style={{

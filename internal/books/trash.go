@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/AHMEDxHAGAG/Shelf/internal/activity"
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
@@ -117,6 +118,14 @@ func (r routes) restore(w http.ResponseWriter, req *http.Request) {
 		_, err = tx.Exec(ctx, `UPDATE shelf.books SET deleted_at=NULL, deleted_by=NULL, distinct_slot=$3, version=version+1
 			WHERE space_id=$1 AND id=$2`, spaceID, bookID, slot)
 		if err != nil {
+			return err
+		}
+		if err := activity.Record(ctx, tx, activity.Event{
+			SpaceID: spaceID,
+			ActorID: auth.Subject(ctx),
+			BookID:  &bookID,
+			Kind:    activity.KindBookRestored,
+		}); err != nil {
 			return err
 		}
 		book, err = loadBook(ctx, tx, spaceID, bookID, true)

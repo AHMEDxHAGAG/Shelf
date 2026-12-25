@@ -18,6 +18,7 @@ const shelfErrorCodes = {
   unavailable: true,
   invite_unavailable: true,
   duplicate_book: true,
+  duplicate_collection: true,
   possible_duplicate: true,
   identity_conflict: true,
   deleted_match: true,
@@ -328,6 +329,8 @@ type ShelfSnapshotResult =
   | { status: 200; etag: string | null; snapshot: components["schemas"]["Snapshot"] }
   | { status: 304; etag: string | null };
 
+const maxShelfSnapshotPages = 10;
+
 export async function getShelfSnapshot(
   spaceId: string,
   { etag, signal }: { etag?: string; signal?: AbortSignal } = {},
@@ -346,7 +349,43 @@ export async function getShelfSnapshot(
   if (response.status !== 200 || !data) {
     throw new ApiError(response, { code: "unexpected_response", message: "Missing shelf snapshot" });
   }
-  return { status: 200, etag: response.headers.get("ETag"), snapshot: data };
+  const firstEtag = response.headers.get("ETag");
+  let nextCursor: string | null = data.next_cursor ?? null;
+  if (!nextCursor) {
+    return { status: 200, etag: firstEtag, snapshot: data };
+  }
+  const books = [...data.books];
+  let pagesFetched = 1;
+  while (nextCursor && pagesFetched < maxShelfSnapshotPages) {
+    const cursor: string = nextCursor;
+    const page: { data?: components["schemas"]["Snapshot"]; response: Response } =
+      await api.GET("/spaces/{spaceId}/shelf", {
+        params: {
+          path: { spaceId },
+          query: { cursor },
+        },
+        cache: "no-store",
+        signal,
+      });
+    if (page.response.status !== 200 || !page.data) {
+      throw new ApiError(page.response, { code: "unexpected_response", message: "Missing shelf snapshot page" });
+    }
+    if (page.data.revision !== data.revision) {
+      return {
+        status: 200,
+        etag: null,
+        snapshot: { revision: page.data.revision, books: [...books, ...page.data.books] },
+      };
+    }
+    books.push(...page.data.books);
+    nextCursor = page.data.next_cursor ?? null;
+    pagesFetched += 1;
+  }
+  return {
+    status: 200,
+    etag: nextCursor ? null : firstEtag,
+    snapshot: { revision: data.revision, books },
+  };
 }
 
 export interface PdfRangeChunk {

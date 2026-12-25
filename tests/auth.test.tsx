@@ -1,6 +1,6 @@
 import "./setup-jest-dom";
 import { StrictMode } from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, clearAccessToken } from "../src/api/client";
 import App from "../src/App";
@@ -224,7 +224,8 @@ describe("AuthProvider and SignInScreen", () => {
     });
 
     render(<AuthProvider><App /></AuthProvider>);
-    const bookButton = await screen.findByRole("button", { name: /Walden/ });
+    const indexList = await screen.findByRole("list", { name: "Book index" });
+    const bookButton = await within(indexList).findByRole("button", { name: /Walden/ });
     expect(bookButton).toHaveAccessibleDescription(/50%/);
     const late = api.GET("/spaces/{spaceId}/books/{bookId}/progress", { params });
     const lateRejected = expect(late).rejects.toMatchObject({ name: "AbortError" });

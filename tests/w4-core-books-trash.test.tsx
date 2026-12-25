@@ -114,9 +114,9 @@ describe("AddBookDialog duplicate handling", () => {
     fireEvent.click(screen.getByRole("button", { name: /^add book$/i }));
 
     expect(await screen.findByText(/already on this shelf/i)).toBeInTheDocument();
-    await waitFor(() =>
-      expect(screen.getByRole("region", { name: "Duplicate or conflict notice" })).toHaveFocus(),
-    );
+    await waitFor(() => {
+      expect(screen.getByRole("region", { name: "Duplicate or conflict notice" })).toHaveFocus();
+    });
     const addBook = screen.getByRole("button", { name: /^add book$/i });
     expect(addBook).toBeDisabled();
     fireEvent.submit(addBook.closest("form")!);

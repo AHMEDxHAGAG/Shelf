@@ -8,19 +8,28 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { ChevronDown, Library, List, Mail, Pencil, Plus, Search, Settings2, Trash2, Users, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, Bell, BookOpen, ChevronDown, FolderOpen, Keyboard, Library, List, Mail, Pencil, Plus, Search, Settings2, Trash2, Users, Volume2, VolumeX } from "lucide-react";
 import { animate } from "motion";
-import { ApiError, api } from "@/api/client";
+import { ApiError, api, onSessionInvalidated } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { SignInScreen, useAuth, type AccountInfo } from "@/auth";
+import {
+  createBookDetailCache,
+  type BookDetailCache,
+} from "@/features/bookDetail";
 import { SelectedBook } from "@/features/bookDetail/SelectedBook";
 import { AddBookDialog } from "@/features/bookForm";
+import { CatalogTransferDialog } from "@/features/catalogTransfer";
+import { CollectionsDialogContent, useCollections } from "@/features/collections";
 import { InvitesPanel, JoinSpacePage, clearInviteToken } from "@/features/invites";
+import { ActivityPanel, useActivityUnread } from "@/features/activity";
 import { MembersPanel } from "@/features/members";
 import { PortfolioPage } from "@/features/portfolio";
 import { BookSearchPanel, CoverPicker } from "@/features/search";
+import { ShortcutsDialog, useGlobalShortcuts } from "@/features/shortcuts";
 import { BookLaunchOverlay } from "@/features/shelf/BookLaunchOverlay";
 import { BookIndex } from "@/features/shelf/BookIndex";
+import { useContinueReading } from "@/features/shelf/continueReading";
 import {
   READING_STATUS_FILTER_OPTIONS,
   resolveReadingStatus,
@@ -29,6 +38,8 @@ import {
 import { Shelf3D } from "@/features/shelf/Shelf3D";
 import {
   SHELF_SORT_OPTIONS,
+  collectShelfTags,
+  describeActiveShelfFilters,
   filterAndSortBooks,
   formatShelfResultSummary,
   hasActiveShelfFilters,
@@ -37,21 +48,35 @@ import {
   type ShelfSort,
 } from "@/features/shelf/shelfQuery";
 import type { BookLaunchOrigin } from "@/features/shelf/types";
-import { DeleteSpaceDialog, SPACE_NAME_MAX_LENGTH, SpaceSwitcher } from "@/features/spaces";
+import {
+  DeleteSpaceDialog,
+  SPACE_NAME_MAX_LENGTH,
+  ShelfBrandNavigationProvider,
+  SpaceSwitcher,
+} from "@/features/spaces";
 import { TrashPanel, useTrashCount } from "@/features/trash";
 import { createBookSounds, prefersReducedMotion, type BookSounds } from "@/lib/audio";
 import { useShelfPolling, type ShelfCache } from "@/queries/useShelfPolling";
 import { useSpaceMembers } from "@/queries/useSpaceMembers";
-import { useShelfRoute } from "@/router/useShelfRoute";
-import { Button, Dialog, ErrorBanner, LoadingState } from "@/ui";
+import {
+  APP_TITLE,
+  formatDocumentTitle,
+  formatPortfolioTitle,
+  formatSpaceTitle,
+  useDocumentTitle,
+} from "@/router/documentTitle";
+import { buildSpaceHref, useShelfRoute, type RoutePanel } from "@/router/useShelfRoute";
+import { Button, Dialog, ErrorBanner, LoadingState, OfflineBanner, useToast } from "@/ui";
 
 type Space = components["schemas"]["Space"];
 type Profile = components["schemas"]["Profile"];
 type Invite = components["schemas"]["Invite"];
 type Card = components["schemas"]["Card"];
-type Panel = "members" | "invites" | "trash" | "rename" | "delete-space";
+type ModalPanel = "rename" | "delete-space" | "transfer" | "activity" | "collections";
+type Panel = RoutePanel | ModalPanel;
 type ShelfView = "shelf" | "index";
 type Navigation = ReturnType<typeof useShelfRoute>["navigate"];
+type PanelNavigation = ReturnType<typeof useShelfRoute>["navigateToPanel"];
 
 function parseShelfView(value: string | null): ShelfView {
   return value === "index" || value === "list" ? "index" : "shelf";
@@ -94,13 +119,22 @@ export default function App() {
     signOut,
     completeAccountDeletion,
   } = useAuth();
-  const { route, navigate, navigateToProfile, navigateToPortfolio } = useShelfRoute();
+  const { route, navigate, navigateToPanel, navigateToProfile, navigateToPortfolio } = useShelfRoute();
   const [joinedSpace, setJoinedSpace] = useState<{ space: Space; generation: number }>();
   const [lastSpaceId, setLastSpaceId] = useState<{ generation: number; id: string }>();
   const [portfolioFromProfile, setPortfolioFromProfile] = useState(false);
   const cache = useMemo<ShelfCache>(() => new Map(), [sessionGeneration]);
+  const bookDetailCache = useMemo<BookDetailCache>(() => createBookDetailCache(), [sessionGeneration]);
 
-  useEffect(() => () => cache.clear(), [cache]);
+  useEffect(() => () => {
+    cache.clear();
+    bookDetailCache.clear();
+  }, [bookDetailCache, cache]);
+
+  useEffect(() => onSessionInvalidated(() => {
+    cache.clear();
+    bookDetailCache.clear();
+  }), [bookDetailCache, cache]);
 
   const joined = useCallback((space: Space) => {
     setJoinedSpace({ space, generation: sessionGeneration });
@@ -129,87 +163,157 @@ export default function App() {
 
   const activeLastSpaceId = lastSpaceId?.generation === sessionGeneration ? lastSpaceId.id : undefined;
 
+  const topLevelTitle = route.notFound
+    ? formatDocumentTitle("Page Not Found")
+    : route.portfolioHandle
+      ? formatPortfolioTitle(
+          status === "authenticated" && profile?.handle?.toLowerCase() === route.portfolioHandle
+            ? profile.display_name
+            : `@${route.portfolioHandle}`,
+        )
+      : route.join
+        ? formatDocumentTitle("Join a Space")
+        : APP_TITLE;
+  useDocumentTitle(topLevelTitle);
+
   if (route.notFound) {
     return (
-      <main className="flex min-h-dvh flex-col items-center justify-center bg-canvas px-6 py-16 text-center text-ink">
-        <div className="w-full max-w-md space-y-5 rounded-2xl border border-line bg-surface p-8 shadow-sm sm:p-10">
-          <p className="text-xs font-semibold tracking-[0.2em] text-muted uppercase">
-            404
-          </p>
-          <h1 className="font-serif text-3xl font-normal tracking-tight text-ink">
-            Page not found
-          </h1>
-          <p className="text-sm leading-relaxed text-muted">
-            We couldn&apos;t find the page you were looking for.
-          </p>
-          <Button variant="primary" onClick={() => navigate(undefined, undefined, true)}>
-            Back to Shelf
-          </Button>
-        </div>
-      </main>
+      <ShelfBrandNavigationProvider
+        value={{
+          href: "/",
+          onNavigateHome: () => navigate(undefined, undefined, true),
+        }}
+      >
+        <OfflineBanner />
+        <main className="flex min-h-dvh flex-col items-center justify-center bg-canvas px-6 py-16 text-center text-ink">
+          <div className="w-full max-w-md space-y-5 rounded-2xl border border-line bg-surface p-8 shadow-sm sm:p-10">
+            <p className="text-xs font-semibold tracking-[0.2em] text-muted uppercase">
+              404
+            </p>
+            <h1 className="font-serif text-3xl font-normal tracking-tight text-ink">
+              Page not found
+            </h1>
+            <p className="text-sm leading-relaxed text-muted">
+              We couldn&apos;t find the page you were looking for.
+            </p>
+            <Button variant="primary" onClick={() => navigate(undefined, undefined, true)}>
+              Back to Shelf
+            </Button>
+          </div>
+        </main>
+      </ShelfBrandNavigationProvider>
     );
   }
   if (route.portfolioHandle) {
     const authReady = status !== "loading";
     return (
-      <PortfolioPage
-        mode="public"
-        handle={route.portfolioHandle}
-        isAuthenticated={status === "authenticated" && Boolean(profile)}
-        onBack={authReady ? () => {
-          if (portfolioFromProfile) {
+      <ShelfBrandNavigationProvider
+        value={{
+          href: buildSpaceHref(activeLastSpaceId),
+          onNavigateHome: () => {
             setPortfolioFromProfile(false);
-            navigateToProfile(true);
-          } else {
             navigate(activeLastSpaceId);
-          }
-        } : undefined}
-        onStartOwnShelf={authReady ? () => navigate(undefined) : undefined}
-      />
+          },
+        }}
+      >
+        <OfflineBanner />
+        <PortfolioPage
+          mode="public"
+          handle={route.portfolioHandle}
+          isAuthenticated={status === "authenticated" && Boolean(profile)}
+          onBack={authReady ? () => {
+            if (portfolioFromProfile) {
+              setPortfolioFromProfile(false);
+              navigateToProfile(true);
+            } else {
+              navigate(activeLastSpaceId);
+            }
+          } : undefined}
+          onStartOwnShelf={authReady ? () => navigate(undefined) : undefined}
+        />
+      </ShelfBrandNavigationProvider>
     );
   }
-  if (route.join) return <JoinSpacePage onJoined={joined} onCancel={() => navigate(undefined, undefined, true)} />;
-  if (status === "loading") return <main><LoadingState label="Checking your session..." /></main>;
-  if (!profile || status !== "authenticated") return <SignInScreen />;
-  return <AuthenticatedShelf
-    key={sessionGeneration}
-    profile={profile}
-    accountInfo={accountInfo}
-    cache={cache}
-    isSigningOut={isSigningOut}
-    lastSpaceId={activeLastSpaceId}
-    onSpaceRemoved={(id) => setLastSpaceId((current) => current?.id === id ? undefined : current)}
-    onSignOut={() => {
-      setJoinedSpace(undefined);
-      clearInviteToken();
-      navigate(undefined, undefined, true);
-      return signOut();
-    }}
-    onAccountDeleted={() => {
-      setJoinedSpace(undefined);
-      clearInviteToken();
-      navigate(undefined, undefined, true);
-      completeAccountDeletion?.();
-    }}
-    joinedSpace={joinedSpace?.generation === sessionGeneration ? joinedSpace.space : undefined}
-    route={route}
-    navigate={navigate}
-    navigateToProfile={navigateToProfile}
-    onOpenPortfolio={(handle) => {
-      setPortfolioFromProfile(false);
-      navigateToPortfolio(handle);
-    }}
-    onOpenPublicPortfolio={(handle) => {
-      setPortfolioFromProfile(true);
-      navigateToPortfolio(handle);
-    }}
-  />;
+  if (route.join) {
+    return (
+      <ShelfBrandNavigationProvider
+        value={{
+          href: "/",
+          onNavigateHome: () => navigate(undefined, undefined, true),
+        }}
+      >
+        <OfflineBanner />
+        <JoinSpacePage onJoined={joined} onCancel={() => navigate(undefined, undefined, true)} />
+      </ShelfBrandNavigationProvider>
+    );
+  }
+  if (status === "loading") {
+    return (
+      <>
+        <OfflineBanner />
+        <main><LoadingState label="Checking your session..." /></main>
+      </>
+    );
+  }
+  if (!profile || status !== "authenticated") {
+    return (
+      <>
+        <OfflineBanner />
+        <SignInScreen />
+      </>
+    );
+  }
+  return (
+    <>
+      <OfflineBanner />
+      <AuthenticatedShelf
+        key={sessionGeneration}
+        profile={profile}
+        accountInfo={accountInfo}
+        cache={cache}
+        bookDetailCache={bookDetailCache}
+        isSigningOut={isSigningOut}
+        lastSpaceId={activeLastSpaceId}
+        onSpaceRemoved={(id) => setLastSpaceId((current) => current?.id === id ? undefined : current)}
+        onSignOut={() => {
+          cache.clear();
+          bookDetailCache.clear();
+          setJoinedSpace(undefined);
+          clearInviteToken();
+          navigate(undefined, undefined, true);
+          return signOut();
+        }}
+        onAccountDeleted={() => {
+          cache.clear();
+          bookDetailCache.clear();
+          setJoinedSpace(undefined);
+          clearInviteToken();
+          navigate(undefined, undefined, true);
+          completeAccountDeletion?.();
+        }}
+        joinedSpace={joinedSpace?.generation === sessionGeneration ? joinedSpace.space : undefined}
+        route={route}
+        navigate={navigate}
+        navigateToPanel={navigateToPanel}
+        navigateToProfile={navigateToProfile}
+        onOpenPortfolio={(handle) => {
+          setPortfolioFromProfile(false);
+          navigateToPortfolio(handle);
+        }}
+        onOpenPublicPortfolio={(handle) => {
+          setPortfolioFromProfile(true);
+          navigateToPortfolio(handle);
+        }}
+      />
+    </>
+  );
 }
 
 function AuthenticatedShelf({
   profile,
   accountInfo,
   cache,
+  bookDetailCache,
   isSigningOut,
   lastSpaceId,
   onSpaceRemoved,
@@ -218,6 +322,7 @@ function AuthenticatedShelf({
   joinedSpace,
   route,
   navigate,
+  navigateToPanel,
   navigateToProfile,
   onOpenPortfolio,
   onOpenPublicPortfolio,
@@ -225,6 +330,7 @@ function AuthenticatedShelf({
   profile: Profile;
   accountInfo?: AccountInfo | null;
   cache: ShelfCache;
+  bookDetailCache: BookDetailCache;
   isSigningOut: boolean;
   lastSpaceId?: string;
   onSpaceRemoved: (id: string) => void;
@@ -233,11 +339,13 @@ function AuthenticatedShelf({
   joinedSpace?: Space;
   route: ReturnType<typeof useShelfRoute>["route"];
   navigate: Navigation;
+  navigateToPanel: PanelNavigation;
   navigateToProfile: ReturnType<typeof useShelfRoute>["navigateToProfile"];
   onOpenPortfolio: (handle: string) => void;
   onOpenPublicPortfolio: (handle: string) => void;
 }) {
   const { updateProfileIdentity } = useAuth();
+  const { showToast } = useToast();
   const [spaces, setSpaces] = useState<Space[] | undefined>(() => joinedSpace ? [joinedSpace] : undefined);
   const [error, setError] = useState<string>();
   const [panelResetTick, setPanelResetTick] = useState(0);
@@ -325,6 +433,14 @@ function AuthenticatedShelf({
     : spaces?.[0];
   const showWelcome = !route.profile && spaces?.length === 0 && !error && !route.spaceId;
 
+  useDocumentTitle(
+    route.profile
+      ? formatPortfolioTitle(profile.display_name)
+      : space
+        ? formatSpaceTitle({ spaceName: space.name })
+        : APP_TITLE,
+  );
+
   function saveSpace(saved: Space) {
     unavailableSpaces.current.delete(saved.id);
     localSpaces.current.set(saved.id, saved);
@@ -349,6 +465,7 @@ function AuthenticatedShelf({
     localSpaces.current.delete(id);
     unavailableSpaces.current.add(id);
     cache.delete(id);
+    bookDetailCache.invalidateSpace(id);
     onSpaceRemoved(id);
     setSpaces((items) => items?.filter((item) => item.id !== id));
   }
@@ -358,11 +475,22 @@ function AuthenticatedShelf({
   function handleSpaceDeleted(id: string) {
     const next = spaces?.find((item) => item.id !== id);
     removeSpace(id);
+    showToast("Space deleted");
     navigate(next?.id, undefined, true);
   }
 
+  const handleNavigateHome = useCallback(() => {
+    setPanelResetTick((tick) => tick + 1);
+    navigate(space?.id);
+  }, [navigate, space?.id]);
+
   return (
-    <>
+    <ShelfBrandNavigationProvider
+      value={{
+        href: buildSpaceHref(space?.id),
+        onNavigateHome: handleNavigateHome,
+      }}
+    >
       <SpaceSwitcher
         spaces={spaces ?? []}
         currentSpaceId={space?.id ?? null}
@@ -391,6 +519,7 @@ function AuthenticatedShelf({
           onSignOut={onSignOut}
           onAccountDeleted={onAccountDeleted}
           onOpenSpace={(id) => navigate(id)}
+          onOpenBook={(spaceId, bookId) => navigate(spaceId, bookId)}
           isAuthenticated
           onBack={() => navigate(space?.id)}
           onOpenPublicPortfolio={onOpenPublicPortfolio}
@@ -401,11 +530,21 @@ function AuthenticatedShelf({
           space={space}
           profile={profile}
           cache={cache}
+          bookDetailCache={bookDetailCache}
           panelResetTick={panelResetTick}
+          routePanel={route.panel}
+          onSelectPanel={(nextPanel, fromShelf, replace = false) => {
+            navigateToPanel(
+              space.id,
+              nextPanel,
+              replace,
+              nextPanel && fromShelf ? { shelfPanelFromShelf: true } : null,
+            );
+          }}
           selectedBookId={route.bookId}
-          onSelectBook={(id, fromShelf) => {
+          onSelectBook={(id, fromShelf, replace = false) => {
             if (id) {
-              navigate(space.id, id, false, fromShelf ? { shelfBookFromShelf: true } : null);
+              navigate(space.id, id, replace, fromShelf ? { shelfBookFromShelf: true } : null);
             } else {
               navigate(space.id, undefined, true);
             }
@@ -434,6 +573,7 @@ function AuthenticatedShelf({
           onOpenPortfolio={onOpenPortfolio}
           onDeleted={handleSpaceDeleted}
           onLeft={() => {
+            showToast(`Left "${space.name}"`);
             removeSpace(space.id);
             navigate(undefined, undefined, true);
           }}
@@ -454,7 +594,7 @@ function AuthenticatedShelf({
           <Button className="mt-4" onClick={() => navigate(undefined, undefined, true)}>Back to Shelf</Button>
         </main>
       ) : null}
-    </>
+    </ShelfBrandNavigationProvider>
   );
 }
 
@@ -462,9 +602,12 @@ interface SpaceWorkspaceProps {
   space: Space;
   profile: Profile;
   cache: ShelfCache;
+  bookDetailCache: BookDetailCache;
   panelResetTick: number;
+  routePanel: RoutePanel | null;
+  onSelectPanel: (panel: RoutePanel | null, fromShelf?: boolean, replace?: boolean) => void;
   selectedBookId: string | null;
-  onSelectBook: (id: string | null, fromShelf?: boolean) => void;
+  onSelectBook: (id: string | null, fromShelf?: boolean, replace?: boolean) => void;
   indexView: boolean;
   onViewChange: (next: ShelfView) => void;
   sort: ShelfSort;
@@ -484,11 +627,12 @@ interface SpaceWorkspaceProps {
 }
 
 function SpaceWorkspace({
-  space, profile, cache, panelResetTick, selectedBookId, onSelectBook,
+  space, profile, cache, bookDetailCache, panelResetTick, routePanel, onSelectPanel, selectedBookId, onSelectBook,
   indexView, onViewChange, sort, onSortChange,
   sound, reducedMotion, onToggleSound, onBookOpenSound, onBookCloseSound,
   onSpaceSaved, onRefreshSpaces, onMembershipChanged, onOpenPortfolio, onDeleted, onLeft, onUnavailable,
 }: SpaceWorkspaceProps) {
+  const { showToast } = useToast();
   const { snapshot, error, unavailable, invalidate } = useShelfPolling(space.id, cache);
   const directory = useSpaceMembers(space.id, space.my_membership);
   const membersById = useMemo(() => Object.fromEntries(
@@ -517,29 +661,68 @@ function SpaceWorkspace({
   const membership = membersById[profile.id] ?? space.my_membership;
   const flags = membership.flags;
   const trashCount = useTrashCount(space.id, flags.can_delete_books);
+  const activityUnread = useActivityUnread(space.id, snapshot?.revision ?? space.revision);
+  const { collections, setCollections } = useCollections(space.id, snapshot?.revision ?? space.revision);
+  const [collectionFilter, setCollectionFilter] = useState("all");
+  const [tagFilter, setTagFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<ReadingStatusFilter>("all");
   const [readerFilter, setReaderFilter] = useState<ReaderFilter>("all");
   const [noChaptersOnly, setNoChaptersOnly] = useState(false);
   const [settings, setSettings] = useState(false);
-  const [addOpen, setAddOpen] = useState(false);
-  const [panel, setPanel] = useState<Panel>();
+  const [modalPanel, setModalPanel] = useState<ModalPanel>();
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [loadedBookTitle, setLoadedBookTitle] = useState<{ bookId: string; title: string } | null>(null);
   const [restoreCandidate, setRestoreCandidate] = useState<Card>();
   const [launchOrigin, setLaunchOrigin] = useState<BookLaunchOrigin | null>(null);
+  const [resumeTarget, setResumeTarget] = useState<{ bookId: string; chapterId: string | null } | null>(null);
   const clearLaunchOrigin = useCallback(() => setLaunchOrigin(null), []);
   const heading = useRef<HTMLHeadingElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const shortcutsButtonRef = useRef<HTMLButtonElement>(null);
+  const activityButtonRef = useRef<HTMLButtonElement>(null);
   const manageRef = useRef<HTMLDivElement>(null);
   const manageButtonRef = useRef<HTMLButtonElement>(null);
   const manageMenuRef = useRef<HTMLDivElement>(null);
   const shelfScroll = useRef(0);
   const shelfTrigger = useRef<HTMLElement>(null);
   const openedFromShelfRef = useRef(false);
+  const openedPanelFromShelfRef = useRef(false);
   const deletedBookRef = useRef(false);
   const prevBookIdRef = useRef<string | null>(selectedBookId);
   const closeSoundRef = useRef(onBookCloseSound);
   const lastMemberRevision = useRef<string>(null);
   const lostAccess = unavailable || directory.unavailable;
   const canSeeInvites = flags.can_invite || membership.is_owner;
+  const canExportCatalog = membership.is_owner || flags.can_edit_books;
+  const canTransferCatalog = canExportCatalog || flags.can_add_books;
+
+  const addOpen = !selectedBookId && !modalPanel && routePanel === "add" && flags.can_add_books;
+  const urlPanel =
+    !selectedBookId &&
+    routePanel &&
+    routePanel !== "add" &&
+    (routePanel !== "invites" || canSeeInvites) &&
+    (routePanel !== "trash" || flags.can_delete_books)
+      ? routePanel
+      : undefined;
+  const panel: Panel | undefined = modalPanel ?? urlPanel;
+
+  const snapshotBookTitle = selectedBookId
+    ? snapshot?.books.find((item) => item.id === selectedBookId)?.title
+    : undefined;
+  const activeBookTitle =
+    selectedBookId
+      ? (snapshotBookTitle ?? (loadedBookTitle?.bookId === selectedBookId ? loadedBookTitle.title : undefined))
+      : undefined;
+
+  useDocumentTitle(
+    formatSpaceTitle({
+      spaceName: space.name,
+      bookTitle: activeBookTitle,
+      panel: addOpen ? "add" : panel,
+    }),
+  );
 
   useEffect(() => {
     closeSoundRef.current = onBookCloseSound;
@@ -547,11 +730,18 @@ function SpaceWorkspace({
 
   useEffect(() => {
     if (panelResetTick === 0) return;
-    setAddOpen(false);
-    setPanel(undefined);
+    setModalPanel(undefined);
     setRestoreCandidate(undefined);
     setSettings(false);
+    setShortcutsOpen(false);
+    openedPanelFromShelfRef.current = false;
   }, [panelResetTick]);
+
+  useEffect(() => {
+    if (!routePanel) {
+      openedPanelFromShelfRef.current = false;
+    }
+  }, [routePanel]);
 
   useEffect(() => {
     if (lostAccess) onUnavailable();
@@ -591,10 +781,32 @@ function SpaceWorkspace({
   }, [membersById, onMembershipChanged, profile.id, space.id, space.my_membership]);
 
   useEffect(() => {
-    if (!flags.can_add_books) setAddOpen(false);
-    if ((panel === "invites" && !canSeeInvites) || (panel === "trash" && !flags.can_delete_books) ||
-        ((panel === "rename" || panel === "delete-space") && !membership.is_owner)) setPanel(undefined);
-  }, [canSeeInvites, flags.can_add_books, flags.can_delete_books, membership.is_owner, panel]);
+    if (selectedBookId) return;
+    if (
+      (routePanel === "add" && !flags.can_add_books) ||
+      (routePanel === "invites" && !canSeeInvites) ||
+      (routePanel === "trash" && !flags.can_delete_books)
+    ) {
+      openedPanelFromShelfRef.current = false;
+      onSelectPanel(null, false, true);
+    }
+    if ((modalPanel === "rename" || modalPanel === "delete-space") && !membership.is_owner) {
+      setModalPanel(undefined);
+    }
+    if (modalPanel === "transfer" && !canTransferCatalog) {
+      setModalPanel(undefined);
+    }
+  }, [
+    canSeeInvites,
+    canTransferCatalog,
+    flags.can_add_books,
+    flags.can_delete_books,
+    membership.is_owner,
+    modalPanel,
+    onSelectPanel,
+    routePanel,
+    selectedBookId,
+  ]);
 
   useEffect(() => {
     const previous = prevBookIdRef.current;
@@ -615,24 +827,56 @@ function SpaceWorkspace({
     });
   }, [selectedBookId]);
 
-  function closePanel() {
-    setPanel(undefined);
+  const openRoutePanel = useCallback(
+    (nextPanel: RoutePanel, replace = false) => {
+      setModalPanel(undefined);
+      setSettings(false);
+      if (!replace) openedPanelFromShelfRef.current = true;
+      onSelectPanel(nextPanel, !replace, replace);
+    },
+    [onSelectPanel],
+  );
+
+  function closePanel(replace = false) {
     setRestoreCandidate(undefined);
+    if (modalPanel) {
+      setModalPanel(undefined);
+      return;
+    }
+    if (!routePanel) return;
+    const fromShelf =
+      !replace &&
+      (openedPanelFromShelfRef.current ||
+        Boolean((window.history.state as { shelfPanelFromShelf?: boolean } | null)?.shelfPanelFromShelf));
+    openedPanelFromShelfRef.current = false;
+    if (fromShelf) {
+      window.history.back();
+    } else {
+      onSelectPanel(null, false, true);
+    }
   }
 
-  function selectBook(id: string, origin?: BookLaunchOrigin) {
-    const fromShelf = !selectedBookId;
+  function selectBook(
+    id: string,
+    origin?: BookLaunchOrigin,
+    replace = false,
+    nextResumeTarget: { bookId: string; chapterId: string | null } | null = null,
+  ) {
+    const fromShelf = !selectedBookId && !replace;
     if (fromShelf) {
       shelfScroll.current = window.scrollY;
       shelfTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       openedFromShelfRef.current = true;
     }
+    setModalPanel(undefined);
     setLaunchOrigin(origin ?? null);
-    onSelectBook(id, fromShelf);
+    setResumeTarget(nextResumeTarget);
+    onSelectBook(id, fromShelf, replace);
   }
 
   function closeBook(deleted = false) {
     setLaunchOrigin(null);
+    setResumeTarget(null);
     deletedBookRef.current = deleted;
     const fromShelf =
       openedFromShelfRef.current ||
@@ -646,12 +890,18 @@ function SpaceWorkspace({
   }
 
   function afterBookMutation(bookId?: string) {
-    setAddOpen(false);
     setQuery("");
-    closePanel();
+    setRestoreCandidate(undefined);
+    setModalPanel(undefined);
+    openedPanelFromShelfRef.current = false;
     invalidate();
     void trashCount.refresh();
-    if (bookId) selectBook(bookId);
+    if (bookId) {
+      bookDetailCache.invalidateBook(space.id, bookId);
+      selectBook(bookId, undefined, true);
+    } else if (routePanel) {
+      onSelectPanel(null, false, true);
+    }
   }
 
   useEffect(() => {
@@ -666,16 +916,64 @@ function SpaceWorkspace({
     setStatusFilter("all");
     setReaderFilter("all");
     setNoChaptersOnly(false);
+    setCollectionFilter("all");
+    setTagFilter("all");
   }
 
+  const availableTags = useMemo(
+    () => collectShelfTags(snapshot?.books ?? []),
+    [snapshot?.books],
+  );
+  const activeCollection = useMemo(
+    () => (collectionFilter !== "all" ? collections.find((c) => c.id === collectionFilter) : undefined),
+    [collectionFilter, collections],
+  );
+  const collectionBookIds = useMemo(
+    () => (activeCollection ? new Set(activeCollection.book_ids) : null),
+    [activeCollection],
+  );
+
   const hasNonSearchFilters =
-    statusFilter !== "all" || readerFilter !== "all" || noChaptersOnly;
+    statusFilter !== "all" ||
+    readerFilter !== "all" ||
+    noChaptersOnly ||
+    collectionFilter !== "all" ||
+    tagFilter !== "all";
   const hasFilters = hasActiveShelfFilters({
     query,
     statusFilter,
     readerFilter,
     noChaptersOnly,
+    tagFilter,
+    collectionBookIds,
   });
+  const activeFilterLabels = useMemo(
+    () =>
+      describeActiveShelfFilters(
+        { query, statusFilter, readerFilter, noChaptersOnly },
+        membersById,
+      ),
+    [membersById, noChaptersOnly, query, readerFilter, statusFilter],
+  );
+  const myProgressCounts = useMemo(() => {
+    const allBooks = snapshot?.books ?? [];
+    let inProgress = 0;
+    let finished = 0;
+    for (const book of allBooks) {
+      const mine = book.readers.find((reader) => reader.user_id === profile.id);
+      if (!mine) continue;
+      const status = resolveReadingStatus(mine);
+      if (status === "reading") inProgress += 1;
+      else if (status === "finished") finished += 1;
+    }
+    return { all: allBooks.length, inProgress, finished };
+  }, [profile.id, snapshot?.books]);
+  const continueReading = useContinueReading(
+    space.id,
+    profile.id,
+    snapshot?.books,
+    snapshot?.revision,
+  );
   const books = useMemo(() => {
     if (!snapshot) return undefined;
     return filterAndSortBooks(snapshot.books, {
@@ -684,13 +982,28 @@ function SpaceWorkspace({
       statusFilter,
       readerFilter,
       noChaptersOnly,
+      tagFilter,
+      collectionBookIds,
       sort,
     });
-  }, [noChaptersOnly, profile.id, query, readerFilter, snapshot, sort, statusFilter]);
+  }, [collectionBookIds, noChaptersOnly, profile.id, query, readerFilter, snapshot, sort, statusFilter, tagFilter]);
   const resultSummary = snapshot && books
     ? formatShelfResultSummary(books.length, snapshot.books.length, hasFilters)
     : "";
   const browsing = !addOpen && !selectedBookId && !panel;
+
+  useGlobalShortcuts({
+    enabled: !lostAccess,
+    browsing: browsing && !shortcutsOpen,
+    canAddBooks: flags.can_add_books,
+    onFocusSearch: () => {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    },
+    onToggleView: () => onViewChange(indexView ? "shelf" : "index"),
+    onAddBook: () => openRoutePanel("add"),
+    onToggleHelp: () => setShortcutsOpen((open) => !open),
+  });
 
   useEffect(() => {
     if (!browsing) setSettings(false);
@@ -764,22 +1077,103 @@ function SpaceWorkspace({
             </p>
           </div>
           <div role="group" aria-label="Collection view" className="view-switch" data-index={indexView}>
-            <button aria-label="Shelf view" aria-pressed={!indexView} onClick={() => onViewChange("shelf")}>
+            <button aria-label="Shelf view" aria-pressed={!indexView} aria-keyshortcuts="v" onClick={() => onViewChange("shelf")}>
               <Library size={17} aria-hidden="true" /><span className="hidden sm:inline">Shelf</span>
             </button>
-            <button aria-label="Index view" aria-pressed={indexView} onClick={() => onViewChange("index")}>
+            <button aria-label="Index view" aria-pressed={indexView} aria-keyshortcuts="v" onClick={() => onViewChange("index")}>
               <List size={17} aria-hidden="true" /><span className="hidden sm:inline">Index</span>
             </button>
           </div>
+        </div>
+
+        {continueReading && (
+          <aside aria-label="Continue reading" className="mb-4">
+            <button
+              type="button"
+              onClick={() => {
+                onBookOpenSound();
+                selectBook(continueReading.book.id, undefined, false, {
+                  bookId: continueReading.book.id,
+                  chapterId: continueReading.reader.current_chapter_id ?? null,
+                });
+              }}
+              className="group flex w-full items-center justify-between gap-3 rounded-xl border border-accent/25 bg-surface/90 px-4 py-3 text-left transition-colors hover:border-accent/45 hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto sm:max-w-xl"
+            >
+              <span className="flex min-w-0 items-center gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-accent/20 bg-accent/[0.08] text-accent">
+                  <BookOpen size={17} aria-hidden="true" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-[11px] font-semibold tracking-[0.12em] text-accent uppercase">
+                    Continue reading
+                  </span>
+                  <span dir="auto" className="block truncate font-serif text-lg leading-snug text-ink">
+                    {continueReading.book.title}
+                  </span>
+                  {continueReading.meta && (
+                    <span dir="auto" className="block truncate text-xs text-muted tabular-nums">
+                      {continueReading.meta}
+                    </span>
+                  )}
+                </span>
+              </span>
+              <ArrowRight
+                size={16}
+                aria-hidden="true"
+                className="shrink-0 text-accent motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5"
+              />
+            </button>
+          </aside>
+        )}
+
+        <div
+          role="group"
+          aria-label="My reading progress"
+          className="mb-3 flex flex-wrap items-center gap-1.5"
+        >
+          {(
+            [
+              { value: "all", label: "All books", count: myProgressCounts.all },
+              { value: "reading", label: "In progress", count: myProgressCounts.inProgress },
+              { value: "finished", label: "Finished", count: myProgressCounts.finished },
+            ] as const
+          ).map((item) => {
+            const active = readerFilter === "all" && statusFilter === item.value;
+            return (
+              <button
+                key={item.value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  setReaderFilter("all");
+                  setStatusFilter(item.value);
+                }}
+                className={
+                  active
+                    ? "inline-flex min-h-9 items-center gap-1.5 rounded-full border border-accent bg-accent px-3.5 text-xs font-medium text-surface transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    : "inline-flex min-h-9 items-center gap-1.5 rounded-full border border-line bg-surface/90 px-3.5 text-xs font-medium text-muted transition-colors hover:border-accent/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                }
+              >
+                <span>{item.label}</span>
+                {snapshot && (
+                  <span aria-hidden="true" className="text-[11px] opacity-75 tabular-nums">
+                    {item.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
         <div className="mb-5 flex flex-wrap items-center gap-2">
           <label className="shelf-search flex h-10 w-full items-center gap-2 text-muted sm:w-64 lg:w-80">
             <Search size={15} className="shrink-0" aria-hidden="true" />
             <input
+              ref={searchInputRef}
               type="search"
               aria-label="Search shelf"
-              placeholder="Search title or author..."
+              aria-keyshortcuts="/ Control+k Meta+k"
+              placeholder="Search title, author, tag, or series..."
               className="h-full min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-muted/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-transparent forced-colors:focus-visible:outline-[Highlight]"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -830,6 +1224,36 @@ function SpaceWorkspace({
           >
             No chapters
           </button>
+          {collections.length > 0 && (
+            <select
+              aria-label="Filter by collection"
+              value={activeCollection ? activeCollection.id : "all"}
+              onChange={(event) => setCollectionFilter(event.target.value)}
+              className="h-10 rounded-lg border border-line bg-surface/90 px-2.5 text-xs font-medium text-ink focus:border-accent focus:outline-none"
+            >
+              <option value="all">All collections</option>
+              {collections.map((collection) => (
+                <option key={collection.id} value={collection.id}>
+                  {collection.name} ({collection.book_count})
+                </option>
+              ))}
+            </select>
+          )}
+          {availableTags.length > 0 && (
+            <select
+              aria-label="Filter by tag"
+              value={tagFilter}
+              onChange={(event) => setTagFilter(event.target.value)}
+              className="h-10 rounded-lg border border-line bg-surface/90 px-2.5 text-xs font-medium text-ink focus:border-accent focus:outline-none"
+            >
+              <option value="all">All tags</option>
+              {availableTags.map((tag) => (
+                <option key={tag} value={tag}>
+                  #{tag}
+                </option>
+              ))}
+            </select>
+          )}
           <select
             aria-label="Sort books"
             value={sort}
@@ -856,6 +1280,40 @@ function SpaceWorkspace({
               {sound ? <Volume2 size={16} aria-hidden="true" /> : <VolumeX size={16} aria-hidden="true" />}
             </Button>
           )}
+
+          <Button
+            ref={activityButtonRef}
+            size="sm"
+            variant="ghost"
+            aria-label={activityUnread.hasUnread ? "Activity feed, new updates" : "Activity feed"}
+            title="Activity"
+            onClick={() => {
+              activityUnread.markSeen();
+              setModalPanel("activity");
+            }}
+            className="relative px-2 text-muted hover:text-ink"
+          >
+            <Bell size={16} aria-hidden="true" />
+            {activityUnread.hasUnread ? (
+              <span
+                aria-hidden="true"
+                className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-accent ring-2 ring-surface"
+              />
+            ) : null}
+          </Button>
+
+          <Button
+            ref={shortcutsButtonRef}
+            size="sm"
+            variant="ghost"
+            aria-label="Keyboard shortcuts"
+            aria-keyshortcuts="?"
+            title="Keyboard shortcuts (?)"
+            onClick={() => setShortcutsOpen(true)}
+            className="px-2 text-muted hover:text-ink"
+          >
+            <Keyboard size={16} aria-hidden="true" />
+          </Button>
 
           <div ref={manageRef} className="relative">
             <Button
@@ -901,7 +1359,7 @@ function SpaceWorkspace({
                     variant="ghost"
                     onClick={() => {
                       setSettings(false);
-                      setPanel("rename");
+                      setModalPanel("rename");
                     }}
                     className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
                   >
@@ -914,7 +1372,19 @@ function SpaceWorkspace({
                   variant="ghost"
                   onClick={() => {
                     setSettings(false);
-                    setPanel("members");
+                    setModalPanel("collections");
+                  }}
+                  className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
+                >
+                  <FolderOpen size={14} className="text-muted" aria-hidden="true" /> Collections
+                </Button>
+                <Button
+                  role="menuitem"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setSettings(false);
+                    openRoutePanel("members");
                   }}
                   className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
                 >
@@ -927,11 +1397,30 @@ function SpaceWorkspace({
                     variant="ghost"
                     onClick={() => {
                       setSettings(false);
-                      setPanel("invites");
+                      openRoutePanel("invites");
                     }}
                     className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
                   >
                     <Mail size={14} className="text-muted" aria-hidden="true" /> Invites
+                  </Button>
+                )}
+                {canTransferCatalog && (
+                  <Button
+                    role="menuitem"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setSettings(false);
+                      setModalPanel("transfer");
+                    }}
+                    className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
+                  >
+                    <ArrowLeftRight size={14} className="text-muted" aria-hidden="true" />{" "}
+                    {flags.can_add_books && canExportCatalog
+                      ? "Import / export"
+                      : canExportCatalog
+                        ? "Export catalog"
+                        : "Import books"}
                   </Button>
                 )}
                 {flags.can_delete_books && (
@@ -946,7 +1435,7 @@ function SpaceWorkspace({
                     }
                     onClick={() => {
                       setSettings(false);
-                      setPanel("trash");
+                      openRoutePanel("trash");
                     }}
                     className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
                   >
@@ -968,7 +1457,7 @@ function SpaceWorkspace({
                     variant="ghost"
                     onClick={() => {
                       setSettings(false);
-                      setPanel("delete-space");
+                      setModalPanel("delete-space");
                     }}
                     className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-danger-text hover:bg-danger-soft hover:text-danger-text"
                   >
@@ -984,8 +1473,9 @@ function SpaceWorkspace({
               size="sm"
               variant="primary"
               aria-label="Add Book"
+              aria-keyshortcuts="a"
               className="add-volume ml-auto shrink-0 whitespace-nowrap px-3.5 sm:ml-0"
-              onClick={() => setAddOpen(true)}
+              onClick={() => openRoutePanel("add")}
             >
               <Plus size={15} aria-hidden="true" /> Add book
             </Button>
@@ -1017,14 +1507,19 @@ function SpaceWorkspace({
           spaceId={space.id}
           canEditBooks={flags.can_edit_books}
           canTrackProgress={flags.can_track_progress}
-          onClose={() => setAddOpen(false)}
-          onCreated={() => afterBookMutation()}
-          onEditionAdded={afterBookMutation}
+          onClose={() => closePanel()}
+          onCreated={() => {
+            showToast("Book added to shelf");
+            afterBookMutation();
+          }}
+          onEditionAdded={(bookId) => {
+            showToast("Edition added");
+            afterBookMutation(bookId);
+          }}
           onTrackExisting={afterBookMutation}
           onRestoreDeleted={flags.can_delete_books ? (_id, candidate) => {
-            setAddOpen(false);
             setRestoreCandidate(candidate);
-            setPanel("trash");
+            openRoutePanel("trash", true);
           } : undefined}
           renderSearchStep={({ onSelectPrefill, onSwitchToManual }) => (
             <BookSearchPanel initialQuery={query} spaceId={space.id} onSelectPrefill={onSelectPrefill} onManualEntry={onSwitchToManual} />
@@ -1047,9 +1542,15 @@ function SpaceWorkspace({
             canEditBooks={flags.can_edit_books}
             canDeleteBooks={flags.can_delete_books}
             shelfRevision={snapshot?.revision}
+            bookDetailCache={bookDetailCache}
+            onBookTitleLoaded={(loadedId, title) => setLoadedBookTitle({ bookId: loadedId, title })}
             onClose={closeBook}
             onChanged={invalidate}
             onOpenPortfolio={onOpenPortfolio}
+            collections={collections}
+            onCollectionsChange={setCollections}
+            initialChapterId={resumeTarget?.bookId === selectedBookId ? resumeTarget.chapterId : null}
+            openToChapters={resumeTarget?.bookId === selectedBookId}
           />
         </BookDetailEntrance>
       )}
@@ -1058,48 +1559,115 @@ function SpaceWorkspace({
         reducedMotion={reducedMotion}
         onDone={clearLaunchOrigin}
       />
+      <ShortcutsDialog
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+        canAddBooks={flags.can_add_books}
+        returnFocusRef={shortcutsButtonRef}
+      />
+      {!selectedBookId && panel === "collections" && (
+        <Dialog open onClose={() => closePanel()} returnFocusRef={manageButtonRef} title="Collections" size="md">
+          <CollectionsDialogContent
+            spaceId={space.id}
+            collections={collections}
+            canEditBooks={flags.can_edit_books}
+            activeCollectionId={collectionFilter}
+            onSelectCollection={setCollectionFilter}
+            onCollectionsChange={setCollections}
+            onClose={() => closePanel()}
+          />
+        </Dialog>
+      )}
+      {!selectedBookId && panel === "activity" && (
+        <Dialog open onClose={() => closePanel()} returnFocusRef={activityButtonRef} title="Activity" size="md">
+          <ActivityPanel
+            spaceId={space.id}
+            onSeen={(latestId) => activityUnread.markSeen(latestId)}
+            onSelectBook={(bookId) => {
+              closePanel();
+              selectBook(bookId);
+            }}
+          />
+        </Dialog>
+      )}
       {!selectedBookId && panel === "rename" && membership.is_owner && (
         <RenameSpaceDialog space={space} latestRevision={snapshot?.revision ?? space.revision}
-          returnFocusRef={manageButtonRef} onClose={closePanel} onSaved={(saved) => {
+          returnFocusRef={manageButtonRef} onClose={() => closePanel()} onSaved={(saved) => {
           onSpaceSaved(saved);
+          showToast(`Renamed space to "${saved.name}"`);
           invalidate();
         }} />
       )}
       {!selectedBookId && panel === "delete-space" && membership.is_owner && (
         <DeleteSpaceDialog space={space} latestRevision={snapshot?.revision ?? space.revision}
           memberCount={memberList.length} returnFocusRef={manageButtonRef}
-          onClose={closePanel} onSpaceUpdated={onSpaceSaved}
+          onClose={() => closePanel()} onSpaceUpdated={onSpaceSaved}
           onDeleted={() => onDeleted(space.id)} />
       )}
       {!selectedBookId && panel === "members" && (
-        <Dialog open onClose={closePanel} returnFocusRef={manageButtonRef} title="Space members" size="lg">
+        <Dialog open onClose={() => closePanel()} returnFocusRef={manageButtonRef} title="Space members" size="lg">
           {directory.error && <ErrorBanner message={directory.error} onRetry={() => void directory.refresh()} />}
           <MembersPanel spaceId={space.id} members={memberList} currentUserId={profile.id}
             spaceRevision={snapshot?.revision ?? space.revision}
             readingStatsByUserId={memberReadingStats}
             onOpenPortfolio={onOpenPortfolio}
             canManage={membership.is_owner} hideHeading onLeftSpace={onLeft} onRefresh={directory.refresh}
-            onMemberUpdated={(member) => { directory.update(member); invalidate(); }}
-            onMemberRemoved={(id) => { directory.remove(id); invalidate(); }}
-            onOwnershipTransferred={({ space: transferredSpace }) => {
+            onMemberUpdated={(member) => {
+              directory.update(member);
+              showToast(`Permissions updated for ${member.profile.display_name}`);
+              invalidate();
+            }}
+            onMemberRemoved={(id) => {
+              const removedName = membersById[id]?.profile.display_name;
+              directory.remove(id);
+              showToast(removedName ? `Removed ${removedName}` : "Member removed");
+              invalidate();
+            }}
+            onOwnershipTransferred={({ space: transferredSpace, successor }) => {
               if (transferredSpace) {
                 onSpaceSaved(transferredSpace);
                 invalidate();
               }
+              showToast(`Transferred ownership to ${successor.profile.display_name}`);
             }} />
         </Dialog>
       )}
       {!selectedBookId && panel === "invites" && canSeeInvites && (
-        <Dialog open onClose={closePanel} returnFocusRef={manageButtonRef} title="Space invites" size="lg">
-          <SpaceInvites spaceId={space.id} membersById={membersById} canInvite={flags.can_invite} onChanged={invalidate} />
+        <Dialog open onClose={() => closePanel()} returnFocusRef={manageButtonRef} title="Space invites" size="lg">
+          <SpaceInvites
+            spaceId={space.id}
+            membersById={membersById}
+            canInvite={flags.can_invite}
+            onChanged={invalidate}
+            onInviteCreated={() => showToast("Invite link created")}
+            onInviteRevoked={() => showToast("Invite revoked")}
+          />
         </Dialog>
       )}
+      {!selectedBookId && panel === "transfer" && canTransferCatalog && (
+        <CatalogTransferDialog
+          open
+          spaceId={space.id}
+          spaceName={space.name}
+          canImport={flags.can_add_books}
+          canExport={canExportCatalog}
+          canTrackProgress={flags.can_track_progress}
+          returnFocusRef={manageButtonRef}
+          onClose={() => closePanel()}
+          onImported={() => {
+            invalidate();
+          }}
+        />
+      )}
       {!selectedBookId && panel === "trash" && flags.can_delete_books && (
-        <Dialog open onClose={closePanel} returnFocusRef={manageButtonRef} title="Deleted books" size="lg">
+        <Dialog open onClose={() => closePanel()} returnFocusRef={manageButtonRef} title="Deleted books" size="lg">
           <TrashPanel spaceId={space.id} canDeleteBooks hideHeading candidate={restoreCandidate}
             membersById={membersById}
             onTrashCountChange={trashCount.setCount}
-            onRestored={(book) => afterBookMutation(book.id)} onSelectExisting={afterBookMutation} />
+            onRestored={(book) => {
+              showToast(`Restored "${book.title}"`);
+              afterBookMutation(book.id);
+            }} onSelectExisting={afterBookMutation} />
         </Dialog>
       )}
       <div hidden={!browsing}>
@@ -1113,6 +1681,7 @@ function SpaceWorkspace({
               onBookSound={onBookOpenSound}
             />
           ) : <Shelf3D books={books} membersById={membersById} selectedBookId={selectedBookId}
+            resetKey={`${query}|${statusFilter}|${readerFilter}|${noChaptersOnly}|${collectionFilter}|${tagFilter}|${sort}`}
             onSelectBook={selectBook} onBookSound={onBookOpenSound} />
         ) : (
           <div className="shelf3d" role="status">
@@ -1120,15 +1689,23 @@ function SpaceWorkspace({
               <div className="shelf3d-row">
                 <div className="m-auto text-center font-serif text-xl text-[#f5e7cb] italic">
                   {hasFilters ? (
-                    <>
-                      No matching books{" "}
-                      <button
-                        className="underline underline-offset-4 hover:text-white"
-                        onClick={clearAllFilters}
-                      >
-                        {hasNonSearchFilters ? "Clear filters" : "Clear search"}
-                      </button>
-                    </>
+                    <div className="space-y-2 px-4">
+                      <div>
+                        No matching books{" "}
+                        <button
+                          className="underline underline-offset-4 hover:text-white"
+                          onClick={clearAllFilters}
+                        >
+                          {hasNonSearchFilters ? "Clear filters" : "Clear search"}
+                        </button>
+                      </div>
+                      {activeFilterLabels.length > 0 && (
+                        <p className="font-sans text-xs font-normal not-italic text-[#f5e7cb]/85">
+                          {activeFilterLabels.length === 1 ? "Active filter: " : "Active filters: "}
+                          {activeFilterLabels.join(", ")}
+                        </p>
+                      )}
+                    </div>
                   ) : (
                     "This shelf is empty"
                   )}
@@ -1182,8 +1759,20 @@ function BookDetailEntrance({
   return <div ref={ref}>{children}</div>;
 }
 
-function SpaceInvites({ spaceId, membersById, canInvite, onChanged }: {
-  spaceId: string; membersById: Readonly<Record<string, components["schemas"]["Member"]>>; canInvite: boolean; onChanged: () => void;
+function SpaceInvites({
+  spaceId,
+  membersById,
+  canInvite,
+  onChanged,
+  onInviteCreated,
+  onInviteRevoked,
+}: {
+  spaceId: string;
+  membersById: Readonly<Record<string, components["schemas"]["Member"]>>;
+  canInvite: boolean;
+  onChanged: () => void;
+  onInviteCreated?: () => void;
+  onInviteRevoked?: () => void;
 }) {
   const [invites, setInvites] = useState<Invite[]>();
   const [error, setError] = useState<string>();
@@ -1230,7 +1819,14 @@ function SpaceInvites({ spaceId, membersById, canInvite, onChanged }: {
   return <>
     {error && <ErrorBanner message={error} onRetry={refresh} />}
     {invites && <InvitesPanel spaceId={spaceId} invites={invites} membersById={membersById} canInvite={canInvite} hideHeading
-      onInviteCreated={changed} onInviteRevoked={changed} />}
+      onInviteCreated={() => {
+        onInviteCreated?.();
+        changed();
+      }}
+      onInviteRevoked={() => {
+        onInviteRevoked?.();
+        changed();
+      }} />}
   </>;
 }
 

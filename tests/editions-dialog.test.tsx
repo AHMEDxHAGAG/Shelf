@@ -141,8 +141,15 @@ describe("Edit edition dialog", () => {
     const patchCalls: Request[] = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const req = input as Request;
-      if (req.method === "GET" && new URL(req.url).pathname.endsWith("/pdf")) {
+      const pathname = new URL(req.url).pathname;
+      if (req.method === "GET" && pathname.endsWith("/pdf")) {
         return new Response(null, { status: 404 });
+      }
+      if (req.method === "GET" && pathname.endsWith("/reviews")) {
+        return Response.json({ average_rating: null, rating_count: 0, mine: null, reviews: [] });
+      }
+      if (req.method === "GET" && pathname.endsWith("/discussions")) {
+        return Response.json({ comment_counts: {}, comments: [], notes: [] });
       }
       patchCalls.push(req);
       expect(req.method).toBe("PATCH");
@@ -210,8 +217,15 @@ describe("Edit edition dialog", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const req = input as Request;
-        if (req.method === "GET" && new URL(req.url).pathname.endsWith("/pdf")) {
+        const pathname = new URL(req.url).pathname;
+        if (req.method === "GET" && pathname.endsWith("/pdf")) {
           return new Response(null, { status: 404 });
+        }
+        if (req.method === "GET" && pathname.endsWith("/reviews")) {
+          return Response.json({ average_rating: null, rating_count: 0, mine: null, reviews: [] });
+        }
+        if (req.method === "GET" && pathname.endsWith("/discussions")) {
+          return Response.json({ comment_counts: {}, comments: [], notes: [] });
         }
         attempt += 1;
         if (attempt === 1) {
@@ -262,8 +276,15 @@ describe("Edit edition dialog", () => {
     const patchCalls: Request[] = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const req = input as Request;
-      if (req.method === "GET" && new URL(req.url).pathname.endsWith("/pdf")) {
+      const pathname = new URL(req.url).pathname;
+      if (req.method === "GET" && pathname.endsWith("/pdf")) {
         return new Response(null, { status: 404 });
+      }
+      if (req.method === "GET" && pathname.endsWith("/reviews")) {
+        return Response.json({ average_rating: null, rating_count: 0, mine: null, reviews: [] });
+      }
+      if (req.method === "GET" && pathname.endsWith("/discussions")) {
+        return Response.json({ comment_counts: {}, comments: [], notes: [] });
       }
       patchCalls.push(req);
       return new Response(null, { status: 500 });
@@ -357,6 +378,12 @@ describe("Delete edition dialog", () => {
       if (req.method === "GET" && url.pathname.endsWith("/pdf")) {
         return new Response(null, { status: 404 });
       }
+      if (req.method === "GET" && url.pathname.endsWith("/reviews")) {
+        return Response.json({ average_rating: null, rating_count: 0, mine: null, reviews: [] });
+      }
+      if (req.method === "GET" && url.pathname.endsWith("/discussions")) {
+        return Response.json({ comment_counts: {}, comments: [], notes: [] });
+      }
       calls += 1;
       if (calls === 1) {
         expect(url.searchParams.get("target_edition_id")).toBeNull();
@@ -431,6 +458,9 @@ describe("SelectedBook edition lifecycle", () => {
         }
         if (req.method === "GET" && url.pathname.endsWith("/pdf")) {
           return new Response(null, { status: 404 });
+        }
+        if (req.method === "GET" && url.pathname.endsWith("/reviews")) {
+          return Response.json({ average_rating: null, rating_count: 0, mine: null, reviews: [] });
         }
         if (req.method === "PATCH" && url.pathname === "/api/v1/spaces/s1/books/b1/editions/e1") {
           ed1State = { ...ed1State, label: "Deluxe Paperback", version: "4" };

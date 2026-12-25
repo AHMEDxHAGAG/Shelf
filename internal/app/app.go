@@ -12,9 +12,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/AHMEDxHAGAG/Shelf/internal/activity"
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/books"
 	"github.com/AHMEDxHAGAG/Shelf/internal/covers"
+	"github.com/AHMEDxHAGAG/Shelf/internal/discussions"
+	"github.com/AHMEDxHAGAG/Shelf/internal/goals"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/AHMEDxHAGAG/Shelf/internal/invites"
@@ -23,6 +26,7 @@ import (
 	"github.com/AHMEDxHAGAG/Shelf/internal/portfolio"
 	"github.com/AHMEDxHAGAG/Shelf/internal/progress"
 	"github.com/AHMEDxHAGAG/Shelf/internal/providers"
+	"github.com/AHMEDxHAGAG/Shelf/internal/reviews"
 	"github.com/AHMEDxHAGAG/Shelf/internal/spaces"
 )
 
@@ -217,6 +221,7 @@ func isHeavyMutation(method, p string) bool {
 	return strings.HasSuffix(p, "/covers/upload") ||
 		strings.HasSuffix(p, "/covers/copy") ||
 		strings.HasSuffix(p, "/books") ||
+		strings.HasSuffix(p, "/books/import") ||
 		strings.HasSuffix(p, "/invites") ||
 		strings.HasSuffix(p, "/pdf/upload-intent") ||
 		strings.HasSuffix(p, "/pdf/complete")
@@ -344,8 +349,12 @@ func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *htt
 	if database != nil {
 		router := policy.Router{Mux: api, DB: database, Subject: auth.Subject}
 		spaces.Register(router, database)
+		activity.Register(router, database)
 		books.Register(router, database)
 		progress.Register(router, database)
+		reviews.Register(router, database)
+		discussions.Register(router, database)
+		goals.Register(router, database)
 		portfolio.Register(router, database)
 		origin := func(r *http.Request) string {
 			if proxy == nil {
