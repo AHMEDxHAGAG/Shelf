@@ -40,6 +40,8 @@ tags:
     description: Manage private user-uploaded PDFs attached to an edition for active space members.
   - name: trash
     description: Soft-delete, restore, search, and permanently delete books.
+  - name: activity
+    description: Read space activity feed events.
 x-shelf-permissions:
   public: Anonymous access is permitted.
   U: Authenticated bearer subject.
@@ -450,6 +452,43 @@ paths:
           $ref: '#/components/responses/Unavailable'
         '409':
           $ref: '#/components/responses/StaleVersion'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/activity:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [activity]
+      summary: List space activity events
+      operationId: listActivity
+      x-shelf-permission: M
+      description: Returns newest-first cursor-paginated activity events for active members, excluding events tied to soft-deleted books.
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of activity events.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageActivityEvent'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
         '422':
           $ref: '#/components/responses/InvalidInput'
         '429':
@@ -4595,6 +4634,72 @@ components:
           items:
             $ref: '#/components/schemas/EditionSummary'
           minItems: 1
+    ActivityKind:
+      type: string
+      enum:
+        - book_added
+        - book_restored
+        - member_joined
+        - book_started
+        - book_finished
+        - chapter_milestone
+    ActivityEvent:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - space_id
+        - kind
+        - actor_id
+        - actor_name
+        - actor_avatar_url
+        - book_id
+        - book_title
+        - book_author
+        - payload
+        - created_at
+      properties:
+        id:
+          type: string
+          pattern: '^[1-9][0-9]*$'
+          description: Monotonic event sequence identifier.
+        space_id:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/ActivityKind'
+        actor_id:
+          type: [string, 'null']
+        actor_name:
+          type: [string, 'null']
+        actor_avatar_url:
+          type: [string, 'null']
+        book_id:
+          type: [string, 'null']
+          format: uuid
+        book_title:
+          type: [string, 'null']
+        book_author:
+          type: [string, 'null']
+        payload:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+    PageActivityEvent:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActivityEvent'
+        next_cursor:
+          type: [string, 'null']
+          minLength: 1
+          description: Opaque cursor bound to the space.
     PageCard:
       type: object
       additionalProperties: false

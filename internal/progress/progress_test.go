@@ -749,9 +749,16 @@ func testIntegrationDB(t *testing.T) *db.DB {
 	if _, err := database.Exec(t.Context(), string(up)); err != nil {
 		t.Fatal(err)
 	}
+	activityDown, err := migrations.Migrations.ReadFile("migrations/0014_activity.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if _, err := database.Exec(ctx, string(activityDown)); err != nil {
+			t.Error(err)
+		}
 		if _, err := database.Exec(ctx, string(down)); err != nil {
 			t.Error(err)
 		}
@@ -782,6 +789,13 @@ func testIntegrationDB(t *testing.T) *db.DB {
 		t.Fatal(err)
 	}
 	if _, err := database.Exec(t.Context(), string(pageTrackingMigration)); err != nil {
+		t.Fatal(err)
+	}
+	activityMigration, err := migrations.Migrations.ReadFile("migrations/0014_activity.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(activityMigration)); err != nil {
 		t.Fatal(err)
 	}
 	return database

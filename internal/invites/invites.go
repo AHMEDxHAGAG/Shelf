@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/AHMEDxHAGAG/Shelf/internal/activity"
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
@@ -319,6 +320,13 @@ func (r routes) accept(w http.ResponseWriter, req *http.Request) {
 				return err
 			}
 			if err := db.BumpRevision(ctx, tx, id); err != nil {
+				return err
+			}
+			if err := activity.Record(ctx, tx, activity.Event{
+				SpaceID: id,
+				ActorID: sub,
+				Kind:    activity.KindMemberJoined,
+			}); err != nil {
 				return err
 			}
 			member, err = policy.Require(ctx, tx, id, sub, policy.Membership)
