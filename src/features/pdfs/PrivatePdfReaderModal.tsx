@@ -24,6 +24,7 @@ import {
   Pencil,
   Redo2,
   Search,
+  SlidersHorizontal,
   Sun,
   Undo2,
   X,
@@ -35,7 +36,17 @@ import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import { ApiError, onSessionInvalidated } from "@/api/client";
 import { Button } from "@/ui";
-import { createFolioBookView, type FolioBookView } from "./FolioBookView";
+import {
+  FOLIO_CLOTH_SWATCHES,
+  createFolioBookView,
+  pickDefaultCloth,
+  type FolioBindingMaterial,
+  type FolioBookAppearance,
+  type FolioBookView,
+  type FolioLightingPreset,
+  type FolioPaperMood,
+} from "./FolioBookView";
+import { sampleBookMetrics } from "./folioAnalysis";
 import {
   PDFJS_DOCUMENT_OPTIONS,
   getEditionPdfAnnotations,
@@ -76,8 +87,59 @@ import {
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
-type LightingPreset = "daylight" | "lamp" | "candle" | "dark";
+type LightingPreset = FolioLightingPreset;
 type SidePanel = "none" | "search" | "outline" | "bookmarks";
+
+const APPEARANCE_STORAGE_PREFIX = "shelf.folio.appearance.";
+
+function loadSavedAppearance(bookId: string): FolioBookAppearance {
+  const fallback: FolioBookAppearance = {
+    material: "cloth",
+    cloth: pickDefaultCloth(bookId),
+    paper: "wove",
+  };
+  try {
+    const raw = window.localStorage.getItem(APPEARANCE_STORAGE_PREFIX + bookId);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<FolioBookAppearance>;
+    return {
+      material: parsed.material === "leather" ? "leather" : "cloth",
+      cloth: typeof parsed.cloth === "string" && /^#[0-9a-fA-F]{6}$/.test(parsed.cloth) ? parsed.cloth : fallback.cloth,
+      paper:
+        parsed.paper === "bright" || parsed.paper === "cream" || parsed.paper === "aged"
+          ? parsed.paper
+          : "wove",
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function saveAppearance(bookId: string, next: FolioBookAppearance): void {
+  try {
+    window.localStorage.setItem(APPEARANCE_STORAGE_PREFIX + bookId, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota or privacy-mode errors.
+  }
+}
+
+const FOLIO_LIGHT_OPTIONS: ReadonlyArray<{ id: LightingPreset; label: string }> = [
+  { id: "daylight", label: "Daylight" },
+  { id: "sun", label: "Sunny window" },
+  { id: "rain", label: "Rainy window" },
+  { id: "lamp", label: "Banker's lamp" },
+  { id: "oil", label: "Oil lamp" },
+  { id: "candle", label: "Candle" },
+  { id: "fire", label: "Fireside" },
+  { id: "dark", label: "Night pages" },
+];
+
+const FOLIO_PAPER_OPTIONS: ReadonlyArray<{ id: FolioPaperMood; label: string }> = [
+  { id: "wove", label: "Book wove" },
+  { id: "bright", label: "Bright" },
+  { id: "cream", label: "Warm cream" },
+  { id: "aged", label: "Aged" },
+];
 
 export type PageSyncResult =
   | boolean
@@ -128,8 +190,12 @@ const LIGHTING: Record<
   { bg: number; ambient: number; ambientIntensity: number; key: number; keyIntensity: number; invert: boolean }
 > = {
   daylight: { bg: 0xede7dc, ambient: 0xfffaf0, ambientIntensity: 1.75, key: 0xffffff, keyIntensity: 1.15, invert: false },
+  sun: { bg: 0xf1eadb, ambient: 0xfff7e6, ambientIntensity: 1.65, key: 0xffe9c2, keyIntensity: 1.25, invert: false },
+  rain: { bg: 0xd9dde2, ambient: 0xdbe3ee, ambientIntensity: 1.45, key: 0xcdd8e6, keyIntensity: 0.9, invert: false },
   lamp: { bg: 0x26211c, ambient: 0xffd7a3, ambientIntensity: 0.85, key: 0xffc67a, keyIntensity: 0.95, invert: false },
+  oil: { bg: 0x221b14, ambient: 0xffcb88, ambientIntensity: 0.8, key: 0xffae52, keyIntensity: 0.95, invert: false },
   candle: { bg: 0x1a130e, ambient: 0xffae66, ambientIntensity: 0.72, key: 0xff9244, keyIntensity: 0.95, invert: false },
+  fire: { bg: 0x1c120d, ambient: 0xff9e57, ambientIntensity: 0.72, key: 0xff7b36, keyIntensity: 0.95, invert: false },
   dark: { bg: 0x141517, ambient: 0xd9e0ea, ambientIntensity: 0.9, key: 0xffffff, keyIntensity: 0.55, invert: true },
 };
 
@@ -224,6 +290,8 @@ export default function PrivatePdfReaderModal({
   const [numPages, setNumPages] = useState(pdf.page_count);
   const [mode, setMode] = useState<"3d" | "2d">(() => (prefersReducedMotion() ? "2d" : "3d"));
   const [lighting, setLighting] = useState<LightingPreset>("daylight");
+  const [appearance, setAppearance] = useState<FolioBookAppearance>(() => loadSavedAppearance(bookId));
+  const [bookMenuOpen, setBookMenuOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [loupeEnabled, setLoupeEnabled] = useState(false);
   const [loupePos, setLoupePos] = useState<{ x: number; y: number } | null>(null);
@@ -296,9 +364,12 @@ export default function PrivatePdfReaderModal({
   pageRef.current = page;
   const lightingRef = useRef(lighting);
   lightingRef.current = lighting;
+  const appearanceRef = useRef(appearance);
+  appearanceRef.current = appearance;
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
   const folioSyncedPageRef = useRef<number | null>(null);
+  const folioSyncedZoomRef = useRef<number | null>(null);
 
   const activeTasksRef = useRef<Set<RenderTask>>(new Set());
   const renderSerialRef = useRef(0);
@@ -706,6 +777,10 @@ export default function PrivatePdfReaderModal({
       } else if (event.key === "End") {
         event.preventDefault();
         jumpToPage(numPages);
+      } else if (event.key === "0") {
+        event.preventDefault();
+        setZoom(1);
+        folioViewRef.current?.resetView();
       }
     };
     window.addEventListener("keydown", onWindowKeyDown, { capture: true });
@@ -734,6 +809,7 @@ export default function PrivatePdfReaderModal({
     if (mode !== "3d" || error || !mount3DRef.current) return;
     const container = mount3DRef.current;
     folioSyncedPageRef.current = null;
+    folioSyncedZoomRef.current = null;
 
     const view = createFolioBookView({
       container,
@@ -742,6 +818,7 @@ export default function PrivatePdfReaderModal({
       pageCount: Math.max(1, numPages),
       initialPage: pageRef.current,
       lighting: lightingRef.current,
+      appearance: appearanceRef.current,
       zoom: zoomRef.current,
       maxCanvasDim: MAX_CANVAS_DIM,
       maxCanvasPixels: MAX_CANVAS_PIXELS,
@@ -749,6 +826,10 @@ export default function PrivatePdfReaderModal({
         folioSyncedPageRef.current = nextPage;
         hasNavigatedRef.current = true;
         setPage(nextPage);
+      },
+      onZoomChange: (nextZoom) => {
+        folioSyncedZoomRef.current = nextZoom;
+        setZoom(nextZoom);
       },
       onRenderError: (msg) => setRenderError(msg),
       onWebGLUnavailable: () => setMode("2d"),
@@ -764,25 +845,19 @@ export default function PrivatePdfReaderModal({
     };
   }, [mode, error, bookId, bookTitle]);
 
-  // Attach Shelf's authenticated Range PDFDocumentProxy once loaded.
+  // Attach Shelf's authenticated Range PDFDocumentProxy once loaded, sampling median aspect across interior pages.
   useEffect(() => {
     const view = folioViewRef.current;
     const doc = docRef.current;
     if (mode !== "3d" || !view || !doc || loading || error) return;
 
     let active = true;
-    void doc
-      .getPage(1)
-      .then((firstPage) => {
-        try {
-          if (!active || folioViewRef.current !== view) return;
-          const vp = firstPage.getViewport({ scale: 1 });
-          const aspect = vp.height > 0 ? vp.width / vp.height : 0.72;
-          view.setDocument(doc, doc.numPages, aspect, pageRef.current);
-          view.setAnnotations(annotations.pages);
-        } finally {
-          firstPage.cleanup();
-        }
+    void sampleBookMetrics(doc)
+      .then((metrics) => {
+        if (!active || folioViewRef.current !== view) return;
+        view.setDocument(doc, doc.numPages, metrics.aspect, pageRef.current);
+        view.setAnnotations(annotations.pages);
+        view.setBookmarks(annotations.bookmarks);
       })
       .catch((cause: unknown) => {
         if (!active || folioViewRef.current !== view) return;
@@ -794,12 +869,25 @@ export default function PrivatePdfReaderModal({
     };
   }, [mode, loading, error, sceneReady]);
 
-  // Sync lighting, zoom, page jumps, and personal annotations into Folio 3D view.
+  // Sync lighting, appearance, bookmarks, zoom, page jumps, and personal annotations into Folio 3D view.
   useEffect(() => {
     folioViewRef.current?.setLighting(lighting);
   }, [lighting, sceneReady]);
 
   useEffect(() => {
+    folioViewRef.current?.setAppearance(appearance);
+    saveAppearance(bookId, appearance);
+  }, [appearance, bookId, sceneReady]);
+
+  useEffect(() => {
+    folioViewRef.current?.setBookmarks(annotations.bookmarks);
+  }, [annotations.bookmarks, sceneReady]);
+
+  useEffect(() => {
+    if (folioSyncedZoomRef.current === zoom) {
+      folioSyncedZoomRef.current = null;
+      return;
+    }
     folioViewRef.current?.setZoom(zoom);
   }, [zoom, sceneReady]);
 
@@ -1573,11 +1661,121 @@ export default function PrivatePdfReaderModal({
               <Icon className="h-4 w-4" aria-hidden="true" />
             </button>
           ))}
+          {mode === "3d" ? (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setBookMenuOpen((open) => !open)}
+                aria-label="Book & light settings"
+                aria-expanded={bookMenuOpen}
+                title="Book binding, paper & room lighting"
+                className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition ${
+                  bookMenuOpen ? "bg-white/20 text-white" : "text-white/75 hover:bg-white/10"
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Book &amp; light</span>
+              </button>
+              {bookMenuOpen ? (
+                <div
+                  role="dialog"
+                  aria-label="Book and light preferences"
+                  className="absolute right-0 top-full z-40 mt-2 w-64 space-y-3 rounded-xl border border-white/15 bg-[#1b1916]/95 p-3 text-xs text-white/90 shadow-2xl backdrop-blur-md"
+                >
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-medium uppercase tracking-wide text-white/50">
+                      Room lighting
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {FOLIO_LIGHT_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setLighting(opt.id)}
+                          aria-pressed={lighting === opt.id}
+                          className={`rounded-md px-2 py-1 text-left transition ${
+                            lighting === opt.id
+                              ? "bg-amber-200/20 text-amber-100 ring-1 ring-amber-200/40"
+                              : "bg-white/5 text-white/75 hover:bg-white/10"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-medium uppercase tracking-wide text-white/50">
+                      Binding
+                    </div>
+                    <div className="flex gap-1">
+                      {(["cloth", "leather"] as FolioBindingMaterial[]).map((mat) => (
+                        <button
+                          key={mat}
+                          type="button"
+                          onClick={() => setAppearance((prev) => ({ ...prev, material: mat }))}
+                          aria-pressed={appearance.material === mat}
+                          className={`flex-1 rounded-md px-2 py-1 capitalize transition ${
+                            appearance.material === mat
+                              ? "bg-white/20 text-white"
+                              : "bg-white/5 text-white/70 hover:bg-white/10"
+                          }`}
+                        >
+                          {mat}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {FOLIO_CLOTH_SWATCHES.map((swatch) => (
+                        <button
+                          key={swatch.hex}
+                          type="button"
+                          title={swatch.label}
+                          aria-label={`Binding color ${swatch.label}`}
+                          aria-pressed={appearance.cloth.toLowerCase() === swatch.hex.toLowerCase()}
+                          onClick={() => setAppearance((prev) => ({ ...prev, cloth: swatch.hex }))}
+                          style={{ backgroundColor: swatch.hex }}
+                          className={`h-5 w-5 rounded-full transition ${
+                            appearance.cloth.toLowerCase() === swatch.hex.toLowerCase()
+                              ? "ring-2 ring-white ring-offset-2 ring-offset-[#1b1916]"
+                              : "ring-1 ring-white/25 hover:scale-110"
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-medium uppercase tracking-wide text-white/50">
+                      Paper feel
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {FOLIO_PAPER_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setAppearance((prev) => ({ ...prev, paper: opt.id }))}
+                          aria-pressed={appearance.paper === opt.id}
+                          className={`rounded-md px-2 py-1 text-left transition ${
+                            appearance.paper === opt.id
+                              ? "bg-white/20 text-white"
+                              : "bg-white/5 text-white/70 hover:bg-white/10"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           <Button
             size="sm"
             variant="ghost"
             onClick={() => {
               const nextMode = mode === "3d" ? "2d" : "3d";
+              setBookMenuOpen(false);
               if (nextMode === "3d") {
                 setTool("read");
                 setLoupeEnabled(false);
@@ -1612,11 +1810,18 @@ export default function PrivatePdfReaderModal({
           onPointerCancel={(e) => finishStagePointerDrag(e, true)}
         >
           {!error && mode === "3d" ? (
-            <div
-              ref={mount3DRef}
-              data-testid="pdf-reader-3d-mount"
-              className="h-full w-full touch-none"
-            />
+            <>
+              <div
+                ref={mount3DRef}
+                data-testid="pdf-reader-3d-mount"
+                className="h-full w-full touch-none"
+              />
+              {!loading ? (
+                <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/35 px-3 py-1 text-[11px] text-white/75 backdrop-blur-sm">
+                  Drag corners to turn &middot; Scroll or double-click to zoom &middot; Press 0 to reset
+                </div>
+              ) : null}
+            </>
           ) : null}
 
           {!error && mode === "2d" ? (
@@ -1955,7 +2160,9 @@ export default function PrivatePdfReaderModal({
           <span>Previous</span>
         </Button>
         <span className="tabular-nums text-white/80">
-          Page {page} of {numPages}
+          {mode === "3d" && page > 1 && page % 2 === 0 && page < numPages
+            ? `Pages ${page}–${page + 1} of ${numPages}`
+            : `Page ${page} of ${numPages}`}
         </span>
         <Button
           size="sm"

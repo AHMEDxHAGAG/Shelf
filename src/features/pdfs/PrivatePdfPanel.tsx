@@ -217,60 +217,77 @@ export function PrivatePdfPanel({
     return null;
   }
 
-  return (
-    <section className="mt-3.5 rounded-xl border border-line/80 bg-canvas/60 p-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
-          <Lock className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
-          <span>Private Space PDF</span>
-        </div>
-        <span className="text-[11px] text-muted">Members only · Never public</span>
-      </div>
+  const resumePage = initialPage && initialPage > 1 ? initialPage : null;
 
+  return (
+    <section className="mt-4" aria-label="Private Space PDF">
       {pdf ? (
-        <div className="mt-2 space-y-2">
-          <div className="truncate text-xs text-ink/90" title={pdf.original_filename}>
-            {pdf.original_filename} · {pdf.page_count} pp · {formatSize(pdf.byte_size)}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" onClick={() => setReaderOpen(true)}>
-              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Read PDF</span>
-            </Button>
-            {canUpload ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy || uploading}
-                onClick={() => setUploadOpen((prev) => !prev)}
-              >
-                <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Replace</span>
-              </Button>
-            ) : null}
-            {canDelete ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy || uploading}
-                onClick={() => void handleDelete()}
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Delete</span>
-              </Button>
-            ) : null}
+        <div className="space-y-2.5">
+          <Button
+            variant="primary"
+            className="h-11 w-full justify-center gap-2 rounded-lg text-sm font-semibold shadow-sm"
+            onClick={() => setReaderOpen(true)}
+          >
+            <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{resumePage ? `Continue reading · p. ${resumePage}` : "Read PDF"}</span>
+          </Button>
+
+          <div className="space-y-1 px-0.5 text-[11px] leading-snug text-muted">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Lock className="h-3 w-3 shrink-0 text-muted/80" aria-hidden="true" />
+              <span className="truncate text-ink/75" title={pdf.original_filename}>
+                {pdf.original_filename}
+              </span>
+              <span className="shrink-0 tabular-nums text-muted">
+                · {pdf.page_count} pp · {formatSize(pdf.byte_size)}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-muted/85">Space members only</span>
+              {canUpload || canDelete ? (
+                <div className="flex shrink-0 items-center gap-3">
+                  {canUpload ? (
+                    <button
+                      type="button"
+                      disabled={busy || uploading}
+                      onClick={() => setUploadOpen((prev) => !prev)}
+                      className="inline-flex items-center gap-1 font-medium text-ink/70 transition-colors hover:text-ink hover:underline disabled:opacity-40"
+                    >
+                      <FileUp className="h-3 w-3" aria-hidden="true" />
+                      <span>Replace</span>
+                    </button>
+                  ) : null}
+                  {canDelete ? (
+                    <button
+                      type="button"
+                      disabled={busy || uploading}
+                      onClick={() => void handleDelete()}
+                      className="inline-flex items-center gap-1 font-medium text-muted transition-colors hover:text-red-700 hover:underline disabled:opacity-40"
+                    >
+                      <Trash2 className="h-3 w-3" aria-hidden="true" />
+                      <span>Delete</span>
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           </div>
         </div>
       ) : (
-        <div className="mt-2">
-          <Button
-            size="sm"
-            variant="ghost"
+        <div className="flex items-center justify-between gap-2 border-y border-line/60 py-2.5 text-xs">
+          <span className="inline-flex min-w-0 items-center gap-1.5 text-muted">
+            <Lock className="h-3.5 w-3.5 shrink-0 text-muted/80" aria-hidden="true" />
+            <span className="truncate">Private PDF · members only</span>
+          </span>
+          <button
+            type="button"
             onClick={() => setUploadOpen((prev) => !prev)}
+            className="inline-flex shrink-0 items-center gap-1 font-semibold text-accent transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           >
             <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Attach your own legal PDF</span>
-          </Button>
+            <span>Attach PDF</span>
+          </button>
         </div>
       )}
 

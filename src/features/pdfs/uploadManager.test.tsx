@@ -73,7 +73,7 @@ describe("persistent PDF upload manager", () => {
       />,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: /attach your own legal pdf/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /attach pdf/i }));
     const file = new File(["%PDF-1.7 dune"], "dune.pdf", { type: "application/pdf" });
     fireEvent.change(screen.getByLabelText(/choose pdf file/i), { target: { files: [file] } });
     fireEvent.click(screen.getByRole("checkbox"));
@@ -110,7 +110,8 @@ describe("persistent PDF upload manager", () => {
     });
     await waitFor(() => {
       expect(screen.getByText("Uploaded dune.pdf")).toBeInTheDocument();
-      expect(screen.getByText(/dune\.pdf · 100 pp/i)).toBeInTheDocument();
+      expect(screen.getByText("dune.pdf")).toBeInTheDocument();
+      expect(screen.getByText(/100 pp/i)).toBeInTheDocument();
     });
 
     remounted.unmount();

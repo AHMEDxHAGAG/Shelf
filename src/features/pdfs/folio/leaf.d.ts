@@ -1,23 +1,26 @@
-  export class Leaf {
-    mesh: import("three").Mesh;
-    u: {
-      leafTint: { value: import("three").Color };
-      paperSeed: { value: import("three").Vector2 };
-      [key: string]: { value: unknown };
-    };
-    k: number | null;
-    past: unknown;
-    constructor(paper: unknown);
-    become(k: number): void;
-    setPages(
-      front: import("three").Texture | null,
-      back: import("three").Texture | null,
-      inkFront: import("three").Texture | null,
-      inkBack: import("three").Texture | null,
-    ): void;
-    setPast(past: unknown, cockle?: number): void;
-    rest(rest: unknown, sd: number, H: number): void;
-    stick(rest: unknown, sd: number, H: number, over: number): void;
-    fly(chart: number, order: number): void;
-    sample(out: unknown): unknown;
-  }
+export class Leaf {
+  mesh: import("three").Mesh;
+  P: Float32Array;
+  side: number;
+  resting: boolean;
+  u: {
+    leafTint: { value: import("three").Color };
+    paperSeed: { value: import("three").Vector2 };
+    [key: string]: { value: unknown };
+  };
+  k: number | null;
+  past: unknown;
+  constructor(paper: unknown);
+  become(k: number): void;
+  setPages(
+    front: import("three").Texture | null,
+    back: import("three").Texture | null,
+    inkFront: import("three").Texture | null,
+    inkBack: import("three").Texture | null,
+  ): void;
+  setPast(past: unknown, cockle?: number): void;
+  rest(rest: unknown, sd: number, H: number): void;
+  stick(rest: unknown, sd: number, H: number, over: number): void;
+  fly(chart: number, order: number): void;
+  sample(out: unknown): unknown;
+}

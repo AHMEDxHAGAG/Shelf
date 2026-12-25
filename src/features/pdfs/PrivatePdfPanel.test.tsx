@@ -66,7 +66,7 @@ describe("PrivatePdfPanel", () => {
       />,
     );
 
-    const attachBtn = await screen.findByRole("button", { name: /attach your own legal pdf/i });
+    const attachBtn = await screen.findByRole("button", { name: /attach pdf/i });
     fireEvent.click(attachBtn);
 
     const fileInput = screen.getByLabelText(/choose pdf file/i);
@@ -99,7 +99,8 @@ describe("PrivatePdfPanel", () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText(/book\.pdf · 42 pp/i)).toBeInTheDocument();
+      expect(screen.getByText("book.pdf")).toBeInTheDocument();
+      expect(screen.getByText(/42 pp/i)).toBeInTheDocument();
     });
   });
 });
