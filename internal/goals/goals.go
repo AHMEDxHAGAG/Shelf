@@ -2,6 +2,7 @@ package goals
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"sort"
 	"strconv"
@@ -44,6 +45,16 @@ type GoalsSummary struct {
 	MonthlyCounts     []MonthlyCount `json:"monthly_counts"`
 	Goals             []ReadingGoal  `json:"goals"`
 	Runs              []ReadingRun   `json:"runs"`
+}
+
+type optional[T any] struct {
+	present bool
+	value   *T
+}
+
+func (o *optional[T]) UnmarshalJSON(data []byte) error {
+	o.present = true
+	return json.Unmarshal(data, &o.value)
 }
 
 type routes struct{ database *db.DB }
@@ -162,12 +173,14 @@ func (r routes) summary(w http.ResponseWriter, req *http.Request) {
 			return err
 		}
 
-		// Load explicit reading runs (re-reads & editable dates).
+		// Load explicit reading runs (re-reads & editable dates) for active spaces and active books only.
 		rrows, err := tx.Query(ctx, `
-			SELECT id, space_id, book_id, started_at, finished_at, created_at, updated_at
-			FROM shelf.reading_runs
-			WHERE user_id = $1
-			ORDER BY finished_at DESC NULLS FIRST, created_at DESC
+			SELECT rr.id, rr.space_id, rr.book_id, rr.started_at, rr.finished_at, rr.created_at, rr.updated_at
+			FROM shelf.reading_runs rr
+			JOIN shelf.members m ON m.space_id = rr.space_id AND m.user_id = rr.user_id AND m.left_at IS NULL
+			JOIN shelf.books b ON b.space_id = rr.space_id AND b.id = rr.book_id AND b.active
+			WHERE rr.user_id = $1
+			ORDER BY rr.finished_at DESC NULLS FIRST, rr.created_at DESC
 			LIMIT 500`, sub)
 		if err != nil {
 			return err
@@ -205,6 +218,7 @@ func (r routes) summary(w http.ResponseWriter, req *http.Request) {
 			SELECT t.space_id, t.book_id,
 				coalesce(max(cc.checked_at), t.updated_at)
 			FROM shelf.tracking t
+			JOIN shelf.members m ON m.space_id = t.space_id AND m.user_id = t.user_id AND m.left_at IS NULL
 			JOIN shelf.books b ON b.space_id = t.space_id AND b.id = t.book_id AND b.active
 			LEFT JOIN shelf.chapter_checks cc
 				ON cc.space_id = t.space_id AND cc.user_id = t.user_id AND cc.book_id = t.book_id
@@ -238,9 +252,11 @@ func (r routes) summary(w http.ResponseWriter, req *http.Request) {
 
 		// Add chapter check dates for accurate daily reading streaks.
 		crows, err := tx.Query(ctx, `
-			SELECT DISTINCT (checked_at AT TIME ZONE 'UTC')::date
-			FROM shelf.chapter_checks
-			WHERE user_id = $1 AND checked_at >= now() - interval '400 days'
+			SELECT DISTINCT (cc.checked_at AT TIME ZONE 'UTC')::date
+			FROM shelf.chapter_checks cc
+			JOIN shelf.members m ON m.space_id = cc.space_id AND m.user_id = cc.user_id AND m.left_at IS NULL
+			JOIN shelf.books b ON b.space_id = cc.space_id AND b.id = cc.book_id AND b.active
+			WHERE cc.user_id = $1 AND cc.checked_at >= now() - interval '400 days'
 			ORDER BY 1 DESC`, sub)
 		if err != nil {
 			return err
@@ -288,6 +304,9 @@ func (r routes) upsertGoal(w http.ResponseWriter, req *http.Request) {
 	sub := auth.Subject(req.Context())
 	var saved ReadingGoal
 	err := r.database.Transaction(req.Context(), pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
+		if err := auth.RequireProfile(ctx, tx, sub); err != nil {
+			return err
+		}
 		return tx.QueryRow(ctx, `
 			INSERT INTO shelf.reading_goals (user_id, year, target_books, updated_at)
 			VALUES ($1, $2, $3, now())
@@ -386,33 +405,60 @@ func (r routes) updateRun(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	var input struct {
-		StartedAt  *string `json:"started_at"`
-		FinishedAt *string `json:"finished_at"`
+		StartedAt  optional[string] `json:"started_at"`
+		FinishedAt optional[string] `json:"finished_at"`
 	}
 	if err := httpx.DecodeJSON(w, req, &input); err != nil {
 		httpx.WriteError(w, req, err)
 		return
 	}
-	started, okS := parseDate(input.StartedAt)
-	finished, okF := parseDate(input.FinishedAt)
-	if !okS || !okF {
-		httpx.WriteError(w, req, httpx.Invalid("started_at", "finished_at"))
-		return
+	var started, finished *time.Time
+	if input.StartedAt.present {
+		var ok bool
+		started, ok = parseDate(input.StartedAt.value)
+		if !ok {
+			httpx.WriteError(w, req, httpx.Invalid("started_at"))
+			return
+		}
 	}
-	if started != nil && finished != nil && finished.Before(*started) {
-		httpx.WriteError(w, req, httpx.Invalid("finished_at"))
-		return
+	if input.FinishedAt.present {
+		var ok bool
+		finished, ok = parseDate(input.FinishedAt.value)
+		if !ok {
+			httpx.WriteError(w, req, httpx.Invalid("finished_at"))
+			return
+		}
 	}
 	sub := auth.Subject(req.Context())
 	var updated ReadingRun
 	err = r.database.Transaction(req.Context(), pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
+		var existingStart, existingFinish *time.Time
+		if err := tx.QueryRow(ctx, `
+			SELECT started_at, finished_at
+			FROM shelf.reading_runs
+			WHERE id = $1 AND user_id = $2
+			FOR UPDATE`, runID, sub).
+			Scan(&existingStart, &existingFinish); err != nil {
+			return err
+		}
+		mergedStart := existingStart
+		if input.StartedAt.present {
+			mergedStart = started
+		}
+		mergedFinish := existingFinish
+		if input.FinishedAt.present {
+			mergedFinish = finished
+		}
+		if mergedStart != nil && mergedFinish != nil && mergedFinish.Before(*mergedStart) {
+			return httpx.Invalid("finished_at")
+		}
 		var sOut, fOut *time.Time
 		if err := tx.QueryRow(ctx, `
 			UPDATE shelf.reading_runs
 			SET started_at = $3, finished_at = $4, updated_at = now()
 			WHERE id = $1 AND user_id = $2
 			RETURNING id, space_id, book_id, started_at, finished_at, created_at, updated_at`,
-			runID, sub, started, finished).
+			runID, sub, mergedStart, mergedFinish).
 			Scan(&updated.ID, &updated.SpaceID, &updated.BookID, &sOut, &fOut, &updated.CreatedAt, &updated.UpdatedAt); err != nil {
 			return err
 		}

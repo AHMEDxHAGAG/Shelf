@@ -182,6 +182,28 @@ func TestGoalsAndRereadsIntegration(t *testing.T) {
 		t.Fatalf("invalid PATCH run = %d, want 422", rec.Code)
 	}
 
+	// Partial PATCH preserves omitted started_at and validates merged date order (#181).
+	if rec := doJSON(me, http.MethodPatch, "/api/v1/me/reading-runs/"+run1.ID.String(), `{"finished_at":"2025-12-31"}`); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("partial PATCH before existing started_at = %d, want 422", rec.Code)
+	}
+	patchRec := doJSON(me, http.MethodPatch, "/api/v1/me/reading-runs/"+run1.ID.String(), `{"finished_at":"2026-01-20"}`)
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("partial PATCH finished_at = %d: %s", patchRec.Code, patchRec.Body.String())
+	}
+	var patched ReadingRun
+	if err := json.Unmarshal(patchRec.Body.Bytes(), &patched); err != nil {
+		t.Fatal(err)
+	}
+	if patched.StartedAt == nil || *patched.StartedAt != "2026-01-01" || patched.FinishedAt == nil || *patched.FinishedAt != "2026-01-20" {
+		t.Fatalf("partial PATCH lost omitted field: %+v", patched)
+	}
+
+	// Unsynced user gets 404 (not 500 FK violation) on PUT goal (#181).
+	ghost := testHandler(database, "unsynced-profile-user")
+	if rec := doJSON(ghost, http.MethodPut, "/api/v1/me/reading-goals/2026", `{"target_books":12}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("unsynced PUT goal = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+
 	// Summary shows target 24, 2 finished reads (re-read counted), Jan=1, Jun=1.
 	sumRec := doJSON(me, http.MethodGet, "/api/v1/me/reading-goals?year=2026", "")
 	if sumRec.Code != http.StatusOK {
@@ -196,6 +218,47 @@ func TestGoalsAndRereadsIntegration(t *testing.T) {
 	}
 	if summary.MonthlyCounts[0].Count != 1 || summary.MonthlyCounts[5].Count != 1 {
 		t.Fatalf("unexpected monthly counts: %+v", summary.MonthlyCounts)
+	}
+
+	// Trashed books and left spaces are excluded from goals summary (#181).
+	if _, err := database.Exec(ctx, `UPDATE shelf.books SET deleted_at = now(), deleted_by = $3 WHERE space_id = $1 AND id = $2`, spaceID, bookID, userID); err != nil {
+		t.Fatal(err)
+	}
+	trashedSumRec := doJSON(me, http.MethodGet, "/api/v1/me/reading-goals?year=2026", "")
+	if trashedSumRec.Code != http.StatusOK {
+		t.Fatalf("GET summary after trash = %d: %s", trashedSumRec.Code, trashedSumRec.Body.String())
+	}
+	var trashedSummary GoalsSummary
+	if err := json.Unmarshal(trashedSumRec.Body.Bytes(), &trashedSummary); err != nil {
+		t.Fatal(err)
+	}
+	if trashedSummary.FinishedThisYear != 0 || len(trashedSummary.Runs) != 0 {
+		t.Fatalf("trashed book leaked into goals summary: %+v", trashedSummary)
+	}
+	if _, err := database.Exec(ctx, `UPDATE shelf.books SET deleted_at = NULL, deleted_by = NULL WHERE space_id = $1 AND id = $2`, spaceID, bookID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(ctx, `
+		INSERT INTO shelf.members (space_id, user_id, is_owner, can_add_books, can_edit_books, can_delete_books, can_invite, can_track_progress)
+		VALUES ($1,$2,true,true,true,true,true,true)`, spaceID, otherID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(ctx, `UPDATE shelf.spaces SET owner_witness = $2 WHERE id = $1`, spaceID, otherID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(ctx, `UPDATE shelf.members SET is_owner = false, left_at = now() WHERE space_id = $1 AND user_id = $2`, spaceID, userID); err != nil {
+		t.Fatal(err)
+	}
+	leftSumRec := doJSON(me, http.MethodGet, "/api/v1/me/reading-goals?year=2026", "")
+	if leftSumRec.Code != http.StatusOK {
+		t.Fatalf("GET summary after leaving space = %d: %s", leftSumRec.Code, leftSumRec.Body.String())
+	}
+	var leftSummary GoalsSummary
+	if err := json.Unmarshal(leftSumRec.Body.Bytes(), &leftSummary); err != nil {
+		t.Fatal(err)
+	}
+	if leftSummary.FinishedThisYear != 0 || len(leftSummary.Runs) != 0 {
+		t.Fatalf("left space leaked into goals summary: %+v", leftSummary)
 	}
 
 	// Delete run and goal.

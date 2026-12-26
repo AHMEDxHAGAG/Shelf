@@ -195,6 +195,9 @@ func (r routes) startSession(w http.ResponseWriter, req *http.Request) {
 
 	var created Session
 	err := r.database.Transaction(req.Context(), pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
+		if err := auth.RequireProfile(ctx, tx, sub); err != nil {
+			return err
+		}
 		spaceID := body.SpaceID
 		if spaceID != nil {
 			if _, err := policy.Require(ctx, tx, *spaceID, sub, policy.Membership); err != nil {

@@ -391,4 +391,12 @@ func TestSpaceLeaderboardPrivacyAndZeroLabelLeakage(t *testing.T) {
 	if len(lb.Entries) != 1 || lb.Entries[0].UserID != "user_alice" {
 		t.Fatalf("expected only Alice after Bob opted out, got %+v", lb.Entries)
 	}
+
+	// Unsynced user gets 404 (not 500 FK violation) when starting a study session (#181).
+	rec = doReq(t, handler, http.MethodPost, "/api/v1/study/sessions", "user_unsynced_profile", map[string]any{
+		"label": "Focus",
+	})
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unsynced startSession status = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
 }
