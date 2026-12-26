@@ -29,11 +29,12 @@ const (
 var sessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 
 type Pose struct {
-	X    *float64 `json:"x"`
-	Z    *float64 `json:"z"`
-	Yaw  *float64 `json:"yaw"`
-	Zone string   `json:"zone"`
-	Seat *int     `json:"seat,omitempty"`
+	X        *float64 `json:"x"`
+	Z        *float64 `json:"z"`
+	Yaw      *float64 `json:"yaw"`
+	Zone     string   `json:"zone"`
+	Seat     *int     `json:"seat,omitempty"`
+	Carrying bool     `json:"carrying,omitempty"`
 }
 
 func (p *Pose) valid() bool {

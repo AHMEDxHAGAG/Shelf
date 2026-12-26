@@ -1,13 +1,19 @@
 package presence
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
 
 func TestPoseAndMessageBounds(t *testing.T) {
 	x, z, yaw, seat := 6.15, 2.88, -1.5, 19
-	pose := &Pose{X: &x, Z: &z, Yaw: &yaw, Zone: "desks", Seat: &seat}
+	pose := &Pose{X: &x, Z: &z, Yaw: &yaw, Zone: "desks", Seat: &seat, Carrying: true}
+	raw, err := json.Marshal(pose)
+	var received Pose
+	if err != nil || json.Unmarshal(raw, &received) != nil || !received.Carrying {
+		t.Fatal("carried book flag did not survive JSON round-trip")
+	}
 	if !pose.valid() || !(*Pose)(nil).valid() {
 		t.Fatal("valid or legacy pose rejected")
 	}
