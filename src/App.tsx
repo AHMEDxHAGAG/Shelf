@@ -1925,7 +1925,10 @@ function SpaceWorkspace({
           </Suspense>
         </Dialog>
       )}
-      <div hidden={fullPageBookDetail}>
+      <div
+        hidden={fullPageBookDetail}
+        className={!fullPageBookDetail && fullBleedLibrary ? "flex flex-1 min-h-0 w-full flex-col" : undefined}
+      >
         {!indexView ? (
           <LiveLibraryView
             readingBookId={inLibraryDesk ? selectedBookId : null}
