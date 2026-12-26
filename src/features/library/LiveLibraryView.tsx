@@ -807,11 +807,30 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             </span>
           </button>
 
-          {/* Library / Index switch */}
+          {/* Compact running Study Timer pill (visible on desktop & mobile whenever a session is active) */}
+          {hasActiveStudySession && (
+            <button
+              type="button"
+              onClick={onOpenStudy}
+              aria-label={`Study timer, ${formatClock(studyElapsedSeconds)}`}
+              title="Open Study timer"
+              className="library-plaque library-pill-btn border-accent/40 text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              {studyRunning ? (
+                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-accent animate-pulse" />
+              ) : (
+                <Timer size={14} aria-hidden="true" />
+              )}
+              <span className="font-mono text-xs font-semibold tabular-nums">
+                {formatClock(studyElapsedSeconds)}
+              </span>
+            </button>
+          )}
+
+          {/* Library / Index switch (directly accessible on both desktop and mobile) */}
           <SegmentedControl
             ariaLabel="Collection view"
             surface="floating"
-            className="library-desktop-only"
             value={indexView ? "index" : "shelf"}
             onChange={(next) => onViewChange(next)}
             options={[
@@ -821,6 +840,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                 ariaLabel: "Library view",
                 icon: <Library size={14} aria-hidden="true" />,
                 keyShortcuts: "v",
+                hideLabelOnMobile: true,
               },
               {
                 value: "index",
@@ -828,6 +848,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                 ariaLabel: "Index view",
                 icon: <List size={14} aria-hidden="true" />,
                 keyShortcuts: "v",
+                hideLabelOnMobile: true,
               },
             ]}
           />
@@ -891,8 +912,46 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
         </div>
       </div>
 
-      {/* Middle HUD slot: Fallback / Error Banner (keeps Index, Add, Resume, and Retry usable) */}
-      <div className="library-hud-middle">
+      {/* Middle HUD slot: Active-filter chip + Fallback / Error Banner */}
+      <div className="library-hud-middle gap-2">
+        {hasFilters && (
+          <div
+            role="status"
+            aria-label="Active catalog filters"
+            className="library-plaque inline-flex max-w-full flex-wrap items-center gap-2 rounded-full px-3 py-1.5 text-xs text-ink"
+          >
+            <span className="truncate font-medium">
+              {(() => {
+                const parts: string[] = [];
+                const activeCol = collections.find((c) => c.id === collectionFilter);
+                if (activeCol) parts.push(`Collection: ${activeCol.name}`);
+                if (tagFilter !== "all") parts.push(`#${tagFilter}`);
+                if (statusFilter !== "all") {
+                  parts.push(
+                    statusFilter === "untracked"
+                      ? "Not tracking"
+                      : READING_STATUS_META[statusFilter].label,
+                  );
+                }
+                if (readerFilter === "active") parts.push("Active readers");
+                else if (readerFilter !== "all") parts.push(membersById[readerFilter]?.profile.display_name ?? "Member");
+                if (noChaptersOnly) parts.push("No chapters");
+                if (query.trim()) parts.push(`“${query.trim()}”`);
+                const matchLabel = filteredBooks ? `${filteredBooks.length} ${filteredBooks.length === 1 ? "match" : "matches"}` : "";
+                return parts.length > 0 ? `${parts.join(" · ")}${matchLabel ? ` (${matchLabel})` : ""}` : matchLabel || "Filtered";
+              })()}
+            </span>
+            <button
+              type="button"
+              onClick={onClearAllFilters}
+              aria-label="Clear active filters"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-accent/12 px-2 py-0.5 text-[11px] font-semibold text-accent hover:bg-accent/20 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+            >
+              <X size={12} aria-hidden="true" />
+              <span>Clear</span>
+            </button>
+          </div>
+        )}
         {roomFailed && (
           <div role="alert" className="library-plaque library-status-banner space-y-2">
             <div className="flex items-start justify-between gap-3">

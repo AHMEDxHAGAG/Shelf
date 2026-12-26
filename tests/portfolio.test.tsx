@@ -746,14 +746,15 @@ describe("PortfolioPage — public mode", () => {
     render(<PortfolioPage mode="self" onOpenBook={onOpenBook} />);
     await screen.findByRole("heading", { level: 1, name: "Custom Ada" });
 
-    // 1. Toggle Currently Reading shelf publicly
-    fireEvent.click(screen.getByRole("switch", { name: /show currently reading shelf publicly/i }));
+    // 1. Open Privacy controls via overflow menu and toggle Currently Reading + space visibility
+    fireEvent.click(screen.getByRole("button", { name: "Portfolio options" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /privacy/i }));
+    fireEvent.click(screen.getByRole("switch", { name: /show currently reading publicly/i }));
     await waitFor(() => {
       expect(patchBodies[0]).toEqual({ version: "3", show_currently_reading: true });
     });
 
-    // 2. Open Privacy controls drawer and toggle space visibility + stats
-    fireEvent.click(screen.getByRole("button", { name: /privacy/i }));
+    // 2. Toggle space visibility inside the Privacy drawer
     fireEvent.click(screen.getByRole("switch", { name: /include private diary on public portfolio/i }));
     await waitFor(() => {
       expect(patchBodies[1]).toEqual({ version: "4", hidden_space_ids: [spaceB] });

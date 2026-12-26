@@ -785,7 +785,8 @@ describe("Issue #6 — Personal reading history CSV export", () => {
     });
 
     render(<PortfolioPage mode="self" />);
-    const downloadBtn = await screen.findByRole("button", { name: "Download CSV" });
+    fireEvent.click(await screen.findByRole("button", { name: "Portfolio options" }));
+    const downloadBtn = await screen.findByRole("menuitem", { name: "Download CSV" });
     expect(downloadBtn).toBeEnabled();
 
     fireEvent.click(downloadBtn);
@@ -811,7 +812,8 @@ describe("Issue #6 — Personal reading history CSV export", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(emptyPortfolio)));
 
     const { unmount } = render(<PortfolioPage mode="self" />);
-    const downloadBtn = await screen.findByRole("button", { name: "Download CSV" });
+    fireEvent.click(await screen.findByRole("button", { name: "Portfolio options" }));
+    const downloadBtn = await screen.findByRole("menuitem", { name: "Download CSV" });
     expect(downloadBtn).toBeDisabled();
     expect(downloadBtn).toHaveAttribute("title", "No finished books to export yet");
 

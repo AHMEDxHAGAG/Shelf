@@ -23,6 +23,7 @@ import {
   Library,
   Link2,
   Lock,
+  MoreHorizontal,
   Pencil,
   Pin,
   PinOff,
@@ -354,11 +355,6 @@ function EditProfileDialog({
   const [draftHandle, setDraftHandle] = useState(portfolio.handle ?? "");
   const [draftBio, setDraftBio] = useState(portfolio.bio ?? "");
   const [draftPublic, setDraftPublic] = useState(portfolio.portfolio_public);
-  const [draftShowReading, setDraftShowReading] = useState(
-    portfolio.show_currently_reading ?? false,
-  );
-  const [draftShowStats, setDraftShowStats] = useState(portfolio.show_stats ?? true);
-  const [draftShowDates, setDraftShowDates] = useState(portfolio.show_dates ?? true);
   const [handleError, setHandleError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -393,9 +389,6 @@ function EditProfileDialog({
     setDraftHandle(portfolio.handle ?? "");
     setDraftBio(portfolio.bio ?? "");
     setDraftPublic(portfolio.portfolio_public);
-    setDraftShowReading(portfolio.show_currently_reading ?? false);
-    setDraftShowStats(portfolio.show_stats ?? true);
-    setDraftShowDates(portfolio.show_dates ?? true);
     setHandleError(null);
     setFormError(null);
     setResetNotice(null);
@@ -558,12 +551,6 @@ function EditProfileDialog({
       return;
     }
 
-    const privacyChanged =
-      (portfolio.show_currently_reading !== undefined &&
-        draftShowReading !== portfolio.show_currently_reading) ||
-      (portfolio.show_stats !== undefined && draftShowStats !== portfolio.show_stats) ||
-      (portfolio.show_dates !== undefined && draftShowDates !== portfolio.show_dates);
-
     const body: UpdatePortfolio = {
       ...(portfolio.version ? { version: portfolio.version } : {}),
       ...(name !== portfolio.display_name ? { display_name: name } : {}),
@@ -575,13 +562,6 @@ function EditProfileDialog({
       handle: normalizedHandle.length > 0 ? normalizedHandle : null,
       bio: trimmedBio.length > 0 ? trimmedBio : null,
       portfolio_public: draftPublic,
-      ...(privacyChanged
-        ? {
-            show_currently_reading: draftShowReading,
-            show_stats: draftShowStats,
-            show_dates: draftShowDates,
-          }
-        : {}),
     };
 
     savingRef.current = true;
@@ -810,51 +790,6 @@ function EditProfileDialog({
                 disabled={busy}
                 ariaLabel="Public portfolio"
                 onToggle={() => setDraftPublic((current) => !current)}
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-4">
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-ink">Show currently reading publicly</p>
-                <p className="mt-0.5 text-xs leading-relaxed text-muted">
-                  Display books you are actively reading on your public page.
-                </p>
-              </div>
-              <PortfolioSwitch
-                checked={draftShowReading}
-                disabled={busy}
-                ariaLabel="Show currently reading publicly"
-                onToggle={() => setDraftShowReading((current) => !current)}
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-4">
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-ink">Show reading stats publicly</p>
-                <p className="mt-0.5 text-xs leading-relaxed text-muted">
-                  Share totals for finished books, pages, and chapters.
-                </p>
-              </div>
-              <PortfolioSwitch
-                checked={draftShowStats}
-                disabled={busy}
-                ariaLabel="Show reading stats publicly"
-                onToggle={() => setDraftShowStats((current) => !current)}
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-4">
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-ink">Show completion dates publicly</p>
-                <p className="mt-0.5 text-xs leading-relaxed text-muted">
-                  Display months, years, and recent reading timestamps.
-                </p>
-              </div>
-              <PortfolioSwitch
-                checked={draftShowDates}
-                disabled={busy}
-                ariaLabel="Show completion dates publicly"
-                onToggle={() => setDraftShowDates((current) => !current)}
               />
             </div>
           </div>
@@ -1133,12 +1068,36 @@ export function PortfolioPage({
   const [editOpen, setEditOpen] = useState(false);
   const [editFocusField, setEditFocusField] = useState<"handle" | "bio">("handle");
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const csvTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const editTriggerRef = useRef<HTMLElement | null>(null);
   const settingsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    function onPointerDown(event: MouseEvent) {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMoreMenuOpen(false);
+        settingsTriggerRef.current?.focus();
+      }
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [moreMenuOpen]);
 
   const trimmedPublicHandle = handle?.trim().toLowerCase() ?? "";
 
@@ -1604,54 +1563,11 @@ export function PortfolioPage({
                       ) : null}
                     </>
                   ) : (
-                    <>
-                      <span className="inline-flex items-center gap-1.5 px-1 text-xs font-medium text-muted">
-                        <Lock className="h-3 w-3" aria-hidden="true" />
-                        <span>Private</span>
-                      </span>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={isMutating}
-                        onClick={() => handleTogglePublic(true)}
-                        className="min-h-9 shrink-0 px-3 text-xs"
-                      >
-                        {isMutating ? "Publishing…" : "Publish & share"}
-                      </Button>
-                    </>
+                    <span className="inline-flex items-center gap-1.5 px-1 text-xs font-medium text-muted">
+                      <Lock className="h-3 w-3" aria-hidden="true" />
+                      <span>Private</span>
+                    </span>
                   )}
-
-                  <Button
-                    variant={privacyOpen ? "primary" : "secondary"}
-                    size="sm"
-                    aria-expanded={privacyOpen}
-                    onClick={() => setPrivacyOpen((open) => !open)}
-                    className="min-h-9 shrink-0 px-3 text-xs"
-                  >
-                    <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Privacy</span>
-                    {privacyBadgeCount > 0 ? (
-                      <span className="ml-0.5 rounded-full bg-ink/10 px-1.5 text-[10px] tabular-nums">
-                        {privacyBadgeCount}
-                      </span>
-                    ) : null}
-                  </Button>
-
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={finishedBooks.length === 0}
-                    title={
-                      finishedBooks.length === 0
-                        ? "No finished books to export yet"
-                        : "Download your finished books as CSV"
-                    }
-                    onClick={handleDownloadCsv}
-                    className="min-h-9 shrink-0 px-3 text-xs"
-                  >
-                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Download CSV</span>
-                  </Button>
 
                   <Button
                     variant="secondary"
@@ -1663,16 +1579,90 @@ export function PortfolioPage({
                     <span>Edit profile</span>
                   </Button>
 
-                  <Button
-                    ref={settingsTriggerRef}
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setSettingsOpen(true)}
-                    className="min-h-9 shrink-0 px-2.5 text-xs text-muted hover:text-ink"
-                  >
-                    <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Account settings</span>
-                  </Button>
+                  <div ref={moreMenuRef} className="relative">
+                    <Button
+                      ref={settingsTriggerRef}
+                      variant={moreMenuOpen || privacyOpen ? "primary" : "secondary"}
+                      size="sm"
+                      aria-label="Portfolio options"
+                      aria-haspopup="menu"
+                      aria-expanded={moreMenuOpen}
+                      onClick={() => setMoreMenuOpen((open) => !open)}
+                      className="min-h-9 shrink-0 px-2.5 text-xs"
+                    >
+                      <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                      <span>More</span>
+                      {privacyBadgeCount > 0 ? (
+                        <span className="ml-0.5 rounded-full bg-ink/10 px-1.5 text-[10px] tabular-nums">
+                          {privacyBadgeCount}
+                        </span>
+                      ) : null}
+                    </Button>
+
+                    {moreMenuOpen ? (
+                      <div
+                        role="menu"
+                        aria-label="Portfolio options"
+                        className="shelf-menu absolute right-0 top-full z-[var(--z-dropdown)] mt-1.5 w-52 rounded-xl border border-line bg-surface p-1.5 shadow-[var(--shelf-shadow-menu)]"
+                      >
+                        <Button
+                          role="menuitem"
+                          variant="ghost"
+                          size="sm"
+                          aria-pressed={privacyOpen}
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            setPrivacyOpen((open) => !open);
+                          }}
+                          className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
+                        >
+                          <SlidersHorizontal className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
+                          <span>Privacy</span>
+                          {privacyBadgeCount > 0 ? (
+                            <span className="ml-auto rounded-full bg-ink/10 px-1.5 text-[10px] tabular-nums">
+                              {privacyBadgeCount}
+                            </span>
+                          ) : null}
+                        </Button>
+
+                        <Button
+                          role="menuitem"
+                          variant="ghost"
+                          size="sm"
+                          disabled={finishedBooks.length === 0}
+                          title={
+                            finishedBooks.length === 0
+                              ? "No finished books to export yet"
+                              : "Download your finished books as CSV"
+                          }
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            handleDownloadCsv();
+                          }}
+                          className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
+                        >
+                          <Download className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
+                          <span>Download CSV</span>
+                        </Button>
+
+                        <div className="my-1 border-t border-line/80" />
+
+                        <Button
+                          role="menuitem"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            setSettingsOpen(true);
+                          }}
+                          className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
+                        >
+                          <Settings className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
+                          <span>Account settings</span>
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
               ) : null}
             </div>
@@ -1975,20 +1965,6 @@ export function PortfolioPage({
                       </span>
                     ) : null}
                   </div>
-
-                  {mode === "self" ? (
-                    <div className="inline-flex items-center gap-2.5 rounded-lg border border-line/85 bg-surface/75 px-3 py-1.5">
-                      <span className="text-xs font-medium text-ink">Public</span>
-                      <PortfolioSwitch
-                        checked={portfolio.show_currently_reading ?? false}
-                        disabled={isMutating}
-                        ariaLabel="Show currently reading shelf publicly"
-                        onToggle={() =>
-                          handleToggleShowCurrentlyReading(!(portfolio.show_currently_reading ?? false))
-                        }
-                      />
-                    </div>
-                  ) : null}
                 </div>
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">

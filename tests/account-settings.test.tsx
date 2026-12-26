@@ -277,7 +277,9 @@ describe("AccountSettingsDialog", () => {
       </AuthProvider>,
     );
 
-    const openBtn = await screen.findByRole("button", { name: "Account settings" });
+    const moreBtn = await screen.findByRole("button", { name: "Portfolio options" });
+    fireEvent.click(moreBtn);
+    const openBtn = await screen.findByRole("menuitem", { name: "Account settings" });
     fireEvent.click(openBtn);
 
     const dialog = screen.getByRole("dialog", { name: "Account settings" });
