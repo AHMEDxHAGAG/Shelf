@@ -652,7 +652,7 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
 });
 
 describe("useRoomPresence", () => {
-  const response = { data: { members: [], server_time: "now", ttl_seconds: 45 } } as never;
+  const response = { data: { members: [], server_time: "now", lease_ttl_seconds: 45 } } as never;
   const failure = (status: number) => new ApiError(
     new Response(null, { status, headers: { "Retry-After": "7" } }),
     { code: "unexpected_response", message: "Presence failed" },
@@ -704,6 +704,25 @@ describe("useRoomPresence", () => {
     await advance(1);
     expect(put).toHaveBeenCalledTimes(3);
     expect(put.mock.calls[2]?.[1]).toMatchObject({ body: { pose: { x: 7 } } });
+  });
+
+  it("keeps voice on a tab switch and an isolated failed heartbeat, then stops on removal", async () => {
+    vi.useFakeTimers();
+    const remove = vi.spyOn(api, "DELETE").mockResolvedValue(response);
+    vi.spyOn(api, "GET").mockResolvedValue(response);
+    const put = vi.spyOn(api, "PUT").mockResolvedValueOnce(response)
+      .mockRejectedValueOnce(failure(503)).mockRejectedValueOnce(failure(403));
+    const { result } = renderHook(() => useRoomPresence({ spaceId: "s", enabled: true }));
+    await advance(1);
+    act(() => result.current.share?.({ voice: "voice-session", mic: true }));
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    fireEvent(document, new Event("visibilitychange"));
+    expect(remove).not.toHaveBeenCalled();
+    await advance(15000);
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(result.current.status).toBe("live");
+    await advance(15000);
+    expect(result.current.status).toBe("unavailable");
   });
 
   it("aborts pre-hide movement and ignores late responses from an old session", async () => {
@@ -835,7 +854,7 @@ it("keeps a live microphone and playback settings on entering and leaving a PDF"
 
   try {
     const room = renderHook(useAudio, { initialProps: false });
-    await act(async () => { room.result.current.join(); });
+    expect(room.result.current.mic).toBe(false);
     const id = room.result.current.voiceId;
     expect(id).toBeDefined();
     expect(getUserMedia).not.toHaveBeenCalled();
@@ -853,14 +872,29 @@ it("keeps a live microphone and playback settings on entering and leaving a PDF"
       expect(track.stop).not.toHaveBeenCalled();
       expect(getUserMedia).toHaveBeenCalledTimes(1);
     }
+    vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    fireEvent(document, new Event("visibilitychange"));
+    expect(room.result.current).toMatchObject({ voiceId: id, mic: true });
+    expect(track.stop).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
     act(() => { room.result.current.leave(); });
+    room.rerender(true);
+    expect(room.result.current.voiceId).toBeUndefined();
     expect(track.stop).toHaveBeenCalledTimes(1);
     room.unmount();
 
     const reopened = renderHook(useAudio, { initialProps: false });
     expect(reopened.result.current).toMatchObject({ voiceId: undefined, mic: false, silent: true, volume: 0.67 });
     expect(reopened.result.current.muted).toEqual(new Set(["other-reader"]));
+    act(() => { reopened.result.current.join(); });
+    expect(reopened.result.current.voiceId).toBeDefined();
+    expect(reopened.result.current.mic).toBe(false);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
     reopened.unmount();
+    const fresh = renderHook(useAudio, { initialProps: false });
+    expect(fresh.result.current.voiceId).toBeDefined();
+    expect(fresh.result.current.mic).toBe(false);
+    fresh.unmount();
   } finally {
     cleanup();
     localStorage.removeItem("shelf.room.audio.voice-test-reader.voice-test-space");

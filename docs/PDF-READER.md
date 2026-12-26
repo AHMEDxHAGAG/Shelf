@@ -10,6 +10,8 @@ Tracks [Shelf issue #54](https://github.com/AHMEDxHAGAG/Shelf/issues/54).
 
 ## Implemented scope
 
+Shelf uses the PDF.js compatibility build for both the UI and the range worker. This includes browsers without native Map upsert methods. Members who join after an upload can open that PDF immediately. Empty accessible editions return 204 for metadata. Unknown editions and requests without membership remain unavailable.
+
 The animated reader adapts [Folio](https://github.com/proclus381/folio) under GPLv3. It uses Three.js, PDF.js and pdf-lib. See the [source and asset credits](../THIRD_PARTY_NOTICES.md).
 - **Relational schema:**
   - `db/migrations/0007_edition_pdfs.{up,down}.sql`:

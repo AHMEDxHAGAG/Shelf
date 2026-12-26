@@ -8,7 +8,7 @@ Shelf is a multiplayer study library. Walk through the room with friends, carry 
 
 Open a shelf, pick a book and choose a chair marker to walk there and sit. Use WASD or the arrow keys to move, drag to look around and use the nearby action button to interact. Select **Look around** at a desk to hide the controls. Use the return button or Escape to bring them back. You can also sit without a book and set a study status.
 
-Join voice from the header. The mic stays in its current state while you read. Open **More → Library guide** to replay the walkthrough. The development branch is `stage`. Each version on `production` combines the changes for one release.
+You join voice automatically with your microphone muted. Use the header mic to speak. It stays on while you read or switch tabs. Choose **People → Leave voice** to opt out for that room on this browser. Use **Join voice** in the header to return muted. Open **More → Library guide** to replay the walkthrough. The development branch is `stage`. Each version on `production` combines the changes for one release.
 
 ## Overview
 
@@ -184,6 +184,8 @@ Migration `0002_cover_attempts` passed an up, down, and up rehearsal on Neon `pr
 
 ## Third-Party Notices
 
-Private PDF reader implementation and deployment requirements are documented in [docs/PDF-READER.md](./docs/PDF-READER.md). Private PDF uploads and reading remain disabled (HTTP 503) unless dedicated `PDF_STORAGE_*` credentials are configured.
+Shelf production is configured for private PDF uploads and reading. Active space members can open PDFs uploaded before they joined. Removing membership blocks subsequent reads.
+
+For self-hosting, configure dedicated private object storage using [the PDF setup guide](docs/PDF-READER.md). Uploads and content requests return HTTP 503 without it.
 
 See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for license texts and attribution for adapted bookshelf references and bundled frontend dependencies.

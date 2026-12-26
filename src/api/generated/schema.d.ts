@@ -6450,6 +6450,13 @@ export interface operations {
                     "application/json": components["schemas"]["EditionPDF"];
                 };
             };
+            /** @description The active edition is accessible and has no attached PDF. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];

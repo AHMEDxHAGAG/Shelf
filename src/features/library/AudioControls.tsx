@@ -80,8 +80,8 @@ export function RoomSoundPanel({ audio }: { audio: Audio }) {
       </div>
       <p role="status" className="mt-1 text-xs leading-relaxed text-muted">
         {audio.voiceId
-          ? `${audio.connected} connected nearby · ${audio.mic ? "Mic on" : "Mic muted"}. Use the mic in the top bar.`
-          : "Join from the top bar. Your mic starts muted. Direct connections can share your network address."}
+          ? `${audio.connected} connected nearby · ${audio.mic ? "Mic on, even in other tabs" : "Mic muted"}. Direct connections can share your network address.`
+          : "Rejoin from the top bar with your mic muted. Direct connections can share your network address."}
       </p>
       {audio.error && (
         <p role="status" className="mt-2 text-xs text-ink">

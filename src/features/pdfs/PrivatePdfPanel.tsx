@@ -63,6 +63,8 @@ export function PrivatePdfPanel({
   const attestationId = useId();
   const [pdf, setPdf] = useState<EditionPDF | null>(null);
   const [loading, setLoading] = useState(true);
+  const [retry, setRetry] = useState(0);
+  const [lookupError, setLookupError] = useState<string | null>(null);
   const [readerOpen, setReaderOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
@@ -90,6 +92,7 @@ export function PrivatePdfPanel({
 
     const controller = new AbortController();
     setLoading(true);
+    setLookupError(null);
     setError(null);
     setReaderOpen(false);
     setUploadOpen(false);
@@ -120,9 +123,9 @@ export function PrivatePdfPanel({
         if (controller.signal.aborted || scopeGenRef.current !== gen) return;
         setPdf(null);
         setLoading(false);
-        if (!(cause instanceof ApiError && cause.status === 503)) {
-          setError(cause instanceof ApiError ? cause.message : null);
-        }
+        setLookupError(cause instanceof ApiError && [403, 404].includes(cause.status)
+          ? "This edition is unavailable. Check your space and edition."
+          : "Couldn’t check for a PDF. Try again.");
       });
 
     return () => {
@@ -132,7 +135,7 @@ export function PrivatePdfPanel({
       deleteControllerRef.current?.abort();
       deleteControllerRef.current = null;
     };
-  }, [spaceId, bookId, editionId, currentUserId]);
+  }, [spaceId, bookId, editionId, currentUserId, retry]);
 
   // Reflect completed or failed background uploads for this edition immediately.
   useEffect(() => {
@@ -219,6 +222,17 @@ export function PrivatePdfPanel({
     return <div role="status" className="mt-4 h-20 rounded-lg bg-ink/5 motion-safe:animate-pulse">
       <span className="sr-only">Checking for a private PDF…</span>
     </div>;
+  }
+
+  if (!pdf && lookupError && !uploading) {
+    return (
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted" role="alert">
+        <span>{lookupError}</span>
+        <Button type="button" variant="ghost" size="sm" onClick={() => setRetry(n => n + 1)}>
+          Retry PDF
+        </Button>
+      </div>
+    );
   }
 
   if (!pdf && !canUpload) {

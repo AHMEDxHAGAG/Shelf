@@ -3133,6 +3133,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/EditionPDF'
+        '204':
+          description: The active edition is accessible and has no attached PDF.
         '400':
           $ref: '#/components/responses/Malformed'
         '401':
