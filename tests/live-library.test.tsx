@@ -11,10 +11,14 @@ import { validateRoomManifest, type RoomManifest } from "@/features/library/mani
 import { LiveLibraryView } from "@/features/library/LiveLibraryView";
 import { useRoomPresence } from "@/features/library/useRoomPresence";
 
+let latestSceneCallbacks: { onPose?: (pose: { x: number; z: number; yaw: number; zone: "stacks" | "desks" | "lounge"; seat?: number }) => void } | null = null;
+const standUpSpy = vi.fn(() => true);
+
 // Exercise the real HUD/reader boundary without needing WebGL in jsdom.
 vi.mock("@/features/library/sceneController", () => ({
   LibrarySceneController: class {
-    constructor(_host: HTMLElement, _manifest: RoomManifest, callbacks: { onReady: () => void }) {
+    constructor(_host: HTMLElement, _manifest: RoomManifest, callbacks: { onReady: () => void; onPose?: (pose: { x: number; z: number; yaw: number; zone: "stacks" | "desks" | "lounge"; seat?: number }) => void }) {
+      latestSceneCallbacks = callbacks;
       callbacks.onReady();
     }
     setDebugVisible() {}
@@ -22,6 +26,7 @@ vi.mock("@/features/library/sceneController", () => ({
     setBottomInset() {}
     setReducedMotion() {}
     setFocusedBook() {}
+    standUp() { return standUpSpy(); }
     updatePresence() {}
     updateCatalog() {}
     goToPreset() {}
@@ -428,6 +433,19 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     fireEvent.click(screen.getByText("Shelf logo"));
     expect(screen.queryByTestId("library-desk-overlay")).toBeNull();
     expect(stopManualReading).toHaveBeenCalledTimes(2);
+
+    // Sitting down without an open book shows the frosted-glass prompt and moves to Bay 1 (#206)
+    standUpSpy.mockClear();
+    act(() => {
+      latestSceneCallbacks?.onPose?.({ x: 4.3, z: 2.8, yaw: 0, zone: "desks", seat: 0 });
+    });
+    expect(screen.getByTestId("library-seated-prompt")).toBeInTheDocument();
+    expect(screen.getByText("Select a book to start reading")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Select a book/i }));
+    expect(standUpSpy).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("library-seated-prompt")).toBeNull();
+    expect(screen.getByRole("button", { name: "Back to room" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back to room" }));
   });
 
   it("uses design tokens and valid loaded font weights in library.css and shelf3d.css (#169)", () => {

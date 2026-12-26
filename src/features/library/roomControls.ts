@@ -227,6 +227,17 @@ export class RoomControls {
     return true;
   }
 
+  standUp(): boolean {
+    const walk = this.walk;
+    if (!walk || walk.pose.seat === undefined) return false;
+    walk.stand();
+    if (this.player?.reading) this.actions.stand();
+    this.keys.clear();
+    this.actions.publish(walk.pose);
+    this.actions.sync();
+    return true;
+  }
+
   tap(point: THREE.Vector3) {
     if (!this.walk || this.player?.firstPerson || this.blocked) return;
     if (this.walk.pose.seat !== undefined) this.toggleSeat();
@@ -278,8 +289,10 @@ export class RoomControls {
     if (this.prompt.textContent !== label) this.prompt.textContent = label;
     // Anchor the button over the chair but keep its lower edge above the
     // player's projected head, even when approaching from behind the seat.
+    // Hide the redundant floating "[E] Stand" badge while seated without a book
+    // so the cohesive frosted-glass prompt card owns the CTA cleanly.
     const head = this.player && this.readers.head(this.player.id);
-    if (!seat || !head || this.player?.firstPerson) {
+    if (!seat || !head || this.player?.firstPerson || (seated && !this.player?.reading)) {
       this.prompt.hidden = true;
       return;
     }

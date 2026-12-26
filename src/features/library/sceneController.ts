@@ -423,6 +423,12 @@ export class LibrarySceneController {
     this.needsRender = true;
   }
 
+  standUp(): boolean {
+    const stood = this.controls?.standUp() ?? false;
+    if (stood) this.needsRender = true;
+    return stood;
+  }
+
   setReducedMotion(reduced: boolean) {
     this.reducedMotion = reduced;
     this.readerManager?.setReducedMotion(reduced);

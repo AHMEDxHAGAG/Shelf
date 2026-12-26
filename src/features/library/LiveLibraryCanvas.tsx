@@ -15,6 +15,7 @@ export interface LiveLibraryCanvasHandle {
   focusBook: (placement: BookPlacement) => void;
   focusReader: (userId: string) => boolean;
   setFocusedBook: (bookId: string | null) => void;
+  standUp: () => boolean;
   getBookScreenRect: (bookId: string) => { left: number; top: number; width: number; height: number } | null;
   getMetrics: () => SceneMetrics | null;
 }
@@ -73,6 +74,7 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
         focusBook: (placement) => controllerRef.current?.focusBook(placement),
         focusReader: (userId) => controllerRef.current?.focusReader(userId) ?? false,
         setFocusedBook: (bookId) => controllerRef.current?.setFocusedBook(bookId),
+        standUp: () => controllerRef.current?.standUp() ?? false,
         getBookScreenRect: (bookId) => controllerRef.current?.getBookScreenRect(bookId) ?? null,
         getMetrics: () => controllerRef.current?.getMetrics() ?? null,
       }),

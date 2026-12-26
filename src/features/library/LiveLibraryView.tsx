@@ -313,6 +313,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const [hoverHint, setHoverHint] = useState<SceneHoverHint | null>(null);
   const [activeSheet, setActiveSheet] = useState<LibrarySheet>(null);
   const [selectedReaderId, setSelectedReaderId] = useState<string | null>(null);
+  const [localSeat, setLocalSeat] = useState<number | undefined>(undefined);
   const [debugVisible, setDebugVisible] = useState(() => {
     if (!import.meta.env.DEV || typeof window === "undefined") return false;
     return new URLSearchParams(window.location.search).get("debug3d") === "1";
@@ -367,6 +368,10 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     ro.observe(el);
     return () => ro.disconnect();
   }, [activeSheet]);
+
+  useEffect(() => {
+    setLocalSeat(undefined);
+  }, [space.id]);
 
   // Escape closes topmost in-room sheet first (and exits bay focus cleanly)
   useEffect(() => {
@@ -610,6 +615,47 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     return () => window.removeEventListener("keydown", navigate);
   }, [activeSheet, browsing, chatOpen, focusedBayId, focusedBookId, openBookFromRoom, readingBookId, stepSelection]);
 
+  const handleStandUpFromSeat = useCallback(() => {
+    canvasRef.current?.standUp?.();
+    setLocalSeat(undefined);
+    presence.stopManualReading();
+  }, [presence]);
+
+  const handleSelectBookFromSeat = useCallback(() => {
+    canvasRef.current?.standUp?.();
+    setLocalSeat(undefined);
+    const firstBayId = layout?.firstOccupiedBayId ?? manifest?.bays[0]?.id;
+    if ((allBooks?.length ?? 0) === 0 && canAddBooks) {
+      const bay = manifest?.bays.find((b) => b.id === firstBayId) ?? manifest?.bays[0];
+      onOpenAdd(bay ? { id: bay.id, label: bay.label } : undefined);
+      return;
+    }
+    if (firstBayId) {
+      handleFocusBay(firstBayId, true);
+    } else {
+      setActiveSheet("find");
+    }
+  }, [allBooks?.length, canAddBooks, handleFocusBay, layout?.firstOccupiedBayId, manifest?.bays, onOpenAdd]);
+
+  const seatedWithoutBook =
+    localSeat !== undefined &&
+    !readingBookId &&
+    !focusedBayId &&
+    !activeSheet &&
+    !chatOpen;
+
+  useEffect(() => {
+    if (!browsing || !seatedWithoutBook) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && !e.repeat && !hasKeyboardOverlay(false)) {
+        e.preventDefault();
+        handleStandUpFromSeat();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [browsing, handleStandUpFromSeat, seatedWithoutBook]);
+
   const handleStepBay = useCallback(
     (delta: number) => {
       if (bayOccupancy.length === 0) return;
@@ -722,8 +768,14 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             matchingBookIds={matchingBookIds}
             scopeKey={`${currentUserId}:${space.id}`}
             player={player}
-            onPose={presence.updatePose}
-            onStand={presence.stopManualReading}
+            onPose={(pose) => {
+              setLocalSeat(pose.seat);
+              presence.updatePose?.(pose);
+            }}
+            onStand={() => {
+              setLocalSeat(undefined);
+              presence.stopManualReading();
+            }}
             roster={presence.roster}
             membersById={membersById}
             hoveredBookId={hoveredBookId}
@@ -778,6 +830,53 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               </Button>
             </div>
           )}
+        </div>
+      )}
+
+      {seatedWithoutBook && (
+        <div
+          className="library-seated-prompt"
+          role="region"
+          aria-label="Seated without a book"
+          data-testid="library-seated-prompt"
+        >
+          <div className="library-seated-prompt-card">
+            <div className="flex items-start gap-3">
+              <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent/15 text-accent">
+                <BookOpen size={17} aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="font-serif text-base font-semibold text-ink">
+                  {totalBooksCount === 0
+                    ? "Your library awaits its first volume"
+                    : "Select a book to start reading"}
+                </h2>
+                <p className="mt-0.5 text-xs leading-relaxed text-muted">
+                  {totalBooksCount === 0
+                    ? "Add a book to place it on North Stacks · Bay 1 and open it at your desk."
+                    : "Step over to North Stacks · Bay 1 to pick a volume from the shelves."}
+                </p>
+              </div>
+            </div>
+            <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2">
+              <Button size="sm" variant="secondary" onClick={handleStandUpFromSeat}>
+                Stand up <kbd className="ml-1 rounded border border-line/80 bg-canvas/70 px-1 text-[10px] font-sans text-muted">E</kbd>
+              </Button>
+              {(totalBooksCount > 0 || canAddBooks) && (
+                <Button size="sm" variant="primary" onClick={handleSelectBookFromSeat}>
+                  {totalBooksCount === 0 ? (
+                    <>
+                      <Plus size={14} aria-hidden="true" /> Add first book
+                    </>
+                  ) : (
+                    <>
+                      <BookOpen size={14} aria-hidden="true" /> Select a book
+                    </>
+                  )}
+                </Button>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
