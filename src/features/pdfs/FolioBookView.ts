@@ -462,8 +462,9 @@ export class FolioBookView {
       alpha: true,
       powerPreference: "high-performance",
     });
-    if (!opts.deskSurface) renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    else renderer.toneMapping = THREE.NoToneMapping;
+    // The reader needs sharp text even when the room used a smaller walking buffer.
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    if (opts.deskSurface) renderer.toneMapping = THREE.NoToneMapping;
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer = renderer;

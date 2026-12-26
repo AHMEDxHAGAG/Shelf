@@ -154,7 +154,7 @@ function loadReaderTemplate(url: string): Promise<ReaderTemplate> {
         // Strip the embedded sample fox texture from template immediately so it can never flash
         gltf.scene.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {
-            obj.castShadow = true;
+            obj.castShadow = false;
             obj.receiveShadow = true;
             const mat = obj.material;
             if (mat instanceof THREE.MeshStandardMaterial && (obj.name === "Face" || mat.name === "ProfileFace")) {
@@ -196,6 +196,7 @@ export class LibraryReaderManager {
   private readonly shadowGeo: THREE.PlaneGeometry;
   private readonly shadowTex: THREE.CanvasTexture;
   private readonly shadowMat: THREE.MeshBasicMaterial;
+  private readonly onFurnitureChange?: () => void;
   private readonly onNeedsRender: () => void;
 
   private template: ReaderTemplate | null = null;
@@ -220,7 +221,9 @@ export class LibraryReaderManager {
     manifest: RoomManifest;
     roomRoot: THREE.Object3D;
     onNeedsRender: () => void;
+    onFurnitureChange?: () => void;
   }) {
+    this.onFurnitureChange = params.onFurnitureChange;
     this.manifest = params.manifest;
     this.roomRoot = params.roomRoot;
     this.onNeedsRender = params.onNeedsRender;
@@ -382,7 +385,7 @@ export class LibraryReaderManager {
       if (obj.name === "Coat") coatNode = obj;
       if (obj.name === "OpenBook") openBookNode = obj;
       if (obj instanceof THREE.Mesh) {
-        obj.castShadow = true;
+        obj.castShadow = false;
         obj.receiveShadow = true;
         const srcMat = obj.material;
         if (srcMat instanceof THREE.MeshStandardMaterial) {
@@ -601,7 +604,7 @@ export class LibraryReaderManager {
 
     // Resolve concurrent choices in stable member order on every client.
     const ordered = [...this.latestRoster].sort((a,b) =>
-      Number(b.pose?.seat !== undefined) - Number(a.pose?.seat !== undefined) || (a.slot ?? 20) - (b.slot ?? 20));
+      Number(b.pose?.seat !== undefined) - Number(a.pose?.seat !== undefined) || (a.slot ?? Infinity) - (b.slot ?? Infinity));
     for (const member of ordered) {
       const seated = member.state === "reading" || member.pose?.seat !== undefined;
       const desired = member.pose?.seat ?? member.slot;
@@ -674,8 +677,13 @@ export class LibraryReaderManager {
       }
     }
 
+    const changed = this.occupiedSeats.size !== nextOccupiedSeats.size ||
+      [...nextOccupiedSeats.keys()].some(slot => !this.occupiedSeats.has(slot));
     this.occupiedSeats = nextOccupiedSeats;
-    this.syncChairPositionsAndDeskProps();
+    if (changed) {
+      this.syncChairPositionsAndDeskProps();
+      this.onFurnitureChange?.();
+    }
     this.onNeedsRender();
   }
 
@@ -1024,8 +1032,11 @@ export class LibraryReaderManager {
       this.disposeReader(reader);
     }
     this.readers.clear();
-    this.occupiedSeats.clear();
-    this.syncChairPositionsAndDeskProps();
+    if (this.occupiedSeats.size) {
+      this.occupiedSeats.clear();
+      this.syncChairPositionsAndDeskProps();
+      if (!this.disposed) this.onFurnitureChange?.();
+    }
   }
 
   dispose() {

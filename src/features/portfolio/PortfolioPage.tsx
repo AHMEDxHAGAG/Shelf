@@ -47,7 +47,7 @@ import {
 import type { Card } from "@/features/shelf/types";
 import { ShelfBrand } from "@/features/spaces/ShelfBookplate";
 import { resizeCover } from "@/lib/images";
-import { Avatar, BookCover, Button, ErrorBanner, LoadingState, SegmentedControl, ThemeSwitcher, cx } from "@/ui";
+import { Avatar, BookCover, Button, ErrorBanner, LoadingState, SegmentedControl, cx } from "@/ui";
 import { AccountSettingsDialog } from "./AccountSettingsDialog";
 import { downloadReadingHistoryCsv } from "./readingHistoryCsv";
 
@@ -1465,7 +1465,6 @@ export function PortfolioPage({
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
-              <ThemeSwitcher />
               {publicCta ? (
                 <Button
                   variant={isAuthenticated ? "secondary" : "primary"}

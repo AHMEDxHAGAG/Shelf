@@ -1,3 +1,4 @@
+import { savedActionKey } from "../library/actionKey";
 import type { RefObject } from "react";
 import { Dialog } from "@/ui";
 export interface ShortcutsDialogProps {
@@ -23,7 +24,7 @@ export function ShortcutsDialog({
   const rows: ShortcutRow[] = [
     { keys: ["/", isMac ? "⌘K" : "Ctrl+K"], description: "Focus shelf search" },
     { keys: ["WASD", "Arrows"], description: "Walk in the library" },
-    { keys: ["E"], description: "Sit, stand or use nearby stairs" },
+    { keys: [savedActionKey()], description: "Sit, stand, open a shelf or use nearby stairs" },
     { keys: ["?"], description: "Show keyboard shortcuts" },
     { keys: ["Shift", "Click"], description: "Check or uncheck a range of chapters" },
     { keys: ["Esc"], description: "Close open panel or dialog" },

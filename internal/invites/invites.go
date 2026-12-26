@@ -40,7 +40,7 @@ const invitePreviewBodyLimit = 4 << 10
 const columns = "id, creator, expires_at, revoked_at, max_uses, uses, created_at"
 
 var unavailable = &httpx.Error{Status: 404, Code: "invite_unavailable", Message: "The invite is unavailable."}
-var spaceFull = &httpx.Error{Status: 409, Code: "space_full", Message: "This space has all 20 members. A spot opens when someone leaves."}
+var spaceFull = &httpx.Error{Status: 409, Code: "space_full", Message: "This space is full. A spot opens when someone leaves."}
 
 func scan(row pgx.Row) (Invite, error) {
 	var item Invite

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent
 import { Check, ChevronDown, LogOut, Plus } from "lucide-react";
 import type { components } from "@/api/generated/schema";
 import { LoginShelfWall } from "@/auth/LoginShelfWall";
-import { Avatar, Button, ThemeSwitcher, cx } from "@/ui";
+import { Avatar, Button, cx } from "@/ui";
 import { CreateSpaceDialog } from "./CreateSpaceDialog";
 import { ShelfBrand } from "./ShelfBookplate";
 
@@ -271,7 +271,6 @@ export function SpaceSwitcher({
 
           <div ref={toolbarRef} className="shelf-toolbar" />
           <div className="shelf-account">
-            <ThemeSwitcher />
             {profile && (
               onOpenProfile ? (
                 <button type="button" className="shelf-profile" onClick={onOpenProfile}

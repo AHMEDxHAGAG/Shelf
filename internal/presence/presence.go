@@ -15,6 +15,7 @@ import (
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
+	"github.com/AHMEDxHAGAG/Shelf/internal/spaces"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -34,15 +35,26 @@ type Pose struct {
 	Yaw      *float64 `json:"yaw"`
 	Zone     string   `json:"zone"`
 	Seat     *int     `json:"seat,omitempty"`
+	Stair    *float64 `json:"stair,omitempty"`
 	Carrying bool     `json:"carrying,omitempty"`
 }
 
 func (p *Pose) valid() bool {
-	return p == nil || (p.X != nil && *p.X >= 0 && *p.X <= 18.8 && p.Z != nil &&
-		((p.Zone == "gallery" && *p.Z >= -6.38 && *p.Z <= 0.2) || (p.Zone != "gallery" && *p.Z >= 0 && *p.Z <= 13.2)) &&
-		p.Yaw != nil && *p.Yaw >= -3.142 && *p.Yaw <= 3.142 &&
-		(p.Zone == "stacks" || p.Zone == "lounge" || p.Zone == "desks" || p.Zone == "gallery") &&
-		(p.Seat == nil || *p.Seat >= 0 && *p.Seat < 24 && (*p.Seat >= 20) == (p.Zone == "gallery")))
+	if p == nil {
+		return true
+	}
+	if p.X == nil || p.Z == nil || p.Yaw == nil || *p.X < 0 || *p.X > 18.8 || *p.Yaw < -3.142 || *p.Yaw > 3.142 {
+		return false
+	}
+	if p.Stair != nil {
+		return p.Seat == nil && (p.Zone == "lounge" || p.Zone == "gallery") &&
+			*p.Stair >= 0 && *p.Stair <= 1 && *p.X >= 12 && *p.X <= 16.6 && *p.Z >= -1.4 && *p.Z <= 2.5
+	}
+	if p.Zone == "gallery" {
+		return *p.Z >= -6.38 && *p.Z <= .2 && (p.Seat == nil || *p.Seat >= 20 && *p.Seat < spaces.MaxSpaceMembers)
+	}
+	return (p.Zone == "stacks" || p.Zone == "lounge" || p.Zone == "desks") &&
+		*p.Z >= 0 && *p.Z <= 13.2 && (p.Seat == nil || *p.Seat >= 0 && *p.Seat < 20)
 }
 
 func validMessage(s string, state string) bool {

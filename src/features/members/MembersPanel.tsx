@@ -117,7 +117,7 @@ export function MembersPanel({
   spaceId,
   spaceRevision,
   members,
-  maxMembers = 20,
+  maxMembers = 28,
   currentUserId,
   canManage,
   hideHeading = false,

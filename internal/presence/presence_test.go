@@ -21,11 +21,11 @@ func TestPoseAndMessageBounds(t *testing.T) {
 	if pose.valid() {
 		t.Fatal("nonexistent seat accepted")
 	}
-	seat, z, pose.Zone = 23, -3.3, "gallery"
+	seat, z, pose.Zone = 27, -3.3, "gallery"
 	if !pose.valid() {
 		t.Fatal("gallery seat rejected")
 	}
-	seat = 24
+	seat = 28
 	if pose.valid() {
 		t.Fatal("outside gallery seat accepted")
 	}
@@ -50,5 +50,28 @@ func TestPoseAndMessageBounds(t *testing.T) {
 	}
 	if validMessage("hello", "reading") {
 		t.Fatal("chat during reading")
+	}
+}
+
+func TestStairHeightRequiresUnseatedPlayerAtStairs(t *testing.T) {
+	x, z, yaw, height := 13.34, -.2, .8, .4
+	p := Pose{X: &x, Z: &z, Yaw: &yaw, Zone: "lounge", Stair: &height}
+	if !p.valid() {
+		t.Fatal("stair pose was rejected")
+	}
+	seat := 0
+	p.Seat = &seat
+	if p.valid() {
+		t.Fatal("seated climber accepted")
+	}
+	p.Seat = nil
+	height = 1.1
+	if p.valid() {
+		t.Fatal("invalid height accepted")
+	}
+	height = .8
+	x = 2
+	if p.valid() {
+		t.Fatal("stair pose accepted off the stairs")
 	}
 }

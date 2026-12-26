@@ -1,6 +1,7 @@
 import * as THREE from "three";
+import type { ActionKey } from "./actionKey";
 import { hasKeyboardOverlay, isEditableTarget } from "@/features/shortcuts/useGlobalShortcuts";
-import { RoomWalk, landing, stairAxes, movementKeys, type Point, type RoomPose } from "./navigation";
+import { RoomWalk, landing, stairAxes, stairPose, movementKeys, type Point, type RoomPose } from "./navigation";
 import type { RoomManifest, SeatAnchor } from "./manifest";
 import type { LibraryReaderManager } from "./readerManager";
 import type { PresenceEntry } from "./useRoomPresence";
@@ -15,7 +16,13 @@ export interface Player {
   serverTime: string | null;
 }
 
+export type RoomAction = "Sit" | "Open shelf" | "Go upstairs" | "Go downstairs" | "Finish climb";
+
+
 interface Actions {
+  shelf?: (id: string) => void;
+  actionKey?: () => ActionKey;
+  stairView?: (yaw: number, pitch: number) => void;
   publish: (pose: RoomPose) => void;
   sync: () => void;
   bayFocused?: () => boolean;
@@ -37,6 +44,11 @@ export class RoomControls {
   private pendingSpawn?: { point: Point; yaw: number; upper: boolean };
   private stairTarget?: number;
   private stride = 0;
+  private autoSeat?: SeatAnchor;
+  private flight?: { axis: number; progress: number; ascending: boolean; start: Point };
+  get climbing() { return Boolean(this.flight); }
+
+  stop() { this.clear(); }
 
   constructor(
     private host: HTMLElement,
@@ -55,6 +67,8 @@ export class RoomControls {
     this.keys.clear();
     this.stairTarget = undefined;
     this.walk?.cancel();
+    this.autoSeat = undefined;
+    this.stride = 0;
   };
   private focus = (e: FocusEvent) => {
     if (isEditableTarget(e.target)) this.clear();
@@ -88,18 +102,56 @@ export class RoomControls {
         if (this.walk.pose.seat !== undefined) this.useSeat();
         this.actions.walkView();
       }
+      // Cancel immediately, even if a quick tap ends before the next frame.
+      this.walk.cancel();
+      this.autoSeat = undefined;
+      this.stairTarget = undefined;
       this.keys.add(e.code);
     } else if (
       !e.repeat &&
-      (e.code === "KeyE" || (e.key === "Escape" && this.walk.pose.seat !== undefined))
+      (e.code === "Key" + (this.actions.actionKey?.() ?? "E") || (e.key === "Escape" && this.walk.pose.seat !== undefined))
     ) {
-      const stairs = this.nearStairs;
-      if (stairs !== undefined && e.code === "KeyE") {
-        this.takeStairs(stairs);
-        e.preventDefault();
-      } else if (this.useSeat()) e.preventDefault();
+      if (this.interact()) e.preventDefault();
     }
   };
+
+  get nearbyShelves() {
+    if (!this.walk || this.flight) return [];
+    const { x, z } = this.walk.pose;
+    const upper = this.walk.upstairs;
+    return this.room.bays.filter(b => (b.level === "upper") === upper).map(bay => {
+      const { min, max } = bay.bounds;
+      const bx = bay.axis === "X" ? (min[0] + max[0]) / 2 : max[0];
+      const bz = bay.axis === "X" ? max[2] : (min[2] + max[2]) / 2;
+      return { bay, x: bx, z: bz, distance: Math.hypot(bx - x, bz - z) };
+    }).filter(b => b.distance < 7).sort((a,b) => a.distance - b.distance);
+  }
+
+  get action(): RoomAction | null {
+    if (this.flight) return "Finish climb";
+    if (!this.walk || this.walk.pose.seat !== undefined) return null;
+    if (this.nearStairs !== undefined) return this.walk.upstairs ? "Go downstairs" : "Go upstairs";
+    if (this.canSit) return "Sit";
+    const shelf = this.nearbyShelves[0];
+    return shelf && shelf.distance <= 1.68 ? "Open shelf" : null;
+  }
+
+  openShelf(id: string) {
+    this.clear();
+    this.actions.shelf?.(id);
+  }
+
+  interact() {
+    if (this.blocked || this.player?.firstPerson) return false;
+    if (this.flight) {
+      this.finishFlight(this.flight.axis, this.flight.ascending);
+    } else if (this.nearStairs !== undefined) {
+      this.takeStairs(this.nearStairs);
+    } else if (this.action === "Open shelf") {
+      this.openShelf(this.nearbyShelves[0]!.bay.id);
+    } else return this.useSeat();
+    return true;
+  }
 
   pause(value: boolean) {
     this.blocked = value;
@@ -123,8 +175,10 @@ export class RoomControls {
   sync(player: Player, roster: PresenceEntry[]) {
     const prev = this.player;
     this.player = player;
-    if (player.slot == null) this.walk = undefined;
+    if (player.slot == null) { this.clear(); this.flight = undefined; this.walk = undefined; }
     else if (prev?.id !== player.id || prev.slot !== player.slot) {
+      this.clear();
+      this.flight = undefined;
       this.walk = new RoomWalk(this.room, player.slot);
       if (this.pendingSpawn) {
         this.walk.spawnNear(this.pendingSpawn.point, this.pendingSpawn.yaw, this.pendingSpawn.upper);
@@ -151,6 +205,7 @@ export class RoomControls {
       !currentSeatObj;
     if (walk && (needDeskSeat || (player.reading && walk.pose.seat === undefined))) {
       this.clear();
+      this.flight = undefined;
       const seat = player.firstPerson
         ? this.pickDeskSeat(walk.pose.seat)
         : (currentSeatObj && !this.busy.has(currentSeatObj.slot)
@@ -262,12 +317,20 @@ export class RoomControls {
     this.clear();
     walk.stand();
     this.actions.walkView();
+    if (this.flight) {
+      this.finishFlight(this.flight.axis, this.flight.ascending);
+      return;
+    }
     if (this.nearStairs !== x) {
       this.stairTarget = x;
       walk.walkTo(landing(x, walk.upstairs));
       return;
     }
-    const upper = !walk.upstairs;
+    this.finishFlight(x, !walk.upstairs);
+  }
+
+  private finishFlight(x: number, upper: boolean) {
+    this.flight = undefined;
     this.spawnAtShelf(landing(x, upper), upper ? Math.PI / 2 : 0, upper);
     this.actions.climb?.(x, upper);
     this.actions.sync();
@@ -279,6 +342,7 @@ export class RoomControls {
       return;
     }
     this.clear();
+    this.flight = undefined;
     this.walk.spawnNear(point, yaw, upper);
     this.readers.move(this.player!.id, this.publishedPose(this.walk.pose));
     this.publishPose();
@@ -304,7 +368,7 @@ export class RoomControls {
       walk.sit(near);
     }
     else return false;
-    this.keys.clear();
+    this.clear();
     this.publishPose();
     this.actions.sync();
     return true;
@@ -315,15 +379,24 @@ export class RoomControls {
     if (!walk || walk.pose.seat === undefined) return false;
     walk.stand();
     if (this.player?.reading) this.actions.stand();
-    this.keys.clear();
+    this.clear();
     this.publishPose();
     this.actions.sync();
     return true;
   }
 
+  chooseChair(seat: SeatAnchor) {
+    if (this.flight || this.busy.has(seat.slot) || !this.walk || this.blocked || this.player?.firstPerson) return;
+    this.clear();
+    this.tap(new THREE.Vector3(...seat.position));
+    this.autoSeat = seat;
+  }
+
   tap(point: THREE.Vector3) {
-    if (!this.walk || this.player?.firstPerson || this.blocked) return;
+    if (!this.walk || this.player?.firstPerson || this.blocked || this.flight) return;
+    this.autoSeat = undefined;
     if (this.walk.pose.seat !== undefined) this.useSeat();
+    this.keys.clear();
     this.stairTarget = undefined;
     this.walk.walkTo(point);
     this.actions.walkView();
@@ -331,6 +404,12 @@ export class RoomControls {
 
   step(camera: THREE.Camera, dt: number) {
     if (!this.walk || !this.player || this.blocked || this.player.firstPerson) return;
+    if (this.autoSeat && !this.walk.moving) {
+      const seat = this.autoSeat;
+      this.autoSeat = undefined;
+      if (this.walk.nearest(this.busy)?.slot === seat.slot) this.useSeat();
+      return;
+    }
     if (this.keys.size) this.stairTarget = undefined;
     if (this.stairTarget !== undefined && !this.walk.moving) {
       const target = this.stairTarget;
@@ -338,9 +417,41 @@ export class RoomControls {
       if (this.nearStairs === target) this.takeStairs(target);
       return;
     }
+    if (!this.keys.size && !this.walk.moving) return;
     const before = this.walk.pose;
     const forward = camera.getWorldDirection(new THREE.Vector3());
-    if (!this.walk.advance(this.keys, Math.atan2(-forward.x, -forward.z), dt)) return;
+    const input = Number(this.keys.has("KeyW") || this.keys.has("ArrowUp")) -
+      Number(this.keys.has("KeyS") || this.keys.has("ArrowDown"));
+    const axis = this.nearStairs;
+    // Walk into the landing facing the flight. W follows its curve. S backs
+    // out along exactly the same steps, and releasing both keys stops in place.
+    if (!this.flight && axis !== undefined && input > 0 &&
+        Math.abs(before.z - landing(axis, this.walk.upstairs).z) < .47 &&
+        Math.abs(before.x - axis) < .8 && (this.walk.upstairs ? forward.z : -forward.z) > .55) {
+      const ascending = !this.walk.upstairs;
+      this.flight = { axis, ascending, progress: ascending ? 0 : 1, start: before };
+      this.walk.cancel();
+    }
+    if (this.flight) {
+      if (!input) return;
+      const f = this.flight;
+      const sign = f.ascending ? 1 : -1;
+      f.progress = THREE.MathUtils.clamp(f.progress + input * sign * Math.min(dt, .1) / 4.2, 0, 1);
+      const p = stairPose(f.axis, f.progress);
+      const blend = Math.max(0, 1 - (f.ascending ? f.progress : 1 - f.progress) / .18);
+      const entry = landing(f.axis, !f.ascending);
+      p.x += (f.start.x - entry.x) * blend;
+      p.z += (f.start.z - entry.z) * blend;
+      const ahead = stairPose(f.axis, THREE.MathUtils.clamp(f.progress + sign * .045, 0, 1));
+      p.yaw = Math.atan2(ahead.x - p.x, ahead.z - p.z);
+      if (f.progress === 0 || f.progress === 1) {
+        const upper = f.progress === 1;
+        p.yaw = upper ? Math.PI : 0;
+        this.flight = undefined;
+        this.walk.spawnNear(landing(f.axis, upper), p.yaw, upper);
+      } else this.walk.pose = p;
+      this.actions.stairView?.(p.yaw, f.ascending ? -.15 : -.47);
+    } else if (!this.walk.advance(this.keys, Math.atan2(-forward.x, -forward.z), dt)) return;
     const { x, z, zone } = this.walk.pose;
     this.stride += Math.hypot(x - before.x, z - before.z);
     if (this.stride >= .72) {
@@ -350,7 +461,7 @@ export class RoomControls {
         Math.hypot(x - 16.42, z - 4.3) < 2.08));
     }
     // A tap route can curve around furniture without rotating the camera.
-    this.walk.pose.yaw = Math.atan2(forward.x, forward.z);
+    if (!this.flight && before.stair === undefined) this.walk.pose.yaw = Math.atan2(forward.x, forward.z);
     this.readers.move(this.player.id, this.publishedPose(this.walk.pose));
     this.publishPose();
     return this.walk.pose;

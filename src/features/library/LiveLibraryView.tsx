@@ -1,4 +1,6 @@
 import { createPortal } from "react-dom";
+import type { RoomAction } from "./roomControls";
+import { savedActionKey, type ActionKey } from "./actionKey";
 import { LibraryGuide } from "./LibraryGuide";
 import { RoomChat } from "./RoomChat";
 import { DeskReadyContext } from "./deskTransition";
@@ -238,7 +240,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
   const { readingBookId, onReadHere, onStandUp, panelResetTick, onRoomUnavailableChange } = props;
   const [heldBook, setHeldBook] = useState<{ id: string; resume: { bookId: string; chapterId: string | null } | null }>();
-  const guideKey = "shelf.guide.v1." + currentUserId;
+  const guideKey = "shelf.guide.v2." + currentUserId;
   const [guide, setGuide] = useState(() => {
     try { return !localStorage.getItem(guideKey); } catch { return true; }
   });
@@ -246,7 +248,10 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     try { return localStorage.getItem("shelf.steps") !== "off"; } catch { return true; }
   });
   const [upstairs, setUpstairs] = useState(false);
-  const [canSit, setCanSit] = useState(false);
+  const [action, setAction] = useState<RoomAction | null>(null);
+  const [actionKey, setActionKey] = useState<ActionKey>(savedActionKey);
+  const [moved, setMoved] = useState(false);
+  const startPosition = useRef<{x: number; z: number} | null>(null);
   const [walking, setWalking] = useState(false);
   const mySlot = membersById[currentUserId]?.room_slot ?? space.my_membership?.room_slot ?? null;
   const player = useMemo(() => ({
@@ -294,6 +299,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
   useEffect(() => {
     if (!panelResetTick) return;
+    setLocalSeat(undefined);
     setActiveSheet(null);
     setSelectedReaderId(null);
     setHoveredBookId(null);
@@ -496,7 +502,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const hoveredBook = hoveredBookId ? cardsById.get(hoveredBookId) ?? null : null;
 
   const totalMembersCount = Math.max(members.length, space.member_count ?? members.length);
-  const maxMembers = space.max_members ?? 20;
+  const maxMembers = space.max_members ?? 28;
   const isSpaceFull = totalMembersCount >= maxMembers;
 
   const presenceByUserId = useMemo(() => {
@@ -551,6 +557,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   );
 
   const handleWalk = useCallback(() => {
+    startPosition.current = null;
+    setMoved(false);
     setWalking(true);
     setFocusedBookId(null);
     setHoveredBookId(null);
@@ -925,8 +933,9 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       data-reading={Boolean(readingBookId)}
       data-scene-ready={sceneReady ? "true" : "false"}
     >
-      {guide && sceneReady && browsing && !readingBookId && (
-        <LibraryGuide close={() => {
+      {guide && sceneReady && (browsing || readingBookId) && !presence.pdfReading && (!activeSheet || activeSheet === "bay") && (
+        <LibraryGuide moved={moved} walking={walking} carrying={!!heldBook} seated={localSeat !== undefined || !!readingBookId}
+          actionKey={actionKey} hasBooks={!!totalBooksCount} close={() => {
           try { localStorage.setItem(guideKey, "seen"); } catch { /* session only */ }
           setGuide(false);
         }}/>
@@ -968,8 +977,14 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             footsteps={footsteps}
             carriedBookId={heldBook?.id}
             onWalk={handleWalk}
-            onSeatAvailable={setCanSit}
+            onAction={setAction}
+            actionKey={actionKey}
+            panelOpen={!!activeSheet}
             onPose={(pose) => {
+              if (guide && walking && !moved) {
+                const start = startPosition.current ??= pose;
+                if (Math.hypot(pose.x - start.x, pose.z - start.z) > .4) setMoved(true);
+              }
               setUpstairs(pose.zone === "gallery");
               setLocalSeat(pose.seat);
               presence.updatePose?.(pose);
@@ -1069,7 +1084,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             </div>
             <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2">
               <Button size="sm" variant="secondary" onClick={handleStandUpFromSeat}>
-                Stand up <kbd className="ml-1 rounded border border-line/80 bg-canvas/70 px-1 text-[10px] font-sans text-muted">E</kbd>
+                Stand up <kbd className="ml-1 rounded border border-line/80 bg-canvas/70 px-1 text-[10px] font-sans text-muted">{actionKey}</kbd>
               </Button>
               {(totalBooksCount > 0 || canAddBooks) && (
                 <Button size="sm" variant="primary" onClick={handleSelectBookFromSeat}>
@@ -1210,7 +1225,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                 <span className="library-touch-tip">Tap the floor to walk · Drag to look</span>
               </div>
             )}
-            <button type="button" className="library-icon" aria-label="Open library guide" title="Library guide" onClick={() => setGuide(true)}><CircleHelp size={16}/></button>
+            <button type="button" className="library-icon" aria-label="Open library guide" title="Library guide" onClick={() => { startPosition.current = null; setMoved(false); setGuide(true); }}><CircleHelp size={16}/></button>
             {import.meta.env.DEV && (
               <button type="button" className="library-pill-btn" aria-pressed={debugVisible}
                 onClick={() => setDebugVisible(value => !value)}>Debug</button>
@@ -1264,25 +1279,23 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       </div>
       </div>
 
-      {(heldBook || (walking && canSit)) && !activeSheet && !readingBookId && (
-        <section className="library-plaque library-carry-hud" aria-label={heldBook ? "Held book" : "Chair nearby"}>
-          {heldBook && (
-            <>
-              <BookOpen size={18} aria-hidden="true" className="shrink-0 text-accent" />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-ink" dir="auto">{cardsById.get(heldBook.id)?.title}</p>
-                <p className="text-xs text-muted">{canSit ? "Chair available" : <>
-                  <span className="library-desktop-only">Choose a chair marker</span>
-                  <span className="library-touch-tip">Tap the floor to walk · Drag to look</span>
-                </>}</p>
-              </div>
-              <button type="button" className="library-pill-btn" aria-label="Put book back" onClick={() => setHeldBook(undefined)}>
-                <X size={15} aria-hidden="true" />
-              </button>
-            </>
-          )}
-          {canSit && <Button type="button" size="sm" variant="primary" onClick={() => canvasRef.current?.useSeat()}>
-            Sit <kbd className="library-desktop-only text-[10px]">E</kbd>
+      {walking && (heldBook || action) && !activeSheet && !readingBookId && localSeat === undefined && (
+        <section className="library-plaque library-carry-hud" aria-label={heldBook ? "Held book" : "Nearby action"}>
+          {heldBook ? <BookOpen size={18} className="shrink-0 text-accent" /> :
+            action === "Open shelf" ? <Library size={16} /> : null}
+          <div className="min-w-0 flex-1">
+            {heldBook && <p className="truncate text-sm font-semibold text-ink" dir="auto">{cardsById.get(heldBook.id)?.title}</p>}
+            <p className="text-xs text-muted" aria-live="polite">
+              {action === "Sit" ? "Chair available" : action === "Open shelf" ? "Shelves nearby" :
+                action === "Finish climb" ? "W to continue · S to reverse" :
+                action ? "Face the stairs and walk forward" : "Choose a chair marker"}
+            </p>
+          </div>
+          {heldBook && <button type="button" className="library-pill-btn" aria-label="Put book back" onClick={() => setHeldBook(undefined)}>
+            <X size={15} aria-hidden="true" />
+          </button>}
+          {action && <Button type="button" size="sm" variant="primary" onClick={() => canvasRef.current?.interact()}>
+            {action} <kbd className="library-desktop-only text-[10px]">{actionKey}</kbd>
           </Button>}
         </section>
       )}
@@ -1912,7 +1925,18 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   </Button>
                 )}
                 <h3>Controls &amp; help</h3>
-                <Button size="sm" variant="ghost" onClick={() => { setActiveSheet(null); setGuide(true); }}>
+                <label className="flex items-center gap-2 px-3 py-1 text-sm">
+                  <Keyboard size={16}/> Interact key
+                  <select className="ml-auto rounded-md border border-line bg-canvas px-3 py-1" value={actionKey}
+                    onChange={event => {
+                      const key = event.currentTarget.value as ActionKey;
+                      setActionKey(key);
+                      try { localStorage.setItem("shelf.interact", key); } catch { /* session only */ }
+                    }}>
+                    {["E","F","R"].map(key => <option key={key}>{key}</option>)}
+                  </select>
+                </label>
+                <Button size="sm" variant="ghost" onClick={() => { setActiveSheet(null); startPosition.current = null; setMoved(false); setGuide(true); }}>
                   <CircleHelp size={16} /> Library guide
                 </Button>
                 {!reducedMotion && (

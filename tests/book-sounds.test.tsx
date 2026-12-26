@@ -141,6 +141,9 @@ describe("createBookSounds", () => {
     expect(mockCtx.createOscillator).toHaveBeenCalledTimes(2);
 
     sounds.footstep(false);
+    expect(mockCtx.createBufferSource).toHaveBeenCalledTimes(7);
+    mockCtx.state = "running";
+    sounds.footstep(false);
     sounds.footstep(true);
     expect(mockCtx.createBufferSource).toHaveBeenCalledTimes(11);
     expect(mockCtx.createOscillator).toHaveBeenCalledTimes(4);

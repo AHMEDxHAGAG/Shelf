@@ -195,24 +195,29 @@ export function clearCachedManifestForTests() {
 }
 
 
-// The exported anchors also assign the 20 member slots. Extra physical seats
-// use their own identifiers and share the existing Windsor mesh and materials.
+// Each extra seat gets a matching member slot and a distinct standing anchor.
 export const GALLERY_Y = 2.228;
 export function withGallery(room: RoomManifest): RoomManifest {
   const source = room.seats.find(seat => seat.node_name === "R1.chair_L");
   if (!source || room.seats.some(s => s.slot >= 20)) return room;
-  const seats = [14.85, 15.85, 16.95, 17.95].map((x, i): SeatAnchor => {
-    const z = -3.35;
-    const yaw = (1.5 - i) * 0.18;
+  const row = [14.85, 15.85, 16.95, 17.95];
+  const seats = [...row, ...row].map((x, i): SeatAnchor => {
+    const z = i < 4 ? -4.66 : -2.24;
+    const yaw = (i < 4 ? 0 : Math.PI) + (1.5 - i % 4) * .12;
     const dx = Math.sin(yaw), dz = Math.cos(yaw);
     const rest: Vec3 = [x, GALLERY_Y, z];
     return {
       ...source, id: 'Gallery' + i, node_name: 'GalleryChair' + i, slot: 20 + i,
       desk_id: null, floor_y: GALLERY_Y, rest_position: rest, occupied_chair_position: rest,
-      position: [x + .02 * dx, GALLERY_Y, z + .02 * dz], facing_yaw: yaw, facing_dir: [dx, 0, dz],
+      position: [x + .02 * dx, GALLERY_Y, z + .02 * dz], facing_yaw: Math.atan2(dx, dz), facing_dir: [dx, 0, dz],
       seat_surface_y: GALLERY_Y + .43, book_hold_point: [x + .37 * dx, GALLERY_Y + .8, z + .37 * dz],
       conflicting_props: [], pull_back_m: 0,
     };
   });
-  return { ...room, seats: [...room.seats, ...seats] };
+  const stands = seats.map((seat, i): StandAnchor => ({
+    ...room.stands[12 + i]!, id: "gallery_stand_" + i, slot: seat.slot, level: "upper",
+    position: [13.6 + i * .62, GALLERY_Y, -1.08], floor_y: GALLERY_Y,
+    facing_yaw: 0, facing_dir: [0, 0, 1], reach_target: [13.6 + i * .62, GALLERY_Y + 1, -.6],
+  }));
+  return { ...room, seats: [...room.seats, ...seats], stands: [...room.stands, ...stands] };
 }

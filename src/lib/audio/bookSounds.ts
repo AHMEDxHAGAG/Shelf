@@ -260,7 +260,9 @@ export function createBookSounds(options: BookSoundsOptions = {}): BookSounds {
     },
     footstep(soft) {
       const out = live();
-      if (!out) return;
+      // Never enqueue steps on a frozen audio clock. Otherwise an autoplay
+      // unlock can play the entire walk after the player has already stopped.
+      if (!out || out.ctx.state !== "running" || document.hidden) return;
       try {
         const { ctx } = out;
         const at = ctx.currentTime;

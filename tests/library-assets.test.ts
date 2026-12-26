@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { roomLoader } from "@/features/library/roomLoader";
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import * as THREE from "three";
@@ -13,7 +14,7 @@ async function load(name: string) {
   vi.stubGlobal("self", globalThis);
   vi.stubGlobal("createImageBitmap", async () => ({ width: 1, height: 1 }));
   const data = readFileSync("public/library/" + name + ".glb");
-  return new GLTFLoader().parseAsync(Uint8Array.from(data).buffer, "");
+  return (name === "room" ? roomLoader() : new GLTFLoader()).parseAsync(Uint8Array.from(data).buffer, "");
 }
 afterEach(() => vi.unstubAllGlobals());
 

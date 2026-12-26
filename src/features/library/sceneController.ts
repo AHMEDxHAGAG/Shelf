@@ -1,10 +1,12 @@
+import type { ActionKey } from "./actionKey";
 import { createRoomEnclosure } from "./roomEnclosure";
 import { CarriedBook } from "./carriedBook";
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { roomLoader } from "./roomLoader";
+import { lightFloor, RoomLamps } from "./roomLighting";
 import type { components } from "@/api/generated/schema";
 import { atmosphere, deskBookCamera, interior, readingCamera } from "./atmosphere";
-import { RoomControls, type Player } from "./roomControls";
+import { RoomControls, type Player, type RoomAction } from "./roomControls";
 import { RoomHints } from "./roomHints";
 import { createBookSounds } from "@/lib/audio";
 import { floorY, stairAxes, type RoomPose } from "./navigation";
@@ -26,7 +28,8 @@ export interface SceneCallbacks {
   onPose?: (pose: RoomPose) => void;
   onStand?: () => void;
   onWalk?: () => void;
-  onSeatAvailable?: (available: boolean) => void;
+  onAction?: (action: RoomAction | null) => void;
+  actionKey?: () => ActionKey;
   onSelectBay: (bayId: string | null) => void;
   onHoverBook: (bookId: string | null) => void;
   onHoverHint?: (hint: SceneHoverHint | null) => void;
@@ -66,17 +69,23 @@ const MAX_CONTEXT_LOSSES = 2;
 let cachedRoomScene: THREE.Group | null = null;
 let inflightRoomScene: Promise<THREE.Group> | null = null;
 
-function loadRoomModel(url: string): Promise<THREE.Group> {
+function loadRoomModel(url: string, anisotropy: number): Promise<THREE.Group> {
   if (cachedRoomScene) return Promise.resolve(cachedRoomScene.clone(true));
   if (!inflightRoomScene) {
-    const loader = new GLTFLoader();
-    inflightRoomScene = loader
-      .loadAsync(url)
-      .then((gltf) => {
+    const loader = roomLoader();
+    inflightRoomScene = Promise.all([
+      loader.loadAsync(url),
+      new THREE.TextureLoader().loadAsync("/library/floor-light.webp").catch(() => null),
+    ])
+      .then(([gltf, floor]) => {
         gltf.scene.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {
             obj.castShadow = !obj.name.includes("plank") && !obj.name.includes("rug") && !obj.name.includes("subfloor");
             obj.receiveShadow = true;
+            if (obj.material instanceof THREE.MeshStandardMaterial) {
+              if (/leather|plank/.test(obj.material.name)) obj.material.roughness *= .82;
+              if (/desk_top/.test(obj.material.name)) obj.material.color.setHex(0xe0b687);
+            }
             // GLTFLoader tolerates image decode errors, leaving an unpainted
             // white PBR material. Keep the room usable on constrained devices.
             const mat = obj.material;
@@ -88,6 +97,7 @@ function loadRoomModel(url: string): Promise<THREE.Group> {
             }
           }
         });
+        if (floor) lightFloor(gltf.scene, floor, anisotropy);
         cachedRoomScene = gltf.scene;
         return cachedRoomScene.clone(true);
       })
@@ -96,6 +106,13 @@ function loadRoomModel(url: string): Promise<THREE.Group> {
       });
   }
   return inflightRoomScene.then((g) => g.clone(true));
+}
+
+// Limit multisampled buffers on high-DPI displays. Reading and inspecting a
+// shelf get a larger budget than continuous first-person movement.
+export function roomPixelRatio(width: number, height: number, dpr: number, moving: boolean) {
+  const budget = moving ? 1_600_000 : 3_200_000;
+  return Math.min(dpr || 1, width < 768 ? 1.5 : 2, Math.sqrt(budget / Math.max(1, width * height)));
 }
 
 export class LibrarySceneController {
@@ -112,7 +129,7 @@ export class LibrarySceneController {
   private carriedCoverKey?: string;
   private walkYaw = 0;
   private walkPitch = 0;
-  private seatAvailable = false;
+  private roomAction: RoomAction | null = null;
   private standPose?: RoomPose;
 
   private readonly roomRoot = new THREE.Group();
@@ -135,7 +152,7 @@ export class LibrarySceneController {
   }
   private player?: Player;
   private readonly disposeSky: () => void;
-  private readonly fog = new THREE.Fog(0x1f1914, 15, 48);
+  private readonly fog = new THREE.Fog(0x40291c, 8, 38);
   private readerManager: LibraryReaderManager | null = null;
   private lastBooks: BookPlacement[] = [];
   private lastPresence: {
@@ -172,6 +189,9 @@ export class LibrarySceneController {
   private rafId: number | null = null;
   private lastFrameTs = 0;
   private frameTimes: number[] = [];
+  private walkingUntil = 0;
+  private wasPulling = false;
+  private readonly lamps: RoomLamps;
   private contextLossCount = 0;
 
   // Pointer drag vs tap tracking
@@ -201,12 +221,14 @@ export class LibrarySceneController {
       alpha: true,
       powerPreference: "high-performance",
     });
-    const isMobile = typeof window !== "undefined" && window.innerWidth < 768;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = .94;
+    this.renderer.toneMappingExposure = .98;
     this.renderer.shadowMap.enabled = true;
+    // The shadow map contains architecture, furniture and the catalog. Readers
+    // have moving contact decals and never leave silhouettes in this cache.
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.domElement.className = "library-webgl-canvas";
     this.renderer.domElement.setAttribute("aria-hidden", "true");
@@ -228,6 +250,7 @@ export class LibrarySceneController {
     carryKey.position.set(-0.4, 1, 2);
     this.carryScene.add(carryKey);
     this.setupLighting();
+    this.lamps = new RoomLamps(this.scene, manifest);
 
     this.roomRoot.name = "LibraryRoomRoot";
     this.roomRoot.add(this.enclosure);
@@ -267,11 +290,11 @@ export class LibrarySceneController {
 
   private setupLighting() {
     // Warm moody ambient hemisphere matching W.png / D.png / P.png palette without double-lighting
-    const hemi = new THREE.HemisphereLight(0xffeddc, 0x986c53, 1.02);
+    const hemi = new THREE.HemisphereLight(0xffe7ce, 0xbc8060, .85);
     this.scene.add(hemi);
 
     // Primary soft warm directional key from front-west (matching Light_Key in lighting.py)
-    const key = new THREE.DirectionalLight(0xfff2df, 1.8);
+    const key = new THREE.DirectionalLight(0xffeace, 1.72);
     key.position.set(2.5, 9.5, 13.5);
     key.target.position.set(6.5, 0.4, 5.5);
     key.castShadow = true;
@@ -287,43 +310,35 @@ export class LibrarySceneController {
     this.scene.add(key, key.target);
 
     // Gentle east/stack fill keeping rear walnut stacks & upper gallery readable
-    const fill = new THREE.DirectionalLight(0xd9e4ff, 0.64);
+    const fill = new THREE.DirectionalLight(0xeee3dd, 0.45);
     fill.position.set(14.5, 8.2, 8.5);
     fill.target.position.set(6.5, 1.6, 0.5);
     this.scene.add(fill, fill.target);
 
     // Warm stained-glass rose window interior bounce
     const winPos = this.manifest.landmarks.stained_glass_center;
-    const winLight = new THREE.PointLight(0xffcb8c, 3.5, 11.0, 1.6);
+    const winLight = new THREE.PointLight(0xffcb8c, 5.0, 11.0, 1.6);
     winLight.position.set(winPos[0] + 0.9, winPos[1], winPos[2]);
     this.scene.add(winLight);
 
-    // Five warm sconce pools illuminating piers, lower-left first bay, and upper gallery
-    for (const [skey, pos] of Object.entries(this.manifest.landmarks.sconces)) {
-      const intensity = skey === "sconce_lower_left" || skey === "sconce_west" ? 0.52 : 0.4;
-      const pt = new THREE.PointLight(0xffb85c, intensity, 2.3, 1.5);
-      pt.position.set(pos[0], pos[1], pos[2] + 0.14);
-      this.scene.add(pt);
-    }
-    for (const [x,z] of [[4.47,2.48],[6.84,3.01],[6.81,5.17],[11.04,3.25],[11.28,5.4]] as const) {
-      const lamp = new THREE.PointLight(0xffc36a,.42,1.6,1.6);
-      lamp.position.set(x,1.08,z);
-      this.scene.add(lamp);
-    }
   }
 
   private async loadAssets() {
     try {
-      const room = await loadRoomModel(this.manifest.assets.room_glb);
+      const room = await loadRoomModel(this.manifest.assets.room_glb, this.renderer.capabilities.getMaxAnisotropy());
       if (this.disposed) return;
 
       this.roomRoot.add(room);
+      this.renderer.shadowMap.needsUpdate = true;
       // Reuse the woven lounge rug under the upstairs reading row.
       const rug = room.getObjectByName("Static_mat_rug_C")?.clone();
       if (rug) {
-        rug.scale.set(.8, .55, .66);
-        rug.position.set(16.38 - 7.65 * .8, 2.221, -3.08 - 10.8 * .66);
-        this.roomRoot.add(rug);
+        // The mesh already has a local transform for quantized positions.
+        const carpet = new THREE.Group();
+        carpet.add(rug);
+        carpet.scale.set(.8, .55, .66);
+        carpet.position.set(16.38 - 7.65 * .8, 2.221, -3.08 - 10.8 * .66);
+        this.roomRoot.add(carpet);
       }
       room.traverse(node => {
         if ((node.userData.name ?? node.name) !== "R1.chair_L") return;
@@ -345,6 +360,7 @@ export class LibrarySceneController {
       this.readerManager = new LibraryReaderManager({
         manifest: this.manifest,
         roomRoot: this.roomRoot,
+        onFurnitureChange: () => { this.renderer.shadowMap.needsUpdate = true; },
         onNeedsRender: () => {
           this.needsRender = true;
         },
@@ -367,6 +383,15 @@ export class LibrarySceneController {
         sync: () => this.syncReaders(),
         bayFocused: () => this.focusedBayId !== null,
         walkView: () => this.walkAround(),
+        actionKey: this.callbacks.actionKey,
+        shelf: id => {
+          this.focusBay(id);
+          this.callbacks.onSelectBay(id);
+        },
+        stairView: (yaw, pitch) => {
+          this.walkYaw = Math.atan2(-Math.sin(yaw), -Math.cos(yaw));
+          this.walkPitch = pitch;
+        },
         footstep: soft => this.footsteps.footstep(soft),
         climb: (x, upper) => {
           this.walkYaw = upper ? Math.atan2(x - 16.4, 2.03) : -Math.PI;
@@ -492,7 +517,12 @@ export class LibrarySceneController {
   setPaused(paused: boolean) {
     this.paused = paused;
     this.controls?.pause(paused);
-    if (!paused) {
+    if (paused && this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+      this.lastFrameTs = 0;
+    } else if (!paused) {
+      if (!this.disposed && this.rafId === null) this.startLoop();
       this.needsRender = true;
     }
   }
@@ -509,6 +539,7 @@ export class LibrarySceneController {
   updateCatalog(layout: LibraryCatalogLayout, section: number, matchingIds: ReadonlySet<string> | null) {
     const placements = layout.getSectionPlacements(section);
     this.bookRenderer.setPlacements(placements, matchingIds);
+    if (this.lastBooks !== placements) this.renderer.shadowMap.needsUpdate = true;
     this.lastBooks = placements;
     this.readerManager?.setBooks(placements);
     this.needsRender = true;
@@ -538,7 +569,7 @@ export class LibrarySceneController {
     this.readerManager.syncPresence({ ...this.lastPresence, roster });
     this.readerManager.firstPerson = player?.firstPerson ? player.id : null;
     this.readerManager.localBrowsingViewer = player?.id ?? null;
-    this.reportSeatAvailability();
+    this.reportAction();
     if (this.activeViewId === "walking" && !player?.firstPerson) this.placeWalkingCamera();
     const nextPdfReading = Boolean(player?.pdfReading);
     if (this.wasPdfReading !== nextPdfReading) {
@@ -565,15 +596,18 @@ export class LibrarySceneController {
     this.needsRender = true;
   }
 
-  useSeat() {
-    return this.controls?.useSeat() ?? false;
-  }
+  interact() { return this.controls?.interact() ?? false; }
+  stopMoving() { this.controls?.stop(); }
 
-  private reportSeatAvailability() {
-    const available = this.controls?.canSit ?? false;
-    if (available !== this.seatAvailable) {
-      this.seatAvailable = available;
-      this.callbacks.onSeatAvailable?.(available);
+  private reportAction() {
+    const action = this.controls?.action ?? null;
+    if (action !== this.roomAction) {
+      this.roomAction = action;
+      this.callbacks.onAction?.(action);
+    }
+    if (this.controls && this.activeViewId === "walking") {
+      this.bookRenderer.setNearbyBays(this.controls.nearbyShelves.filter(s => s.distance <= 4.5)
+        .slice(0, 4).map(s => s.bay.id));
     }
   }
 
@@ -645,6 +679,7 @@ export class LibrarySceneController {
     this.placeWalkingCamera();
     this.controls?.turn(Math.atan2(gaze.x, gaze.z));
     this.updateCameraProjection();
+    this.reportAction();
     this.callbacks.onWalk?.();
   }
 
@@ -679,7 +714,7 @@ export class LibrarySceneController {
     this.standPose = { x: point.x, z: point.z, yaw, zone: "stacks" };
     const upper = this.manifest.bays.find(b => b.id === this.focusedBayId)?.level === "upper";
     this.controls?.spawnAtShelf(upper ? { x: point.x, z: -.24 } : point, yaw, upper);
-    this.reportSeatAvailability();
+    this.reportAction();
   }
 
   focusBay(bayId: string, rowId?: string, immediate = false) {
@@ -688,6 +723,7 @@ export class LibrarySceneController {
     const entering = this.focusedBayId !== bay.id;
     this.emitHoverHint(null);
     this.climbStarted = 0;
+    this.controls?.stop();
     this.activeViewId = `bay:${bay.id}`;
     this.focusedBayId = bay.id;
     this.focusedRowId = rowId;
@@ -767,6 +803,7 @@ export class LibrarySceneController {
 
   private setRailObscuringHidden(hidden: boolean) {
     for (const mesh of this.railMeshes) {
+      if (mesh.visible === hidden) this.renderer.shadowMap.needsUpdate = true;
       mesh.visible = !hidden;
     }
   }
@@ -841,7 +878,8 @@ export class LibrarySceneController {
     const width = this.container.clientWidth;
     const height = this.container.clientHeight;
     if (width <= 0 || height <= 0) return;
-    this.renderer.setSize(width, height, false);
+    this.walkingUntil = 0;
+    this.renderer.setDrawingBufferSize(width, height, roomPixelRatio(width, height, window.devicePixelRatio, false));
     this.updateCameraProjection();
     if (this.focusedBayId) this.focusBay(this.focusedBayId, this.focusedRowId);
     this.needsRender = true;
@@ -881,6 +919,7 @@ export class LibrarySceneController {
         const dx = e.clientX - this.pointerLastPos.x;
         const dy = e.clientY - this.pointerLastPos.y;
         this.walkAround();
+        if (this.controls?.climbing) return;
         this.walkYaw -= dx * 0.004;
         this.walkPitch = THREE.MathUtils.clamp(this.walkPitch - dy * 0.004, -1.41, 1.18);
         this.placeWalkingCamera();
@@ -1029,16 +1068,18 @@ export class LibrarySceneController {
   }
 
   private pickVisibleBook(): THREE.Intersection | null {
-    const roomDistance = roomOcclusionDistance(this.raycaster, this.roomRoot);
     this.bookRenderer.group.updateWorldMatrix(true, true);
+    const book = firstVisibleHit(this.raycaster.intersectObject(this.bookRenderer.pickTarget, false));
+    // Empty shelf space is the common case. Only trace the room and avatars
+    // when a book might actually be under the pointer.
+    if (!book) return null;
+    const roomDistance = roomOcclusionDistance(this.raycaster, this.roomRoot);
+    if (book.distance > roomDistance + .002) return null;
     this.readerManager?.group.updateWorldMatrix(true, true);
     const readerHit = this.readerManager ? firstVisibleHit(
       this.raycaster.intersectObject(this.readerManager.group, true), roomDistance,
     ) : null;
-    return firstVisibleHit(
-      this.raycaster.intersectObject(this.bookRenderer.pickTarget, false),
-      Math.min(roomDistance, readerHit?.distance ?? Infinity),
-    );
+    return readerHit && readerHit.distance + .002 < book.distance ? null : book;
   }
 
   private handleTap(e: PointerEvent) {
@@ -1116,6 +1157,8 @@ export class LibrarySceneController {
   }
 
   private handleContextRestored() {
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.needsRender = true;
     this.callbacks.onReady();
   }
@@ -1160,7 +1203,8 @@ export class LibrarySceneController {
         return;
       }
 
-      const dt = this.lastFrameTs > 0 ? Math.min(0.1, (now - this.lastFrameTs) / 1000) : 0.016;
+      const frameInterval = this.lastFrameTs > 0 ? now - this.lastFrameTs : 0;
+      const dt = frameInterval > 0 ? Math.min(.1, frameInterval / 1000) : .016;
       this.lastFrameTs = now;
 
       if (this.cameraGoal) {
@@ -1191,10 +1235,10 @@ export class LibrarySceneController {
         if (rawT >= 1) this.finishCameraGoal();
       }
 
-      const moved = !this.climbStarted && this.controls?.step(this.activeCamera, dt);
+      const moved = this.activeViewId === "walking" && !this.climbStarted && this.controls?.step(this.activeCamera, dt);
       if (moved && this.activeViewId === "walking") {
         this.placeWalkingCamera();
-        this.reportSeatAvailability();
+        this.reportAction();
       }
       this.carriedBook.visible = Boolean(this.player?.carrying && !this.player.firstPerson && this.activeViewId === "walking");
       if (this.carriedBook.visible) {
@@ -1203,7 +1247,10 @@ export class LibrarySceneController {
         if (this.carriedBook.position.y !== y) this.needsRender = true;
         this.carriedBook.placeInView(this.activeCamera.aspect, y);
       }
-      if (this.bookRenderer.animate(dt, this.reducedMotion)) this.needsRender = true;
+      const pulling = this.bookRenderer.animate(dt, this.reducedMotion);
+      if (this.wasPulling && !pulling) this.renderer.shadowMap.needsUpdate = true;
+      if (pulling || this.wasPulling) this.needsRender = true;
+      this.wasPulling = pulling;
       if (this.readerManager?.setView(this.activeCamera, this.activeViewId === "walking" && this.walkPitch < -.82)) this.needsRender = true;
       const deskProgress = this.deskStartedAt === null ? undefined
         : this.cameraGoal ? this.cameraGoal.elapsed / this.cameraGoal.duration : 1;
@@ -1211,8 +1258,21 @@ export class LibrarySceneController {
         this.needsRender = true;
       }
 
+      const walking = this.activeViewId === "walking" && (moved || (this.pointerMoved && this.activePointerId !== null));
+      const inMotion = this.walkingUntil !== 0;
+      if (walking) this.walkingUntil = now + 300;
+      else if (now >= this.walkingUntil || this.activeViewId !== "walking") this.walkingUntil = 0;
+      if (inMotion !== (this.walkingUntil !== 0)) {
+        const ratio = roomPixelRatio(this.container.clientWidth, this.container.clientHeight,
+          window.devicePixelRatio, this.walkingUntil !== 0);
+        if (this.renderer.getPixelRatio() !== ratio) {
+          this.renderer.setPixelRatio(ratio);
+          this.needsRender = true;
+        }
+      }
+
       if (this.needsRender) {
-        const t0 = performance.now();
+        this.lamps.update(this.activeCamera.position);
         this.scene.fog = this.fog;
         this.renderer.render(this.scene, this.activeCamera);
         // The hands and book have their own depth buffer so a nearby shelf cannot clip through them.
@@ -1233,9 +1293,11 @@ export class LibrarySceneController {
           this.focusedRowId && this.focusedBayId ? this.lastBooks.filter(p => p.address.rowId === this.focusedRowId) : [],
           book => this.callbacks.onSelectBook(book.bookId, this.getBookScreenRect(book.bookId)),
           !!this.cameraGoal || !!this.player?.firstPerson || !!this.hoveredBookId);
-        const frameMs = Math.max(0.5, performance.now() - t0);
-        this.frameTimes.push(frameMs);
-        if (this.frameTimes.length > 30) this.frameTimes.shift();
+        // Track frame intervals, not the CPU time spent submitting GPU work.
+        if (frameInterval > 0) {
+          this.frameTimes.push(frameInterval);
+          if (this.frameTimes.length > 30) this.frameTimes.shift();
+        }
         if (this.debugVisible) {
           this.container.dataset.metrics = JSON.stringify(this.getMetrics());
         }
@@ -1265,6 +1327,7 @@ export class LibrarySceneController {
     this.enclosure.traverse(object => {
       if (object instanceof THREE.Mesh) {
         object.geometry.dispose();
+        object.material.map?.dispose();
         object.material.dispose();
       }
     });

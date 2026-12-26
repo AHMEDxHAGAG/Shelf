@@ -1,16 +1,16 @@
 /* Full-viewport live 3D library layout and restrained parchment/walnut/brass overlays */
 
 :is(.library-workspace-shell, .shelf-toolbar) {
-  --library-on-accent: white;
+  --library-on-accent: #14231b;
+  --library-glass-bg: rgba(19, 15, 12, 0.58);
+  --library-glass-bar-bg: rgba(19, 15, 12, 0.66);
+  --library-glass-border: rgba(245, 222, 184, 0.16);
+  --library-glass-outer-ring: 0 0 0 1px rgba(0, 0, 0, 0.3);
+  --library-glass-highlight: inset 0 1px 0 rgba(255, 246, 228, 0.12);
+  --library-glass-shadow: 0 26px 64px -16px rgba(0, 0, 0, 0.68), 0 6px 20px -6px rgba(0, 0, 0, 0.42);
+  --library-glass-plinth-bg: rgba(46, 39, 32, 0.44);
   --library-radius-control: 0.5rem;
   --library-radius-surface: 0.75rem;
-  --library-glass-bg: rgba(252, 248, 240, 0.68);
-  --library-glass-bar-bg: rgba(252, 248, 240, 0.72);
-  --library-glass-border: rgba(255, 255, 255, 0.68);
-  --library-glass-outer-ring: 0 0 0 1px rgba(138, 118, 86, 0.22);
-  --library-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.82);
-  --library-glass-shadow: 0 20px 52px -16px rgba(16, 11, 7, 0.34), 0 4px 16px -4px rgba(16, 11, 7, 0.16);
-  --library-glass-plinth-bg: rgba(236, 229, 214, 0.42);
 }
 
 .library-workspace-shell {
@@ -25,30 +25,6 @@
     linear-gradient(180deg, #161310 0%, #1d1814 48%, #120f0c 100%);
   color: var(--shelf-ink);
   isolation: isolate;
-}
-
-:root[data-theme="dark"] :is(.library-workspace-shell, .shelf-toolbar) {
-  --library-on-accent: #14231b;
-  --library-glass-bg: rgba(19, 15, 12, 0.58);
-  --library-glass-bar-bg: rgba(19, 15, 12, 0.66);
-  --library-glass-border: rgba(245, 222, 184, 0.16);
-  --library-glass-outer-ring: 0 0 0 1px rgba(0, 0, 0, 0.3);
-  --library-glass-highlight: inset 0 1px 0 rgba(255, 246, 228, 0.12);
-  --library-glass-shadow: 0 26px 64px -16px rgba(0, 0, 0, 0.68), 0 6px 20px -6px rgba(0, 0, 0, 0.42);
-  --library-glass-plinth-bg: rgba(46, 39, 32, 0.44);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) :is(.library-workspace-shell, .shelf-toolbar) {
-    --library-on-accent: #14231b;
-    --library-glass-bg: rgba(19, 15, 12, 0.58);
-    --library-glass-bar-bg: rgba(19, 15, 12, 0.66);
-    --library-glass-border: rgba(245, 222, 184, 0.16);
-    --library-glass-outer-ring: 0 0 0 1px rgba(0, 0, 0, 0.3);
-    --library-glass-highlight: inset 0 1px 0 rgba(255, 246, 228, 0.12);
-    --library-glass-shadow: 0 26px 64px -16px rgba(0, 0, 0, 0.68), 0 6px 20px -6px rgba(0, 0, 0, 0.42);
-    --library-glass-plinth-bg: rgba(46, 39, 32, 0.44);
-  }
 }
 
 .library-canvas-host {
@@ -132,35 +108,17 @@
 }
 
 .library-plaque {
+  --shelf-ink: #f4efe6;
+  --shelf-muted: #ccc3b3;
+  --shelf-line: rgba(235, 215, 184, 0.16);
+  --shelf-canvas: rgba(24, 20, 16, 0.54);
+  --shelf-surface: rgba(34, 29, 24, 0.76);
   background: var(--library-glass-bar-bg);
   border: 1px solid var(--library-glass-border);
   box-shadow: var(--library-glass-shadow), var(--library-glass-highlight), var(--library-glass-outer-ring);
   color: var(--shelf-ink);
   -webkit-backdrop-filter: blur(24px) saturate(1.45);
   backdrop-filter: blur(24px) saturate(1.45);
-  --shelf-ink: #1b1e16;
-  --shelf-muted: #46443b;
-  --shelf-line: rgba(102, 86, 62, 0.22);
-  --shelf-canvas: rgba(250, 246, 236, 0.54);
-  --shelf-surface: rgba(255, 253, 248, 0.74);
-}
-
-:root[data-theme="dark"] .library-plaque {
-  --shelf-ink: #f4efe6;
-  --shelf-muted: #ccc3b3;
-  --shelf-line: rgba(235, 215, 184, 0.16);
-  --shelf-canvas: rgba(24, 20, 16, 0.54);
-  --shelf-surface: rgba(34, 29, 24, 0.76);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .library-plaque {
-    --shelf-ink: #f4efe6;
-    --shelf-muted: #ccc3b3;
-    --shelf-line: rgba(235, 215, 184, 0.16);
-    --shelf-canvas: rgba(24, 20, 16, 0.54);
-    --shelf-surface: rgba(34, 29, 24, 0.76);
-  }
 }
 
 .library-sheet.library-plaque {
@@ -632,24 +590,24 @@
   .library-chat-transcript { min-height: 0; }
 }
 
-.library-workspace-shell[data-reading="true"] > :not(.library-canvas-host, .library-poster-layer, .library-desk-overlay) {
+.library-workspace-shell[data-reading="true"] > :not(.library-canvas-host, .library-poster-layer, .library-desk-overlay, .library-guide) {
   display: none;
 }
 
 /* Seated 3D Desk — Translucent Gaussian-blur frosted glass Book Detail overlay */
 .library-desk-overlay {
-  --library-glass-bg: rgba(253, 250, 243, 0.66);
-  --library-glass-bar-bg: rgba(253, 250, 243, 0.72);
-  --library-glass-border: rgba(255, 255, 255, 0.68);
-  --library-glass-outer-ring: 0 0 0 1px rgba(138, 118, 86, 0.2);
-  --library-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.8);
-  --library-glass-shadow: 0 24px 60px -16px rgba(16, 11, 7, 0.34), 0 6px 20px -6px rgba(16, 11, 7, 0.16);
-  --library-glass-plinth-bg: rgba(236, 229, 214, 0.42);
-  --shelf-ink: #1b1e16;
-  --shelf-muted: #46443b;
-  --shelf-line: rgba(102, 86, 62, 0.22);
-  --shelf-canvas: rgba(250, 246, 236, 0.56);
-  --shelf-surface: rgba(255, 253, 248, 0.74);
+  --library-glass-bg: rgba(19, 15, 12, 0.56);
+  --library-glass-bar-bg: rgba(19, 15, 12, 0.64);
+  --library-glass-border: rgba(245, 222, 184, 0.16);
+  --library-glass-outer-ring: 0 0 0 1px rgba(0, 0, 0, 0.28);
+  --library-glass-highlight: inset 0 1px 0 rgba(255, 246, 228, 0.12);
+  --library-glass-shadow: 0 28px 68px -16px rgba(0, 0, 0, 0.68), 0 6px 20px -6px rgba(0, 0, 0, 0.42);
+  --library-glass-plinth-bg: rgba(46, 39, 32, 0.44);
+  --shelf-ink: #f4efe6;
+  --shelf-muted: #ccc3b3;
+  --shelf-line: rgba(235, 215, 184, 0.16);
+  --shelf-canvas: rgba(24, 20, 16, 0.56);
+  --shelf-surface: rgba(34, 29, 24, 0.76);
   position: absolute;
   inset: 0;
   z-index: 24;
@@ -669,38 +627,6 @@
 .library-desk-overlay[data-pdf-reading="true"] {
   opacity: 0;
   pointer-events: none;
-}
-
-:root[data-theme="dark"] .library-desk-overlay {
-  --library-glass-bg: rgba(19, 15, 12, 0.56);
-  --library-glass-bar-bg: rgba(19, 15, 12, 0.64);
-  --library-glass-border: rgba(245, 222, 184, 0.16);
-  --library-glass-outer-ring: 0 0 0 1px rgba(0, 0, 0, 0.28);
-  --library-glass-highlight: inset 0 1px 0 rgba(255, 246, 228, 0.12);
-  --library-glass-shadow: 0 28px 68px -16px rgba(0, 0, 0, 0.68), 0 6px 20px -6px rgba(0, 0, 0, 0.42);
-  --library-glass-plinth-bg: rgba(46, 39, 32, 0.44);
-  --shelf-ink: #f4efe6;
-  --shelf-muted: #ccc3b3;
-  --shelf-line: rgba(235, 215, 184, 0.16);
-  --shelf-canvas: rgba(24, 20, 16, 0.56);
-  --shelf-surface: rgba(34, 29, 24, 0.76);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .library-desk-overlay {
-    --library-glass-bg: rgba(19, 15, 12, 0.56);
-    --library-glass-bar-bg: rgba(19, 15, 12, 0.64);
-    --library-glass-border: rgba(245, 222, 184, 0.16);
-    --library-glass-outer-ring: 0 0 0 1px rgba(0, 0, 0, 0.28);
-    --library-glass-highlight: inset 0 1px 0 rgba(255, 246, 228, 0.12);
-    --library-glass-shadow: 0 28px 68px -16px rgba(0, 0, 0, 0.68), 0 6px 20px -6px rgba(0, 0, 0, 0.42);
-    --library-glass-plinth-bg: rgba(46, 39, 32, 0.44);
-    --shelf-ink: #f4efe6;
-    --shelf-muted: #ccc3b3;
-    --shelf-line: rgba(235, 215, 184, 0.16);
-    --shelf-canvas: rgba(24, 20, 16, 0.56);
-    --shelf-surface: rgba(34, 29, 24, 0.76);
-  }
 }
 
 .library-desk-sheet {
@@ -957,4 +883,46 @@
   .library-sheet:is([data-sheet="people"],[data-sheet="more"]) { width: 100%; }
   .library-walk-controls { position: absolute; top: .5rem; left: .5rem; }
   .library-walk-controls .library-touch-tip { display: none; }
+}
+
+/* Keep the game interactive. The current objective points at real scene controls. */
+.library-guide {
+  position: absolute;
+  z-index: 28;
+  top: 1rem;
+  left: 1rem;
+  width: min(20rem, calc(100% - 2rem));
+  padding: .55rem .95rem;
+  border-radius: .95rem;
+  pointer-events: auto;
+}
+.library-workspace-shell[data-reading="true"] .library-guide { top: auto; bottom: 1rem; }
+.library-workspace-shell:has(.library-guide[data-step="Shelves"]) .library-marker[data-kind="book"] {
+  --objective: "Pick up";
+}
+.library-workspace-shell:has(.library-guide[data-step="Sit"]) .library-marker[data-kind="chair"] { --objective: "Sit here"; }
+.library-marker::before {
+  content: var(--objective, none);
+  position: absolute;
+  bottom: 100%;
+  padding: .22rem .6rem;
+  color: #fff2d8;
+  background: #201812f5;
+  border: 1px solid #dfbd84;
+  font-size: 12px;
+  border-radius: .6rem;
+  white-space: nowrap;
+}
+.library-workspace-shell:has(.library-guide[data-step="Shelves"]) [data-kind="book"] svg,
+.library-workspace-shell:has(.library-guide[data-step="Sit"]) [data-kind="chair"] svg,
+.library-workspace-shell:has(.library-guide[data-step="Walk"]) .library-walk-controls {
+  box-shadow: 0 0 0 4px #e5bf7e50, 0 0 16px 3px #eab46366;
+  outline: 1px solid #efcc8a;
+}
+.library-marker[data-kind="shelf"] svg { color: #bfead0; stroke: currentColor; border-color: currentColor; }
+@media (max-width: 760px), (max-height: 540px) {
+  .library-guide { top: .35rem; left: 50%; transform: translateX(-50%); padding: .3rem .75rem; }
+  .library-guide h2 { font-size: 1rem; }
+  .library-guide p { line-height: 1.35; }
+  .library-guide > div:last-child { margin-top: .2rem; }
 }

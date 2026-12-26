@@ -1061,7 +1061,7 @@ function SpaceWorkspace({
   if (lostAccess) return <main className={workspaceLayout}><ErrorBanner message="This space is unavailable." /></main>;
 
   const totalMembersCount = Math.max(memberList.length, space.member_count ?? memberList.length);
-  const maxMembers = space.max_members ?? 20;
+  const maxMembers = space.max_members ?? 28;
   const fullPageBookDetail = Boolean(selectedBookId && !inLibraryDesk);
 
   const selectedBookNode = selectedBookId ? (

@@ -30,10 +30,27 @@ export function zoneAt({ x, z }: Point): RoomPose["zone"] {
   return z > 7 || x > 14 ? "lounge" : z < 1.75 || x < 2.5 ? "stacks" : "desks";
 }
 
-export const floorY = (pose: RoomPose) => pose.zone === "gallery" ? GALLERY_Y : .012;
+export const floorY = (pose: RoomPose) => pose.stair !== undefined
+  ? .012 + pose.stair * (GALLERY_Y - .012) : pose.zone === "gallery" ? GALLERY_Y : .012;
 export const stairAxes = [13.34, 15.42];
 export function landing(x: number, upper: boolean) {
   return { x, z: upper ? -1.32 : 1.96 };
+}
+
+// Follow the authored tread angles (Blender XY becomes glTF X,-Z). The
+// two short level segments connect the rail openings to the walkable floor.
+export function stairPose(axis: number, progress: number): RoomPose {
+  const t = Math.max(0, Math.min(1, (progress - .18) / .64));
+  const main = axis === stairAxes[0];
+  const angle = Math.PI * (2 * t - (main ? 1.5 : 1));
+  const centerZ = main ? .45 : .48;
+  const onFlight = { x: axis + .7 * Math.cos(angle), z: centerZ - .7 * Math.sin(angle) };
+  const end = landing(axis, t === 1);
+  const blend = t === 0 ? 1 - progress / .18 : t === 1 ? (progress - .82) / .18 : 0;
+  const approach = t === 0 ? .84 * Math.sin(Math.PI * blend) : 0;
+  const x = onFlight.x + (end.x - onFlight.x) * blend + (main ? approach : -approach * .42);
+  const z = onFlight.z + (end.z - onFlight.z) * blend;
+  return { x, z, zone: t < .5 ? "lounge" : "gallery", stair: t, yaw: 0 };
 }
 
 export function seatPose(seat: SeatAnchor): RoomPose {

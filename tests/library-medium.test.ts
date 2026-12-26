@@ -1,11 +1,12 @@
 // @vitest-environment node
+import { roomLoader } from "@/features/library/roomLoader";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { LibraryBookRenderer } from "@/features/library/bookRenderer";
 import { LibraryReaderManager } from "@/features/library/readerManager";
-import { LibrarySceneController } from "@/features/library/sceneController";
+import { LibrarySceneController, roomPixelRatio } from "@/features/library/sceneController";
 import { buildLibraryCatalogLayout } from "@/features/library/layout";
 import { validateRoomManifest } from "@/features/library/manifest";
 import { firstVisibleHit, roomOcclusionDistance } from "@/features/library/picking";
@@ -116,7 +117,7 @@ describe("real reader GLB distance detail", () => {
     const data = readFileSync("public/library/reader.glb");
     const gltf = await new GLTFLoader().parseAsync(Uint8Array.from(data).buffer, "");
     const roomData = readFileSync("public/library/room.glb");
-    const room = await new GLTFLoader().parseAsync(Uint8Array.from(roomData).buffer, "");
+    const room = await roomLoader().parseAsync(Uint8Array.from(roomData).buffer, "");
     const manager = new LibraryReaderManager({ manifest, roomRoot: room.scene, onNeedsRender: vi.fn() });
     manager["template"] = { scene: gltf.scene, clip: gltf.animations[0]! };
     manager.syncPresence({ scopeKey: "test", roster: Array.from({ length: 20 }, (_, slot) => ({ user_id: `member-${slot}`, slot, state: slot < 10 ? "reading" as const : "browsing" as const })), membersById: {} });
@@ -154,4 +155,26 @@ describe("real reader GLB distance detail", () => {
     expect(manager.getUserIdFromHit(first.model.children[0]!)).toBeNull();
     manager.dispose();
   });
+});
+
+it("limits walking buffers while preserving ordinary displays and sharper shelf views", () => {
+  expect(roomPixelRatio(960, 640, 1, true)).toBe(1);
+  expect(roomPixelRatio(390, 844, 3, false)).toBe(1.5);
+  const moving = roomPixelRatio(2560, 1440, 2, true);
+  expect(2560 * 1440 * moving ** 2).toBeCloseTo(1_600_000);
+  expect(roomPixelRatio(2560, 1440, 2, false)).toBeGreaterThan(moving);
+});
+
+it("invalidates cached chair shadows on sit and stand, once for each change", async () => {
+  const room = await roomLoader().parseAsync(Uint8Array.from(readFileSync("public/library/room.glb")).buffer, "");
+  const avatar = await new GLTFLoader().parseAsync(Uint8Array.from(readFileSync("public/library/reader.glb")).buffer, "");
+  const onFurnitureChange = vi.fn();
+  const manager = new LibraryReaderManager({ manifest, roomRoot: room.scene, onNeedsRender: vi.fn(), onFurnitureChange });
+  manager["template"] = { scene: avatar.scene, clip: avatar.animations[0]! };
+  const sit = { user_id: "a", slot: 0, state: "reading" as const };
+  for (const roster of [[sit], [sit], [], []]) {
+    manager.syncPresence({ scopeKey: "a", roster, membersById: {} });
+  }
+  expect(onFurnitureChange).toHaveBeenCalledTimes(2);
+  manager.dispose();
 });

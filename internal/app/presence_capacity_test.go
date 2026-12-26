@@ -30,24 +30,24 @@ func reqFromIP(p phase4, method, path, user, ip, body string) *httptest.Response
 // @tier durable
 func TestSpaceCapacityLimitSlotsAndConcurrentRace(t *testing.T) {
 	p := setupPhase4(t)
-	allUsers := make([]string, 0, 24)
+	allUsers := make([]string, 0, 32)
 	allUsers = append(allUsers, "owner")
-	for i := 1; i <= 23; i++ {
+	for i := 1; i <= 31; i++ {
 		allUsers = append(allUsers, fmt.Sprintf("u%02d", i))
 	}
 	p.profiles(allUsers...)
 
 	space, path := p.createSpace("owner")
 	if space.MemberCount != 1 || space.MaxMembers != spaces.MaxSpaceMembers {
-		t.Fatalf("new space capacity = %d/%d, want 1/20", space.MemberCount, space.MaxMembers)
+		t.Fatalf("new space capacity = %d/%d, want 1/28", space.MemberCount, space.MaxMembers)
 	}
 	if space.Membership.RoomSlot == nil || *space.Membership.RoomSlot != 0 {
 		t.Fatalf("owner room_slot = %v, want 0", space.Membership.RoomSlot)
 	}
 
-	// Fill up to 19 total members (owner + u01..u18).
-	multi := p.issue(path, "owner", `{"max_uses":25,"hours":72}`)
-	for i := 1; i <= 18; i++ {
+	// Fill up to 27 total members (owner + u01..u26).
+	multi := p.issue(path, "owner", `{"max_uses":45,"hours":72}`)
+	for i := 1; i <= 26; i++ {
 		u := fmt.Sprintf("u%02d", i)
 		rec := reqFromIP(p, "POST", "/api/v1/invites/accept", u, fmt.Sprintf("198.51.100.%d", i), `{"token":"`+multi.token()+`"}`)
 		if rec.Code != 200 {
@@ -57,12 +57,12 @@ func TestSpaceCapacityLimitSlotsAndConcurrentRace(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &joined); err != nil {
 			t.Fatal(err)
 		}
-		if joined.MemberCount != i+1 || joined.MaxMembers != 20 {
-			t.Fatalf("after %s join: member_count=%d/%d, want %d/20", u, joined.MemberCount, joined.MaxMembers, i+1)
+		if joined.MemberCount != i+1 || joined.MaxMembers != spaces.MaxSpaceMembers {
+			t.Fatalf("after %s join: member_count=%d/%d, want %d/28", u, joined.MemberCount, joined.MaxMembers, i+1)
 		}
 	}
 
-	// Race two independent valid invites for the 20th and final spot!
+	// Race two independent valid invites for the 28th and final spot!
 	invA := p.issue(path, "owner", `{"max_uses":1,"hours":72}`)
 	invB := p.issue(path, "owner", `{"max_uses":1,"hours":72}`)
 
@@ -87,14 +87,14 @@ func TestSpaceCapacityLimitSlotsAndConcurrentRace(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		<-start
-		rec := reqFromIP(p, "POST", "/api/v1/invites/accept", "u19", "198.51.100.19", `{"token":"`+invA.token()+`"}`)
-		results[0] = raceResult{"u19", rec.Code, rec.Body.String()}
+		rec := reqFromIP(p, "POST", "/api/v1/invites/accept", "u27", "198.51.100.19", `{"token":"`+invA.token()+`"}`)
+		results[0] = raceResult{"u27", rec.Code, rec.Body.String()}
 	}()
 	go func() {
 		defer wg.Done()
 		<-start
-		rec := reqFromIP(p, "POST", "/api/v1/invites/accept", "u20", "198.51.100.20", `{"token":"`+invB.token()+`"}`)
-		results[1] = raceResult{"u20", rec.Code, rec.Body.String()}
+		rec := reqFromIP(p, "POST", "/api/v1/invites/accept", "u28", "198.51.100.20", `{"token":"`+invB.token()+`"}`)
+		results[1] = raceResult{"u28", rec.Code, rec.Body.String()}
 	}()
 	close(start)
 	wg.Wait()
@@ -138,19 +138,19 @@ func TestSpaceCapacityLimitSlotsAndConcurrentRace(t *testing.T) {
 		t.Fatalf("member_joined events = %d, want %d", joinEventsAfter, joinEventsBefore+1)
 	}
 
-	// Verify all 20 active members have unique slots 0..19.
+	// Verify all 28 active members have unique slots 0..27.
 	recMembers := p.expect("GET", path+"/members", "owner", 200, "")
 	var members []policy.Member
 	if err := json.Unmarshal(recMembers.Body.Bytes(), &members); err != nil {
 		t.Fatal(err)
 	}
-	if len(members) != 20 {
-		t.Fatalf("members len = %d, want 20", len(members))
+	if len(members) != spaces.MaxSpaceMembers {
+		t.Fatalf("members len = %d, want 28", len(members))
 	}
 	seenSlots := make(map[int]bool)
 	var u05Slot int
 	for _, m := range members {
-		if m.RoomSlot == nil || *m.RoomSlot < 0 || *m.RoomSlot >= 20 {
+		if m.RoomSlot == nil || *m.RoomSlot < 0 || *m.RoomSlot >= spaces.MaxSpaceMembers {
 			t.Fatalf("invalid room_slot for %s: %v", m.Profile.ID, m.RoomSlot)
 		}
 		if seenSlots[*m.RoomSlot] {
@@ -178,10 +178,10 @@ func TestSpaceCapacityLimitSlotsAndConcurrentRace(t *testing.T) {
 		t.Fatalf("idempotent accept consumed invite use: %d -> %d", multiUsesBefore, multiUsesAfter)
 	}
 
-	// 21st member fails with 409 space_full and does not consume invite use.
-	rec21 := reqFromIP(p, "POST", "/api/v1/invites/accept", "u21", "198.51.100.21", `{"token":"`+multi.token()+`"}`)
-	if rec21.Code != 409 || !strings.Contains(rec21.Body.String(), `"code":"space_full"`) {
-		t.Fatalf("expected 409 space_full for 21st member, got %d: %s", rec21.Code, rec21.Body.String())
+	// 29th member fails with 409 space_full and does not consume invite use.
+	rec29 := reqFromIP(p, "POST", "/api/v1/invites/accept", "u29", "198.51.100.21", `{"token":"`+multi.token()+`"}`)
+	if rec29.Code != 409 || !strings.Contains(rec29.Body.String(), `"code":"space_full"`) {
+		t.Fatalf("expected 409 space_full for 29th member, got %d: %s", rec29.Code, rec29.Body.String())
 	}
 
 	// u05 leaves -> frees exactly one spot (u05Slot).
@@ -196,8 +196,8 @@ func TestSpaceCapacityLimitSlotsAndConcurrentRace(t *testing.T) {
 	if err := json.Unmarshal(recJoinFreed.Body.Bytes(), &joinedFreed); err != nil {
 		t.Fatal(err)
 	}
-	if joinedFreed.MemberCount != 20 {
-		t.Fatalf("member_count after refill = %d, want 20", joinedFreed.MemberCount)
+	if joinedFreed.MemberCount != spaces.MaxSpaceMembers {
+		t.Fatalf("member_count after refill = %d, want 28", joinedFreed.MemberCount)
 	}
 	if joinedFreed.Membership.RoomSlot == nil || *joinedFreed.Membership.RoomSlot != u05Slot {
 		t.Fatalf("refilled member room_slot = %v, want freed slot %d", joinedFreed.Membership.RoomSlot, u05Slot)

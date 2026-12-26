@@ -756,15 +756,22 @@ export class LibraryBookRenderer {
     mesh.scale.set(p.depth * 0.992, p.height * 0.994, 1);
   }
 
+  private nearBays = "";
+  setNearbyBays(ids: string[]) {
+    const key = ids.join("|");
+    if (key === this.nearBays) return;
+    this.nearBays = key;
+    if (!this.focusedBayId) this.syncSpineOverlays();
+  }
+
   private syncSpineOverlays() {
-    // Only allocate crisp title-label textures for books in the focused bay (or hovered/focused book),
-    // keeping GPU texture memory tiny even for 1,700-book catalogs!
+    // Retain nearby titles while walking, sharing the focused view's texture budget.
     const desired = new Set<string>();
-    if (this.focusedBayId) {
+    const bays = this.focusedBayId ? [this.focusedBayId] : this.nearBays.split("|");
+    for (const id of bays) {
       for (const p of this.placements) {
-        if (p.address.bayId === this.focusedBayId && desired.size < MAX_SPINE_TEXTURES) {
-          desired.add(p.bookId);
-        }
+        if (desired.size >= MAX_SPINE_TEXTURES) break;
+        if (p.address.bayId === id) desired.add(p.bookId);
       }
     }
     if (this.hoveredBookId) desired.add(this.hoveredBookId);

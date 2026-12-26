@@ -24,7 +24,6 @@ export {
   type SelectOption,
   type SelectOptionGroup,
 } from "./SelectMenu";
-export { ThemeSwitcher, type ThemeSwitcherProps } from "./ThemeSwitcher";
 export {
   ToastProvider,
   useToast,

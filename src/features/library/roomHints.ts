@@ -6,6 +6,7 @@ import type { BookPlacement } from "./layout";
 // A small set of projected HTML controls keeps the touch area larger than the
 // glyph, without adding a render pass or a text texture for every chair.
 const icons = {
+  shelf: "M3 4H7V20H3ZM9 4H13V20H9ZM15 6L18 5L22 19L19 20ZM2 21H22",
   chair: "M5 12V5Q5 3 7 3H17Q19 3 19 5V12M4 12H20V16H4ZM6 16V21M18 16V21",
   book: "M12 6Q8 3 2 4V18Q8 17 12 20Q16 17 22 18V4Q16 3 12 6V20",
   stairs: "M2 20H9V14H15V8H22M4 11L11 4M4 4H11V11",
@@ -56,7 +57,7 @@ export class RoomHints {
       btn.title = label;
       btn.onclick = act;
     };
-    if (!hidden && walking && pose && pose.seat === undefined) {
+    if (!hidden && walking && pose && pose.seat === undefined && !controls.climbing) {
       const upper = pose.zone === "gallery";
       for (const x of stairAxes) {
         if (Math.hypot(x - pose.x, pose.z) > 8) continue;
@@ -82,6 +83,15 @@ export class RoomHints {
           controls.otherPoses.some((p) => (p.zone === "gallery") === upper && behind(p.x, p.z, 0.25))
         );
       };
+      let shelfCount = 0;
+      for (const { bay, x, z } of controls.nearbyShelves) {
+        if (shelfCount >= 2) break;
+        if (blocked(x,z)) continue;
+        const n = placed.length;
+        add("shelf", new THREE.Vector3(x, bay.bounds.max[1] - .45, z), "Open " + bay.label,
+          () => controls.openShelf(bay.id));
+        if (placed.length > n) shelfCount++;
+      }
       const chairs = controls.availableSeats.sort((a, b) => distance(a.position) - distance(b.position));
       let count = 0;
       for (const seat of chairs) {
@@ -89,8 +99,8 @@ export class RoomHints {
         const point = new THREE.Vector3(...seat.position);
         if (blocked(point.x, point.z)) continue;
         const n = placed.length;
-        add("chair", point.clone().setY(seat.seat_surface_y + 0.61), "Walk to chair " + (seat.slot + 1), () =>
-          controls.tap(point),
+        add("chair", point.clone().setY(seat.seat_surface_y + 0.61), "Sit in chair " + (seat.slot + 1), () =>
+          controls.chooseChair(seat),
         );
         if (placed.length > n) count++;
       }

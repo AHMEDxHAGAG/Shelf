@@ -12,18 +12,25 @@ Source artwork is preserved unmodified under `art/`:
 
 ### Rebuild optimized web room, manifest, and clean empty-room poster
 
-Run from the repository root with Blender 5.3+ installed (requires zero external Python packages — uses only Blender's built-in `bpy` and `numpy`):
+Run from the repository root with Blender 5.3+, uv and Node.js. Bake the floor on the uncompressed export. Meshopt runs last so the interactive node names and hierarchy survive.
 
 ```bash
 blender -b --factory-startup -P art/library/web/export_web_library.py
+uv run art/library/web/bake_floor.py
+npx --yes @gltf-transform/cli@4.5.1 meshopt public/library/room.glb public/library/room.next.glb --level high
+npx --yes @gltf-transform/cli@4.5.1 validate public/library/room.next.glb
+mv public/library/room.next.glb public/library/room.glb
 ```
 
-Outputs produced deterministically:
-- `public/library/room.glb` — Optimized glTF 2.0 room mesh (all 3,328 decorative shelf books stripped; materials converted to glTF Principled BSDF with compact procedural wood/leather textures and baked rug/portrait adjustments; movable Windsor chairs, conflicting desk props, and upper gallery rail preserved as named nodes; ~4.65 MiB gzipped).
+The Blender poster uses offline Cycles lighting. The browser uses real-time physically based materials, a baked floor map, a cached shadow pass and three nearby lamps. This keeps movable objects interactive and avoids tracing indirect illumination every frame. The room only displays books in the shared catalog.
+
+The build produces these files.
+- `public/library/room.glb` — Optimized glTF 2.0 room mesh (all 3,328 decorative shelf books stripped; materials converted to glTF Principled BSDF with compact procedural wood/leather textures and baked rug/portrait adjustments; movable Windsor chairs, conflicting desk props, and upper gallery rail preserved as named nodes; 5.90 MB before HTTP compression).
+- `public/library/floor-light.webp` holds soft shadows from static furniture. The runtime updates the shadow map when the room changes and uses moving contact shadows for readers.
 - `public/library/manifest.json` — Typed room spatial manifest (schema v1).
 - `public/library/poster.webp` — Clean empty-room Cycles fallback/loading poster (zero fake shelf books).
 - `public/library/reader.glb` — Runtime copy of `art/reader/reader.glb` (~110 KiB gzipped).
-- `art/library/web/export-report.json` — Export audit (byte sizes, draw calls, triangle counts, stripped decorative book count, seat/stand validation).
+- `art/library/web/export-report.json` — Pre-compression export audit (byte sizes, draw calls, triangle counts, stripped decorative book count, seat/stand validation).
 
 ### Rebuild the shared character model (if ever adjusted)
 
@@ -57,17 +64,12 @@ Validated at runtime by `src/features/library/manifest.ts` (`schema_version: 1`,
 
 ---
 
-## 3. 20-Member Capacity Limit & Slot Allocation
+## 3. Member capacity and seats
 
-Every Shelf space enforces a hard limit of **20 total current members (including the owner)**, independent of how many members are currently online:
-
-- **Database (`db/migrations/0018_live_library_presence.{up,down}.sql`)**:
-  - Adds `shelf.members.room_slot smallint CHECK (room_slot BETWEEN 0 AND 19)`.
-  - Partial unique index `shelf_members_active_room_slot_idx` on `(space_id, room_slot) WHERE left_at IS NULL AND room_slot IS NOT NULL` enforces strict 1-to-1 seat/stand uniqueness per active member.
-  - Deterministic backfill assigns slots `0..19` to existing active members (owner first, then earliest `joined_at`, then `user_id`). Any pre-existing legacy space with `> 20` active members keeps all members intact with overflow members receiving `room_slot = NULL` (no deletion or demotion; overflow members appear in the People list without double seating; new joins are blocked until active count `< 20`).
+Each space has **28 current members at most**, including its owner. The raw export contributes 16 desk seats and four lounge chairs. `withGallery` adds eight chairs and eight stands at runtime. Member slots and seat IDs both span 0–27. Migration `0022_gallery_capacity` widens the slot constraint and updates the assignment function. Existing assignments remain stable. If a legacy space exceeds capacity, members without slots can still use People and Find.
 - **Concurrency-safe invite acceptance (`internal/invites/invites.go`)**:
   - Runs inside `WithSpaceLock` (`SELECT ... FOR UPDATE` on `shelf.spaces`).
-  - Counts active members (`left_at IS NULL`); if `>= 20`, returns `409 Conflict` with error code `space_full`, without consuming invite uses, bumping revision, or writing activity events.
+  - Counts active members (`left_at IS NULL`); if `>= 28`, returns `409 Conflict` with error code `space_full`, without consuming invite uses, bumping revision, or writing activity events.
   - Current active members retrying an invite remain idempotent (`200 OK`); former members (`left_at IS NOT NULL`) cannot bypass a full space.
   - Migration `0019_room_slot_reassignment` fills vacant slots in legacy spaces, then reassigns seats on departure, removal, transfer with departure, or account deletion. Members waiting longest get priority, with user ID breaking ties. Existing seats stay fixed.
 - **Seat ordering (`src/features/library/readerManager.ts`)**:
@@ -104,7 +106,7 @@ Implemented in `internal/presence/presence.go` and `src/features/library/useRoom
 
 ### Exploring and reading
 
-Use WASD, arrows outside a focused bay, or a floor click to walk. Choose a stair marker, the stair control or E near a landing to travel between floors. Both staircases connect the lower reading room and the gallery. Four extra Windsor seats use the original chair mesh at runtime. Their seat IDs 20–23 are separate from the 20 member slots. A gallery pose has a negative z coordinate and uses the gallery zone. The floor plan in `navigation.ts` follows the dimensions in `art/library/scene.json`. A chair click routes to a clear approach. Click Sit or press E to sit, and E, Escape or movement to stand. Sitting by itself leaves chat enabled.
+Use WASD, arrows or a floor click to walk. Approach either spiral facing the stairs and hold W or Up to climb. Release to stop or use S or Down to reverse. The stair button still routes automatically. A normalized stair height lets friends follow the climb. Shelf markers open the indicated bay. A chair marker routes to the chair and seats the player if it is still free. Movement cancels a pending chair selection. The nearby action defaults to E. Change it under More → Interact key.
 
 In a focused bay, Left and Right select books. Up and Down move between rows, including empty ones. Enter or Space opens the selected volume. Add volume uses the focused bay and any selected row. Layout version 2 distributes books across rows in eye-level order. Apply migration `0021_book_placement` before deploying the API.
 
@@ -123,7 +125,7 @@ The GLBs contain embedded images. Three.js uses fetch on blob URLs to decode tho
 
 ## 6. Migration order and rollback
 
-Apply `0018_live_library_presence`, `0019_room_slot_reassignment` and `0020_room_interaction` in that order before deploying the new API. Roll back in reverse order. Reverting `0019` removes the reassignment triggers and functions and leaves assigned slots in place.
+Apply migrations through `0022_gallery_capacity` before deploying the new API. Roll back in reverse order. Reverting `0019` removes the reassignment triggers and functions and leaves assigned slots in place.
 
 The original migration files are listed below.
 - Up: `db/migrations/0018_live_library_presence.up.sql`
@@ -137,8 +139,8 @@ Rolling back `0018` preserves all existing spaces, members, books, reading progr
 
 1. Edit a working copy of `art/library/out/final/library.blend` (keep the master backed up and never commit raw `.blend` assets to deployed bundles — `.vercelignore` excludes `/art/`).
 2. Keep named chair (`R*.chair_L`, `R*.chair_R`), wingback (`H1..H4`), conflicting desk prop, and upper gallery rail (`GalleryRail_*`) naming conventions intact so `export_web_library.py` can measure them accurately.
-3. Re-run `blender -b --factory-startup -P art/library/web/export_web_library.py` and inspect `art/library/web/export-report.json` to confirm:
+3. Re-run the entire section 1 asset pipeline and inspect `art/library/web/export-report.json` to confirm:
    - `gzip_bytes` stays under 8 MiB,
    - `stripped_decorative_books` removes all shelf placeholders,
    - all 20 seats and 20 stands pass clearance and `>= 0.90 m` spacing checks.
-4. Run `npm test && npm run build && go test -race -p 1 ./...` and visually inspect screenshots across Empty, Small (2 books), Full (20 online), and Mobile (`390×844`) views.
+4. Run `npm test && npm run build && go test -race -p 1 ./...` and visually inspect screenshots across Empty, Small (2 books), Full (28 online), and Mobile (`390×844`) views.

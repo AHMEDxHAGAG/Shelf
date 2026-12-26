@@ -101,14 +101,14 @@ func TestLegacySlotReassignmentAllDeparturePaths(t *testing.T) {
 				authServer.addSession("legacy-session", "legacy01")
 			}
 			users := []string{"owner"}
-			for i := 1; i < 23; i++ {
+			for i := 1; i < spaces.MaxSpaceMembers+3; i++ {
 				users = append(users, fmt.Sprintf("legacy%02d", i))
 			}
 			p.profiles(users...)
 			space, path := p.createSpace("owner")
 			for i, user := range users[1:] {
 				var slot any
-				if i < 19 {
+				if i < spaces.MaxSpaceMembers-1 {
 					slot = i + 1
 				}
 				if _, err := p.database.Exec(t.Context(), `INSERT INTO shelf.members(space_id,user_id,room_slot,joined_at,can_track_progress) VALUES($1,$2,$3,now()+$4*interval '1 second',true)`, space.ID, user, slot, i); err != nil {
@@ -133,7 +133,7 @@ func TestLegacySlotReassignmentAllDeparturePaths(t *testing.T) {
 			}
 			var slot *int
 			var version int
-			if err := p.database.QueryRow(t.Context(), `SELECT room_slot,version FROM shelf.members WHERE space_id=$1 AND user_id='legacy20'`, space.ID).Scan(&slot, &version); err != nil {
+			if err := p.database.QueryRow(t.Context(), `SELECT room_slot,version FROM shelf.members WHERE space_id=$1 AND user_id='legacy28'`, space.ID).Scan(&slot, &version); err != nil {
 				t.Fatal(err)
 			}
 			if slot == nil || *slot != freed || version != 2 {
@@ -143,7 +143,7 @@ func TestLegacySlotReassignmentAllDeparturePaths(t *testing.T) {
 			if err := p.database.QueryRow(t.Context(), `SELECT count(*) FILTER(WHERE room_slot IS NULL),count(DISTINCT room_slot) FROM shelf.members WHERE space_id=$1 AND left_at IS NULL`, space.ID).Scan(&unslotted, &unique); err != nil {
 				t.Fatal(err)
 			}
-			if unslotted != 2 || unique != 20 {
+			if unslotted != 2 || unique != spaces.MaxSpaceMembers {
 				t.Fatalf("overflow %d, unique %d", unslotted, unique)
 			}
 		})

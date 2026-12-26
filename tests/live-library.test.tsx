@@ -378,10 +378,10 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
         />
       </>;
     }
-    localStorage.removeItem("shelf.guide.v1.u1");
+    localStorage.removeItem("shelf.guide.v2.u1");
     const view = render(<Workspace catalog={books} />);
     fireEvent.click(await screen.findByText("Skip guide"));
-    expect(localStorage.getItem("shelf.guide.v1.u1")).toBe("seen");
+    expect(localStorage.getItem("shelf.guide.v2.u1")).toBe("seen");
     fireEvent.click(screen.getByRole("button", {name: "Open library guide"}));
     fireEvent.click(screen.getByRole("button", {name: "Together"}));
     fireEvent.click(screen.getByRole("button", {name: "Enter the library"}));

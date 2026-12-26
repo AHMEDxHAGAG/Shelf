@@ -343,7 +343,8 @@ it("faces a free desk from the opening shelf and stays seated when W repeats", (
 
 it("walks to both stairs with a book, reaches each gallery chair and descends", () => {
   const room = withGallery(manifest);
-  expect(room.seats.length).toBe(24);
+  expect(room.seats.length).toBe(28);
+  expect(room.stands).toHaveLength(room.seats.length);
   for (const seat of room.seats.slice(20)) {
     const actions = {publish: vi.fn(), sync: vi.fn(), walkView: vi.fn(), readView: vi.fn(), stand: vi.fn(), footstep: vi.fn()};
     const controls = new RoomControls(document.createElement("div"), room, {move:vi.fn()} as unknown as LibraryReaderManager, actions);
@@ -372,4 +373,110 @@ it("walks to both stairs with a book, reaches each gallery chair and descends", 
       expect(controls.pose?.z).toBeCloseTo(1.96);
     } finally { controls.dispose(); }
   }
+});
+
+describe("room interactions", () => {
+  const room = withGallery(manifest);
+  function setup() {
+    const actions = {publish: vi.fn(), sync: vi.fn(), walkView: vi.fn(), readView: vi.fn(), stand: vi.fn(),
+      shelf: vi.fn(), actionKey: () => "F" as const, footstep: vi.fn()};
+    const controls = new RoomControls(document.createElement("div"), room, {move:vi.fn()} as unknown as LibraryReaderManager, actions);
+    const player = {id:"me",slot:27,reading:false,firstPerson:false,carrying:true,serverTime:null};
+    controls.sync(player, []);
+    const camera = new THREE.PerspectiveCamera();
+    return { controls, actions, camera, player, advance(n: number) {
+      for (let i = 0; i < n; i++) controls.step(camera, .05);
+    }};
+  }
+  function key(code: string, up = false) {
+    window.dispatchEvent(new KeyboardEvent(up ? "keyup" : "keydown", { code, cancelable: true }));
+  }
+
+  it.each([13.34, 15.42])("walks both ways on staircase %s, pauses without footsteps and backs out", axis => {
+    const {controls, actions, camera, advance} = setup();
+    try {
+      controls.spawnAtShelf({x:axis, z:1.96}, Math.PI);
+      expect(controls.action).toBe("Go upstairs");
+      key("KeyW");
+      advance(38);
+      expect(controls.pose?.stair).toBeGreaterThan(.2);
+      expect(controls.pose?.stair).toBeLessThan(.7);
+      key("KeyW", true);
+      const paused = controls.pose;
+      actions.footstep.mockClear();
+      advance(300);
+      expect(controls.pose).toBe(paused);
+      expect(actions.footstep).not.toHaveBeenCalled();
+      key("KeyS");
+      advance(38);
+      key("KeyS", true);
+      expect(controls.climbing).toBe(false);
+      expect(controls.pose?.zone).not.toBe("gallery");
+      key("ArrowUp");
+      advance(85);
+      key("ArrowUp", true);
+      expect(controls.pose?.zone).toBe("gallery");
+      expect(controls.action).toBe("Go downstairs");
+      camera.lookAt(0,0,1);
+      key("KeyW");
+      advance(85);
+      expect(controls.pose?.zone).not.toBe("gallery");
+      expect(controls.climbing).toBe(false);
+    } finally { controls.dispose(); }
+  });
+
+  it("opens the nearest shelf with the selected key and keeps titles in walking view", () => {
+    const {controls, actions} = setup();
+    const books = new LibraryBookRenderer();
+    try {
+      controls.spawnAtShelf({x:2.34,z:1.15},Math.PI);
+      expect(controls.action).toBe("Open shelf");
+      key("KeyE");
+      expect(actions.shelf).not.toHaveBeenCalled();
+      key("KeyF");
+      expect(actions.shelf).toHaveBeenCalledWith("rear_bay_1");
+      const layout = buildLibraryCatalogLayout([{id:"1",title:"First",author:"Author",cover:null,readers:[],version:"1"}], room);
+      books.setPlacements(layout.placements,null);
+      books.setNearbyBays(controls.nearbyShelves.map(s => s.bay.id));
+      expect(books.group.getObjectByName("SpineLabel_1")).toBeDefined();
+    } finally { controls.dispose(); books.dispose(); }
+  });
+
+  it("stops an automatic route on a direction tap between frames", () => {
+    const {controls, actions, advance} = setup();
+    try {
+      controls.spawnAtShelf({ x: 2.17, z: 1.4 }, Math.PI);
+      controls.chooseChair(room.seats[12]!);
+      advance(5);
+      const stopped = controls.pose;
+      key("KeyD");
+      key("KeyD", true);
+      actions.footstep.mockClear();
+      advance(200);
+      expect(controls.pose).toEqual(stopped);
+      expect(actions.footstep).not.toHaveBeenCalled();
+    } finally { controls.dispose(); }
+  });
+
+  it("sits at the marked chair on arrival and cancels when another reader gets there first", () => {
+    const {controls, actions, advance, player} = setup();
+    try {
+      const seat = room.seats[12]!;
+      controls.spawnAtShelf({x:2.17,z:1.4},Math.PI);
+      controls.chooseChair(seat);
+      advance(200);
+      expect(controls.pose?.seat).toBe(seat.slot);
+      controls.standUp();
+      controls.spawnAtShelf({x:2.17,z:1.4},Math.PI);
+      controls.chooseChair(seat);
+      controls.sync(player,[{user_id:"friend",slot:seat.slot,state:"reading"}]);
+      advance(200);
+      expect(controls.pose?.seat).toBeUndefined();
+      controls.chooseChair(room.seats[14]!);
+      controls.stop();
+      actions.footstep.mockClear();
+      advance(300);
+      expect(actions.footstep).not.toHaveBeenCalled();
+    } finally { controls.dispose(); }
+  });
 });
