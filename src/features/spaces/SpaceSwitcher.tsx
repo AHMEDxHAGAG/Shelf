@@ -25,8 +25,6 @@ export interface SpaceSwitcherProps {
   className?: string;
 }
 
-const quietButton = "gap-1.5 rounded-lg px-2.5 text-muted hover:bg-ink/6 hover:text-ink";
-
 export function SpaceSwitcher({
   spaces,
   currentSpaceId,
@@ -160,21 +158,19 @@ export function SpaceSwitcher({
     <>
       <header
         className={cx(
-          "sticky top-0 z-[var(--z-header)] shrink-0 border-b border-line/85 bg-canvas/92 text-ink backdrop-blur-md",
+          "shelf-topbar sticky top-0 z-[var(--z-header)] shrink-0 border-b border-line/70 bg-canvas/85 text-ink",
           className,
         )}
       >
-        <div className="mx-auto flex min-h-13 max-w-[1760px] items-center gap-2 px-5 sm:gap-3 sm:px-8 xl:px-12">
-          <ShelfBrand />
+        <div className="mx-auto flex h-13 max-w-[1760px] items-center gap-2 px-4 sm:gap-3 sm:px-6 xl:px-8">
+          <ShelfBrand className="max-sm:[&>span]:hidden" />
 
           {spaces.length > 0 ? (
             <>
               <span
                 aria-hidden="true"
-                className="hidden shrink-0 select-none text-sm font-light text-muted/45 sm:block"
-              >
-                /
-              </span>
+                className="hidden h-4 w-px shrink-0 bg-line/80 sm:block"
+              />
               <div
                 ref={menuContainerRef}
                 className="relative flex min-w-0 flex-1 items-center sm:flex-initial"
@@ -195,15 +191,15 @@ export function SpaceSwitcher({
                     }
                   }}
                   className={cx(
-                    "group inline-flex min-h-11 min-w-0 max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 text-sm font-medium text-ink transition-colors reduce-motion sm:min-h-9 sm:max-w-64 sm:gap-2 sm:px-2.5",
+                    "group inline-flex min-h-10 min-w-0 max-w-full items-center gap-1.5 rounded-xl border px-2.5 py-1 text-sm font-medium text-ink transition-all reduce-motion sm:min-h-8.5 sm:max-w-64 sm:gap-2 sm:px-3",
                     menuOpen
-                      ? "border-line bg-surface"
-                      : "border-transparent bg-transparent hover:border-line/70 hover:bg-surface/70",
+                      ? "border-accent/50 bg-surface shadow-[var(--shelf-shadow-sm)]"
+                      : "border-line/75 bg-surface/65 shadow-[var(--shelf-shadow-sm)] hover:border-accent/45 hover:bg-surface",
                   )}
                 >
                   <Library
-                    className="hidden h-3.5 w-3.5 shrink-0 text-accent/80 sm:block"
-                    strokeWidth={1.8}
+                    className="hidden h-3.5 w-3.5 shrink-0 text-accent sm:block"
+                    strokeWidth={1.9}
                     aria-hidden="true"
                   />
                   <span className="truncate" dir="auto">
@@ -294,7 +290,7 @@ export function SpaceSwitcher({
             </>
           ) : null}
 
-          <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
             {!showWelcome ? (
               <Button
                 variant="ghost"
@@ -302,61 +298,66 @@ export function SpaceSwitcher({
                 onClick={openCreation}
                 aria-expanded={isCreateOpen}
                 aria-controls={isCreateOpen ? formId : undefined}
-                className={cx(quietButton, "min-h-11 min-w-11 text-xs font-medium text-ink/80 hover:text-accent sm:min-h-9 sm:min-w-9 sm:px-2.5")}
+                className="min-h-10 min-w-10 gap-1.5 rounded-xl border border-line/75 bg-surface/60 px-2.5 text-xs font-medium text-ink/85 shadow-[var(--shelf-shadow-sm)] transition-all hover:border-accent/45 hover:bg-surface hover:text-accent sm:min-h-8.5 sm:min-w-0"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span className="sr-only sm:not-sr-only">New space</span>
               </Button>
             ) : null}
-            {profile ? (
-              onOpenProfile ? (
-                <button
-                  type="button"
-                  onClick={onOpenProfile}
-                  aria-current={profileActive ? "page" : undefined}
-                  aria-label={`Reading portfolio for ${profile.display_name}`}
-                  className={cx(
-                    "flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-2 py-1 transition-colors reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:min-h-9 sm:min-w-0",
-                    profileActive
-                      ? "bg-accent/10 text-accent"
-                      : "text-ink/80 hover:bg-ink/6 hover:text-ink",
-                  )}
-                >
-                  <Avatar
-                    name={profile.display_name}
-                    avatarUrl={profile.avatar_url}
-                    size="sm"
-                    className="bg-[var(--shelf-avatar-self-bg)] text-[var(--shelf-avatar-self-text)]"
-                  />
-                  <span aria-hidden="true" className="hidden max-w-28 truncate text-xs font-medium md:inline" dir="auto">
-                    {profile.display_name}
-                  </span>
-                </button>
-              ) : (
-                <div className="flex items-center gap-2 px-1 py-0.5 sm:px-1.5">
-                  <Avatar
-                    name={profile.display_name}
-                    avatarUrl={profile.avatar_url}
-                    size="sm"
-                    className="bg-[var(--shelf-avatar-self-bg)] text-[var(--shelf-avatar-self-text)]"
-                  />
-                  <span aria-hidden="true" className="hidden max-w-28 truncate text-xs font-medium text-ink/80 md:inline" dir="auto">
-                    {profile.display_name}
-                  </span>
-                </div>
-              )
-            ) : null}
-            <ThemeSwitcher />
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => void onSignOut()}
-              disabled={isSigningOut}
-              className={cx(quietButton, "min-h-11 min-w-11 text-xs sm:min-h-9 sm:min-w-9")}
-            >
-              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="sr-only sm:not-sr-only">{isSigningOut ? "Signing out…" : "Sign out"}</span>
-            </Button>
+
+            <span aria-hidden="true" className="hidden h-4 w-px bg-line/75 sm:block" />
+
+            <div className="flex items-center gap-1 rounded-full border border-line/75 bg-surface/60 p-0.5 shadow-[var(--shelf-shadow-sm)]">
+              {profile ? (
+                onOpenProfile ? (
+                  <button
+                    type="button"
+                    onClick={onOpenProfile}
+                    aria-current={profileActive ? "page" : undefined}
+                    aria-label={`Reading portfolio for ${profile.display_name}`}
+                    className={cx(
+                      "flex min-h-9 min-w-9 items-center justify-center gap-2 rounded-full pl-1 pr-1.5 py-0.5 transition-colors reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:min-h-7.5 sm:min-w-0 md:pr-2.5",
+                      profileActive
+                        ? "bg-accent/14 text-accent"
+                        : "text-ink/90 hover:bg-ink/6 hover:text-ink",
+                    )}
+                  >
+                    <Avatar
+                      name={profile.display_name}
+                      avatarUrl={profile.avatar_url}
+                      size="sm"
+                      className="bg-[var(--shelf-avatar-self-bg)] text-[var(--shelf-avatar-self-text)]"
+                    />
+                    <span aria-hidden="true" className="hidden max-w-28 truncate text-xs font-medium md:inline" dir="auto">
+                      {profile.display_name}
+                    </span>
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-2 pl-1 pr-2 py-0.5">
+                    <Avatar
+                      name={profile.display_name}
+                      avatarUrl={profile.avatar_url}
+                      size="sm"
+                      className="bg-[var(--shelf-avatar-self-bg)] text-[var(--shelf-avatar-self-text)]"
+                    />
+                    <span aria-hidden="true" className="hidden max-w-28 truncate text-xs font-medium text-ink/85 md:inline" dir="auto">
+                      {profile.display_name}
+                    </span>
+                  </div>
+                )
+              ) : null}
+              <ThemeSwitcher />
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => void onSignOut()}
+                disabled={isSigningOut}
+                className="min-h-9 min-w-9 gap-1.5 rounded-full px-2 text-xs text-muted hover:bg-danger-soft hover:text-danger-text sm:min-h-7.5 sm:min-w-0 sm:px-2.5"
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="sr-only sm:not-sr-only">{isSigningOut ? "Signing out…" : "Sign out"}</span>
+              </Button>
+            </div>
           </div>
         </div>
       </header>

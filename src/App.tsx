@@ -780,6 +780,7 @@ function SpaceWorkspace({
   const [placedBookId, setPlacedBookId] = useState<string>();
   const [roomUnavailable, setRoomUnavailable] = useState(false);
   const [lastClosedBookId, setLastClosedBookId] = useState<string | null>(null);
+  const [returnToShelfBookId, setReturnToShelfBookId] = useState<string | null>(null);
   const studyTimer = useStudyTimer({ enabled: !lostAccess, spaceId: space.id });
   const [leaderboardRefreshKey, setLeaderboardRefreshKey] = useState(0);
   const canSeeInvites = flags.can_invite || membership.is_owner;
@@ -1195,6 +1196,15 @@ function SpaceWorkspace({
         bookDetailCache={bookDetailCache}
         onBookTitleLoaded={(loadedId, title) => setLoadedBookTitle({ bookId: loadedId, title })}
         onClose={closeBook}
+        onOpenShelf={
+          inLibraryDesk && selectedBookId
+            ? () => {
+                presence.stopManualReading();
+                setReturnToShelfBookId(selectedBookId);
+                closeBook(false);
+              }
+            : undefined
+        }
         onChanged={invalidate}
         onOpenPortfolio={onOpenPortfolio}
         collections={collections}
@@ -2009,6 +2019,8 @@ function SpaceWorkspace({
             findOpenSignal={findOpenSignal}
             lastClosedBookId={lastClosedBookId}
             onRestoreHandled={() => setLastClosedBookId(null)}
+            returnToShelfBookId={returnToShelfBookId}
+            onReturnToShelfHandled={() => setReturnToShelfBookId(null)}
           />
         ) : books ? books.length ? (
           <BookIndex

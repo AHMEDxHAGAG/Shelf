@@ -36,7 +36,7 @@ def blend_vec(poses, w):
 # q=2: R heel-strike / L push-off, q=3: R mid-stance / L swing-pass).
 COAT_WALK_POS = [(0.008,-0.006,0.594), (-0.014,0.0,0.628), (-0.008,-0.006,0.594), (0.014,0.0,0.628)]
 COAT_WALK_ROT = [(0.045,-0.022,-0.085), (0.028,0.026,0.0), (0.045,0.022,0.085), (0.028,-0.026,0.0)]
-HEAD_WALK_POS = [(0.0,-0.018,0.675)] * 4
+HEAD_WALK_POS = [(0.0,-0.018,0.670)] * 4
 HEAD_WALK_ROT = [(-0.025,0.022,0.085), (-0.010,-0.020,0.0), (-0.025,-0.022,-0.085), (-0.010,0.020,0.0)]
 
 def leg_walk_phase(side, phase):
@@ -198,29 +198,28 @@ for i in range(3):
 solid('Pocket',body,dark,(-.089,-.097,.148),(.043,.01,.047),.01)
 solid('Bookmark',body,rust,(-.09,-.109,.183),(.014,.004,.025),.003)
 head=obj('Head',body)
-animate(head,lambda r,s,d: ((0,-.018,.675),(.02+.18*s+.074*d-.061*r,.047-.095*r,.10+.33*r)), HEAD_WALK_POS, HEAD_WALK_ROT)
-# Rounded shell with a flat inset portrait window, facing local -Y.
-def panel(name,m,profiles,uv=False):
-    n=48
-    v=[(u*signed(cos(t*2*pi/n),.79),y,w*signed(sin(t*2*pi/n),.79)) for y,u,w in profiles for t in range(n)]
+animate(head,lambda r,s,d: ((0,-.018,.670),(.02+.18*s+.074*d-.061*r,.047-.095*r,.10+.33*r)), HEAD_WALK_POS, HEAD_WALK_ROT)
+# Slim circular medallion head with crisp dark ink outline and circular portrait face, facing local -Y.
+def panel(name,m,profiles,uv=False,uv_diameter=.440):
+    n=64
+    v=[(u*cos(t*2*pi/n),y,w*sin(t*2*pi/n)) for y,u,w in profiles for t in range(n)]
     f=[q[::-1] for q in rings(n,len(profiles))]
-    if uv: f.append(tuple(range(n)))
+    if uv:
+        # A single mesh/material keeps both portraits in sync in the room and distant poses.
+        v += [(x,-y,z) for x,y,z in v]
+        f=[tuple(range(n)),tuple(reversed(range(n,2*n)))]
     o=mesh(name,head,m,v,f)
     if uv:
         layer=o.data.uv_layers.new(name='PortraitUV')
         for loop in o.data.loops:
-            x,_,z=v[loop.vertex_index]
-            layer.data[loop.index].uv=(.5+x/.518,.5+z/.518)
+            x,y,z=v[loop.vertex_index]
+            if y>0: x=-x
+            layer.data[loop.index].uv=(.5+x/uv_diameter,.5+z/uv_diameter)
     return o
 
-panel('Shell',ivory,[(-.184,.26,.25),(-.17,.291,.28),(-.129,.309,.294),(.044,.315,.299),(.139,.288,.272),(.20,.225,.21),(.228,.12,.119),(.235,0,0)])
-panel('Keyline',ink,[(-.19,.254,.242),(-.187,.269,.26),(-.173,.284,.274)])
-panel('Face',face,[(-.191,.257,.247)],True)
-lathe('Beret',head,pine,[(.203,.269,.21),(.236,.313,.229),(.27,.303,.22),(.309,.216,.17),(.335,.063,.055)])
-lathe('Band',head,dark,[(.188,.273,.207),(.195,.28,.213),(.22,.283,.217),(.223,.27,.215)])
-solid('Crown',head,gold,(0,0,.336),(.029,.028,.019))
-solid('Pin',head,gold,(-.147,-.224,.24),(.029,.012,.029))
-solid('PinMark',head,dark,(-.147,-.236,.24),(.006,.002,.016),.002,(0,.35,0))
+# Sleek thin disc (~0.13m total depth, 0.25m radius) framed by a bold cartoon ink rim; no hat.
+panel('Keyline',ink,[(-.069,.219,.219),(-.068,.244,.244),(-.056,.252,.252),(-.022,.254,.254),(.022,.254,.254),(.056,.252,.252),(.068,.244,.244),(.069,.219,.219)])
+panel('Face',face,[(-.068,.220,.220)],True,.440)
 
 # Curved sleeves and trousers use the same topology in both poses.
 def tube(points,radius,n=10):

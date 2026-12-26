@@ -48,3 +48,17 @@ export function readingCamera(seat: SeatAnchor): CameraSpec {
     fov: 58,
   };
 }
+
+export function deskBookCamera(seat: SeatAnchor, aspect: number): CameraSpec {
+  const [x, , z] = seat.position;
+  const [dx, , dz] = seat.facing_dir;
+  return {
+    id: "desk-book",
+    type: "persp",
+    label: "Reading book",
+    // Fit the 42 cm spread with room for the binding on narrow screens.
+    position: [x + dx * 0.43, 0.78 + Math.max(0.41, 0.55 / aspect), z + dz * 0.43],
+    target: [x + dx * 0.495, 0.78, z + dz * 0.495],
+    fov: 48,
+  };
+}

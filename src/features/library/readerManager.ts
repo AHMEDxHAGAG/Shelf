@@ -59,6 +59,8 @@ function resolveTemplateClips(template: ReaderTemplate): {
   return { baseClip: template.baseClip, walkClip: template.walkClip };
 }
 
+const IDENTITY_QUAT = new THREE.Quaternion();
+
 interface ActiveReader {
   pose?: RoomPose;
   stride: number;
@@ -73,7 +75,11 @@ interface ActiveReader {
   model: THREE.Group;
   headNode: THREE.Object3D | null;
   coatNode: THREE.Object3D | null;
+  armsNode: THREE.Object3D | null;
   openBookNode: THREE.Object3D | null;
+  openBookRestPos: THREE.Vector3;
+  openBookRestQuat: THREE.Quaternion;
+  pdfDive: number;
   mixer: THREE.AnimationMixer | null;
   action: THREE.AnimationAction | null;
   walkAction: THREE.AnimationAction | null;
@@ -445,6 +451,13 @@ export class LibraryReaderManager {
     root.add(model);
 
     const poseArm = bindReach(model);
+    const armsNode = model.getObjectByName("ReaderArms") ?? null;
+    const openBookRestPos = openBookNode
+      ? (openBookNode as THREE.Object3D).position.clone()
+      : new THREE.Vector3(0, 0.8, 0.353);
+    const openBookRestQuat = openBookNode
+      ? (openBookNode as THREE.Object3D).quaternion.clone()
+      : new THREE.Quaternion();
     const { baseClip, walkClip } = resolveTemplateClips(this.template);
     let mixer: THREE.AnimationMixer | null = null;
     let action: THREE.AnimationAction | null = null;
@@ -480,7 +493,11 @@ export class LibraryReaderManager {
       model,
       headNode,
       coatNode,
+      armsNode,
       openBookNode,
+      openBookRestPos,
+      openBookRestQuat,
+      pdfDive: 0,
       mixer,
       action,
       walkAction,
@@ -707,7 +724,36 @@ export class LibraryReaderManager {
   head(userId: string) {
     const reader = this.readers.get(userId);
     if (!reader?.root.visible) return null;
-    return reader.root.position.clone().add(new THREE.Vector3(0, reader.state === "reading" ? 1.5 : 1.84, 0));
+    return reader.root.position.clone().add(new THREE.Vector3(0, reader.state === "reading" ? 1.42 : 1.72, 0));
+  }
+
+  private applyPdfDivePose(reader: ActiveReader, t: number) {
+    const e = THREE.MathUtils.smoothstep(t, 0, 1);
+    if (reader.armsNode) {
+      if (e > 0.001) {
+        reader.armsNode.position.set(0, -0.14 * e, -0.24 * e);
+        reader.armsNode.visible = e < 0.72;
+      } else {
+        reader.armsNode.position.set(0, 0, 0);
+        reader.armsNode.visible = true;
+      }
+    }
+    if (reader.openBookNode) {
+      if (e > 0.001) {
+        reader.openBookNode.position.set(
+          reader.openBookRestPos.x,
+          THREE.MathUtils.lerp(reader.openBookRestPos.y, 0.742, e),
+          THREE.MathUtils.lerp(reader.openBookRestPos.z, 0.495, e),
+        );
+        reader.openBookNode.quaternion.copy(reader.openBookRestQuat).slerp(IDENTITY_QUAT, e);
+        const flatScale = THREE.MathUtils.lerp(1, 1.18, e);
+        reader.openBookNode.scale.set(flatScale, 1, flatScale);
+      } else {
+        reader.openBookNode.position.copy(reader.openBookRestPos);
+        reader.openBookNode.quaternion.copy(reader.openBookRestQuat);
+        reader.openBookNode.scale.set(1, 1, 1);
+      }
+    }
   }
 
   private syncChairPositionsAndDeskProps() {
@@ -749,7 +795,10 @@ export class LibraryReaderManager {
       reader.root.getWorldPosition(worldPosition);
       const firstPerson = this.firstPerson === reader.userId;
       if (reader.headNode) reader.headNode.visible = !firstPerson;
-      if (reader.openBookNode) reader.openBookNode.visible = !(firstPerson && this.pdfReading);
+      if (!firstPerson && reader.pdfDive > 0) {
+        reader.pdfDive = 0;
+        this.applyPdfDivePose(reader, 0);
+      }
       const walking = this.isReaderWalking(reader);
       const distant = !firstPerson && !reader.transition && !walking && (camera instanceof THREE.OrthographicCamera
         ? (camera.right - camera.left) / camera.zoom > 8
@@ -780,7 +829,7 @@ export class LibraryReaderManager {
    * Advances staggered hold-accent-hold acting and state fade transitions.
    * Returns true if visual state changed and a frame render is needed.
    */
-  update(deltaSeconds: number): boolean {
+  update(deltaSeconds: number, deskProgress?: number): boolean {
     if (this.readers.size === 0) return false;
     const dt = Math.min(0.1, Math.max(0, deltaSeconds));
     this.clockSeconds += dt;
@@ -878,6 +927,30 @@ export class LibraryReaderManager {
           dirty = true;
         }
         continue;
+      }
+
+      if (this.firstPerson === reader.userId && reader.state === "reading") {
+        const wantDive = this.pdfReading ? 1 : 0;
+        if (Math.abs(reader.pdfDive - wantDive) > 0.001) {
+          if (this.reducedMotion) {
+            reader.pdfDive = wantDive;
+          } else if (this.pdfReading && deskProgress !== undefined) {
+            reader.pdfDive = Math.min(1, deskProgress * 1.2);
+          } else {
+            const rate = wantDive > reader.pdfDive ? 2.0 : 2.8;
+            reader.pdfDive =
+              wantDive > reader.pdfDive
+                ? Math.min(1, reader.pdfDive + dt * rate)
+                : Math.max(0, reader.pdfDive - dt * rate);
+          }
+          reader.accentActive = false;
+          this.setPoseTime(reader, READ_REST_S);
+          this.applyPdfDivePose(reader, reader.pdfDive);
+          dirty = true;
+        } else if (reader.pdfDive > 0.001) {
+          this.applyPdfDivePose(reader, reader.pdfDive);
+        }
+        if (reader.pdfDive > 0.001) continue;
       }
 
       if (this.reducedMotion || reader.distant || !reader.root.visible) continue;

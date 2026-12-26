@@ -92,7 +92,22 @@ describe("buildLibraryCatalogLayout", () => {
     expect(layout.byBookId.get("target-" + (capacity - 1))?.address.bayId).toBe("rear_bay_5");
     expect(layout.byAddress.size).toBe(capacity + 2);
   });
-  it("handles 0, 1, 2 books cleanly starting in the first lit lower bay at eye level", () => {
+  it("fills an explicitly selected lower row before spilling into another row", () => {
+    const bay = realManifest.bays[1]!;
+    const row = bay.rows[2]!;
+    const cards = Array.from({ length: row.nominal_capacity + 1 }, (_, i) => ({
+      ...makeCard(String(i), "Volume"), shelf_bay_id: bay.id, shelf_row_id: row.id,
+    }));
+    const layout = buildLibraryCatalogLayout(cards, realManifest);
+    cards.slice(0, -1).forEach((card, slotIndex) => {
+      expect(layout.byBookId.get(card.id)?.address).toMatchObject({ bayId: bay.id, rowId: row.id, slotIndex });
+    });
+    const overflow = layout.byBookId.get(cards.at(-1)!.id)!.address;
+    expect(overflow.bayId).toBe(bay.id);
+    expect(overflow.rowId).not.toBe(row.id);
+  });
+
+  it("handles 0, 1, 2 books cleanly filling Row 1 sequentially with portrait hardcover proportions", () => {
     const empty = buildLibraryCatalogLayout([], realManifest);
     expect(empty.totalBooks).toBe(0);
     expect(empty.sectionsCount).toBe(1);
@@ -104,8 +119,9 @@ describe("buildLibraryCatalogLayout", () => {
     const p1 = one.byBookId.get("b-1")!;
     expect(p1.address.section).toBe(0);
     expect(p1.address.bayId).toBe("rear_bay_1");
-    expect(p1.address.rowIndex).toBe(3); // eye-level row fills first
+    expect(p1.address.rowIndex).toBe(4); // Row 1 (topmost shelf) fills first sequentially
     expect(p1.address.slotIndex).toBe(0);
+    expect(p1.depth / p1.height).toBeLessThanOrEqual(0.72);
     expect(one.byAddress.get(p1.address.addressKey)?.bookId).toBe("b-1");
 
     const two = buildLibraryCatalogLayout(
@@ -113,12 +129,12 @@ describe("buildLibraryCatalogLayout", () => {
       realManifest,
     );
     expect(two.totalBooks).toBe(2);
-    // Appending a book leaves b-1 in the exact same physical slot!
+    // Appending a book leaves b-1 in the exact same physical slot and places b-2 beside it on Row 1!
     expect(two.byBookId.get("b-1")?.address).toEqual(p1.address);
     const p2 = two.byBookId.get("b-2")!;
     expect(p2.address.bayId).toBe("rear_bay_1");
-    expect(p2.address.rowIndex).toBe(2);
-    expect(p2.address.slotIndex).toBe(0);
+    expect(p2.address.rowIndex).toBe(4);
+    expect(p2.address.slotIndex).toBe(1);
   });
 
   it("handles last slot of row, next row, next bay, last available slot, and capacity + 1 overflow", () => {
@@ -137,15 +153,16 @@ describe("buildLibraryCatalogLayout", () => {
     expect(layout.byBookId.size).toBe(totalRoomCap + 1);
     expect(layout.byAddress.size).toBe(totalRoomCap + 1);
 
-    // Last slot of first row
-    const lastInRow0 = layout.byBookId.get(`book-${(firstRowCap - 1) * firstBay.rows.length}`)!;
+    // Last slot of Row 1 (filled sequentially before spilling to Row 2)
+    const lastInRow0 = layout.byBookId.get(`book-${firstRowCap - 1}`)!;
     expect(lastInRow0.address.bayId).toBe("rear_bay_1");
+    expect(lastInRow0.address.rowIndex).toBe(4);
     expect(lastInRow0.address.slotIndex).toBe(firstRowCap - 1);
 
-    // First slot of next row
-    const firstInRow1 = layout.byBookId.get(`book-1`)!;
+    // First slot of Row 2 after Row 1 is full
+    const firstInRow1 = layout.byBookId.get(`book-${firstRowCap}`)!;
     expect(firstInRow1.address.bayId).toBe("rear_bay_1");
-    expect(firstInRow1.address.rowIndex).toBe(2); // second eye-level row
+    expect(firstInRow1.address.rowIndex).toBe(3);
     expect(firstInRow1.address.slotIndex).toBe(0);
 
     // First slot of next bay
@@ -363,7 +380,7 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
       </>;
     }
     const view = render(<Workspace catalog={books} />);
-    await screen.findByText("Library overview");
+    await screen.findByRole("button", { name: /Focus North Stacks.*Bay 1/i });
     fireEvent.click(await screen.findByRole("button", { name: "Chat in this library" }));
     const message = screen.getByRole("textbox", { name: "Message the room" });
     fireEvent.change(message, { target: { value: "Hello" } });
@@ -375,15 +392,20 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     fireEvent.click(focusFirst);
     fireEvent.keyDown(document.body, { key: "ArrowRight", code: "ArrowRight" });
     expect(document.activeElement).toHaveAttribute("data-bay-book", "b1");
-    fireEvent.keyDown(document.body, { key: "ArrowDown", code: "ArrowDown" });
+    fireEvent.keyDown(document.body, { key: "ArrowRight", code: "ArrowRight" });
     expect(document.activeElement).toHaveAttribute("data-bay-book", "b2");
+    fireEvent.keyDown(document.body, { key: "ArrowDown", code: "ArrowDown" });
     fireEvent.click(screen.getByRole("button", { name: "Add volume" }));
-    expect(openAdd).toHaveBeenCalledWith(expect.objectContaining({ rowId: "rear_bay_1_r2" }));
+    expect(openAdd).toHaveBeenCalledWith(expect.objectContaining({ rowId: "rear_bay_1_r3" }));
     fireEvent.keyDown(document.body, { key: "ArrowUp", code: "ArrowUp" });
     expect(document.activeElement).toHaveAttribute("data-bay-book", "b1");
     fireEvent.click(screen.getByRole("button", { name: /Next bay/i }));
     fireEvent.click(screen.getByRole("button", { name: "Add volume" }));
-    expect(openAdd).toHaveBeenCalledWith({ id: "rear_bay_2", label: "North Stacks · Bay 2" });
+    expect(openAdd).toHaveBeenCalledWith({
+      id: "rear_bay_2",
+      label: "North Stacks · Bay 2 · Row 1",
+      rowId: "rear_bay_2_r4",
+    });
     view.rerender(<Workspace catalog={[...books, makeCard("b3", "Remote addition")]} />);
     expect(screen.getByRole("button", { name: /Focus North Stacks.*Bay 2/i })).toBeInTheDocument();
     // Bay sheet header replaces the X close icon with a single "← Room" button (#205)

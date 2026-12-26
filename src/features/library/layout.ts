@@ -114,7 +114,9 @@ export function buildLibraryCatalogLayout(
 
   for (let bayIndex = 0; bayIndex < orderedBays.length; bayIndex += 1) {
     const bay = orderedBays[bayIndex]!;
-    const orderedRows = [...bay.rows].sort((a, b) => a.fill_order - b.fill_order);
+    // Fill each bay sequentially top-to-bottom (Row 1 = top shelf), filling a row completely
+    // before spilling onto the next row.
+    const orderedRows = [...bay.rows].sort((a, b) => b.start[1] - a.start[1]);
     let bayCap = 0;
     for (const row of orderedRows) {
       const count = Math.max(0, Math.floor(row.usable_width / pitch));
@@ -130,10 +132,6 @@ export function buildLibraryCatalogLayout(
         });
       }
     }
-    // Interleave rows within each bay, starting at eye level.
-    const baySlots = templates.splice(templates.length - bayCap, bayCap);
-    baySlots.sort((a, b) => a.slotIndex - b.slotIndex || a.row.fill_order - b.row.fill_order);
-    templates.push(...baySlots);
     bayCapacityMap.set(bay.id, bayCap);
   }
 
@@ -203,8 +201,10 @@ export function buildLibraryCatalogLayout(
     const minHeight = Math.min(maxHeight, row.clear_height * 0.72);
     const height = Number((minHeight + ((h2 % 1000) / 1000) * (maxHeight - minHeight)).toFixed(4));
 
-    const maxDepth = Math.max(0.12, row.usable_depth * 0.92);
-    const minDepth = Math.min(maxDepth, row.usable_depth * 0.72);
+    // Keep authentic portrait hardcover proportions (depth ≈ 0.63..0.71 × height) so
+    // standard 2:3 book covers never stretch horizontally when swung out on hover.
+    const maxDepth = Math.min(row.usable_depth * 0.88, Math.max(0.11, height * 0.71));
+    const minDepth = Math.min(maxDepth, Math.max(0.10, height * 0.63));
     const depth = Number((minDepth + ((h3 % 1000) / 1000) * (maxDepth - minDepth)).toFixed(4));
 
     // Distance along row from row.start: slot center = (slotIndex + 0.5) * pitch.

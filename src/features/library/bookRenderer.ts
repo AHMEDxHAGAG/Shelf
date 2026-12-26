@@ -11,9 +11,16 @@ const SWING_TILT_X_RAD = THREE.MathUtils.degToRad(3.2);
 const SWING_LIFT_M = 0.016;
 const SPINE_LABEL_WIDTH = 160;
 const SPINE_LABEL_HEIGHT = 896;
-const COVER_CANVAS_WIDTH = 640;
-const COVER_CANVAS_HEIGHT = 960;
+const COVER_CANVAS_HEIGHT = 1024;
 const MAX_SPINE_TEXTURES = 96;
+
+function coverCanvasDims(placement: BookPlacement): { width: number; height: number } {
+  const aspect = Math.max(0.55, Math.min(0.85, placement.depth / Math.max(0.05, placement.height)));
+  return {
+    width: Math.max(512, Math.round(COVER_CANVAS_HEIGHT * aspect)),
+    height: COVER_CANVAS_HEIGHT,
+  };
+}
 
 interface SpineOverlay {
   bookId: string;
@@ -25,7 +32,7 @@ interface SpineOverlay {
 
 function configureCrispTexture(texture: THREE.Texture, anisotropy: number) {
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = Math.max(1, Math.min(8, anisotropy));
+  texture.anisotropy = Math.max(1, Math.min(16, anisotropy));
   texture.generateMipmaps = true;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.magFilter = THREE.LinearFilter;
@@ -75,16 +82,17 @@ function createTypographicCoverTexture(
   placement: BookPlacement,
   anisotropy: number,
 ): THREE.CanvasTexture {
+  const { width: canvasW, height: canvasH } = coverCanvasDims(placement);
   const canvas = document.createElement("canvas");
-  canvas.width = COVER_CANVAS_WIDTH;
-  canvas.height = COVER_CANVAS_HEIGHT;
+  canvas.width = canvasW;
+  canvas.height = canvasH;
   const ctx = canvas.getContext("2d");
   if (ctx) {
     // Rich woven bookcloth base with subtle spine-hinge crease on left edge
     ctx.fillStyle = placement.cloth;
-    ctx.fillRect(0, 0, COVER_CANVAS_WIDTH, COVER_CANVAS_HEIGHT);
+    ctx.fillRect(0, 0, canvasW, canvasH);
 
-    const hinge = ctx.createLinearGradient(0, 0, COVER_CANVAS_WIDTH, 0);
+    const hinge = ctx.createLinearGradient(0, 0, canvasW, 0);
     hinge.addColorStop(0, "rgba(0,0,0,0.42)");
     hinge.addColorStop(0.05, "rgba(255,255,255,0.12)");
     hinge.addColorStop(0.08, "rgba(0,0,0,0.22)");
@@ -93,28 +101,28 @@ function createTypographicCoverTexture(
     hinge.addColorStop(0.94, "rgba(0,0,0,0)");
     hinge.addColorStop(1, "rgba(0,0,0,0.24)");
     ctx.fillStyle = hinge;
-    ctx.fillRect(0, 0, COVER_CANVAS_WIDTH, COVER_CANVAS_HEIGHT);
+    ctx.fillRect(0, 0, canvasW, canvasH);
 
     const vignette = ctx.createRadialGradient(
-      COVER_CANVAS_WIDTH * 0.54,
-      COVER_CANVAS_HEIGHT * 0.44,
-      60,
-      COVER_CANVAS_WIDTH * 0.54,
-      COVER_CANVAS_HEIGHT * 0.5,
-      COVER_CANVAS_HEIGHT * 0.72,
+      canvasW * 0.54,
+      canvasH * 0.44,
+      64,
+      canvasW * 0.54,
+      canvasH * 0.5,
+      canvasH * 0.72,
     );
     vignette.addColorStop(0, "rgba(255,250,240,0.07)");
     vignette.addColorStop(1, "rgba(0,0,0,0.28)");
     ctx.fillStyle = vignette;
-    ctx.fillRect(0, 0, COVER_CANVAS_WIDTH, COVER_CANVAS_HEIGHT);
+    ctx.fillRect(0, 0, canvasW, canvasH);
 
     // Editorial double-rule brass border
-    const leftPad = 58;
-    const rightPad = 36;
-    const topPad = 42;
-    const bottomPad = 42;
-    const frameW = COVER_CANVAS_WIDTH - leftPad - rightPad;
-    const frameH = COVER_CANVAS_HEIGHT - topPad - bottomPad;
+    const leftPad = Math.round(canvasW * 0.11);
+    const rightPad = Math.round(canvasW * 0.07);
+    const topPad = 48;
+    const bottomPad = 48;
+    const frameW = canvasW - leftPad - rightPad;
+    const frameH = canvasH - topPad - bottomPad;
 
     ctx.strokeStyle = placement.foil;
     ctx.globalAlpha = 0.7;
@@ -122,46 +130,46 @@ function createTypographicCoverTexture(
     ctx.strokeRect(leftPad, topPad, frameW, frameH);
     ctx.globalAlpha = 0.35;
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(leftPad + 12, topPad + 12, frameW - 24, frameH - 24);
+    ctx.strokeRect(leftPad + 14, topPad + 14, frameW - 28, frameH - 28);
     ctx.globalAlpha = 1;
 
     // Centered serif title + foil rule + author
     const centerX = leftPad + frameW * 0.5;
-    const maxTextWidth = frameW - 64;
+    const maxTextWidth = frameW - 72;
     const rawTitle = placement.card.title.trim() || "Untitled";
     ctx.fillStyle = placement.ink;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
 
-    let fontSize = 52;
+    let fontSize = 62;
     ctx.font = `700 ${fontSize}px Georgia, "Times New Roman", serif`;
     let titleLines = wrapCanvasText(ctx, rawTitle, maxTextWidth, 4);
-    if (titleLines.length >= 4 || rawTitle.length > 36) {
-      fontSize = 42;
+    if (titleLines.length >= 4 || rawTitle.length > 34) {
+      fontSize = 48;
       ctx.font = `700 ${fontSize}px Georgia, "Times New Roman", serif`;
       titleLines = wrapCanvasText(ctx, rawTitle, maxTextWidth, 5);
     }
 
     const lineHeight = fontSize * 1.24;
-    const blockStartY = COVER_CANVAS_HEIGHT * 0.38 - ((titleLines.length - 1) * lineHeight) / 2;
+    const blockStartY = canvasH * 0.38 - ((titleLines.length - 1) * lineHeight) / 2;
     titleLines.forEach((line, i) => {
       ctx.fillText(line, centerX, blockStartY + i * lineHeight);
     });
 
-    const dividerY = blockStartY + titleLines.length * lineHeight + 28;
+    const dividerY = blockStartY + titleLines.length * lineHeight + 32;
     ctx.fillStyle = placement.foil;
     ctx.globalAlpha = 0.78;
-    ctx.fillRect(centerX - 42, dividerY, 84, 3);
+    ctx.fillRect(centerX - 48, dividerY, 96, 3);
     ctx.globalAlpha = 1;
 
     const rawAuthor = placement.card.author?.trim() ?? "";
     if (rawAuthor) {
       ctx.fillStyle = placement.ink;
       ctx.globalAlpha = 0.88;
-      ctx.font = '600 24px system-ui, -apple-system, sans-serif';
+      ctx.font = '600 28px system-ui, -apple-system, sans-serif';
       const authorLines = wrapCanvasText(ctx, rawAuthor, maxTextWidth, 2);
       authorLines.forEach((line, i) => {
-        ctx.fillText(line, centerX, dividerY + 46 + i * 32);
+        ctx.fillText(line, centerX, dividerY + 52 + i * 38);
       });
       ctx.globalAlpha = 1;
     }
@@ -180,17 +188,18 @@ function createHardcoverArtTexture(
   const natW = image.naturalWidth || image.width;
   const natH = image.naturalHeight || image.height;
   if (!natW || !natH) return null;
+  const { width: canvasW, height: canvasH } = coverCanvasDims(placement);
   const canvas = document.createElement("canvas");
-  canvas.width = COVER_CANVAS_WIDTH;
-  canvas.height = COVER_CANVAS_HEIGHT;
+  canvas.width = canvasW;
+  canvas.height = canvasH;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
 
   ctx.fillStyle = placement.cloth;
-  ctx.fillRect(0, 0, COVER_CANVAS_WIDTH, COVER_CANVAS_HEIGHT);
+  ctx.fillRect(0, 0, canvasW, canvasH);
 
-  // Aspect-preserving object-fit: cover crop so artwork never stretches or squashes
-  const targetRatio = COVER_CANVAS_WIDTH / COVER_CANVAS_HEIGHT;
+  // Aspect-preserving object-fit: cover crop matching the exact physical book board aspect
+  const targetRatio = canvasW / canvasH;
   const srcRatio = natW / natH;
   let sx = 0;
   let sy = 0;
@@ -205,10 +214,10 @@ function createHardcoverArtTexture(
   }
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(image, sx, sy, sw, sh, 0, 0, COVER_CANVAS_WIDTH, COVER_CANVAS_HEIGHT);
+  ctx.drawImage(image, sx, sy, sw, sh, 0, 0, canvasW, canvasH);
 
   // Subtle physical hardcover spine-hinge groove & soft edge vignette
-  const hinge = ctx.createLinearGradient(0, 0, COVER_CANVAS_WIDTH, 0);
+  const hinge = ctx.createLinearGradient(0, 0, canvasW, 0);
   hinge.addColorStop(0, "rgba(0,0,0,0.34)");
   hinge.addColorStop(0.035, "rgba(255,255,255,0.12)");
   hinge.addColorStop(0.06, "rgba(0,0,0,0.20)");
@@ -217,7 +226,7 @@ function createHardcoverArtTexture(
   hinge.addColorStop(0.95, "rgba(0,0,0,0)");
   hinge.addColorStop(1, "rgba(0,0,0,0.16)");
   ctx.fillStyle = hinge;
-  ctx.fillRect(0, 0, COVER_CANVAS_WIDTH, COVER_CANVAS_HEIGHT);
+  ctx.fillRect(0, 0, canvasW, canvasH);
 
   try {
     // Verify canvas is not CORS-tainted before turning it into a WebGL texture
@@ -424,7 +433,7 @@ export class LibraryBookRenderer {
   }
 
   setMaxAnisotropy(maxAnisotropy: number) {
-    const next = Math.max(1, Math.min(8, Math.floor(maxAnisotropy) || 1));
+    const next = Math.max(1, Math.min(16, Math.floor(maxAnisotropy) || 1));
     if (this.maxAnisotropy === next) return;
     this.maxAnisotropy = next;
     if (this.coverMat.map) {

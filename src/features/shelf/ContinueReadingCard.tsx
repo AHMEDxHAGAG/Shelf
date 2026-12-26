@@ -32,7 +32,7 @@ export function ContinueReadingCard({
         className={cx(
           "group flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border border-l-2 border-l-accent py-2 pl-3 pr-3.5 text-left transition-colors reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:inline-flex sm:w-auto sm:min-w-[16rem] sm:max-w-[24rem]",
           floating
-            ? "border-[var(--shelf-gold-border)]/70 bg-surface/92 shadow-[var(--shelf-shadow-popover)] backdrop-blur-md hover:border-accent/65"
+            ? "library-plaque hover:border-accent/65"
             : "border-line bg-surface/90 shadow-[var(--shelf-shadow-sm)] hover:border-accent/50 hover:bg-surface",
         )}
       >

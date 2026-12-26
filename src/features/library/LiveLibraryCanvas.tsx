@@ -11,7 +11,7 @@ type Member = components["schemas"]["Member"];
 
 export interface LiveLibraryCanvasHandle {
   goToPreset: (presetId: string) => void;
-  focusBay: (bayId: string, rowId?: string) => void;
+  focusBay: (bayId: string, rowId?: string, immediate?: boolean) => void;
   focusBook: (placement: BookPlacement) => void;
   focusReader: (userId: string) => boolean;
   setFocusedBook: (bookId: string | null) => void;
@@ -44,6 +44,7 @@ export interface LiveLibraryCanvasProps {
   onSelectBook: (bookId: string, rect: { left: number; top: number; width: number; height: number } | null) => void;
   onSelectReader: (userId: string) => void;
   onInteractiveAction: (action: InteractiveVolume["action"], volumeId: string) => void;
+  onDeskReady?: () => void;
   onReady: () => void;
   onError: (message: string) => void;
   onContextLost: (permanent: boolean) => void;
@@ -70,7 +71,7 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
       ref,
       () => ({
         goToPreset: (presetId) => controllerRef.current?.goToPreset(presetId),
-        focusBay: (bayId, rowId) => controllerRef.current?.focusBay(bayId, rowId),
+        focusBay: (bayId, rowId, immediate) => controllerRef.current?.focusBay(bayId, rowId, immediate),
         focusBook: (placement) => controllerRef.current?.focusBook(placement),
         focusReader: (userId) => controllerRef.current?.focusReader(userId) ?? false,
         setFocusedBook: (bookId) => controllerRef.current?.setFocusedBook(bookId),
@@ -100,6 +101,7 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
           onSelectBook: (bookId, rect) => callbacksRef.current.onSelectBook(bookId, rect),
           onSelectReader: (userId) => callbacksRef.current.onSelectReader(userId),
           onInteractiveAction: (action, vol) => callbacksRef.current.onInteractiveAction(action, vol),
+          onDeskReady: () => callbacksRef.current.onDeskReady?.(),
           onReady: () => callbacksRef.current.onReady(),
           onError: (msg) => callbacksRef.current.onError(msg),
           onContextLost: (perm) => callbacksRef.current.onContextLost(perm),

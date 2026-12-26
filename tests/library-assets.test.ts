@@ -30,6 +30,21 @@ it("resolves every movable chair and prop after GLTFLoader sanitizes names", asy
   manager.dispose();
 });
 
+it("maps upright portraits to both sides of the thin reader head", async () => {
+  const { scene } = await load("reader");
+  const face = scene.getObjectByName("Face") as THREE.Mesh;
+  const position = face.geometry.getAttribute("position");
+  const uv = face.geometry.getAttribute("uv");
+  const sides = new Set<number>();
+  for (let i = 0; i < position.count; i++) {
+    const side = Math.sign(position.getZ(i));
+    sides.add(side);
+    expect(uv.getX(i)).toBeCloseTo(0.5 + side * position.getX(i) / 0.44);
+    expect(uv.getY(i)).toBeCloseTo(0.5 - position.getY(i) / 0.44);
+  }
+  expect(sides).toEqual(new Set([-1, 1]));
+});
+
 it("places a mitten against a real binding in every bay, even with one book", async () => {
   const { scene, animations } = await load("reader");
   const pose = bindReach(scene);
@@ -66,7 +81,7 @@ it("places a mitten against a real binding in every bay, even with one book", as
   }
 });
 
-it("hides the placeholder OpenBook on the local first-person desk when PDF reading is active (#200)", async () => {
+it("lays the open book on the desk, withdraws both arms and restores the reading pose", async () => {
   const [{ scene: roomScene }, { scene: readerScene, animations }] = await Promise.all([load("room"), load("reader")]);
   vi.stubGlobal("document", { createElement: () => ({ getContext: () => null }) });
   const manager = new LibraryReaderManager({
@@ -96,13 +111,26 @@ it("hides the placeholder OpenBook on the local first-person desk when PDF readi
   expect(activeReader.headNode?.visible).toBe(false);
   expect(activeReader.openBookNode?.visible).toBe(true);
 
+  const book = activeReader.openBookNode!;
+  const held = book.position.clone();
+  const arms = manager.group.getObjectByName("ReaderArms")!;
   manager.pdfReading = true;
   manager.setView(camera);
-  expect(activeReader.openBookNode?.visible).toBe(false);
+  manager.update(0.1);
+  expect(book.position.y).toBeLessThan(held.y);
+  expect(book.position.y).toBeGreaterThan(0.742);
+  // A dropped frame can take the camera straight to the end of the move.
+  manager.update(0.016, 1);
+  expect(book.visible).toBe(true);
+  expect(book.position.y).toBeCloseTo(0.742);
+  expect(book.quaternion.angleTo(new THREE.Quaternion())).toBeCloseTo(0);
+  expect(arms.visible).toBe(false);
 
   manager.pdfReading = false;
   manager.setView(camera);
-  expect(activeReader.openBookNode?.visible).toBe(true);
+  for (let i = 0; i < 5; i++) manager.update(0.1);
+  expect(arms.visible).toBe(true);
+  expect(book.position.distanceTo(held)).toBeCloseTo(0);
   manager.dispose();
 });
 

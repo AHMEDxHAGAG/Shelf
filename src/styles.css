@@ -327,6 +327,28 @@ button:not(:disabled) {
     overflow: hidden;
   }
 
+  .shelf-topbar {
+    -webkit-backdrop-filter: blur(22px) saturate(1.4);
+    backdrop-filter: blur(22px) saturate(1.4);
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.35) inset, 0 8px 24px -18px rgba(18, 12, 8, 0.25);
+  }
+
+  :root[data-theme="dark"] .shelf-topbar {
+    background-color: rgba(20, 16, 13, 0.78);
+    border-bottom-color: rgba(245, 222, 184, 0.12);
+    box-shadow: 0 1px 0 rgba(255, 246, 228, 0.06) inset, 0 10px 28px -16px rgba(0, 0, 0, 0.65);
+  }
+
+  #root:has(.library-workspace-shell) .shelf-topbar {
+    background-color: rgba(250, 246, 238, 0.78);
+    border-bottom-color: rgba(138, 118, 86, 0.2);
+  }
+
+  :root[data-theme="dark"] #root:has(.library-workspace-shell) .shelf-topbar {
+    background-color: rgba(18, 14, 11, 0.8);
+    border-bottom-color: rgba(245, 222, 184, 0.13);
+  }
+
   ::selection {
     background-color: color-mix(in srgb, var(--shelf-accent) 18%, transparent);
     color: var(--shelf-ink);

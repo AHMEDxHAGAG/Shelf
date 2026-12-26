@@ -28,7 +28,6 @@ export class RoomControls {
   private walk?: RoomWalk;
   private keys = new Set<string>();
   private blocked = false;
-  private prompt = document.createElement("button");
   private bubbles = new Map<string, HTMLDivElement>();
   private busy = new Set<number>();
 
@@ -38,11 +37,6 @@ export class RoomControls {
     private readers: LibraryReaderManager,
     private actions: Actions,
   ) {
-    this.prompt.type = "button";
-    this.prompt.className = "library-seat";
-    this.prompt.hidden = true;
-    this.prompt.onclick = () => this.toggleSeat();
-    host.append(this.prompt);
     window.addEventListener("keydown", this.down);
     window.addEventListener("keyup", this.up);
     window.addEventListener("blur", this.clear);
@@ -282,31 +276,9 @@ export class RoomControls {
       el.style.top = clampY(el, rawTopPct, padTop);
     };
     for (const [id, el] of this.bubbles) place(el, this.readers.head(id), 128);
-    const walk = this.walk;
-    const seated = walk?.pose.seat !== undefined;
-    const seat = seated ? this.room.seats.find((s) => s.slot === walk.pose.seat) : walk?.nearest(this.busy);
-    const label = seated ? "[E] Stand" : "[E] Sit";
-    if (this.prompt.textContent !== label) this.prompt.textContent = label;
-    // Anchor the button over the chair but keep its lower edge above the
-    // player's projected head, even when approaching from behind the seat.
-    // Hide the redundant floating "[E] Stand" badge while seated without a book
-    // so the cohesive frosted-glass prompt card owns the CTA cleanly.
-    const head = this.player && this.readers.head(this.player.id);
-    if (!seat || !head || this.player?.firstPerson || (seated && !this.player?.reading)) {
-      this.prompt.hidden = true;
-      return;
-    }
-    const point = new THREE.Vector3().fromArray(seat.position);
-    point.y += seated ? 1.58 : 0.95;
-    place(this.prompt, point, 84);
-    head.project(camera);
-    if (!this.prompt.hidden && head.z >= -1 && head.z <= 1) {
-      this.prompt.style.top = clampY(this.prompt, (1 - Math.max(point.y, head.y)) * 50, 84);
-    }
   }
 
   dispose() {
-    this.prompt.remove();
     for (const el of this.bubbles.values()) el.remove();
     window.removeEventListener("keydown", this.down);
     window.removeEventListener("keyup", this.up);

@@ -19,6 +19,7 @@ export type { PageSyncOptions, PageSyncResult };
 const LazyPrivatePdfReaderModal = lazy(() => import("./PrivatePdfReaderModal"));
 
 export interface PrivatePdfPanelProps {
+  inLibrary?: boolean;
   spaceId: string;
   bookId: string;
   editionId: string;
@@ -43,6 +44,7 @@ function formatSize(bytes: number): string {
 }
 
 export function PrivatePdfPanel({
+  inLibrary = false,
   spaceId,
   bookId,
   editionId,
@@ -372,15 +374,20 @@ export function PrivatePdfPanel({
 
       {readerOpen && pdf ? (
         <Suspense
-          fallback={createPortal(
-            <div className="fixed inset-0 z-[var(--z-reader)] flex h-dvh w-screen items-center justify-center bg-[#1b1916] text-sm text-[#f5efe6]/75">
-              Opening book on the desk…
-            </div>,
-            document.body,
-          )}
+          fallback={
+            inLibrary
+              ? null
+              : createPortal(
+                  <div className="fixed inset-0 z-[var(--z-reader)] flex h-dvh w-screen items-center justify-center bg-[#241e14] text-sm text-[#f5efe6]/75">
+                    Opening book on the desk…
+                  </div>,
+                  document.body,
+                )
+          }
         >
           <LazyPrivatePdfReaderModal
             key={`${bookId}:${pdf.id}`}
+            cinematicEntrance={inLibrary}
             spaceId={spaceId}
             bookId={bookId}
             editionId={editionId}

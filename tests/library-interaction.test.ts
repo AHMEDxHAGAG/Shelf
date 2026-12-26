@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
-import { interior, readingCamera } from "@/features/library/atmosphere";
+import { deskBookCamera, interior, readingCamera } from "@/features/library/atmosphere";
 import { LibraryBookRenderer } from "@/features/library/bookRenderer";
 import { buildLibraryCatalogLayout } from "@/features/library/layout";
 import { validateRoomManifest } from "@/features/library/manifest";
@@ -64,6 +64,26 @@ it("keeps the lens inside the walls and looks down at the book from each seat", 
   }
 });
 
+it("keeps the entire open spread in frame at every desk on phones and desktop", () => {
+  for (const seat of manifest.seats.filter(s => s.kind === "windsor")) {
+    for (const aspect of [390 / 844, 1, 16 / 9]) {
+      const spec = deskBookCamera(seat, aspect);
+      const camera = new THREE.PerspectiveCamera(spec.fov, aspect, 0.01, 100);
+      camera.position.fromArray(spec.position);
+      camera.lookAt(...spec.target);
+      camera.updateMatrixWorld();
+      for (const x of [-0.21, 0.21]) {
+        for (const z of [-0.131, 0.131]) {
+          const corner = new THREE.Vector3(x, 0.81, 0.495 + z)
+            .applyAxisAngle(new THREE.Vector3(0, 1, 0), seat.facing_yaw)
+            .add(new THREE.Vector3(...seat.position)).project(camera);
+          expect(Math.max(Math.abs(corner.x), Math.abs(corner.y))).toBeLessThan(1);
+        }
+      }
+    }
+  }
+});
+
 it("allows Three ImageBitmapLoader to fetch embedded textures under the deployed CSP", () => {
   const config = JSON.parse(readFileSync("vercel.json", "utf8"));
   const policies = config.headers
@@ -103,12 +123,10 @@ it("projects E and plain text bubbles, stands on movement, and ignores typing", 
     controls.tap(new THREE.Vector3(5.94, 0, 2.8892));
     for (let i = 0; i < 65; i++) controls.step(camera, 0.08);
     controls.project(camera);
-    const prompt = host.querySelector("button")!;
-    expect(prompt.hidden).toBe(false);
-    expect(prompt.textContent).toBe("[E] Sit");
+    expect(host.querySelector("button")).toBeNull();
     expect(host.querySelector("img")).toBeNull();
     expect(host.querySelector("[role=status]")?.textContent).toBe(entry.message);
-    prompt.click();
+    key("KeyE");
     expect(actions.publish.mock.lastCall?.[0].seat).toBe(0);
     key("KeyE");
     expect(actions.publish.mock.lastCall?.[0].seat).toBeUndefined();

@@ -1,3 +1,4 @@
+import { DeskReadyContext } from "./deskTransition";
 import { hasKeyboardOverlay, isEditableTarget } from "@/features/shortcuts/useGlobalShortcuts";
 import {
   Suspense,
@@ -161,6 +162,8 @@ export interface LiveLibraryViewProps {
   findOpenSignal: number;
   lastClosedBookId: string | null;
   onRestoreHandled: () => void;
+  returnToShelfBookId?: string | null;
+  onReturnToShelfHandled?: () => void;
 }
 
 export function LiveLibraryView(props: LiveLibraryViewProps) {
@@ -314,6 +317,16 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const [activeSheet, setActiveSheet] = useState<LibrarySheet>(null);
   const [selectedReaderId, setSelectedReaderId] = useState<string | null>(null);
   const [localSeat, setLocalSeat] = useState<number | undefined>(undefined);
+  const [deskReady, setDeskReady] = useState(false);
+  useEffect(() => {
+    if (!presence.pdfReading) {
+      setDeskReady(false);
+      return;
+    }
+    // A lost WebGL context must never prevent access to the PDF.
+    const fallback = window.setTimeout(() => setDeskReady(true), 3000);
+    return () => window.clearTimeout(fallback);
+  }, [presence.pdfReading]);
   const [debugVisible, setDebugVisible] = useState(() => {
     if (!import.meta.env.DEV || typeof window === "undefined") return false;
     return new URLSearchParams(window.location.search).get("debug3d") === "1";
@@ -448,22 +461,21 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     return bayOccupancy.find((b) => b.bay.id === targetId) ?? primaryOccupiedBay ?? null;
   }, [bayOccupancy, focusedBayId, primaryOccupiedBay]);
 
+  // Sort bay rows top-to-bottom so Row 1 is always the top shelf.
   const rows = useMemo(() => [...(activeBayEntry?.bay.rows ?? [])].sort(
-    (a, b) => a.start[1] - b.start[1]), [activeBayEntry]);
+    (a, b) => b.start[1] - a.start[1]), [activeBayEntry]);
   const selectedBook = focusedBookId ? layout?.byBookId.get(focusedBookId) : undefined;
   const row = rows.find(r => r.id === selectedRowId) ??
     rows.find(r => r.id === selectedBook?.address.rowId) ??
-    rows.find(r => r.id === layout?.byBookId.get(activeBayEntry?.bookIds[0] ?? "")?.address.rowId) ??
-    activeBayEntry?.bay.rows[0];
+    rows[0];
   const rowIndex = row ? rows.indexOf(row) : -1;
 
   function openAdd() {
     const bay = activeBayEntry?.bay;
-    const chosen = row && selectedRowId === row.id;
     onOpenAdd(bay && bay.id === focusedBayId ? {
       id: bay.id,
-      label: chosen ? `${bay.label} · Row ${rowIndex + 1}` : bay.label,
-      ...(chosen && { rowId: row.id }),
+      label: row ? `${bay.label} · Row ${rowIndex + 1}` : bay.label,
+      ...(row ? { rowId: row.id } : {}),
     } : undefined);
   }
 
@@ -563,14 +575,34 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     canvasRef.current?.goToPreset(presetId);
   }, []);
 
-  const handleFocusBay = useCallback((bayId: string, openSheet = true) => {
+  const handleFocusBay = useCallback((bayId: string, openSheet = true, rowId?: string) => {
     setFocusedBayId(bayId);
     setFocusedBookId(null);
-    setSelectedRowId(undefined);
+    const bay = manifest?.bays.find((b) => b.id === bayId);
+    const topRowId = bay
+      ? [...bay.rows].sort((a, b) => b.start[1] - a.start[1])[0]?.id
+      : undefined;
+    const targetRowId = rowId ?? topRowId;
+    setSelectedRowId(targetRowId);
     setActivePreset(`bay:${bayId}`);
     if (openSheet) setActiveSheet("bay");
-    canvasRef.current?.focusBay(bayId);
-  }, []);
+    canvasRef.current?.focusBay(bayId, targetRowId);
+  }, [manifest]);
+
+  // Choose the opening view once per canvas. Polls must preserve the user's camera.
+  const openedCanvas = useRef<string | null>(null);
+  useEffect(() => {
+    const key = `${space.id}:${retryKey}`;
+    if (!sceneReady || !allBooks || !primaryOccupiedBay || openedCanvas.current === key) return;
+    openedCanvas.current = key;
+    if (!browsing || readingBookId || lastClosedBookId || focusedBayId || activeSheet || activePreset !== "home") return;
+    const bayId = primaryOccupiedBay.bay.id;
+    setFocusedBayId(bayId);
+    setSelectedRowId(rows[0]?.id);
+    setActivePreset(`bay:${bayId}`);
+    canvasRef.current?.focusBay(bayId, rows[0]?.id, true);
+  }, [sceneReady, allBooks, primaryOccupiedBay, space.id, retryKey, browsing, readingBookId,
+    lastClosedBookId, focusedBayId, activeSheet, activePreset, rows]);
 
   const stepSelection = useCallback((dx: number, dy: number) => {
     const target = rows[rowIndex + dy];
@@ -608,7 +640,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       } else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(key)) {
         event.preventDefault();
         stepSelection(Number(key === "ArrowRight") - Number(key === "ArrowLeft"),
-          Number(key === "ArrowUp") - Number(key === "ArrowDown"));
+          Number(key === "ArrowDown") - Number(key === "ArrowUp"));
       }
     }
     window.addEventListener("keydown", navigate);
@@ -620,6 +652,20 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     setLocalSeat(undefined);
     presence.stopManualReading();
   }, [presence]);
+
+  useEffect(() => {
+    const bookId = props.returnToShelfBookId;
+    if (!bookId || readingBookId || !layout) return;
+    const placement = layout.byBookId.get(bookId);
+    const targetBayId = placement?.address.bayId ?? layout.firstOccupiedBayId ?? manifest?.bays[0]?.id;
+    const targetRowId = placement?.address.rowId;
+    if (targetBayId) {
+      if (placement) setSection(placement.address.section);
+      handleFocusBay(targetBayId, true, targetRowId);
+      if (placement) setFocusedBookId(placement.bookId);
+    }
+    props.onReturnToShelfHandled?.();
+  }, [handleFocusBay, layout, manifest?.bays, props.onReturnToShelfHandled, props.returnToShelfBookId, readingBookId]);
 
   const handleSelectBookFromSeat = useCallback(() => {
     canvasRef.current?.standUp?.();
@@ -780,13 +826,18 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             membersById={membersById}
             hoveredBookId={hoveredBookId}
             focusedBookId={focusedBookId}
-            paused={(!browsing && !readingBookId) || presence.pdfReading}
+            paused={(!browsing && !readingBookId) || (presence.pdfReading && deskReady)}
+            onDeskReady={() => setDeskReady(true)}
             reducedMotion={reducedMotion}
             debugVisible={debugVisible}
             bottomInsetPx={sheetHeightPx}
             rightInsetPx={sheetWidthPx}
             onSelectBay={(bayId) => {
-              setSelectedRowId(undefined);
+              const bay = bayId ? manifest?.bays.find((b) => b.id === bayId) : undefined;
+              const topRowId = bay
+                ? [...bay.rows].sort((a, b) => b.start[1] - a.start[1])[0]?.id
+                : undefined;
+              setSelectedRowId(topRowId);
               setFocusedBookId(null);
               setFocusedBayId(bayId);
               if (!bayId) {
@@ -823,13 +874,15 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           data-testid="library-desk-overlay"
           data-pdf-reading={presence.pdfReading ? "true" : "false"}
         >
-          {props.readingPanel ?? (
-            <div className="library-glass-bar">
-              <Button size="sm" variant="secondary" onClick={leaveDesk}>
-                <ArrowLeft size={14} aria-hidden="true" /> Stand up
-              </Button>
-            </div>
-          )}
+          <DeskReadyContext.Provider value={deskReady || reducedMotion}>
+            {props.readingPanel ?? (
+              <div className="library-glass-bar">
+                <Button size="sm" variant="secondary" onClick={leaveDesk}>
+                  <ArrowLeft size={14} aria-hidden="true" /> Stand up
+                </Button>
+              </div>
+            )}
+          </DeskReadyContext.Provider>
         </div>
       )}
 
@@ -892,7 +945,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             {focusedBayEntry ? (
               <button
                 type="button"
-                onClick={() => handleFocusBay(focusedBayEntry.bay.id, true)}
+                onClick={() => handleFocusBay(focusedBayEntry.bay.id, true, row?.id)}
                 className="library-location-btn text-left font-medium text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 aria-label={`Focus ${focusedBayEntry.bay.label}`}
               >
@@ -1333,11 +1386,11 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             {activeSheet === "bay" && (
               <>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <Button size="sm" variant="secondary" onClick={() => handleStepBay(-1)}>
-                    <ChevronLeft size={14} aria-hidden="true" /> Prev bay
+                  <Button size="sm" variant="secondary" aria-label="Prev bay" onClick={() => handleStepBay(-1)}>
+                    <ChevronLeft size={14} aria-hidden="true" /> <span className="hidden sm:inline">Prev bay</span>
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={() => handleStepBay(1)}>
-                    Next bay <ChevronRight size={14} aria-hidden="true" />
+                  <Button size="sm" variant="secondary" aria-label="Next bay" onClick={() => handleStepBay(1)}>
+                    <span className="hidden sm:inline">Next bay</span> <ChevronRight size={14} aria-hidden="true" />
                   </Button>
                   {canAddBooks && activeBayBooks.length > 0 && (
                     <Button size="sm" variant="secondary" onClick={openAdd} className="ml-auto">
@@ -1347,9 +1400,9 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                 </div>
 
                 <div className="flex items-center justify-between gap-2 rounded-xl border border-line/70 bg-canvas/45 px-2 py-1.5">
-                  <Button size="sm" variant="ghost" disabled={rowIndex <= 0} onClick={() => stepSelection(0, -1)}>↓ Down</Button>
+                  <Button size="sm" variant="ghost" disabled={rowIndex <= 0} onClick={() => stepSelection(0, -1)}>↑ Up</Button>
                   <span aria-live="polite" className="text-xs font-medium text-muted tabular-nums">Row {rowIndex + 1} of {rows.length}</span>
-                  <Button size="sm" variant="ghost" disabled={rowIndex >= rows.length - 1} onClick={() => stepSelection(0, 1)}>↑ Up</Button>
+                  <Button size="sm" variant="ghost" disabled={rowIndex >= rows.length - 1} onClick={() => stepSelection(0, 1)}>↓ Down</Button>
                 </div>
                 {activeBayBooks.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-line bg-canvas/55 p-4 text-center space-y-2.5">

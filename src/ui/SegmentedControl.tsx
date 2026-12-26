@@ -40,7 +40,7 @@ export function SegmentedControl<T extends string>({
       className={cx(
         "inline-flex shrink-0 items-center gap-0.5 rounded-lg border p-0.5",
         surface === "floating"
-          ? "border-[var(--shelf-gold-border)]/70 bg-surface/92 shadow-[var(--shelf-shadow-popover)] backdrop-blur-md"
+          ? "library-plaque"
           : "border-line bg-surface/90 shadow-[var(--shelf-shadow-sm)]",
         className,
       )}

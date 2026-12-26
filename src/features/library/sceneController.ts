@@ -1,12 +1,12 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { components } from "@/api/generated/schema";
-import { atmosphere, interior, readingCamera } from "./atmosphere";
+import { atmosphere, deskBookCamera, interior, readingCamera } from "./atmosphere";
 import { RoomControls, type Player } from "./roomControls";
 import type { RoomPose } from "./navigation";
 import { LibraryBookRenderer } from "./bookRenderer";
 import type { BookPlacement, LibraryCatalogLayout } from "./layout";
-import type { CameraSpec, InteractiveVolume, RoomManifest } from "./manifest";
+import type { CameraSpec, InteractiveVolume, RoomManifest, SeatAnchor } from "./manifest";
 import { LibraryReaderManager } from "./readerManager";
 import { firstVisibleHit, roomOcclusionDistance } from "./picking";
 import type { PresenceEntry } from "./useRoomPresence";
@@ -28,6 +28,7 @@ export interface SceneCallbacks {
   onSelectReader: (userId: string) => void;
   onInteractiveAction: (action: InteractiveVolume["action"], volumeId: string) => void;
   onContextLost: (permanent: boolean) => void;
+  onDeskReady?: () => void;
   onReady: () => void;
   onError: (message: string) => void;
 }
@@ -127,6 +128,9 @@ export class LibrarySceneController {
   private currentOrthoWidth: number;
   private currentFov = 42;
   private activeViewId = "home";
+  private activeSeat: SeatAnchor | null = null;
+  private wasPdfReading = false;
+  private deskStartedAt: number | null = null;
   private focusedBayId: string | null = null;
   private focusedRowId?: string;
   private hoveredBookId: string | null = null;
@@ -330,12 +334,13 @@ export class LibrarySceneController {
           }
         },
         readView: seat => {
+          this.activeSeat = seat;
           if (!seat) { this.goToPreset("home"); return; }
           this.setRailObscuringHidden(false);
           this.readerManager?.setFocusedBay(null);
           this.activeViewId = "reading";
           this.focusedBayId = null;
-          this.transitionToCamera(readingCamera(seat));
+          this.transitionToCamera(this.wasPdfReading ? deskBookCamera(seat, this.perspCamera.aspect) : readingCamera(seat));
         },
       });
       this.controls.pause(this.paused);
@@ -481,12 +486,13 @@ export class LibrarySceneController {
     this.readerManager.syncPresence({ ...this.lastPresence, roster });
     this.readerManager.firstPerson = player?.firstPerson ? player.id : null;
     const nextPdfReading = Boolean(player?.pdfReading);
-    const pdfChanged = this.readerManager.pdfReading !== nextPdfReading;
-    this.readerManager.pdfReading = nextPdfReading;
-    if (pdfChanged) {
-      this.readerManager.setView(this.activeCamera);
-      if (nextPdfReading && !this.disposed) {
-        this.renderer.render(this.scene, this.activeCamera);
+    if (this.wasPdfReading !== nextPdfReading) {
+      this.wasPdfReading = nextPdfReading;
+      this.deskStartedAt = nextPdfReading ? performance.now() : null;
+      this.readerManager.pdfReading = nextPdfReading;
+      if (this.activeSeat && player?.firstPerson) {
+        if (nextPdfReading) this.transitionToCamera(deskBookCamera(this.activeSeat, this.perspCamera.aspect), 0.6);
+        else this.transitionToCamera(readingCamera(this.activeSeat));
       }
     }
     this.needsRender = true;
@@ -558,7 +564,7 @@ export class LibrarySceneController {
     this.transitionToCamera(preset);
   }
 
-  focusBay(bayId: string, rowId?: string) {
+  focusBay(bayId: string, rowId?: string, immediate = false) {
     const bay = this.manifest.bays.find((b) => b.id === bayId);
     if (!bay) return;
     this.emitHoverHint(null);
@@ -572,54 +578,52 @@ export class LibrarySceneController {
       focusedBookId: this.focusedBookId,
       focusedBayId: bay.id,
     });
-    const row = bay.rows.find(candidate => candidate.id === rowId);
+    // Default to Row 1 (topmost shelf) and frame up close right inside the bay
+    // (clear in front of any foreground lectern/furniture like L1).
+    const sortedRows = [...bay.rows].sort((a, b) => b.start[1] - a.start[1]);
+    const row = bay.rows.find(candidate => candidate.id === rowId) ?? sortedRows[0];
+    this.focusedRowId = row?.id;
     const center = new THREE.Vector3().fromArray(bay.camera.target);
     const bayMinY = bay.bounds.min[1];
     const bayMaxY = bay.bounds.max[1];
     const bayMidY = (bayMinY + bayMaxY) * 0.5;
     center.y = row
-      ? THREE.MathUtils.clamp(row.start[1] + row.clear_height * 0.5, bayMinY + 0.24, bayMaxY - 0.12)
+      ? THREE.MathUtils.clamp(row.start[1] + row.clear_height * 0.42, bayMinY + 0.24, bayMaxY - 0.14)
       : bayMidY;
     const normal = new THREE.Vector3().fromArray(bay.front_normal).normalize();
     const right = new THREE.Vector3(normal.z, 0, -normal.x);
-    // Fit the full bay width (with swung-out cover clearance) and vertical span cleanly inside
-    // the uncovered viewport area to the left of the Bay sheet and between top/bottom HUD bars.
     const width = Math.max(1, this.container.clientWidth);
     const height = Math.max(1, this.container.clientHeight);
     const aspect = width / height;
-    const fov = 38;
+    const fov = 44;
     const tanHalfV = Math.tan(THREE.MathUtils.degToRad(fov * 0.5));
     const tanHalfH = tanHalfV * aspect;
     const rightInset = Math.min(width * 0.48, Math.max(0, this.rightInsetPx));
     const topPad = 68;
     const bottomPad = Math.max(68, this.bottomInsetPx);
-    const visibleWidthFrac = Math.max(0.42, (width - rightInset - 36) / width);
-    const visibleHeightFrac = Math.max(0.48, (height - topPad - bottomPad) / height);
-    const span = Math.max(...bay.rows.map(r => r.usable_width)) + 0.58;
-    const bayHeight = Math.max(0.8, bayMaxY - bayMinY);
-    const vertical = row
-      ? Math.min(bayHeight + 0.28, Math.max(row.clear_height * 3.1, 1.05))
-      : bayHeight + 0.3;
+    const visibleWidthFrac = Math.max(0.45, (width - rightInset - 44) / width);
+    const visibleHeightFrac = Math.max(0.5, (height - topPad - bottomPad) / height);
+    const span = (row?.usable_width ?? Math.max(...bay.rows.map(r => r.usable_width))) + 0.42;
+    const vertical = row ? Math.max(row.clear_height * 2.55, 0.88) : Math.max(0.95, (bayMaxY - bayMinY) * 0.58);
     const distForHeight = (vertical * 0.5) / (tanHalfV * visibleHeightFrac);
     const distForWidth = (span * 0.5) / (tanHalfH * visibleWidthFrac);
-    const distance = Math.max(distForHeight, distForWidth) * 1.08;
-    const worldWidthAtDist = 2 * distance * tanHalfH;
-    // Shift camera + target along +right so the bay centers cleanly in the open area left of the Bay sheet
-    // while preserving left-edge margin for swung-out slot-0 covers.
-    const shiftRight = rightInset > 0 ? (rightInset / (2 * width)) * worldWidthAtDist * 0.58 : 0;
-    const framedTarget = center.clone().addScaledVector(right, shiftRight);
+    const distance = THREE.MathUtils.clamp(Math.max(distForHeight, distForWidth) * 1.04, 1.38, 1.62);
+    // updateCameraProjection() already applies perspCamera.setViewOffset for rightInsetPx,
+    // so targeting the bay center frames Row 1 symmetrically to the left of the Bay sheet.
+    const framedTarget = center.clone();
     const framedPosition = framedTarget
       .clone()
       .addScaledVector(normal, distance)
-      .addScaledVector(right, distance * 0.06);
+      .addScaledVector(right, distance * 0.02);
     this.transitionToCamera({
       id: `bay:${bay.id}`,
       label: bay.label,
       type: "persp",
       position: framedPosition.toArray(),
       target: framedTarget.toArray(),
-      fov,
-    });
+      // Keep the first and last books reachable in portrait without moving behind furniture.
+      fov: Math.max(fov, THREE.MathUtils.radToDeg(2 * Math.atan(span / (2 * distance * aspect * visibleWidthFrac)))),
+    }, immediate ? 0 : CAMERA_MOVE_DURATION_S);
   }
 
   focusBook(placement: BookPlacement) {
@@ -669,9 +673,9 @@ export class LibrarySceneController {
     this.needsRender = true;
   }
 
-  private transitionToCamera(spec: CameraSpec) {
+  private transitionToCamera(spec: CameraSpec, duration = CAMERA_MOVE_DURATION_S) {
     if (spec.type === "persp") spec = { ...spec, position: interior(new THREE.Vector3().fromArray(spec.position)).toArray() };
-    if (this.reducedMotion) {
+    if (this.reducedMotion || duration === 0) {
       this.cameraGoal = null;
       this.applyCameraImmediate(spec);
       return;
@@ -698,7 +702,7 @@ export class LibrarySceneController {
       startFov: this.currentFov,
       endFov: spec.fov ?? 42,
       elapsed: 0,
-      duration: CAMERA_MOVE_DURATION_S,
+      duration,
     };
     this.needsRender = true;
   }
@@ -1105,7 +1109,10 @@ export class LibrarySceneController {
       this.lastFrameTs = now;
 
       if (this.cameraGoal) {
-        this.cameraGoal.elapsed += dt;
+        // Camera and hands share one clock even when WebGL drops frames.
+        this.cameraGoal.elapsed = this.deskStartedAt === null
+          ? this.cameraGoal.elapsed + dt
+          : Math.max(0, (now - this.deskStartedAt) / 1000);
         const rawT = Math.min(1, this.cameraGoal.elapsed / this.cameraGoal.duration);
         // Smooth cubic ease-out, zero overshoot
         const t = 1 - (1 - rawT) ** 3;
@@ -1152,7 +1159,9 @@ export class LibrarySceneController {
       }
       if (this.bookRenderer.animate(dt, this.reducedMotion)) this.needsRender = true;
       if (this.readerManager?.setView(this.activeCamera)) this.needsRender = true;
-      if (this.readerManager?.update(dt)) {
+      const deskProgress = this.deskStartedAt === null ? undefined
+        : this.cameraGoal ? this.cameraGoal.elapsed / this.cameraGoal.duration : 1;
+      if (this.readerManager?.update(dt, deskProgress)) {
         this.needsRender = true;
       }
 
@@ -1160,6 +1169,10 @@ export class LibrarySceneController {
         const t0 = performance.now();
         this.scene.fog = this.activeCamera === this.orthoCamera ? null : this.fog;
         this.renderer.render(this.scene, this.activeCamera);
+        if (this.deskStartedAt !== null && !this.cameraGoal) {
+          this.deskStartedAt = null;
+          this.callbacks.onDeskReady?.();
+        }
         this.controls?.project(this.activeCamera);
         const frameMs = Math.max(0.5, performance.now() - t0);
         this.frameTimes.push(frameMs);

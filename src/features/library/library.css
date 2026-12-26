@@ -3,6 +3,13 @@
 .library-workspace-shell {
   --library-radius-control: 0.5rem;
   --library-radius-surface: 0.75rem;
+  --library-glass-bg: rgba(252, 248, 240, 0.68);
+  --library-glass-bar-bg: rgba(252, 248, 240, 0.72);
+  --library-glass-border: rgba(255, 255, 255, 0.68);
+  --library-glass-outer-ring: 0 0 0 1px rgba(138, 118, 86, 0.22);
+  --library-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.82);
+  --library-glass-shadow: 0 20px 52px -16px rgba(16, 11, 7, 0.34), 0 4px 16px -4px rgba(16, 11, 7, 0.16);
+  --library-glass-plinth-bg: rgba(236, 229, 214, 0.42);
   position: relative;
   width: 100%;
   flex: 1 1 0%;
@@ -14,6 +21,28 @@
     linear-gradient(180deg, #161310 0%, #1d1814 48%, #120f0c 100%);
   color: var(--shelf-ink);
   isolation: isolate;
+}
+
+:root[data-theme="dark"] .library-workspace-shell {
+  --library-glass-bg: rgba(19, 15, 12, 0.58);
+  --library-glass-bar-bg: rgba(19, 15, 12, 0.66);
+  --library-glass-border: rgba(245, 222, 184, 0.16);
+  --library-glass-outer-ring: 0 0 0 1px rgba(0, 0, 0, 0.3);
+  --library-glass-highlight: inset 0 1px 0 rgba(255, 246, 228, 0.12);
+  --library-glass-shadow: 0 26px 64px -16px rgba(0, 0, 0, 0.68), 0 6px 20px -6px rgba(0, 0, 0, 0.42);
+  --library-glass-plinth-bg: rgba(46, 39, 32, 0.44);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .library-workspace-shell {
+    --library-glass-bg: rgba(19, 15, 12, 0.58);
+    --library-glass-bar-bg: rgba(19, 15, 12, 0.66);
+    --library-glass-border: rgba(245, 222, 184, 0.16);
+    --library-glass-outer-ring: 0 0 0 1px rgba(0, 0, 0, 0.3);
+    --library-glass-highlight: inset 0 1px 0 rgba(255, 246, 228, 0.12);
+    --library-glass-shadow: 0 26px 64px -16px rgba(0, 0, 0, 0.68), 0 6px 20px -6px rgba(0, 0, 0, 0.42);
+    --library-glass-plinth-bg: rgba(46, 39, 32, 0.44);
+  }
 }
 
 .library-canvas-host {
@@ -97,11 +126,41 @@
 }
 
 .library-plaque {
-  background: color-mix(in srgb, var(--shelf-surface) 92%, transparent);
-  border: 1px solid color-mix(in srgb, var(--shelf-gold-border) 55%, var(--shelf-line));
-  box-shadow: var(--shelf-shadow-popover), inset 0 1px 0 rgba(255, 250, 240, 0.14);
+  background: var(--library-glass-bar-bg);
+  border: 1px solid var(--library-glass-border);
+  box-shadow: var(--library-glass-shadow), var(--library-glass-highlight), var(--library-glass-outer-ring);
   color: var(--shelf-ink);
-  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(24px) saturate(1.45);
+  backdrop-filter: blur(24px) saturate(1.45);
+  --shelf-ink: #1b1e16;
+  --shelf-muted: #46443b;
+  --shelf-line: rgba(102, 86, 62, 0.22);
+  --shelf-canvas: rgba(250, 246, 236, 0.54);
+  --shelf-surface: rgba(255, 253, 248, 0.74);
+}
+
+:root[data-theme="dark"] .library-plaque {
+  --shelf-ink: #f4efe6;
+  --shelf-muted: #ccc3b3;
+  --shelf-line: rgba(235, 215, 184, 0.16);
+  --shelf-canvas: rgba(24, 20, 16, 0.54);
+  --shelf-surface: rgba(34, 29, 24, 0.76);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .library-plaque {
+    --shelf-ink: #f4efe6;
+    --shelf-muted: #ccc3b3;
+    --shelf-line: rgba(235, 215, 184, 0.16);
+    --shelf-canvas: rgba(24, 20, 16, 0.54);
+    --shelf-surface: rgba(34, 29, 24, 0.76);
+  }
+}
+
+.library-sheet.library-plaque {
+  background: var(--library-glass-bg);
+  -webkit-backdrop-filter: blur(26px) saturate(1.45);
+  backdrop-filter: blur(26px) saturate(1.45);
 }
 
 .library-title-card {
@@ -414,7 +473,7 @@
   }
 }
 
-.library-seat, .library-speech {
+.library-speech {
   position: absolute;
   transform: translate(-50%, -110%);
   background: var(--shelf-surface);
@@ -427,8 +486,6 @@
   line-height: 1.35;
   z-index: 18;
 }
-.library-seat { cursor: pointer; font-weight: 600; }
-.library-seat:hover { background: color-mix(in srgb, var(--shelf-gold) 14%, var(--shelf-surface)); }
 .library-speech {
   margin-top: -2.4rem;
   max-width: min(16rem, 65vw);
@@ -654,5 +711,33 @@
 @media (max-width: 767px) {
   .library-seated-prompt {
     bottom: calc(4.8rem + env(safe-area-inset-bottom));
+  }
+}
+
+#root:has(.library-desk-overlay[data-pdf-reading="true"]) .shelf-topbar {
+  display: none;
+}
+
+@media (min-width: 768px) {
+  .library-actions-cluster {
+    gap: 0.2rem;
+    padding: 0.25rem;
+    border: 1px solid var(--library-glass-border);
+    border-radius: var(--library-radius-surface);
+    background: var(--library-glass-bar-bg);
+    backdrop-filter: blur(24px) saturate(1.4);
+    box-shadow: var(--library-glass-shadow), var(--library-glass-highlight);
+  }
+  .library-actions-cluster > .library-plaque:not([aria-pressed="true"]) {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+  .library-actions-cluster > .library-pill-btn:not([aria-pressed="true"]):hover {
+    background: color-mix(in srgb, currentColor 9%, transparent);
+  }
+  .library-actions-cluster > [data-segmented-control] {
+    background: color-mix(in srgb, currentColor 7%, transparent);
   }
 }
