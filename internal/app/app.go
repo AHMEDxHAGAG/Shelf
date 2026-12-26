@@ -435,7 +435,7 @@ func presenceMemberRateLimit(cfg RateLimitConfig, limiter *httpx.RateLimiter, ne
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if rule, ok := matchRateLimitRule(cfg, r); ok && rule == cfg.Presence {
 			space, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/api/v1/spaces/"), "/")
-			if allowed, retry := limiter.Allow(rule, space+"\x00"+auth.Subject(r.Context())); !allowed {
+			if allowed, retry := limiter.Allow(rule, strings.ToLower(space)+"\x00"+auth.Subject(r.Context())); !allowed {
 				httpx.WriteRateLimited(w, r, retry)
 				return
 			}

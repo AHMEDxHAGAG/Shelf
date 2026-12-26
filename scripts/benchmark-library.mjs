@@ -15,6 +15,7 @@ try {
   await page.route(`${origin}/__library_benchmark`, (route) => route.fulfill({ contentType: 'text/html', body: '<html><body style="margin:0"><div id="scene" style="width:1280px;height:720px"></div></body></html>' }));
   await page.goto(`${origin}/__library_benchmark`);
   page.on('pageerror', (error) => console.error(error.message));
+  page.on('console', (message) => { if (message.text().startsWith('Benchmark:')) console.error(message.text()); });
   const results = await page.evaluate(async () => {
     const RefreshRuntime = (await import('/@react-refresh')).default;
     RefreshRuntime.injectIntoGlobalHook(window);
@@ -54,6 +55,7 @@ try {
       { name: '20-home-distance-detail', count: 20, lod: true },
       { name: '20-portrait-distance-detail', count: 20, lod: true, portrait: true },
     ]) {
+      console.info(`Benchmark: ${config.name}`);
       controller.updatePresence('benchmark', roster.slice(0, config.count), {});
       if (config.portrait) {
         controller.focusReader('member-0');
@@ -83,7 +85,7 @@ try {
       samples.push({ ...config, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
         visibleReaderMeshes, geometryCount: renderer.info.memory.geometries, textureCount: renderer.info.memory.textures,
         medianSubmitMs: percentile(submitMs, .5), p95SubmitMs: percentile(submitMs, .95),
-        medianCompletedMs: percentile(completedMs, .5), p95CompletedMs: percentile(completedMs, .95),
+        medianSubmitAndFinishMs: percentile(completedMs, .5), p95SubmitAndFinishMs: percentile(completedMs, .95),
         medianFrameIntervalMs: percentile(rafMs, .5), p95FrameIntervalMs: percentile(rafMs, .95),
         dirtyFramesOver15SimulatedSeconds: dirtyFrames,
       });

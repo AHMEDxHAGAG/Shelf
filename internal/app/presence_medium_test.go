@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -75,7 +76,11 @@ func TestPresenceAggregateGuardAndVerifiedIdentity(t *testing.T) {
 	cfg.Presence.Limit = 1
 	next := auth.Authenticate(verifyFunc(func(context.Context, string) (string, error) { return "same-member", nil }), presenceMemberRateLimit(cfg, httpx.NewRateLimiter(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })))
 	for i := 0; i < 2; i++ {
-		req := httptest.NewRequest("GET", "/api/v1/spaces/example/presence", nil)
+		spaceID := "aabbccdd-aabb-4cdd-aabb-aabbccddeeff"
+		if i == 1 {
+			spaceID = strings.ToUpper(spaceID)
+		}
+		req := httptest.NewRequest("GET", "/api/v1/spaces/"+spaceID+"/presence", nil)
 		req.Header.Set("Authorization", fmt.Sprintf("Bearer token-%d", i))
 		rec := httptest.NewRecorder()
 		next.ServeHTTP(rec, req)

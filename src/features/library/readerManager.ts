@@ -616,7 +616,7 @@ export class LibraryReaderManager {
       reader.root.getWorldPosition(worldPosition);
       const distant = !reader.transition && (camera instanceof THREE.OrthographicCamera
         ? (camera.right - camera.left) / camera.zoom > 8
-        : camera.position.distanceToSquared(worldPosition) > (reader.distant ? 5.5 ** 2 : 6.5 ** 2));
+        : camera.position.distanceToSquared(worldPosition) > (reader.distant ? 2.7 ** 2 : 3.3 ** 2));
       if (distant && (!reader.distantPose || reader.distantState !== reader.state)) {
         if (reader.distantPose) reader.root.remove(reader.distantPose);
         reader.poseArm(undefined, 0);
