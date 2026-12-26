@@ -14,6 +14,11 @@ export {
 } from "./Feedback";
 export { OfflineBanner, useOnlineStatus } from "./OfflineBanner";
 export {
+  SegmentedControl,
+  type SegmentedControlProps,
+  type SegmentedOption,
+} from "./SegmentedControl";
+export {
   SelectMenu,
   type SelectMenuProps,
   type SelectOption,

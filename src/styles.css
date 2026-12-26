@@ -931,55 +931,10 @@ button:not(:disabled) {
 }
 
 .shelf-heading {
-  margin: clamp(1rem, 3vw, 3rem) 0 1rem;
-  padding-bottom: 1.25rem;
+  margin: 0.25rem 0 1rem;
+  padding-bottom: 1rem;
   border-bottom: 3px double var(--shelf-heading-rule);
 }
-
-.view-switch {
-  display: flex;
-  position: relative;
-  isolation: isolate;
-  flex: none;
-  padding: 3px;
-  background: var(--shelf-switch-track);
-  border-radius: 8px;
-}
-
-.view-switch button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  min-height: 44px;
-  height: 44px;
-  width: 90px;
-  color: var(--shelf-muted);
-  font-size: .8rem;
-  font-weight: 600;
-}
-
-@media (max-width: 639px) {
-  .view-switch button {
-    min-width: 44px;
-    width: 44px;
-  }
-}
-
-.view-switch button[aria-pressed="true"] { color: var(--shelf-accent); }
-
-.view-switch::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 3px auto 3px 3px;
-  width: calc(50% - 3px);
-  background: var(--shelf-surface);
-  border-radius: 6px;
-  box-shadow: var(--shelf-switch-thumb-shadow);
-}
-
-.view-switch[data-index="true"]::before { transform: translateX(100%); }
 
 .shelf-search {
   border-bottom: 1px solid var(--shelf-line);
@@ -1005,7 +960,7 @@ button:not(:disabled) {
   .shelf-heading, .reading-page, .shelf-menu {
     animation: paper-rise 320ms ease-out backwards;
   }
-  .view-switch::before, .add-volume svg { transition: transform 300ms cubic-bezier(.2,.85,.25,1.15); }
+  .add-volume svg { transition: transform 300ms cubic-bezier(.2,.85,.25,1.15); }
   .add-volume:hover svg { transform: rotate(90deg); }
   .shelf-search { transition: background-size 260ms ease; }
   .shelf3d-bay[data-first-row] .shelf3d-slot {

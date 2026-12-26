@@ -8,7 +8,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { ArrowLeftRight, ArrowRight, Bell, BookOpen, ChevronDown, FolderOpen, Keyboard, Library, List, Mail, Pencil, Plus, Search, Settings2, Timer, Trash2, Users, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeftRight, Bell, BookOpen, ChevronDown, FolderOpen, Keyboard, Library, List, Mail, Pencil, Plus, Search, Settings2, Timer, Trash2, Users, Volume2, VolumeX } from "lucide-react";
 import { animate } from "motion";
 import { ApiError, api, onSessionInvalidated } from "@/api/client";
 import type { components } from "@/api/generated/schema";
@@ -30,6 +30,7 @@ import { BookSearchPanel, CoverPicker } from "@/features/search";
 import { ShortcutsDialog, useGlobalShortcuts } from "@/features/shortcuts";
 import { BookLaunchOverlay } from "@/features/shelf/BookLaunchOverlay";
 import { BookIndex } from "@/features/shelf/BookIndex";
+import { ContinueReadingCard } from "@/features/shelf/ContinueReadingCard";
 import { LiveLibraryView, useRoomPresence } from "@/features/library";
 import { useContinueReading } from "@/features/shelf/continueReading";
 import {
@@ -73,12 +74,12 @@ import {
 } from "@/router/documentTitle";
 import { buildSpaceHref, useShelfRoute, type RoutePanel } from "@/router/useShelfRoute";
 import {
-  BookCover,
   Button,
   Dialog,
   ErrorBanner,
   LoadingState,
   OfflineBanner,
+  SegmentedControl,
   SelectMenu,
   useToast,
 } from "@/ui";
@@ -1170,70 +1171,56 @@ function SpaceWorkspace({
       )}
       {indexView && (
       <div hidden={Boolean(selectedBookId)}>
-        <div className="shelf-heading flex items-end justify-between gap-3">
+        <div className="shelf-heading flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 ref={heading} tabIndex={-1} dir="auto"
-              className="font-serif text-[clamp(2.3rem,4.8vw,4.5rem)] leading-none tracking-[-0.045em] text-accent wrap-anywhere">
+              className="font-serif text-[clamp(2rem,3.6vw,3.1rem)] leading-none tracking-[-0.035em] text-accent wrap-anywhere">
               {space.name}
             </h1>
-            <p className="mt-1 text-xs font-medium text-muted tabular-nums">
+            <p className="mt-1.5 text-xs font-medium text-muted tabular-nums">
               {snapshot ? `${snapshot.books.length} ${snapshot.books.length === 1 ? "book" : "books"} · ` : ""}
               {presence.status === "live" ? `${presence.onlineCount} online · ` : ""}
               {totalMembersCount}/{maxMembers} {totalMembersCount === 1 ? "member" : "members"}
             </p>
           </div>
-          <div role="group" aria-label="Collection view" className="view-switch" data-index={indexView}>
-            <button aria-label="Library view" aria-pressed={!indexView} aria-keyshortcuts="v" onClick={() => onViewChange("shelf")}>
-              <Library size={17} aria-hidden="true" /><span className="hidden sm:inline">Library</span>
-            </button>
-            <button aria-label="Index view" aria-pressed={indexView} aria-keyshortcuts="v" onClick={() => onViewChange("index")}>
-              <List size={17} aria-hidden="true" /><span className="hidden sm:inline">Index</span>
-            </button>
-          </div>
+          <SegmentedControl
+            ariaLabel="Collection view"
+            value={indexView ? "index" : "shelf"}
+            onChange={(next) => onViewChange(next)}
+            options={[
+              {
+                value: "shelf",
+                label: "Library",
+                ariaLabel: "Library view",
+                icon: <Library size={14} aria-hidden="true" />,
+                keyShortcuts: "v",
+                hideLabelOnMobile: true,
+              },
+              {
+                value: "index",
+                label: "Index",
+                ariaLabel: "Index view",
+                icon: <List size={14} aria-hidden="true" />,
+                keyShortcuts: "v",
+                hideLabelOnMobile: true,
+              },
+            ]}
+          />
         </div>
 
         {continueReading && (
-          <aside aria-label="Continue reading" className="mb-4">
-            <button
-              type="button"
-              onClick={() => {
-                onBookOpenSound();
-                selectBook(continueReading.book.id, undefined, false, {
-                  bookId: continueReading.book.id,
-                  chapterId: continueReading.reader.current_chapter_id ?? null,
-                });
-              }}
-              className="group flex w-full items-center justify-between gap-4 rounded-r-lg border-l-2 border-l-accent bg-surface/65 py-2.5 pl-3 pr-4 text-left transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:inline-flex sm:w-auto sm:min-w-[22rem] sm:max-w-lg"
-            >
-              <span className="flex min-w-0 items-center gap-3">
-                <BookCover
-                  id={continueReading.book.id}
-                  title={continueReading.book.title}
-                  cover={continueReading.book.cover}
-                  size="sm"
-                  decorative
-                  className="h-11 w-[30px] shrink-0 rounded-[2px] shadow-xs"
-                />
-                <span className="min-w-0 space-y-0.5">
-                  <span dir="auto" className="block truncate font-serif text-[15.5px] leading-tight font-medium text-ink">
-                    {continueReading.book.title}
-                  </span>
-                  <span dir="auto" className="block truncate text-[12px] leading-snug text-muted tabular-nums">
-                    <span className="text-accent/90">Continue reading</span>
-                    {continueReading.meta ? ` · ${continueReading.meta}` : ""}
-                  </span>
-                </span>
-              </span>
-              <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted transition-colors group-hover:text-accent">
-                <span className="hidden sm:inline">Resume</span>
-                <ArrowRight
-                  size={14}
-                  aria-hidden="true"
-                  className="motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5"
-                />
-              </span>
-            </button>
-          </aside>
+          <ContinueReadingCard
+            className="mb-4"
+            book={continueReading.book}
+            meta={continueReading.meta}
+            onOpen={() => {
+              onBookOpenSound();
+              selectBook(continueReading.book.id, undefined, false, {
+                bookId: continueReading.book.id,
+                chapterId: continueReading.reader.current_chapter_id ?? null,
+              });
+            }}
+          />
         )}
 
         <div

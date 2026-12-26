@@ -12,7 +12,6 @@ import {
 } from "react";
 import {
   ArrowLeft,
-  ArrowRight,
   Bell,
   BookOpen,
   ChevronLeft,
@@ -53,8 +52,9 @@ import {
   type ShelfSort,
 } from "@/features/shelf/shelfQuery";
 import type { BookLaunchOrigin } from "@/features/shelf/types";
+import { ContinueReadingCard } from "@/features/shelf/ContinueReadingCard";
 import { formatClock } from "@/features/study";
-import { Avatar, BookCover, Button, SelectMenu } from "@/ui";
+import { Avatar, BookCover, Button, SegmentedControl, SelectMenu } from "@/ui";
 import { buildLibraryCatalogLayout } from "./layout";
 import type { LiveLibraryCanvasHandle } from "./LiveLibraryCanvas";
 import {
@@ -834,38 +834,29 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           </button>
 
           {/* Library / Index switch */}
-          <div
-            role="group"
-            aria-label="Collection view"
-            className="library-plaque library-desktop-only inline-flex items-center rounded-[0.65rem] p-0.5"
-          >
-            <button
-              type="button"
-              aria-label="Library view"
-              aria-pressed={!indexView}
-              aria-keyshortcuts="v"
-              onClick={() => onViewChange("shelf")}
-              className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors ${
-                !indexView ? "bg-accent text-surface" : "text-muted hover:text-ink"
-              }`}
-            >
-              <Library size={14} aria-hidden="true" />
-              <span>Library</span>
-            </button>
-            <button
-              type="button"
-              aria-label="Index view"
-              aria-pressed={indexView}
-              aria-keyshortcuts="v"
-              onClick={() => onViewChange("index")}
-              className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors ${
-                indexView ? "bg-accent text-surface" : "text-muted hover:text-ink"
-              }`}
-            >
-              <List size={14} aria-hidden="true" />
-              <span>Index</span>
-            </button>
-          </div>
+          <SegmentedControl
+            ariaLabel="Collection view"
+            surface="floating"
+            className="library-desktop-only"
+            value={indexView ? "index" : "shelf"}
+            onChange={(next) => onViewChange(next)}
+            options={[
+              {
+                value: "shelf",
+                label: "Library",
+                ariaLabel: "Library view",
+                icon: <Library size={14} aria-hidden="true" />,
+                keyShortcuts: "v",
+              },
+              {
+                value: "index",
+                label: "Index",
+                ariaLabel: "Index view",
+                icon: <List size={14} aria-hidden="true" />,
+                keyShortcuts: "v",
+              },
+            ]}
+          />
 
           {/* Find a book */}
           <button
@@ -899,7 +890,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               variant="primary"
               aria-label="Add Book"
               onClick={openAdd}
-              className="library-desktop-only min-h-[2.35rem] rounded-[0.65rem] px-3 text-xs font-semibold shadow-md"
+              className="library-desktop-only min-h-[2.35rem] rounded-lg px-3 text-xs font-semibold shadow-md"
             >
               <Plus size={14} aria-hidden="true" />
               <span>Add book</span>
@@ -960,41 +951,17 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       {/* Bottom-left quiet corner: Resume + Authored Viewpoints + Section Pager */}
       <div className="library-hud-bottom-left">
         {continueReading && (
-          <aside aria-label="Continue reading">
-            <button
-              type="button"
-              onClick={() => {
-                openBookFromRoom(continueReading.book.id, null, {
-                  bookId: continueReading.book.id,
-                  chapterId: continueReading.reader.current_chapter_id ?? null,
-                });
-              }}
-              className="library-plaque group flex items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:border-accent/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-            >
-              <BookCover
-                id={continueReading.book.id}
-                title={continueReading.book.title}
-                cover={continueReading.book.cover}
-                size="sm"
-                decorative
-                className="h-10 w-7 shrink-0 rounded-[2px] shadow-xs"
-              />
-              <span className="min-w-0">
-                <span className="block text-[10px] font-semibold tracking-wider text-accent uppercase">
-                  Resume reading
-                </span>
-                <span dir="auto" className="block max-w-[13rem] truncate font-serif text-sm font-medium text-ink">
-                  {continueReading.book.title}
-                </span>
-                {continueReading.meta && (
-                  <span className="block truncate text-[11px] text-muted tabular-nums">
-                    {continueReading.meta}
-                  </span>
-                )}
-              </span>
-              <ArrowRight size={14} className="shrink-0 text-muted group-hover:text-accent" aria-hidden="true" />
-            </button>
-          </aside>
+          <ContinueReadingCard
+            floating
+            book={continueReading.book}
+            meta={continueReading.meta}
+            onOpen={() => {
+              openBookFromRoom(continueReading.book.id, null, {
+                bookId: continueReading.book.id,
+                chapterId: continueReading.reader.current_chapter_id ?? null,
+              });
+            }}
+          />
         )}
 
         {/* Section overflow navigation when a space exceeds 1,780 books */}

@@ -417,6 +417,17 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     expect(stopManualReading).toHaveBeenCalledTimes(2);
   });
 
+  it("uses design tokens and valid loaded font weights in library.css and shelf3d.css (#169)", () => {
+    const libraryCss = readFileSync(resolve(process.cwd(), "src/features/library/library.css"), "utf8");
+    const shelf3dCss = readFileSync(resolve(process.cwd(), "src/features/shelf/shelf3d.css"), "utf8");
+    expect(libraryCss).not.toMatch(/#b89452/i);
+    expect(libraryCss).not.toMatch(/\.library-space-name\b/);
+    expect(libraryCss).not.toMatch(/font-weight:\s*(550|650)\b/);
+    expect(shelf3dCss).not.toMatch(/\b(550|650)\b/);
+    expect(libraryCss).toContain("--library-radius-control: 0.5rem");
+    expect(libraryCss).toContain("--library-radius-surface: 0.75rem");
+  });
+
   it("shows empty-room fallback when WebGL is unavailable and keeps saved view preference on Open Index", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,

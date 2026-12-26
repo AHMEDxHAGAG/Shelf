@@ -813,7 +813,7 @@
   border-radius: 50%;
   color: #fff6e4;
   background: #30251d;
-  font: 650 7.5px/1 var(--font-sans);
+  font: 600 7.5px/1 var(--font-sans);
   box-shadow: 0 1px 3px rgba(14, 8, 4, 0.65);
 }
 

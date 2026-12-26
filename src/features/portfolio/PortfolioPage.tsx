@@ -46,7 +46,7 @@ import {
 import type { Card } from "@/features/shelf/types";
 import { ShelfBrand } from "@/features/spaces/ShelfBookplate";
 import { resizeCover } from "@/lib/images";
-import { Avatar, BookCover, Button, ErrorBanner, LoadingState, ThemeSwitcher, cx } from "@/ui";
+import { Avatar, BookCover, Button, ErrorBanner, LoadingState, SegmentedControl, ThemeSwitcher, cx } from "@/ui";
 import { AccountSettingsDialog } from "./AccountSettingsDialog";
 import { downloadReadingHistoryCsv } from "./readingHistoryCsv";
 
@@ -2091,40 +2091,23 @@ export function PortfolioPage({
                 </div>
 
                 {finishedBooks.length > 0 ? (
-                  <div
-                    role="group"
-                    aria-label="Finished library view"
-                    className="inline-flex rounded-lg border border-line bg-surface/80 p-0.5"
-                  >
-                    <button
-                      type="button"
-                      aria-pressed={view === "covers"}
-                      onClick={() => setView("covers")}
-                      className={cx(
-                        "inline-flex min-h-8 items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors reduce-motion",
-                        view === "covers"
-                          ? "bg-accent text-surface shadow-[var(--shelf-shadow-sm)]"
-                          : "text-muted hover:text-ink",
-                      )}
-                    >
-                      <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>3D Covers</span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={view === "shelf"}
-                      onClick={() => setView("shelf")}
-                      className={cx(
-                        "inline-flex min-h-8 items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors reduce-motion",
-                        view === "shelf"
-                          ? "bg-accent text-surface shadow-[var(--shelf-shadow-sm)]"
-                          : "text-muted hover:text-ink",
-                      )}
-                    >
-                      <Library className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Trophy Shelf</span>
-                    </button>
-                  </div>
+                  <SegmentedControl
+                    ariaLabel="Finished library view"
+                    value={view}
+                    onChange={setView}
+                    options={[
+                      {
+                        value: "covers",
+                        label: "3D Covers",
+                        icon: <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />,
+                      },
+                      {
+                        value: "shelf",
+                        label: "Trophy Shelf",
+                        icon: <Library className="h-3.5 w-3.5" aria-hidden="true" />,
+                      },
+                    ]}
+                  />
                 ) : null}
               </div>
 
