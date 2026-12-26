@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
-import { Check, ChevronDown, Library, LogOut, Plus } from "lucide-react";
+import { Check, ChevronDown, LogOut, Plus } from "lucide-react";
 import type { components } from "@/api/generated/schema";
 import { LoginShelfWall } from "@/auth/LoginShelfWall";
 import { Avatar, Button, ThemeSwitcher, cx } from "@/ui";
@@ -10,6 +10,7 @@ type Space = components["schemas"]["Space"];
 type Profile = components["schemas"]["Profile"];
 
 export interface SpaceSwitcherProps {
+  toolbarRef?: (node: HTMLDivElement | null) => void;
   spaces: Space[];
   currentSpaceId: string | null;
   onSelectSpace: (spaceId: string) => void;
@@ -26,6 +27,7 @@ export interface SpaceSwitcherProps {
 }
 
 export function SpaceSwitcher({
+  toolbarRef,
   spaces,
   currentSpaceId,
   onSelectSpace,
@@ -105,7 +107,8 @@ export function SpaceSwitcher({
 
   function openCreation(event?: MouseEvent<HTMLButtonElement>) {
     setMenuOpen(false);
-    createTrigger.current = event?.currentTarget ?? menuTriggerRef.current;
+    createTrigger.current = event?.currentTarget && event.currentTarget !== createOptionRef.current
+      ? event.currentTarget : menuTriggerRef.current;
     setIsCreateOpen(true);
   }
 
@@ -158,23 +161,15 @@ export function SpaceSwitcher({
     <>
       <header
         className={cx(
-          "shelf-topbar sticky top-0 z-[var(--z-header)] shrink-0 border-b border-line/70 bg-canvas/85 text-ink",
+          "shelf-topbar sticky top-0 z-[var(--z-header)] shrink-0",
           className,
         )}
       >
-        <div className="mx-auto flex h-13 max-w-[1760px] items-center gap-2 px-4 sm:gap-3 sm:px-6 xl:px-8">
+        <div className="shelf-masthead">
           <ShelfBrand className="max-sm:[&>span]:hidden" />
-
           {spaces.length > 0 ? (
-            <>
-              <span
-                aria-hidden="true"
-                className="hidden h-4 w-px shrink-0 bg-line/80 sm:block"
-              />
-              <div
-                ref={menuContainerRef}
-                className="relative flex min-w-0 flex-1 items-center sm:flex-initial"
-              >
+            <div className="shelf-space-tools">
+              <div ref={menuContainerRef} className="relative min-w-0">
                 <button
                   ref={menuTriggerRef}
                   type="button"
@@ -190,34 +185,16 @@ export function SpaceSwitcher({
                       setMenuOpen(true);
                     }
                   }}
-                  className={cx(
-                    "group inline-flex min-h-10 min-w-0 max-w-full items-center gap-1.5 rounded-xl border px-2.5 py-1 text-sm font-medium text-ink transition-all reduce-motion sm:min-h-8.5 sm:max-w-64 sm:gap-2 sm:px-3",
-                    menuOpen
-                      ? "border-accent/50 bg-surface shadow-[var(--shelf-shadow-sm)]"
-                      : "border-line/75 bg-surface/65 shadow-[var(--shelf-shadow-sm)] hover:border-accent/45 hover:bg-surface",
-                  )}
+                  className="shelf-room-trigger"
+                  title={currentSpace?.name}
                 >
-                  <Library
-                    className="hidden h-3.5 w-3.5 shrink-0 text-accent sm:block"
-                    strokeWidth={1.9}
-                    aria-hidden="true"
-                  />
-                  <span className="truncate" dir="auto">
-                    <span className="sm:hidden">Spaces</span>
-                    <span className="hidden sm:inline">{currentSpace?.name ?? "Spaces"}</span>
-                  </span>
-                  <ChevronDown
-                    className={cx(
-                      "ml-0.5 h-3.5 w-3.5 shrink-0 text-muted transition-transform duration-150 reduce-motion",
-                      menuOpen && "rotate-180 text-ink",
-                    )}
-                    aria-hidden="true"
-                  />
+                  <span className="truncate" dir="auto">{currentSpace?.name ?? "Spaces"}</span>
+                  <ChevronDown size={15} aria-hidden="true" />
                 </button>
 
                 {menuOpen ? (
                   <div
-                    className="shelf-menu absolute top-full -left-20 z-[var(--z-dropdown)] mt-2 w-64 sm:left-0 origin-top-left overflow-hidden rounded-xl border border-line bg-surface shadow-[var(--shelf-shadow-popover)] ring-1 ring-ink/5"
+                    className="shelf-menu absolute top-full -left-10 z-[var(--z-dropdown)] mt-2 w-64 sm:left-0 origin-top-left text-ink overflow-hidden rounded-xl border border-line bg-surface shadow-[var(--shelf-shadow-popover)] ring-1 ring-ink/5"
                   >
                     <div className="px-3 pt-2.5 pb-1.5">
                       <p className="text-[10px] font-semibold tracking-[0.14em] text-muted uppercase">
@@ -287,77 +264,31 @@ export function SpaceSwitcher({
                   </div>
                 ) : null}
               </div>
-            </>
-          ) : null}
-
-          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
-            {!showWelcome ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={openCreation}
-                aria-expanded={isCreateOpen}
-                aria-controls={isCreateOpen ? formId : undefined}
-                className="min-h-10 min-w-10 gap-1.5 rounded-xl border border-line/75 bg-surface/60 px-2.5 text-xs font-medium text-ink/85 shadow-[var(--shelf-shadow-sm)] transition-all hover:border-accent/45 hover:bg-surface hover:text-accent sm:min-h-8.5 sm:min-w-0"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="sr-only sm:not-sr-only">New space</span>
-              </Button>
-            ) : null}
-
-            <span aria-hidden="true" className="hidden h-4 w-px bg-line/75 sm:block" />
-
-            <div className="flex items-center gap-1 rounded-full border border-line/75 bg-surface/60 p-0.5 shadow-[var(--shelf-shadow-sm)]">
-              {profile ? (
-                onOpenProfile ? (
-                  <button
-                    type="button"
-                    onClick={onOpenProfile}
-                    aria-current={profileActive ? "page" : undefined}
-                    aria-label={`Reading portfolio for ${profile.display_name}`}
-                    className={cx(
-                      "flex min-h-9 min-w-9 items-center justify-center gap-2 rounded-full pl-1 pr-1.5 py-0.5 transition-colors reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:min-h-7.5 sm:min-w-0 md:pr-2.5",
-                      profileActive
-                        ? "bg-accent/14 text-accent"
-                        : "text-ink/90 hover:bg-ink/6 hover:text-ink",
-                    )}
-                  >
-                    <Avatar
-                      name={profile.display_name}
-                      avatarUrl={profile.avatar_url}
-                      size="sm"
-                      className="bg-[var(--shelf-avatar-self-bg)] text-[var(--shelf-avatar-self-text)]"
-                    />
-                    <span aria-hidden="true" className="hidden max-w-28 truncate text-xs font-medium md:inline" dir="auto">
-                      {profile.display_name}
-                    </span>
-                  </button>
-                ) : (
-                  <div className="flex items-center gap-2 pl-1 pr-2 py-0.5">
-                    <Avatar
-                      name={profile.display_name}
-                      avatarUrl={profile.avatar_url}
-                      size="sm"
-                      className="bg-[var(--shelf-avatar-self-bg)] text-[var(--shelf-avatar-self-text)]"
-                    />
-                    <span aria-hidden="true" className="hidden max-w-28 truncate text-xs font-medium text-ink/85 md:inline" dir="auto">
-                      {profile.display_name}
-                    </span>
-                  </div>
-                )
-              ) : null}
-              <ThemeSwitcher />
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => void onSignOut()}
-                disabled={isSigningOut}
-                className="min-h-9 min-w-9 gap-1.5 rounded-full px-2 text-xs text-muted hover:bg-danger-soft hover:text-danger-text sm:min-h-7.5 sm:min-w-0 sm:px-2.5"
-              >
-                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="sr-only sm:not-sr-only">{isSigningOut ? "Signing out…" : "Sign out"}</span>
-              </Button>
             </div>
+          ) : !showWelcome && (
+            <Button size="sm" onClick={openCreation}><Plus size={16} /> New space</Button>
+          )}
+
+          <div ref={toolbarRef} className="shelf-toolbar" />
+          <div className="shelf-account">
+            <ThemeSwitcher />
+            {profile && (
+              onOpenProfile ? (
+                <button type="button" className="shelf-profile" onClick={onOpenProfile}
+                  aria-current={profileActive ? "page" : undefined}
+                  aria-label={`Reading portfolio for ${profile.display_name}`}>
+                  <Avatar name={profile.display_name} avatarUrl={profile.avatar_url} size="sm" />
+                  <span className="hidden max-w-36 truncate md:block" dir="auto">{profile.display_name}</span>
+                </button>
+              ) : (
+                <Avatar name={profile.display_name} avatarUrl={profile.avatar_url} size="sm" />
+              )
+            )}
+            <button type="button" className="shelf-signout" title="Sign out"
+              aria-label={isSigningOut ? "Signing out…" : "Sign out"}
+              onClick={() => void onSignOut()} disabled={isSigningOut}>
+              <LogOut size={16} aria-hidden="true" />
+            </button>
           </div>
         </div>
       </header>

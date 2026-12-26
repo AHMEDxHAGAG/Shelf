@@ -88,17 +88,38 @@ export class RoomWalk {
     );
   }
 
-  nearest(occupied: ReadonlySet<number>) {
+  spawnNear(point: Point, yaw: number) {
+    let spawn = point;
+    if (!this.free(spawn)) {
+      let closest = Infinity;
+      for (let dx = -8; dx <= 8; dx++) {
+        for (let dz = -8; dz <= 8; dz++) {
+          const candidate = { x: point.x + dx * 0.2, z: point.z + dz * 0.2 };
+          const d = Math.hypot(dx, dz);
+          if (d < closest && this.free(candidate)) {
+            closest = d;
+            spawn = candidate;
+          }
+        }
+      }
+      if (!Number.isFinite(closest)) spawn = this.pose.seat === undefined ? this.pose : this.origin;
+    }
+    this.cancel();
+    this.pose = { x: spawn.x, z: spawn.z, yaw, zone: zoneAt(spawn) };
+  }
+
+  nearest(occupied: ReadonlySet<number>, desksOnly = false, range = 1.18) {
     if (
       this.selectedSeat &&
+      (!desksOnly || this.selectedSeat.kind === "windsor") &&
       !occupied.has(this.selectedSeat.slot) &&
-      distance(this.pose, seatPose(this.selectedSeat)) < 1.18
+      distance(this.pose, seatPose(this.selectedSeat)) < range
     ) {
       return this.selectedSeat;
     }
     let best: SeatAnchor | undefined;
-    let range = 1.18;
     for (const seat of this.room.seats) {
+      if (desksOnly && seat.kind !== "windsor") continue;
       const d = distance(this.pose, seatPose(seat));
       if (!occupied.has(seat.slot) && d < range) {
         best = seat;

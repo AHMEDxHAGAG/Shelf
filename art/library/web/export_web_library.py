@@ -1091,18 +1091,28 @@ def batch_static_geometry() -> dict[str, int]:
     }
 
 
-def render_empty_poster(layout: dict[str, Any], out_path: Path) -> None:
-    """Render a fast, clean empty-room W poster (after decorative shelf books are stripped) for loading/fallback."""
+def render_empty_poster(bay: dict[str, Any], out_path: Path) -> None:
+    """Render the starting shelf close-up without decorative books."""
     scene = bpy.context.scene
-    cam = bpy.data.objects.get("Cam_W")
-    if cam is None:
-        return
+    row = max(bay["rows"], key=lambda row: row["start"][1])
+    x, _, z = bay["camera"]["target"]
+    height = row["start"][1] + row["clear_height"] * 0.42
+    target = Vector((x, -z, height))
+    nx, ny, nz = bay["front_normal"]
+    normal = Vector((nx, -nz, ny)).normalized()
+    lens = bpy.data.cameras.new("ShelfPosterLens")
+    lens.sensor_fit = "VERTICAL"
+    lens.angle = math.radians(44)
+    cam = bpy.data.objects.new("ShelfPosterCamera", lens)
+    scene.collection.objects.link(cam)
+    cam.location = target + normal * 1.5
+    cam.rotation_euler = (target - cam.location).to_track_quat("-Z", "Y").to_euler()
     scene.camera = cam
     scene.render.engine = "CYCLES"
     scene.cycles.samples = 24
     scene.cycles.use_denoising = True
     scene.render.resolution_x = 1280
-    scene.render.resolution_y = 996
+    scene.render.resolution_y = 900
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "WEBP"
     scene.render.image_settings.quality = 82
@@ -1149,7 +1159,7 @@ def main() -> None:
         for obj in list(bpy.data.objects):
             if DECORATIVE_BOOK_RE.match(obj.name):
                 bpy.data.objects.remove(obj, do_unlink=True)
-        render_empty_poster(layout, out_dir / "poster.webp")
+        render_empty_poster(min(bays, key=lambda bay: bay["fill_order"]), out_dir / "poster.webp")
 
     # 3. Strip remaining non-web helpers (review sockets, Cycles lights, cameras, haze, baffles)
     removed_counts = strip_non_web_objects()

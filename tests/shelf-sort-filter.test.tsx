@@ -329,14 +329,7 @@ describe("App shelf sorting, multi-reader filtering, diacritic search, and aria-
       .map((item) => item.textContent ?? "");
   }
 
-  function getIndexOrder() {
-    const list = screen.getByRole("list", { name: "Book index" });
-    return within(list)
-      .getAllByRole("button")
-      .map((btn) => btn.textContent ?? "");
-  }
-
-  it("applies all 5 sort modes across Library Find and Book Index and persists shelf.sort", async () => {
+  it("applies all 5 sort modes in Library Find and persists shelf.sort", async () => {
     stubAppFetch({ s1: sampleBooks, s2: sampleBooks });
 
     const { unmount } = render(<AuthProvider><App /></AuthProvider>);
@@ -365,31 +358,30 @@ describe("App shelf sorting, multi-reader filtering, diacritic search, and aria-
     fireEvent.click(await screen.findByRole("option", { name: "My progress" }));
     expect(getFindOrder()[0]).toContain("Dune");
 
-    // Switch to Index view and verify same sort order
-    fireEvent.click(screen.getByRole("button", { name: "Index view" }));
-    expect(await screen.findByRole("list", { name: "Book index" })).toBeInTheDocument();
-    expect(getIndexOrder()[0]).toContain("Dune");
-    expect(getIndexOrder()[1]).toContain("Book 10");
-    expect(getIndexOrder()[2]).toContain("Café de Flore");
+    expect(getFindOrder()[0]).toContain("Dune");
+    expect(getFindOrder()[1]).toContain("Book 10");
+    expect(getFindOrder()[2]).toContain("Café de Flore");
 
-    // Change sort in Index view and verify persistence across reload/space switch
     fireEvent.click(screen.getByRole("combobox", { name: "Sort books" }));
     fireEvent.click(await screen.findByRole("option", { name: "Title A–Z" }));
     expect(localStorage.getItem("shelf.sort")).toBe("title");
-    expect(getIndexOrder()[0]).toContain("Alpha Notes");
+    expect(getFindOrder()[0]).toContain("Alpha Notes");
 
     fireEvent.click(screen.getByRole("combobox", { name: "Your spaces" }));
     fireEvent.click(await screen.findByRole("option", { name: /Second Shelf/ }));
+    await screen.findByRole("heading", { name: "Second Shelf" });
+    fireEvent.click(screen.getByRole("button", { name: "Find a book" }));
     await waitFor(() => {
       expect(screen.getByRole("combobox", { name: "Sort books" })).toHaveTextContent("Title A–Z");
-      expect(getIndexOrder()[0]).toContain("Alpha Notes");
+      expect(getFindOrder()[0]).toContain("Alpha Notes");
     });
 
     unmount();
     render(<AuthProvider><App /></AuthProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Find a book" }));
     expect(await screen.findByRole("combobox", { name: "Sort books" })).toHaveTextContent("Title A–Z");
-    await screen.findByRole("list", { name: "Book index" });
-    expect(getIndexOrder()[0]).toContain("Alpha Notes");
+    await screen.findByRole("list", { name: "Matching books" });
+    expect(getFindOrder()[0]).toContain("Alpha Notes");
   });
 
   it("filters by member, active readers, no chapters, status, and diacritic-insensitive search with aria-live count", async () => {

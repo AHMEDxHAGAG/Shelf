@@ -6,6 +6,8 @@ import type { BookPlacement } from "./layout";
 const MAX_INSTANCES = 2048;
 const SWING_HOVER_TARGET = 0.92;
 const SWING_FOCUS_TARGET = 1.0;
+const DISPLAY_YAW_RAD = THREE.MathUtils.degToRad(78);
+const ROW_COVER_HEIGHT = 320;
 const SWING_YAW_RAD = THREE.MathUtils.degToRad(66);
 const SWING_TILT_X_RAD = THREE.MathUtils.degToRad(3.2);
 const SWING_LIFT_M = 0.016;
@@ -14,11 +16,11 @@ const SPINE_LABEL_HEIGHT = 896;
 const COVER_CANVAS_HEIGHT = 1024;
 const MAX_SPINE_TEXTURES = 96;
 
-function coverCanvasDims(placement: BookPlacement): { width: number; height: number } {
+function coverCanvasDims(placement: BookPlacement, height: number): { width: number; height: number } {
   const aspect = Math.max(0.55, Math.min(0.85, placement.depth / Math.max(0.05, placement.height)));
   return {
-    width: Math.max(512, Math.round(COVER_CANVAS_HEIGHT * aspect)),
-    height: COVER_CANVAS_HEIGHT,
+    width: Math.round(height * aspect),
+    height,
   };
 }
 
@@ -78,16 +80,19 @@ function wrapCanvasText(
   return lines;
 }
 
-function createTypographicCoverTexture(
+export function createTypographicCoverTexture(
   placement: BookPlacement,
   anisotropy: number,
+  height = COVER_CANVAS_HEIGHT,
 ): THREE.CanvasTexture {
-  const { width: canvasW, height: canvasH } = coverCanvasDims(placement);
+  const { width: canvasW, height: canvasH } = coverCanvasDims(placement, COVER_CANVAS_HEIGHT);
+  const size = coverCanvasDims(placement, height);
   const canvas = document.createElement("canvas");
-  canvas.width = canvasW;
-  canvas.height = canvasH;
+  canvas.width = size.width;
+  canvas.height = size.height;
   const ctx = canvas.getContext("2d");
   if (ctx) {
+    ctx.scale(size.width / canvasW, size.height / canvasH);
     // Rich woven bookcloth base with subtle spine-hinge crease on left edge
     ctx.fillStyle = placement.cloth;
     ctx.fillRect(0, 0, canvasW, canvasH);
@@ -184,11 +189,12 @@ function createHardcoverArtTexture(
   image: HTMLImageElement,
   placement: BookPlacement,
   anisotropy: number,
+  height = COVER_CANVAS_HEIGHT,
 ): THREE.CanvasTexture | null {
   const natW = image.naturalWidth || image.width;
   const natH = image.naturalHeight || image.height;
   if (!natW || !natH) return null;
-  const { width: canvasW, height: canvasH } = coverCanvasDims(placement);
+  const { width: canvasW, height: canvasH } = coverCanvasDims(placement, height);
   const canvas = document.createElement("canvas");
   canvas.width = canvasW;
   canvas.height = canvasH;
@@ -310,11 +316,80 @@ function createSpineLabelTexture(placement: BookPlacement, anisotropy: number): 
   return texture;
 }
 
-/**
- * Renders real Shelf catalog volumes inside the 3D library using instanced meshes
- * (3 draw calls for up to 2,048 spines) plus lazy high-contrast spine labels on the
- * currently focused bay, swing-out hover animation, and crisp PBR front covers.
- */
+export function loadBookCover(
+  placement: BookPlacement,
+  anisotropy: number,
+  height: number,
+  isCurrent: () => boolean,
+  apply: (texture: THREE.Texture) => void,
+) {
+  const url = placement.card.cover?.public_url;
+  if (!url || typeof Image === "undefined") return;
+  const image = new Image();
+  image.crossOrigin = "anonymous";
+  image.onload = () => {
+    if (!isCurrent()) return;
+    const texture = createHardcoverArtTexture(image, placement, anisotropy, height);
+    if (texture) apply(texture);
+  };
+  image.src = url;
+}
+
+function rowKey(p: BookPlacement) {
+  const { section, bayId, rowId } = p.address;
+  return JSON.stringify([section, bayId, rowId]);
+}
+
+function rowEndsByKey(placements: readonly BookPlacement[]) {
+  const rows = new Map<string, BookPlacement>();
+  for (const placement of placements) {
+    const key = rowKey(placement);
+    const existing = rows.get(key);
+    if (!existing || placement.address.slotIndex > existing.address.slotIndex) rows.set(key, placement);
+  }
+  return rows;
+}
+
+export function getRowEndBookIds(placements: readonly BookPlacement[]) {
+  return new Set([...rowEndsByKey(placements).values()].map(p => p.bookId));
+}
+
+function displayWidth(p: BookPlacement) {
+  return p.depth * Math.sin(DISPLAY_YAW_RAD) + p.thickness * Math.cos(DISPLAY_YAW_RAD);
+}
+
+// On a packed shelf, narrow the spines just enough to fit a display copy.
+// Keep the catalog addresses unchanged and use the same geometry for picking.
+function fitDisplayCopies(placements: BookPlacement[]) {
+  const ends = rowEndsByKey(placements);
+  const spacing = new Map<string, { origin: number; ratio: number }>();
+  for (const p of placements) {
+    if (p.address.slotIndex !== 0 || p.remainingWidth === undefined) continue;
+    const key = rowKey(p);
+    const last = ends.get(key)!;
+    if (last.remainingWidth === undefined || !last.address.slotIndex) continue;
+    const span = p.remainingWidth - last.remainingWidth;
+    const usable = p.remainingWidth - displayWidth(last) - 0.008;
+    if (span > usable && usable > 0) spacing.set(key, { origin: p.remainingWidth, ratio: usable / span });
+  }
+  if (!spacing.size) return placements;
+  return placements.map(p => {
+    const fit = spacing.get(rowKey(p));
+    if (!fit || p.remainingWidth === undefined) return p;
+    const inset = (fit.origin - p.remainingWidth) * (1 - fit.ratio);
+    const [x, y, z] = p.center;
+    const [dx, , dz] = p.runDir;
+    return {
+      ...p,
+      center: [x - dx * inset, y, z - dz * inset] as BookPlacement["center"],
+      thickness: p.thickness * fit.ratio,
+    };
+  });
+}
+
+type CoverMesh = THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
+
+/** Renders instanced spines and separate artwork for row ends and book previews. */
 export class LibraryBookRenderer {
   readonly group = new THREE.Group();
 
@@ -333,6 +408,8 @@ export class LibraryBookRenderer {
   });
   private readonly cover = new THREE.Mesh(new THREE.PlaneGeometry(), this.coverMat);
   private coverKey?: string;
+  private rowEnds = new Set<string>();
+  private readonly rowCovers = new Map<string, { key: string; mesh: CoverMesh }>();
   private coverRequestId = 0;
   private maxAnisotropy = 4;
   private readonly pagesGeo: THREE.BoxGeometry;
@@ -460,12 +537,14 @@ export class LibraryBookRenderer {
   }
 
   setPlacements(placements: BookPlacement[], matchingIds: ReadonlySet<string> | null) {
-    this.placements = placements.slice(0, MAX_INSTANCES);
+    this.placements = fitDisplayCopies(placements.slice(0, MAX_INSTANCES));
     this.matchingIds = matchingIds;
     this.indexByBookId.clear();
     for (let i = 0; i < this.placements.length; i += 1) {
       this.indexByBookId.set(this.placements[i]!.bookId, i);
     }
+    this.rowEnds = getRowEndBookIds(this.placements);
+    this.syncRowCovers();
     this.rebuildInstances();
     this.syncSpineOverlays();
   }
@@ -491,7 +570,7 @@ export class LibraryBookRenderer {
     this.focusedBayId = params.focusedBayId;
 
     for (const id of dirtyIds) {
-      if (!this.pulls.has(id)) this.pulls.set(id,0);
+      if (!this.pulls.has(id)) this.pulls.set(id, 0);
     }
     this.bodyMesh.instanceMatrix.needsUpdate = true;
     this.pagesMesh.instanceMatrix.needsUpdate = true;
@@ -508,7 +587,10 @@ export class LibraryBookRenderer {
       const idx = this.indexByBookId.get(id);
       if (idx === undefined) { this.pulls.delete(id); continue; }
       const target = id === this.focusedBookId ? SWING_FOCUS_TARGET : id === this.hoveredBookId ? SWING_HOVER_TARGET : 0;
-      if (progress === target) { if (!target) this.pulls.delete(id); continue; }
+      if (progress === target) {
+        if (target === 0) this.pulls.delete(id);
+        continue;
+      }
       const value = THREE.MathUtils.damp(progress, target, 12, dt);
       this.pulls.set(id, reduced || Math.abs(value - target) < 0.001 ? target : value);
       this.updateSingleInstance(idx);
@@ -532,25 +614,23 @@ export class LibraryBookRenderer {
     const clamped = THREE.MathUtils.clamp(t, 0, 1);
     const pullFrac = THREE.MathUtils.smoothstep(Math.min(1, clamped * 1.5), 0, 1);
     const swingFrac = THREE.MathUtils.smoothstep(clamped, 0.22, 1);
-    const pullDist = (p.depth * 0.96 + 0.055) * pullFrac;
-    const lift = SWING_LIFT_M * pullFrac;
     const [cx, cy, cz] = p.center;
     const [nx, ny, nz] = p.frontNormal;
-    // Shift slightly along the shelf's +right tangent while swinging so edge books
-    // (especially slot 0 next to a bay upright) clear the bookcase pillar cleanly.
-    const rightX = nz;
-    const rightZ = -nx;
-    const clearShift =
-      (p.address.slotIndex === 0 ? 0.068 : p.address.slotIndex === 1 ? 0.036 : 0.018) * swingFrac;
-    const px = cx + nx * pullDist + rightX * clearShift;
-    const py = cy + ny * pullDist + lift;
-    const pz = cz + nz * pullDist + rightZ * clearShift;
-    this.tempEuler.set(
-      SWING_TILT_X_RAD * swingFrac,
-      p.yaw - SWING_YAW_RAD * swingFrac,
-      0,
-      "YXZ",
-    );
+    let forward = (p.depth * 0.96 + 0.055) * pullFrac;
+    let shift = (p.address.slotIndex === 0 ? 0.068 : p.address.slotIndex === 1 ? 0.036 : 0.018) * swingFrac;
+    let yaw = SWING_YAW_RAD * swingFrac;
+    if (this.rowEnds.has(p.bookId)) {
+      // Rest the display copy on the board with its spine next to the last
+      // upright book. Only pull it into the aisle when it is being inspected.
+      const halfDepth = (p.depth * Math.cos(DISPLAY_YAW_RAD) + p.thickness * Math.sin(DISPLAY_YAW_RAD)) / 2;
+      shift = Math.max(0, (displayWidth(p) - p.thickness) / 2 + 0.005);
+      forward = THREE.MathUtils.lerp(p.depth / 2 - halfDepth, p.depth + 0.065, pullFrac);
+      yaw = DISPLAY_YAW_RAD + 0.12 * swingFrac;
+    }
+    const px = cx + nx * forward + nz * shift;
+    const py = cy + ny * forward + SWING_LIFT_M * pullFrac;
+    const pz = cz + nz * forward - nx * shift;
+    this.tempEuler.set(SWING_TILT_X_RAD * swingFrac, p.yaw - yaw, 0, "YXZ");
     this.tempQuat.setFromEuler(this.tempEuler);
     return { px, py, pz, quat: this.tempQuat };
   }
@@ -590,6 +670,9 @@ export class LibraryBookRenderer {
       this.tempColor.lerp(this.dimColor, 0.72);
     }
     this.bodyMesh.setColorAt(idx, this.tempColor);
+
+    const rowCover = this.rowCovers.get(p.bookId);
+    if (rowCover) this.positionCover(rowCover.mesh, p, px, py, pz, quat);
 
     // Keep close-up spine overlay locked to the swinging volume
     const overlay = this.spineOverlays.get(p.bookId);
@@ -638,7 +721,7 @@ export class LibraryBookRenderer {
     const t = this.getSwingProgress(p.bookId);
     const { px, py, pz, quat } = this.computeBookTransform(p, t);
 
-    this.highlightBox.visible = t < 0.2;
+    this.highlightBox.visible = t < 0.2 && !this.rowEnds.has(activeId);
     this.tempOffset.set(0, p.height * 0.49, p.depth * 0.5 + 0.004).applyQuaternion(quat);
     this.highlightBox.position.set(
       px + this.tempOffset.x,
@@ -648,74 +731,70 @@ export class LibraryBookRenderer {
     this.highlightBox.quaternion.copy(quat);
     this.highlightBox.scale.set(p.thickness, 0.004, 0.005);
 
-    // Crisp, lit front cover on the outer right board (uploaded cover or typographic cloth fallback)
-    const url = p.card.cover?.public_url ?? "";
-    const nextCoverKey = JSON.stringify([p.bookId, url, p.card.title, p.card.author, p.cloth, p.foil, p.ink]);
-    if (nextCoverKey !== this.coverKey) {
-      this.coverKey = nextCoverKey;
-      const reqId = ++this.coverRequestId;
-      this.coverMat.map?.dispose();
-      // Immediately show a crisp typographic front cover (also serves as fallback if image load fails)
-      this.coverMat.map = createTypographicCoverTexture(p, this.maxAnisotropy);
-      this.coverMat.needsUpdate = true;
+    if (this.rowCovers.has(activeId)) return;
 
-      if (url) {
-        const applyTexture = (texture: THREE.Texture) => {
-          if (reqId !== this.coverRequestId || nextCoverKey !== this.coverKey) {
-            texture.dispose();
-            return;
-          }
-          this.coverMat.map?.dispose();
-          this.coverMat.map = texture;
-          this.coverMat.needsUpdate = true;
-          this.updateHighlightRim();
-          this.onChange?.();
-        };
-
-        const loadViaThree = () => {
-          new THREE.TextureLoader().load(
-            url,
-            (texture) => {
-              configureCrispTexture(texture, this.maxAnisotropy);
-              applyTexture(texture);
-            },
-            undefined,
-            () => {
-              /* Keep the crisp typographic front cover if remote cover fails to load. */
-            },
-          );
-        };
-
-        if (typeof Image !== "undefined" && typeof document !== "undefined") {
-          const img = new Image();
-          img.crossOrigin = "anonymous";
-          img.onload = () => {
-            if (reqId !== this.coverRequestId || nextCoverKey !== this.coverKey) return;
-            const composed = createHardcoverArtTexture(img, p, this.maxAnisotropy);
-            if (composed) {
-              applyTexture(composed);
-            } else {
-              loadViaThree();
-            }
-          };
-          img.onerror = loadViaThree;
-          img.src = url;
-        } else {
-          loadViaThree();
-        }
-      }
+    const coverKey = this.artworkKey(p);
+    if (coverKey !== this.coverKey) {
+      this.coverKey = coverKey;
+      const request = ++this.coverRequestId;
+      this.paintCover(this.cover, p, COVER_CANVAS_HEIGHT, () => this.coverRequestId === request);
     }
+    this.cover.visible = true;
+    this.positionCover(this.cover, p, px, py, pz, quat);
+  }
 
-    this.cover.visible = Boolean(this.coverMat.map);
-    this.cover.receiveShadow = true;
+  private artworkKey(p: BookPlacement) {
+    return JSON.stringify([p.bookId, p.card.cover?.public_url, p.card.title, p.card.author, p.cloth, p.foil, p.ink]);
+  }
+
+  private paintCover(mesh: CoverMesh, p: BookPlacement, height: number, isCurrent: () => boolean) {
+    const material = mesh.material;
+    const replace = (map: THREE.Texture) => {
+      material.map?.dispose();
+      material.map = map;
+      material.needsUpdate = true;
+      this.onChange?.();
+    };
+    replace(createTypographicCoverTexture(p, this.maxAnisotropy, height));
+    loadBookCover(p, this.maxAnisotropy, height, isCurrent, replace);
+  }
+
+  private syncRowCovers() {
+    for (const [id, entry] of this.rowCovers) {
+      const p = this.getPlacement(id);
+      if (p && this.rowEnds.has(id) && entry.key === this.artworkKey(p)) continue;
+      this.group.remove(entry.mesh);
+      entry.mesh.material.map?.dispose();
+      entry.mesh.material.dispose();
+      this.rowCovers.delete(id);
+    }
+    for (const id of this.rowEnds) {
+      const p = this.getPlacement(id);
+      if (!p) continue;
+      let entry = this.rowCovers.get(id);
+      if (!entry) {
+        const mesh = new THREE.Mesh(this.cover.geometry, this.coverMat.clone());
+        mesh.name = `RowEndCover_${id}`;
+        mesh.material.map = null;
+        entry = { key: this.artworkKey(p), mesh };
+        this.rowCovers.set(id, entry);
+        this.group.add(mesh);
+        this.paintCover(mesh, p, ROW_COVER_HEIGHT, () => this.rowCovers.get(id)?.mesh === mesh);
+      }
+      entry.mesh.material.color.set(this.matchingIds && !this.matchingIds.has(id) ? 0x908478 : 0xffffff);
+    }
+  }
+
+  private positionCover(mesh: CoverMesh, p: BookPlacement, px: number, py: number, pz: number, quat: THREE.Quaternion) {
+    mesh.receiveShadow = true;
     this.tempOffset.set(p.thickness * 0.5 + 0.0008, 0, 0).applyQuaternion(quat);
-    this.cover.position.set(
+    mesh.position.set(
       px + this.tempOffset.x,
       py + this.tempOffset.y,
       pz + this.tempOffset.z,
     );
-    this.cover.quaternion.copy(quat).multiply(this.coverRotQuat);
-    this.cover.scale.set(p.depth * 0.992, p.height * 0.994, 1);
+    mesh.quaternion.copy(quat).multiply(this.coverRotQuat);
+    mesh.scale.set(p.depth * 0.992, p.height * 0.994, 1);
   }
 
   private syncSpineOverlays() {
@@ -804,7 +883,8 @@ export class LibraryBookRenderer {
     const hw = Math.max(p.thickness * 0.5, 0.03);
     const hh = p.height * 0.5;
     const hd = p.depth * 0.5;
-    const [cx, cy, cz] = p.center;
+    const { px, py, pz, quat } = this.computeBookTransform(p, this.getSwingProgress(bookId));
+    const origin = new THREE.Vector3(px, py, pz);
 
     let minX = Infinity;
     let maxX = -Infinity;
@@ -815,7 +895,7 @@ export class LibraryBookRenderer {
     for (const sx of [-1, 1]) {
       for (const sy of [-1, 1]) {
         for (const sz of [-1, 1]) {
-          corner.set(cx + sx * hw, cy + sy * hh, cz + sz * hd).project(camera);
+          corner.set(sx * hw, sy * hh, sz * hd).applyQuaternion(quat).add(origin).project(camera);
           if (corner.z < -1 || corner.z > 1) return null;
           const screenX = canvasRect.left + (corner.x * 0.5 + 0.5) * canvasRect.width;
           const screenY = canvasRect.top + (-corner.y * 0.5 + 0.5) * canvasRect.height;
@@ -852,6 +932,8 @@ export class LibraryBookRenderer {
       overlay.texture.dispose();
     }
     this.spineOverlays.clear();
+    this.rowEnds.clear();
+    this.syncRowCovers();
     this.coverKey = undefined;
     this.coverRequestId += 1;
     this.coverMat.map?.dispose();

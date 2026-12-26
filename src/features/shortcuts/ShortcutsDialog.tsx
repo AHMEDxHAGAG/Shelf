@@ -3,7 +3,6 @@ import { Dialog } from "@/ui";
 export interface ShortcutsDialogProps {
   open: boolean;
   onClose: () => void;
-  canAddBooks?: boolean;
   returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
@@ -16,7 +15,6 @@ interface ShortcutRow {
 export function ShortcutsDialog({
   open,
   onClose,
-  canAddBooks = true,
   returnFocusRef,
 }: ShortcutsDialogProps) {
   const isMac =
@@ -24,8 +22,6 @@ export function ShortcutsDialog({
 
   const rows: ShortcutRow[] = [
     { keys: ["/", isMac ? "⌘K" : "Ctrl+K"], description: "Focus shelf search" },
-    { keys: ["V"], description: "Toggle Library and Index view" },
-    ...(canAddBooks ? [{ keys: ["A"], description: "Add a book in Index" }] : []),
     { keys: ["WASD"], description: "Walk in the Library" },
     { keys: ["E"], description: "Sit or stand in the Library" },
     { keys: ["?"], description: "Show keyboard shortcuts" },

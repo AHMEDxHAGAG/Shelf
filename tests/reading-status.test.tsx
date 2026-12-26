@@ -5,11 +5,9 @@ import { confirmSession, setAccessToken } from "../src/api/client";
 import type { components } from "../src/api/generated/schema";
 import { BookDetailDialog } from "../src/features/bookDetail";
 import { SelectedBook } from "../src/features/bookDetail/SelectedBook";
-import { BookIndex } from "../src/features/shelf/BookIndex";
 import { formatReaderStatusLabel, resolveReadingStatus } from "../src/features/shelf/readingStatus";
 
 type Book = components["schemas"]["Book"];
-type Card = components["schemas"]["Card"];
 type Edition = components["schemas"]["Edition"];
 type Member = components["schemas"]["Member"];
 type Progress = components["schemas"]["Progress"];
@@ -90,44 +88,6 @@ describe("readingStatus helpers", () => {
     expect(formatReaderStatusLabel({ status: "dnf", percent: 25 })).toBe("Did not finish (25%)");
     expect(formatReaderStatusLabel({ status: "dnf", percent: null })).toBe("Did not finish");
     expect(formatReaderStatusLabel({ status: "finished", percent: null })).toBe("Finished");
-  });
-});
-
-describe("BookIndex reading statuses", () => {
-  it("renders status badges alongside progress percentages", () => {
-    const cards: Card[] = [
-      {
-        id: "b1",
-        title: "Dune",
-        author: "Frank Herbert",
-        cover: null,
-        version: "1",
-        readers: [{ user_id: "u1", edition_id: "e1", status: "reading", done: 1, total: 2, percent: 50 }],
-      },
-      {
-        id: "b2",
-        title: "Piranesi",
-        author: "Susanna Clarke",
-        cover: null,
-        version: "1",
-        readers: [{ user_id: "u1", edition_id: "e2", status: "paused", done: 0, total: 2, percent: 0 }],
-      },
-      {
-        id: "b3",
-        title: "Infinite Jest",
-        author: "David Foster Wallace",
-        cover: null,
-        version: "1",
-        readers: [{ user_id: "u1", edition_id: "e3", status: "dnf", done: 1, total: 10, percent: 10 }],
-      },
-    ];
-
-    render(<BookIndex books={cards} userId="u1" onSelect={vi.fn()} />);
-
-    expect(screen.getByText("Reading")).toBeInTheDocument();
-    expect(screen.getByText("Paused")).toBeInTheDocument();
-    expect(screen.getByText("DNF")).toBeInTheDocument();
-    expect(screen.getByText("50%")).toBeInTheDocument();
   });
 });
 

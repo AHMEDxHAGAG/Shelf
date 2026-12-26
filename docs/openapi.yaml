@@ -5017,6 +5017,7 @@ components:
         yaw: { type: number, minimum: -3.142, maximum: 3.142 }
         zone: { type: string, enum: [stacks, desks, lounge] }
         seat: { type: integer, minimum: 0, maximum: 19, description: Occupied seat in the room manifest. }
+        carrying: { type: boolean, description: Reader is holding a book. No title or identifier is shared. }
     PutPresenceRequest:
       type: object
       additionalProperties: false

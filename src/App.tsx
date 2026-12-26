@@ -10,7 +10,6 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { ArrowLeftRight, Bell, BookOpen, ChevronDown, FolderOpen, Keyboard, Library, List, Mail, Pencil, Plus, Search, Settings2, SlidersHorizontal, Timer, Trash2, Users, Volume2, VolumeX } from "lucide-react";
 import { animate } from "motion";
 import { ApiError, api, onSessionInvalidated } from "@/api/client";
 import type { components } from "@/api/generated/schema";
@@ -25,8 +24,6 @@ import { PdfUploadTray, pdfUploadManager } from "@/features/pdfs";
 import { useActivityUnread } from "@/features/activity/useActivityUnread";
 import { ShortcutsDialog, useGlobalShortcuts } from "@/features/shortcuts";
 import { BookLaunchOverlay } from "@/features/shelf/BookLaunchOverlay";
-import { BookIndex } from "@/features/shelf/BookIndex";
-import { ContinueReadingCard } from "@/features/shelf/ContinueReadingCard";
 import { LiveLibraryView, useRoomPresence } from "@/features/library";
 import { useContinueReading } from "@/features/shelf/continueReading";
 import {
@@ -34,9 +31,7 @@ import {
   type ReadingStatusFilter,
 } from "@/features/shelf/readingStatus";
 import {
-  SHELF_SORT_OPTIONS,
   collectShelfTags,
-  describeActiveShelfFilters,
   filterAndSortBooks,
   formatShelfResultSummary,
   hasActiveShelfFilters,
@@ -51,7 +46,6 @@ import {
   ShelfBrandNavigationProvider,
   SpaceSwitcher,
 } from "@/features/spaces";
-import { formatClock } from "@/features/study/format";
 import { useStudyTimer } from "@/features/study/useStudyTimer";
 import { useTrashCount } from "@/features/trash/useTrashCount";
 import { createBookSounds, prefersReducedMotion, type BookSounds } from "@/lib/audio";
@@ -71,8 +65,6 @@ import {
   ErrorBanner,
   LoadingState,
   OfflineBanner,
-  SegmentedControl,
-  SelectMenu,
   useToast,
 } from "@/ui";
 
@@ -122,13 +114,8 @@ type Invite = components["schemas"]["Invite"];
 type Card = components["schemas"]["Card"];
 type ModalPanel = "rename" | "delete-space" | "transfer" | "activity" | "collections" | "study-timer" | "study-leaderboard";
 type Panel = RoutePanel | ModalPanel;
-type ShelfView = "shelf" | "index";
 type Navigation = ReturnType<typeof useShelfRoute>["navigate"];
 type PanelNavigation = ReturnType<typeof useShelfRoute>["navigateToPanel"];
-
-function parseShelfView(value: string | null): ShelfView {
-  return value === "index" || value === "list" ? "index" : "shelf";
-}
 
 const workspaceLayout = "mx-auto w-full max-w-[1760px] px-5 py-4 sm:px-8 sm:py-5 xl:px-12";
 const readingDeskLayout = "mx-auto w-full max-w-[1760px] px-5 py-6 sm:px-8 has-[.reading-desk-viewport]:py-0 xl:px-12";
@@ -413,8 +400,8 @@ function AuthenticatedShelf({
   const [spaces, setSpaces] = useState<Space[] | undefined>(() => joinedSpace ? [joinedSpace] : undefined);
   const [error, setError] = useState<string>();
   const [panelResetTick, setPanelResetTick] = useState(0);
+  const [roomToolbar, setRoomToolbar] = useState<HTMLDivElement | null>(null);
   const [spaceSwitcherSignal, setSpaceSwitcherSignal] = useState(0);
-  const [shelfView, setShelfView] = useState<ShelfView>(() => parseShelfView(readPreference("shelf.view")));
   const [shelfSort, setShelfSort] = useState<ShelfSort>(() => parseShelfSort(readPreference("shelf.sort")));
   const [sound, setSound] = useState(() => readPreference("shelf.sound") === "on");
   const [reducedMotion, setReducedMotion] = useState(prefersReducedMotion);
@@ -557,6 +544,7 @@ function AuthenticatedShelf({
       }}
     >
       <SpaceSwitcher
+        toolbarRef={setRoomToolbar}
         spaces={spaces ?? []}
         currentSpaceId={space?.id ?? null}
         onSelectSpace={(id) => {
@@ -594,6 +582,7 @@ function AuthenticatedShelf({
         </Suspense>
       ) : space ? (
         <SpaceWorkspace
+          roomToolbar={roomToolbar}
           key={space.id}
           space={space}
           profile={profile}
@@ -615,13 +604,6 @@ function AuthenticatedShelf({
               navigate(space.id, id, replace, fromShelf ? { shelfBookFromShelf: true } : null);
             } else {
               navigate(space.id, undefined, true);
-            }
-          }}
-          indexView={shelfView === "index"}
-          onViewChange={(next, options) => {
-            setShelfView(next);
-            if (options?.persist !== false) {
-              writePreference("shelf.view", next);
             }
           }}
           sort={shelfSort}
@@ -670,6 +652,7 @@ function AuthenticatedShelf({
 }
 
 interface SpaceWorkspaceProps {
+  roomToolbar: HTMLDivElement | null;
   space: Space;
   profile: Profile;
   cache: ShelfCache;
@@ -679,8 +662,6 @@ interface SpaceWorkspaceProps {
   onSelectPanel: (panel: RoutePanel | null, fromShelf?: boolean, replace?: boolean) => void;
   selectedBookId: string | null;
   onSelectBook: (id: string | null, fromShelf?: boolean, replace?: boolean) => void;
-  indexView: boolean;
-  onViewChange: (next: ShelfView, options?: { persist?: boolean }) => void;
   sort: ShelfSort;
   onSortChange: (next: ShelfSort) => void;
   sound: boolean;
@@ -699,8 +680,9 @@ interface SpaceWorkspaceProps {
 }
 
 function SpaceWorkspace({
+  roomToolbar,
   space, profile, cache, bookDetailCache, panelResetTick, routePanel, onSelectPanel, selectedBookId, onSelectBook,
-  indexView, onViewChange, sort, onSortChange,
+  sort, onSortChange,
   sound, reducedMotion, onToggleSound, onBookOpenSound, onBookCloseSound,
   onSpaceSaved, onRefreshSpaces, onMembershipChanged, onOpenPortfolio, onOpenSpaceSwitcher, onDeleted, onLeft, onUnavailable,
 }: SpaceWorkspaceProps) {
@@ -741,8 +723,6 @@ function SpaceWorkspace({
   const [statusFilter, setStatusFilter] = useState<ReadingStatusFilter>("all");
   const [readerFilter, setReaderFilter] = useState<ReaderFilter>("all");
   const [noChaptersOnly, setNoChaptersOnly] = useState(false);
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const [settings, setSettings] = useState(false);
   const [modalPanel, setModalPanel] = useState<ModalPanel>();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [loadedBookTitle, setLoadedBookTitle] = useState<{ bookId: string; title: string } | null>(null);
@@ -752,12 +732,6 @@ function SpaceWorkspace({
   const clearLaunchOrigin = useCallback(() => setLaunchOrigin(null), []);
   const heading = useRef<HTMLHeadingElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const shortcutsButtonRef = useRef<HTMLButtonElement>(null);
-  const activityButtonRef = useRef<HTMLButtonElement>(null);
-  const studyTimerButtonRef = useRef<HTMLButtonElement>(null);
-  const manageRef = useRef<HTMLDivElement>(null);
-  const manageButtonRef = useRef<HTMLButtonElement>(null);
-  const manageMenuRef = useRef<HTMLDivElement>(null);
   const shelfScroll = useRef(0);
   const shelfTrigger = useRef<HTMLElement>(null);
   const openedFromShelfRef = useRef(false);
@@ -789,9 +763,9 @@ function SpaceWorkspace({
 
   useEffect(() => {
     setRoomUnavailable(false);
-  }, [space.id, indexView]);
+  }, [space.id]);
 
-  const inLibraryDesk = Boolean(selectedBookId && !indexView && !roomUnavailable);
+  const inLibraryDesk = Boolean(selectedBookId && !roomUnavailable);
 
   const addOpen = !selectedBookId && !modalPanel && routePanel === "add" && flags.can_add_books;
   useEffect(() => {
@@ -831,7 +805,6 @@ function SpaceWorkspace({
     if (panelResetTick === 0) return;
     setModalPanel(undefined);
     setRestoreCandidate(undefined);
-    setSettings(false);
     setShortcutsOpen(false);
     setLastClosedBookId(null);
     openedPanelFromShelfRef.current = false;
@@ -916,7 +889,7 @@ function SpaceWorkspace({
     deletedBookRef.current = false;
     openedFromShelfRef.current = false;
     setLaunchOrigin(null);
-    setLastClosedBookId(wasDeleted || indexView || !roomUnavailable ? null : previous);
+    setLastClosedBookId(wasDeleted || !roomUnavailable ? null : previous);
     closeSoundRef.current();
     // Deep links and deleted books have no opener.
     requestAnimationFrame(() => {
@@ -926,12 +899,11 @@ function SpaceWorkspace({
       if (!wasDeleted && trigger?.isConnected) trigger.focus({ preventScroll: true });
       else heading.current?.focus({ preventScroll: true });
     });
-  }, [selectedBookId, indexView, roomUnavailable]);
+  }, [selectedBookId, roomUnavailable]);
 
   const openRoutePanel = useCallback(
     (nextPanel: RoutePanel, replace = false) => {
       setModalPanel(undefined);
-      setSettings(false);
       if (!replace) openedPanelFromShelfRef.current = true;
       onSelectPanel(nextPanel, !replace, replace);
     },
@@ -1034,12 +1006,6 @@ function SpaceWorkspace({
     [activeCollection],
   );
 
-  const hasNonSearchFilters =
-    statusFilter !== "all" ||
-    readerFilter !== "all" ||
-    noChaptersOnly ||
-    collectionFilter !== "all" ||
-    tagFilter !== "all";
   const hasFilters = hasActiveShelfFilters({
     query,
     statusFilter,
@@ -1048,20 +1014,6 @@ function SpaceWorkspace({
     tagFilter,
     collectionBookIds,
   });
-  const activeFilterLabels = useMemo(() => {
-    const labels = describeActiveShelfFilters(
-      { query, statusFilter, readerFilter, noChaptersOnly },
-      membersById,
-    );
-    if (activeCollection) labels.push(`Collection: ${activeCollection.name}`);
-    if (tagFilter !== "all") labels.push(`#${tagFilter}`);
-    return labels;
-  }, [activeCollection, membersById, noChaptersOnly, query, readerFilter, statusFilter, tagFilter]);
-  const advancedFilterCount =
-    (readerFilter !== "all" ? 1 : 0) +
-    (noChaptersOnly ? 1 : 0) +
-    (activeCollection ? 1 : 0) +
-    (tagFilter !== "all" ? 1 : 0);
   const myProgressCounts = useMemo(() => {
     const allBooks = snapshot?.books ?? [];
     let inProgress = 0;
@@ -1101,83 +1053,16 @@ function SpaceWorkspace({
 
   useGlobalShortcuts({
     enabled: !lostAccess && !inLibraryDesk,
-    browsing: browsing && !shortcutsOpen && !settings,
-    canAddBooks: indexView && flags.can_add_books,
-    onFocusSearch: () => {
-      if (!indexView) {
-        setFindOpenSignal((n) => n + 1);
-      } else {
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
-      }
-    },
-    onToggleView: () => onViewChange(indexView ? "shelf" : "index"),
-    onAddBook: () => openRoutePanel("add"),
+    browsing: browsing && !shortcutsOpen,
+    onFocusSearch: () => setFindOpenSignal(n => n + 1),
     onToggleHelp: () => setShortcutsOpen((open) => !open),
   });
-
-  useEffect(() => {
-    if (!browsing) setSettings(false);
-  }, [browsing]);
-
-  useEffect(() => {
-    if (!settings) return;
-    const frame = requestAnimationFrame(() => {
-      const first = manageMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]');
-      first?.focus();
-    });
-    function onMouseDown(event: MouseEvent) {
-      if (manageRef.current && !manageRef.current.contains(event.target as Node)) {
-        setSettings(false);
-      }
-    }
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.defaultPrevented || document.querySelector('[aria-modal="true"], dialog[open], [role="listbox"]')) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setSettings(false);
-        manageButtonRef.current?.focus();
-        return;
-      }
-      if (!manageMenuRef.current?.contains(event.target as Node)) return;
-      const items = Array.from(
-        manageMenuRef.current.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
-      );
-      if (items.length === 0) return;
-      const activeIdx = items.indexOf(document.activeElement as HTMLButtonElement);
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        items[(activeIdx + 1) % items.length]?.focus();
-      } else if (event.key === "ArrowUp") {
-        event.preventDefault();
-        items[(activeIdx - 1 + items.length) % items.length]?.focus();
-      } else if (event.key === "Home") {
-        event.preventDefault();
-        items[0]?.focus();
-      } else if (event.key === "End") {
-        event.preventDefault();
-        items[items.length - 1]?.focus();
-      } else if (event.key === "Tab") {
-        event.preventDefault();
-        setSettings(false);
-        manageButtonRef.current?.focus();
-      }
-    }
-    document.addEventListener("mousedown", onMouseDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      cancelAnimationFrame(frame);
-      document.removeEventListener("mousedown", onMouseDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [settings]);
 
   if (lostAccess) return <main className={workspaceLayout}><ErrorBanner message="This space is unavailable." /></main>;
 
   const totalMembersCount = Math.max(memberList.length, space.member_count ?? memberList.length);
   const maxMembers = space.max_members ?? 20;
   const fullPageBookDetail = Boolean(selectedBookId && !inLibraryDesk);
-  const fullBleedLibrary = !indexView && !fullPageBookDetail;
 
   const selectedBookNode = selectedBookId ? (
     <Suspense fallback={<LoadingState compact label="Opening book..." />}>
@@ -1220,491 +1105,11 @@ function SpaceWorkspace({
   ) : null;
 
   return (
-    <main className={fullPageBookDetail ? readingDeskLayout : fullBleedLibrary ? "flex flex-1 min-h-0 w-full flex-col" : workspaceLayout}>
+    <main className={fullPageBookDetail ? readingDeskLayout : "flex flex-1 min-h-0 w-full flex-col"}>
       {error && (
-        <div className={fullBleedLibrary ? "mx-auto w-full max-w-[1760px] shrink-0 px-4 pt-3" : undefined}>
+        <div className={!fullPageBookDetail ? "mx-auto w-full max-w-[1760px] shrink-0 px-4 pt-3" : undefined}>
           <ErrorBanner className={fullPageBookDetail ? "my-3" : "mb-4"} message={error} onRetry={invalidate} />
         </div>
-      )}
-      {indexView && (
-      <div hidden={Boolean(selectedBookId)}>
-        <div className="shelf-heading flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h1 ref={heading} tabIndex={-1} dir="auto"
-              className="font-serif text-[clamp(2rem,3.6vw,3.1rem)] leading-none tracking-[-0.035em] text-accent wrap-anywhere">
-              {space.name}
-            </h1>
-            <p className="mt-1.5 text-xs font-medium text-muted tabular-nums">
-              {snapshot ? `${snapshot.books.length} ${snapshot.books.length === 1 ? "book" : "books"} · ` : ""}
-              {presence.status === "live" ? `${presence.onlineCount} online · ` : ""}
-              {totalMembersCount}/{maxMembers} {totalMembersCount === 1 ? "member" : "members"}
-            </p>
-          </div>
-
-          {/* Space Actions (separated from Catalog Controls below) */}
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            <SegmentedControl
-              ariaLabel="Collection view"
-              value={indexView ? "index" : "shelf"}
-              onChange={(next) => onViewChange(next)}
-              options={[
-                {
-                  value: "shelf",
-                  label: "Library",
-                  ariaLabel: "Library view",
-                  icon: <Library size={14} aria-hidden="true" />,
-                  keyShortcuts: "v",
-                  hideLabelOnMobile: true,
-                },
-                {
-                  value: "index",
-                  label: "Index",
-                  ariaLabel: "Index view",
-                  icon: <List size={14} aria-hidden="true" />,
-                  keyShortcuts: "v",
-                  hideLabelOnMobile: true,
-                },
-              ]}
-            />
-
-            <Button
-              ref={studyTimerButtonRef}
-              size="sm"
-              variant={studyTimer.session ? "secondary" : "ghost"}
-              aria-label={
-                studyTimer.session
-                  ? `Study timer, ${formatClock(studyTimer.elapsedSeconds)}`
-                  : "Study"
-              }
-              title="Study timer & leaderboard"
-              onClick={() => setModalPanel("study-timer")}
-              className={
-                studyTimer.session
-                  ? "gap-1.5 border-accent/35 bg-accent/[0.08] px-2.5 text-xs font-semibold text-accent shadow-none tabular-nums"
-                  : "gap-1.5 px-2.5 text-xs font-medium text-muted hover:text-ink"
-              }
-            >
-              {studyTimer.session?.status === "running" ? (
-                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
-              ) : (
-                <Timer size={15} aria-hidden="true" />
-              )}
-              <span className={studyTimer.session ? "font-mono tabular-nums" : ""}>
-                {studyTimer.session ? formatClock(studyTimer.elapsedSeconds) : "Study"}
-              </span>
-            </Button>
-
-            <Button
-              ref={activityButtonRef}
-              size="sm"
-              variant="ghost"
-              aria-label={activityUnread.hasUnread ? "Activity feed, new updates" : "Activity feed"}
-              title="Activity"
-              onClick={() => {
-                activityUnread.markSeen();
-                setModalPanel("activity");
-              }}
-              className="relative px-2 text-muted hover:text-ink"
-            >
-              <Bell size={16} aria-hidden="true" />
-              {activityUnread.hasUnread ? (
-                <span
-                  aria-hidden="true"
-                  className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-accent ring-2 ring-surface"
-                />
-              ) : null}
-            </Button>
-
-            <div ref={manageRef} className="relative">
-              <Button
-                ref={manageButtonRef}
-                size="sm"
-                variant="secondary"
-                aria-label="Shelf settings"
-                aria-haspopup="menu"
-                aria-expanded={settings}
-                onClick={() => setSettings((open) => !open)}
-                onKeyDown={(event) => {
-                  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                    event.preventDefault();
-                    setSettings(true);
-                  }
-                }}
-                className={
-                  settings
-                    ? "gap-1.5 border-ink/25 bg-surface px-2.5 text-xs font-medium text-ink shadow-none"
-                    : "gap-1.5 bg-surface/90 px-2.5 text-xs font-medium text-muted shadow-none hover:text-ink"
-                }
-              >
-                <Settings2 size={14} aria-hidden="true" />
-                <span>Manage</span>
-                <ChevronDown
-                  size={13}
-                  aria-hidden="true"
-                  className={`transition-transform duration-150 reduce-motion ${settings ? "rotate-180" : ""}`}
-                />
-              </Button>
-
-              {settings && (
-                <div
-                  ref={manageMenuRef}
-                  role="menu"
-                  aria-label="Shelf settings"
-                  className="shelf-menu absolute right-0 top-full z-[var(--z-dropdown)] mt-1.5 w-48 rounded-xl border border-line bg-surface p-1.5 shadow-[var(--shelf-shadow-menu)]"
-                >
-                  {membership.is_owner && (
-                    <Button
-                      role="menuitem"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        setSettings(false);
-                        setModalPanel("rename");
-                      }}
-                      className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
-                    >
-                      <Pencil size={14} className="text-muted" aria-hidden="true" /> Rename space
-                    </Button>
-                  )}
-                  <Button
-                    role="menuitem"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setSettings(false);
-                      setModalPanel("collections");
-                    }}
-                    className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
-                  >
-                    <FolderOpen size={14} className="text-muted" aria-hidden="true" /> Collections
-                  </Button>
-                  <Button
-                    role="menuitem"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setSettings(false);
-                      openRoutePanel("members");
-                    }}
-                    className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
-                  >
-                    <Users size={14} className="text-muted" aria-hidden="true" /> Members
-                  </Button>
-                  {canSeeInvites && (
-                    <Button
-                      role="menuitem"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        setSettings(false);
-                        openRoutePanel("invites");
-                      }}
-                      className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
-                    >
-                      <Mail size={14} className="text-muted" aria-hidden="true" /> Invites
-                    </Button>
-                  )}
-                  {canTransferCatalog && (
-                    <Button
-                      role="menuitem"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        setSettings(false);
-                        setModalPanel("transfer");
-                      }}
-                      className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
-                    >
-                      <ArrowLeftRight size={14} className="text-muted" aria-hidden="true" />{" "}
-                      {flags.can_add_books && canExportCatalog
-                        ? "Import / export"
-                        : canExportCatalog
-                          ? "Export catalog"
-                          : "Import books"}
-                    </Button>
-                  )}
-                  {flags.can_delete_books && (
-                    <Button
-                      role="menuitem"
-                      size="sm"
-                      variant="ghost"
-                      aria-label={
-                        trashCount.count
-                          ? `Trash, ${trashCount.count} ${trashCount.count === 1 ? "deleted book" : "deleted books"}`
-                          : undefined
-                      }
-                      onClick={() => {
-                        setSettings(false);
-                        openRoutePanel("trash");
-                      }}
-                      className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
-                    >
-                      <Trash2 size={14} className="text-muted" aria-hidden="true" /> Trash
-                      {trashCount.count ? (
-                        <span
-                          aria-hidden="true"
-                          className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-accent px-1.5 py-0.5 text-[11px] font-semibold text-surface tabular-nums"
-                        >
-                          {trashCount.count}
-                        </span>
-                      ) : null}
-                    </Button>
-                  )}
-                  <div className="my-1 border-t border-line/80" />
-                  {!reducedMotion && (
-                    <Button
-                      role="menuitem"
-                      size="sm"
-                      variant="ghost"
-                      aria-pressed={sound}
-                      onClick={() => {
-                        onToggleSound();
-                      }}
-                      className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
-                    >
-                      {sound ? <Volume2 size={14} className="text-muted" aria-hidden="true" /> : <VolumeX size={14} className="text-muted" aria-hidden="true" />}
-                      {sound ? "Sound: On" : "Sound: Off"}
-                    </Button>
-                  )}
-                  <Button
-                    ref={shortcutsButtonRef}
-                    role="menuitem"
-                    size="sm"
-                    variant="ghost"
-                    aria-keyshortcuts="?"
-                    onClick={() => {
-                      setSettings(false);
-                      setShortcutsOpen(true);
-                    }}
-                    className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-ink/90 hover:bg-canvas hover:text-ink"
-                  >
-                    <Keyboard size={14} className="text-muted" aria-hidden="true" /> Keyboard shortcuts
-                  </Button>
-                  {membership.is_owner && (
-                    <>
-                      <div className="my-1 border-t border-line/80" />
-                      <Button
-                        role="menuitem"
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setSettings(false);
-                          setModalPanel("delete-space");
-                        }}
-                        className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-danger-text hover:bg-danger-soft hover:text-danger-text"
-                      >
-                        <Trash2 size={14} aria-hidden="true" /> Delete space
-                      </Button>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {flags.can_add_books && (
-              <Button
-                size="sm"
-                variant="primary"
-                aria-label="Add Book"
-                aria-keyshortcuts="a"
-                className="add-volume shrink-0 whitespace-nowrap px-3.5"
-                onClick={() => openRoutePanel("add")}
-              >
-                <Plus size={15} aria-hidden="true" /> Add book
-              </Button>
-            )}
-          </div>
-        </div>
-
-        {continueReading && (
-          <ContinueReadingCard
-            className="mb-4"
-            book={continueReading.book}
-            meta={continueReading.meta}
-            onOpen={() => {
-              onBookOpenSound();
-              selectBook(continueReading.book.id, undefined, false, {
-                bookId: continueReading.book.id,
-                chapterId: continueReading.reader.current_chapter_id ?? null,
-              });
-            }}
-          />
-        )}
-
-        {/* Catalog Controls (Search, Reading Progress, Sort, collapsible Filters) */}
-        <div className="mb-4 space-y-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="shelf-search flex h-10 w-full items-center gap-2 text-muted sm:w-64 lg:w-80">
-              <Search size={15} className="shrink-0" aria-hidden="true" />
-              <input
-                ref={searchInputRef}
-                type="search"
-                aria-label="Search shelf"
-                aria-keyshortcuts="/ Control+k Meta+k"
-                placeholder="Search title, author, tag, or series..."
-                className="h-full min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-muted/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-transparent forced-colors:focus-visible:outline-[Highlight]"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </label>
-
-            <div
-              role="group"
-              aria-label="My reading progress"
-              className="flex flex-wrap items-center gap-1.5 sm:mr-auto"
-            >
-              {(
-                [
-                  { value: "all", label: "All books", count: myProgressCounts.all },
-                  { value: "reading", label: "In progress", count: myProgressCounts.inProgress },
-                  { value: "finished", label: "Finished", count: myProgressCounts.finished },
-                ] as const
-              ).map((item) => {
-                const active = readerFilter === "all" && statusFilter === item.value;
-                return (
-                  <button
-                    key={item.value}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => {
-                      setReaderFilter("all");
-                      setStatusFilter(item.value);
-                    }}
-                    className={
-                      active
-                        ? "inline-flex min-h-9 items-center gap-1.5 rounded-full border border-accent bg-accent px-3.5 text-xs font-medium text-surface transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                        : "inline-flex min-h-9 items-center gap-1.5 rounded-full border border-line bg-surface/90 px-3.5 text-xs font-medium text-muted transition-colors hover:border-accent/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                    }
-                  >
-                    <span>{item.label}</span>
-                    {snapshot && (
-                      <span aria-hidden="true" className="text-[11px] opacity-75 tabular-nums">
-                        {item.count}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            <button
-              type="button"
-              aria-expanded={filtersOpen || advancedFilterCount > 0}
-              onClick={() => setFiltersOpen((open) => !open)}
-              className={
-                filtersOpen || advancedFilterCount > 0
-                  ? "inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-3 text-xs font-medium text-accent transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                  : "inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border border-line bg-surface/95 px-3 text-xs font-medium text-muted shadow-[var(--shelf-shadow-sm)] transition-colors hover:border-accent/45 hover:bg-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-              }
-            >
-              <SlidersHorizontal size={14} aria-hidden="true" />
-              <span>Filters</span>
-              {advancedFilterCount > 0 && (
-                <span className="rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-surface tabular-nums">
-                  {advancedFilterCount}
-                </span>
-              )}
-            </button>
-
-            <SelectMenu
-              aria-label="Sort books"
-              value={sort}
-              onChange={(value) => onSortChange(value as ShelfSort)}
-              options={SHELF_SORT_OPTIONS}
-            />
-          </div>
-
-          {(filtersOpen || advancedFilterCount > 0) && (
-            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line/80 bg-surface/70 p-2.5">
-              <SelectMenu
-                aria-label="Filter by reader"
-                value={readerFilter}
-                onChange={(value) => setReaderFilter(value as ReaderFilter)}
-                options={[
-                  { value: "all", label: "All readers" },
-                  { value: "active", label: "With active readers" },
-                ]}
-                groups={
-                  memberList.length > 0
-                    ? [
-                        {
-                          label: "Space members",
-                          options: memberList.map((member) => ({
-                            value: member.profile.id,
-                            label:
-                              member.profile.id === profile.id
-                                ? `${member.profile.display_name} (you)`
-                                : member.profile.display_name,
-                          })),
-                        },
-                      ]
-                    : undefined
-                }
-              />
-              <button
-                type="button"
-                aria-pressed={noChaptersOnly}
-                title="Show only books without chapters"
-                onClick={() => setNoChaptersOnly((current) => !current)}
-                className={
-                  noChaptersOnly
-                    ? "h-10 shrink-0 rounded-lg border border-accent/40 bg-accent/10 px-2.5 text-xs font-medium text-accent transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                    : "h-10 shrink-0 rounded-lg border border-line bg-surface/95 px-2.5 text-xs font-medium text-muted shadow-[var(--shelf-shadow-sm)] transition-colors hover:border-accent/45 hover:bg-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                }
-              >
-                No chapters
-              </button>
-              {collections.length > 0 && (
-                <SelectMenu
-                  aria-label="Filter by collection"
-                  value={activeCollection ? activeCollection.id : "all"}
-                  onChange={(value) => setCollectionFilter(value)}
-                  options={[
-                    { value: "all", label: "All collections" },
-                    ...collections.map((collection) => ({
-                      value: collection.id,
-                      label: `${collection.name} (${collection.book_count})`,
-                    })),
-                  ]}
-                />
-              )}
-              {availableTags.length > 0 && (
-                <SelectMenu
-                  aria-label="Filter by tag"
-                  value={tagFilter}
-                  onChange={(value) => setTagFilter(value)}
-                  options={[
-                    { value: "all", label: "All tags" },
-                    ...availableTags.map((tag) => ({
-                      value: tag,
-                      label: `#${tag}`,
-                    })),
-                  ]}
-                />
-              )}
-            </div>
-          )}
-        </div>
-        <div className={hasFilters && snapshot ? "mb-3 flex flex-wrap items-center gap-x-3 gap-y-1" : "sr-only"}>
-          <p
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-            className="text-xs font-medium text-muted tabular-nums"
-          >
-            {resultSummary}
-          </p>
-          {hasFilters && books && books.length > 0 && (
-            <button
-              type="button"
-              onClick={clearAllFilters}
-              className="text-xs font-medium text-accent underline underline-offset-4 hover:opacity-80"
-            >
-              Clear filters
-            </button>
-          )}
-        </div>
-      </div>
       )}
       {addOpen && !selectedBookId && flags.can_add_books && (
         <Suspense fallback={null}>
@@ -1756,11 +1161,10 @@ function SpaceWorkspace({
       <ShortcutsDialog
         open={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}
-        canAddBooks={flags.can_add_books}
-        returnFocusRef={shortcutsButtonRef}
+        returnFocusRef={heading}
       />
       {!selectedBookId && panel === "collections" && (
-        <Dialog open onClose={() => closePanel()} returnFocusRef={manageButtonRef} title="Collections" size="md">
+        <Dialog open onClose={() => closePanel()} returnFocusRef={heading} title="Collections" size="md">
           <Suspense fallback={<LoadingState compact label="Loading collections..." />}>
             <LazyCollectionsDialogContent
               spaceId={space.id}
@@ -1775,7 +1179,7 @@ function SpaceWorkspace({
         </Dialog>
       )}
       {!selectedBookId && panel === "activity" && (
-        <Dialog open onClose={() => closePanel()} returnFocusRef={activityButtonRef} title="Activity" size="md">
+        <Dialog open onClose={() => closePanel()} returnFocusRef={heading} title="Activity" size="md">
           <Suspense fallback={<LoadingState compact label="Loading activity..." />}>
             <LazyActivityPanel
               spaceId={space.id}
@@ -1792,7 +1196,7 @@ function SpaceWorkspace({
         <Dialog
           open
           onClose={() => closePanel()}
-          returnFocusRef={studyTimerButtonRef}
+          returnFocusRef={heading}
           title="Study"
           description="Log private focus sessions and optionally share this space's total time."
           size="md"
@@ -1847,7 +1251,7 @@ function SpaceWorkspace({
       )}
       {!selectedBookId && panel === "rename" && membership.is_owner && (
         <RenameSpaceDialog space={space} latestRevision={snapshot?.revision ?? space.revision}
-          returnFocusRef={manageButtonRef} onClose={() => closePanel()} onSaved={(saved) => {
+          returnFocusRef={heading} onClose={() => closePanel()} onSaved={(saved) => {
           onSpaceSaved(saved);
           showToast(`Renamed space to "${saved.name}"`);
           invalidate();
@@ -1855,12 +1259,12 @@ function SpaceWorkspace({
       )}
       {!selectedBookId && panel === "delete-space" && membership.is_owner && (
         <DeleteSpaceDialog space={space} latestRevision={snapshot?.revision ?? space.revision}
-          memberCount={memberList.length} returnFocusRef={manageButtonRef}
+          memberCount={memberList.length} returnFocusRef={heading}
           onClose={() => closePanel()} onSpaceUpdated={onSpaceSaved}
           onDeleted={() => onDeleted(space.id)} />
       )}
       {!selectedBookId && panel === "members" && (
-        <Dialog open onClose={() => closePanel()} returnFocusRef={manageButtonRef} title="Space members" size="lg">
+        <Dialog open onClose={() => closePanel()} returnFocusRef={heading} title="Space members" size="lg">
           {directory.error && <ErrorBanner message={directory.error} onRetry={() => void directory.refresh()} />}
           <Suspense fallback={<LoadingState compact label="Loading members..." />}>
             <LazyMembersPanel spaceId={space.id} members={memberList} maxMembers={maxMembers} currentUserId={profile.id}
@@ -1890,7 +1294,7 @@ function SpaceWorkspace({
         </Dialog>
       )}
       {!selectedBookId && panel === "invites" && canSeeInvites && (
-        <Dialog open onClose={() => closePanel()} returnFocusRef={manageButtonRef} title="Space invites" size="lg">
+        <Dialog open onClose={() => closePanel()} returnFocusRef={heading} title="Space invites" size="lg">
           <Suspense fallback={<LoadingState compact label="Loading invites..." />}>
             <SpaceInvites
               spaceId={space.id}
@@ -1914,7 +1318,7 @@ function SpaceWorkspace({
             canImport={flags.can_add_books}
             canExport={canExportCatalog}
             canTrackProgress={flags.can_track_progress}
-            returnFocusRef={manageButtonRef}
+            returnFocusRef={heading}
             onClose={() => closePanel()}
             onImported={() => {
               invalidate();
@@ -1923,7 +1327,7 @@ function SpaceWorkspace({
         </Suspense>
       )}
       {!selectedBookId && panel === "trash" && flags.can_delete_books && (
-        <Dialog open onClose={() => closePanel()} returnFocusRef={manageButtonRef} title="Deleted books" size="lg">
+        <Dialog open onClose={() => closePanel()} returnFocusRef={heading} title="Deleted books" size="lg">
           <Suspense fallback={<LoadingState compact label="Loading trash..." />}>
             <LazyTrashPanel spaceId={space.id} canDeleteBooks hideHeading candidate={restoreCandidate}
               membersById={membersById}
@@ -1937,126 +1341,89 @@ function SpaceWorkspace({
       )}
       <div
         hidden={fullPageBookDetail}
-        className={!fullPageBookDetail && fullBleedLibrary ? "flex flex-1 min-h-0 w-full flex-col" : undefined}
+        className={!fullPageBookDetail ? "flex flex-1 min-h-0 w-full flex-col" : undefined}
       >
-        {!indexView ? (
-          <LiveLibraryView
-            readingBookId={inLibraryDesk ? selectedBookId : null}
-            onStandUp={() => closeBook(false)}
-            readingPanel={inLibraryDesk ? selectedBookNode : null}
-            panelResetTick={panelResetTick}
-            onRoomUnavailableChange={setRoomUnavailable}
-            space={space}
-            currentUserId={profile.id}
-            allBooks={snapshot?.books}
-            filteredBooks={books}
-            members={memberList}
-            membersById={membersById}
-            presence={presence}
-            browsing={browsing && !shortcutsOpen}
-            indexView={indexView}
-            onViewChange={onViewChange}
-            headingRef={heading}
-            searchInputRef={searchInputRef}
-            query={query}
-            onQueryChange={setQuery}
-            statusFilter={statusFilter}
-            onStatusFilterChange={setStatusFilter}
-            readerFilter={readerFilter}
-            onReaderFilterChange={setReaderFilter}
-            noChaptersOnly={noChaptersOnly}
-            onToggleNoChapters={() => setNoChaptersOnly((c) => !c)}
-            collectionFilter={activeCollection ? activeCollection.id : "all"}
-            onCollectionFilterChange={setCollectionFilter}
-            collections={collections}
-            tagFilter={tagFilter}
-            onTagFilterChange={setTagFilter}
-            availableTags={availableTags}
-            sort={sort}
-            onSortChange={onSortChange}
-            hasFilters={hasFilters}
-            resultSummary={resultSummary}
-            myProgressCounts={myProgressCounts}
-            onClearAllFilters={clearAllFilters}
-            canAddBooks={flags.can_add_books}
-            canSeeInvites={canSeeInvites}
-            canTransferCatalog={canTransferCatalog}
-            canExportCatalog={canExportCatalog}
-            canDeleteBooks={flags.can_delete_books}
-            isOwner={membership.is_owner}
-            trashCount={trashCount.count ?? 0}
-            hasActivityUnread={activityUnread.hasUnread}
-            studyElapsedSeconds={studyTimer.elapsedSeconds}
-            studyRunning={studyTimer.session?.status === "running"}
-            hasActiveStudySession={Boolean(studyTimer.session)}
-            sound={sound}
-            reducedMotion={reducedMotion}
-            continueReading={continueReading}
-            onToggleSound={onToggleSound}
-            onSelectBook={selectBook}
-            onBookOpenSound={onBookOpenSound}
-            placedBookId={placedBookId}
-            onPlacementShown={() => setPlacedBookId(undefined)}
-            onOpenAdd={(target) => {
-              setShelfTarget(target);
-              openRoutePanel("add");
-            }}
-            onOpenMembers={() => openRoutePanel("members")}
-            onOpenInvites={() => openRoutePanel("invites")}
-            onOpenTrash={() => openRoutePanel("trash")}
-            onOpenActivity={() => {
-              activityUnread.markSeen();
-              setModalPanel("activity");
-            }}
-            onOpenStudy={() => setModalPanel("study-timer")}
-            onOpenCollections={() => setModalPanel("collections")}
-            onOpenTransfer={() => setModalPanel("transfer")}
-            onOpenRename={() => setModalPanel("rename")}
-            onOpenDeleteSpace={() => setModalPanel("delete-space")}
-            onOpenShortcuts={() => setShortcutsOpen(true)}
-            onOpenSpaceSwitcher={onOpenSpaceSwitcher}
-            onOpenPortfolio={onOpenPortfolio}
-            findOpenSignal={findOpenSignal}
-            lastClosedBookId={lastClosedBookId}
-            onRestoreHandled={() => setLastClosedBookId(null)}
-            returnToShelfBookId={returnToShelfBookId}
-            onReturnToShelfHandled={() => setReturnToShelfBookId(null)}
-          />
-        ) : books ? books.length ? (
-          <BookIndex
-            books={books}
-            userId={profile.id}
-            membersById={membersById}
-            onSelect={selectBook}
-            onBookSound={onBookOpenSound}
-          />
-        ) : (
-          <div className="rounded-2xl border border-line bg-surface/85 px-6 py-12 text-center" role="status">
-            <div className="font-serif text-xl text-ink italic">
-              {hasFilters ? (
-                <div className="space-y-2">
-                  <div>
-                    No matching books{" "}
-                    <button
-                      className="text-accent underline underline-offset-4 hover:opacity-80"
-                      onClick={clearAllFilters}
-                    >
-                      {hasNonSearchFilters ? "Clear filters" : "Clear search"}
-                    </button>
-                  </div>
-                  {activeFilterLabels.length > 0 && (
-                    <p className="font-sans text-xs font-normal not-italic text-muted">
-                      {activeFilterLabels.length === 1 ? "Active filter: " : "Active filters: "}
-                      {activeFilterLabels.join(", ")}
-                    </p>
-                  )}
-                </div>
-              ) : (
-                "No books yet"
-              )}
-            </div>
-          </div>
-        ) : !error && <LoadingState label="Loading the shelf..." />}
+        <LiveLibraryView
+          roomToolbar={fullPageBookDetail ? null : roomToolbar}
+          readingBookId={inLibraryDesk ? selectedBookId : null}
+          onStandUp={() => closeBook(false)}
+          readingPanel={inLibraryDesk ? selectedBookNode : null}
+          panelResetTick={panelResetTick}
+          onRoomUnavailableChange={setRoomUnavailable}
+          space={space}
+          currentUserId={profile.id}
+          allBooks={snapshot?.books}
+          filteredBooks={books}
+          members={memberList}
+          membersById={membersById}
+          presence={presence}
+          browsing={browsing && !shortcutsOpen}
+          headingRef={heading}
+          searchInputRef={searchInputRef}
+          query={query}
+          onQueryChange={setQuery}
+          statusFilter={statusFilter}
+          onStatusFilterChange={setStatusFilter}
+          readerFilter={readerFilter}
+          onReaderFilterChange={setReaderFilter}
+          noChaptersOnly={noChaptersOnly}
+          onToggleNoChapters={() => setNoChaptersOnly((c) => !c)}
+          collectionFilter={activeCollection ? activeCollection.id : "all"}
+          onCollectionFilterChange={setCollectionFilter}
+          collections={collections}
+          tagFilter={tagFilter}
+          onTagFilterChange={setTagFilter}
+          availableTags={availableTags}
+          sort={sort}
+          onSortChange={onSortChange}
+          hasFilters={hasFilters}
+          resultSummary={resultSummary}
+          myProgressCounts={myProgressCounts}
+          onClearAllFilters={clearAllFilters}
+          canAddBooks={flags.can_add_books}
+          canSeeInvites={canSeeInvites}
+          canTransferCatalog={canTransferCatalog}
+          canExportCatalog={canExportCatalog}
+          canDeleteBooks={flags.can_delete_books}
+          isOwner={membership.is_owner}
+          trashCount={trashCount.count ?? 0}
+          hasActivityUnread={activityUnread.hasUnread}
+          studyElapsedSeconds={studyTimer.elapsedSeconds}
+          studyRunning={studyTimer.session?.status === "running"}
+          hasActiveStudySession={Boolean(studyTimer.session)}
+          sound={sound}
+          reducedMotion={reducedMotion}
+          continueReading={continueReading}
+          onToggleSound={onToggleSound}
+          onSelectBook={selectBook}
+          onBookOpenSound={onBookOpenSound}
+          placedBookId={placedBookId}
+          onPlacementShown={() => setPlacedBookId(undefined)}
+          onOpenAdd={(target) => {
+            setShelfTarget(target);
+            openRoutePanel("add");
+          }}
+          onOpenMembers={() => openRoutePanel("members")}
+          onOpenInvites={() => openRoutePanel("invites")}
+          onOpenTrash={() => openRoutePanel("trash")}
+          onOpenActivity={() => {
+            activityUnread.markSeen();
+            setModalPanel("activity");
+          }}
+          onOpenStudy={() => setModalPanel("study-timer")}
+          onOpenCollections={() => setModalPanel("collections")}
+          onOpenTransfer={() => setModalPanel("transfer")}
+          onOpenRename={() => setModalPanel("rename")}
+          onOpenDeleteSpace={() => setModalPanel("delete-space")}
+          onOpenShortcuts={() => setShortcutsOpen(true)}
+          onOpenSpaceSwitcher={onOpenSpaceSwitcher}
+          onOpenPortfolio={onOpenPortfolio}
+          findOpenSignal={findOpenSignal}
+          lastClosedBookId={lastClosedBookId}
+          onRestoreHandled={() => setLastClosedBookId(null)}
+          returnToShelfBookId={returnToShelfBookId}
+          onReturnToShelfHandled={() => setReturnToShelfBookId(null)}
+        />
       </div>
     </main>
   );

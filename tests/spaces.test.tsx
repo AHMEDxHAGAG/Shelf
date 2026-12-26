@@ -138,7 +138,8 @@ describe("SpaceSwitcher", () => {
     fireEvent.click(option);
     expect(onSelectSpace).toHaveBeenCalledWith("s2");
 
-    fireEvent.click(screen.getByRole("button", { name: /new space/i }));
+    fireEvent.click(screen.getByRole("combobox", { name: /your spaces/i }));
+    fireEvent.click(screen.getByRole("button", { name: /create new space/i }));
     const nameInput = await screen.findByLabelText(/space name/i);
     fireEvent.change(nameInput, { target: { value: "Travel Reads" } });
     fireEvent.click(screen.getByRole("button", { name: /create space/i }));
@@ -221,7 +222,8 @@ describe("SpaceSwitcher", () => {
     );
     expect(screen.queryByLabelText(/space name/i)).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: /new space/i }));
+    fireEvent.click(screen.getByRole("combobox", { name: /your spaces/i }));
+    fireEvent.click(screen.getByRole("button", { name: /create new space/i }));
     expect(await screen.findByLabelText(/space name/i)).toBeInTheDocument();
 
     rerender(

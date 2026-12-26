@@ -1,6 +1,6 @@
 import { ArrowRight } from "lucide-react";
 import type { components } from "@/api/generated/schema";
-import { BookCover, cx } from "@/ui";
+import { BookCover } from "@/ui";
 
 type Card = components["schemas"]["Card"];
 
@@ -8,19 +8,14 @@ export interface ContinueReadingCardProps {
   book: Pick<Card, "id" | "title" | "cover">;
   meta?: string;
   onOpen: () => void;
-  floating?: boolean;
   className?: string;
 }
 
-/**
- * Shared Continue Reading card used identically in the 3D Library HUD and
- * Index view so resuming a book never changes visual language between views.
- */
+/** Resume the current chapter from the library HUD. */
 export function ContinueReadingCard({
   book,
   meta,
   onOpen,
-  floating = false,
   className,
 }: ContinueReadingCardProps) {
   return (
@@ -29,12 +24,7 @@ export function ContinueReadingCard({
         type="button"
         onClick={onOpen}
         data-continue-reading-card=""
-        className={cx(
-          "group flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border border-l-2 border-l-accent py-2 pl-3 pr-3.5 text-left transition-colors reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:inline-flex sm:w-auto sm:min-w-[16rem] sm:max-w-[24rem]",
-          floating
-            ? "library-plaque hover:border-accent/65"
-            : "border-line bg-surface/90 shadow-[var(--shelf-shadow-sm)] hover:border-accent/50 hover:bg-surface",
-        )}
+        className="library-plaque hover:border-accent/65 group flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border border-l-2 border-l-accent py-2 pl-3 pr-3.5 text-left transition-colors reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:inline-flex sm:w-auto sm:min-w-[16rem] sm:max-w-[24rem]"
       >
         <span className="flex min-w-0 items-center gap-3">
           <BookCover

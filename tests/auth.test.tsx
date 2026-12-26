@@ -1,6 +1,6 @@
 import "./setup-jest-dom";
 import { StrictMode } from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, clearAccessToken } from "../src/api/client";
 import App from "../src/App";
@@ -182,7 +182,6 @@ describe("AuthProvider and SignInScreen", () => {
       },
     });
 
-    localStorage.setItem("shelf.view", "list");
     window.history.replaceState(null, "", "/spaces/shared");
     vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
       const path = input instanceof Request ? new URL(input.url).pathname : String(input);
@@ -224,9 +223,9 @@ describe("AuthProvider and SignInScreen", () => {
     });
 
     render(<AuthProvider><App /></AuthProvider>);
-    const indexList = await screen.findByRole("list", { name: "Book index" });
-    const bookButton = await within(indexList).findByRole("button", { name: /Walden/ });
-    expect(bookButton).toHaveAccessibleDescription(/50%/);
+    fireEvent.click(await screen.findByRole("button", { name: "Find a book" }));
+    expect(await screen.findByRole("list", { name: "Matching books" })).toHaveTextContent("Walden");
+    expect(screen.getByRole("button", { name: /In progress/i })).toHaveTextContent("1");
     const late = api.GET("/spaces/{spaceId}/books/{bookId}/progress", { params });
     const lateRejected = expect(late).rejects.toMatchObject({ name: "AbortError" });
 
@@ -239,7 +238,7 @@ describe("AuthProvider and SignInScreen", () => {
     });
     expect(lateSignal?.aborted).toBe(true);
     expect(writes).toEqual(["ada"]);
-    expect(screen.queryByRole("button", { name: /Walden/ })).toBeNull();
+    expect(screen.queryByText("Walden")).toBeNull();
     expect(syncs).toEqual(["ada", "grace"]);
     await expect(api.GET("/spaces")).rejects.toMatchObject({ name: "AbortError" });
 
@@ -248,8 +247,9 @@ describe("AuthProvider and SignInScreen", () => {
       releaseProgress(Response.json({ mine: { user_id: "ada" }, readers: [] }));
       await lateRejected;
     });
-    const rehydratedBook = await screen.findByRole("button", { name: /Walden/ });
-    expect(rehydratedBook).not.toHaveAccessibleDescription();
+    fireEvent.click(await screen.findByRole("button", { name: "Find a book" }));
+    expect(await screen.findByRole("list", { name: "Matching books" })).toHaveTextContent("Walden");
+    expect(screen.getByRole("button", { name: /In progress/i })).toHaveTextContent("0");
     expect(shelfReads).toEqual([{ subject: "ada", etag: null }, { subject: "grace", etag: null }]);
     expect(writes).toEqual(["ada"]);
   });

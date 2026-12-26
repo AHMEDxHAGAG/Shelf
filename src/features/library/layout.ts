@@ -20,6 +20,8 @@ export interface PhysicalAddress {
 }
 
 export interface BookPlacement {
+  /** Distance in metres from slot center to the end of the row. */
+  remainingWidth?: number;
   bookId: string;
   card: Card;
   address: PhysicalAddress;
@@ -249,6 +251,7 @@ export function buildLibraryCatalogLayout(
     };
 
     const placement: BookPlacement = {
+      remainingWidth: row.usable_width - along,
       bookId: card.id,
       card,
       address,

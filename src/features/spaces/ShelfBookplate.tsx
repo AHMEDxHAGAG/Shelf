@@ -1,5 +1,4 @@
 import { createContext, useContext, type MouseEvent, type ReactNode } from "react";
-import { BookOpen } from "lucide-react";
 import { cx } from "@/ui";
 import bookplate from "./shelf-bookplate.webp";
 
@@ -62,11 +61,11 @@ export function ShelfBrand({
       aria-label={ariaLabel}
       onClick={handleClick}
       className={cx(
-        "-my-1 -ml-2 inline-flex shrink-0 items-center gap-2 rounded-lg px-2 py-1 font-serif text-[1.65rem] leading-none tracking-tight text-accent transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+        "shelf-brand inline-flex shrink-0 items-center gap-2 rounded-lg font-serif text-[1.85rem] leading-none tracking-[-.045em] text-accent transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
         className,
       )}
     >
-      <BookOpen className="brand-ribbon h-9 w-7" strokeWidth={1.5} aria-hidden="true" />
+      <img src="/shelf-mark.svg" alt="" width="29" height="31" />
       <span>Shelf</span>
     </a>
   );

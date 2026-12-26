@@ -1873,6 +1873,8 @@ export interface components {
             zone: "stacks" | "desks" | "lounge";
             /** @description Occupied seat in the room manifest. */
             seat?: number;
+            /** @description Reader is holding a book. No title or identifier is shared. */
+            carrying?: boolean;
         };
         PutPresenceRequest: {
             state: components["schemas"]["PresenceState"];

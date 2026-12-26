@@ -1,3 +1,4 @@
+import { CarriedBook } from "./carriedBook";
 import type { RoomPose } from "./navigation";
 import { bindReach, reachTarget, standYaw } from "./readerReach";
 import type { BookPlacement } from "./layout";
@@ -63,6 +64,8 @@ const IDENTITY_QUAT = new THREE.Quaternion();
 
 interface ActiveReader {
   pose?: RoomPose;
+  carriedBook?: CarriedBook;
+  grip?: THREE.Object3D;
   stride: number;
   walkPhase: number;
   walkWeight: number;
@@ -181,6 +184,7 @@ function loadReaderTemplate(url: string): Promise<ReaderTemplate> {
  */
 export class LibraryReaderManager {
   firstPerson: string | null = null;
+  localBrowsingViewer: string | null = null;
   pdfReading = false;
   readonly group = new THREE.Group();
 
@@ -345,48 +349,6 @@ export class LibraryReaderManager {
     this.reconcileRoster();
   }
 
-  /** Returns a guaranteed interior room camera position & target framing a present member cleanly. */
-  getReaderFocusView(userId: string): { position: THREE.Vector3; target: THREE.Vector3 } | null {
-    const reader = this.readers.get(userId);
-    if (!reader) return null;
-    const isReading = reader.state === "reading";
-    const target = reader.root.position.clone().add(new THREE.Vector3(0, isReading ? 0.92 : 1.08, 0));
-    const forward = new THREE.Vector3(
-      Math.sin(reader.root.rotation.y),
-      0,
-      Math.cos(reader.root.rotation.y),
-    ).normalize();
-    const right = new THREE.Vector3(forward.z, 0, -forward.x);
-
-    // Prefer a front three-quarter portrait angle, but if that falls outside the dark room walls
-    // (e.g. a browser facing the north or west stacks), pull to an unobstructed room-interior 3/4 view.
-    let position = target
-      .clone()
-      .addScaledVector(forward, 1.95)
-      .addScaledVector(right, 0.72)
-      .add(new THREE.Vector3(0, 0.56, 0));
-
-    const outOfRoom =
-      position.x < 1.15 || position.x > 12.1 || position.z < 1.15 || position.z > 10.6;
-    if (outOfRoom) {
-      // Frame from the interior room side (+X/+Z diagonal toward reader & shelves)
-      const roomDir = new THREE.Vector3(
-        target.x < 3.0 ? 0.72 : -0.45,
-        0,
-        target.z < 2.4 ? 0.85 : 0.65,
-      ).normalize();
-      position = target
-        .clone()
-        .addScaledVector(roomDir, 2.25)
-        .add(new THREE.Vector3(0, 0.62, 0));
-    }
-
-    position.x = THREE.MathUtils.clamp(position.x, 1.25, 12.1);
-    position.y = THREE.MathUtils.clamp(position.y, 1.15, 4.8);
-    position.z = THREE.MathUtils.clamp(position.z, 1.2, 10.6);
-    return { position, target };
-  }
-
   getUserIdFromHit(object: THREE.Object3D | null): string | null {
     if (object && !isWorldVisible(object)) return null;
     let cur: THREE.Object3D | null = object;
@@ -452,6 +414,7 @@ export class LibraryReaderManager {
 
     const poseArm = bindReach(model);
     const armsNode = model.getObjectByName("ReaderArms") ?? null;
+    const grip = armsNode?.children.find(node => (node.userData.name ?? node.name) === "Mitten.001");
     const openBookRestPos = openBookNode
       ? (openBookNode as THREE.Object3D).position.clone()
       : new THREE.Vector3(0, 0.8, 0.353);
@@ -494,6 +457,7 @@ export class LibraryReaderManager {
       headNode,
       coatNode,
       armsNode,
+      grip,
       openBookNode,
       openBookRestPos,
       openBookRestQuat,
@@ -795,12 +759,25 @@ export class LibraryReaderManager {
       reader.root.getWorldPosition(worldPosition);
       const firstPerson = this.firstPerson === reader.userId;
       if (reader.headNode) reader.headNode.visible = !firstPerson;
+      const ownAvatarHidden = reader.userId === this.localBrowsingViewer && !firstPerson;
+      const carrying = Boolean(reader.pose?.carrying && reader.state === "browsing" && !ownAvatarHidden);
+      if (carrying && reader.grip) {
+        if (!reader.carriedBook) {
+          reader.carriedBook = new CarriedBook();
+          reader.carriedBook.position.set(-0.022, -0.09, 0.06);
+          reader.carriedBook.rotation.set(0.25, Math.PI * 0.5, -0.15);
+          reader.carriedBook.scale.setScalar(0.83);
+        }
+        if (!reader.carriedBook.parent) reader.grip.add(reader.carriedBook);
+      } else {
+        reader.carriedBook?.removeFromParent();
+      }
       if (!firstPerson && reader.pdfDive > 0) {
         reader.pdfDive = 0;
         this.applyPdfDivePose(reader, 0);
       }
       const walking = this.isReaderWalking(reader);
-      const distant = !firstPerson && !reader.transition && !walking && (camera instanceof THREE.OrthographicCamera
+      const distant = !firstPerson && !carrying && !reader.transition && !walking && (camera instanceof THREE.OrthographicCamera
         ? (camera.right - camera.left) / camera.zoom > 8
         : camera.position.distanceToSquared(worldPosition) > (reader.distant ? 2.7 ** 2 : 3.3 ** 2));
       if (distant && (!reader.distantPose || reader.distantState !== reader.state)) {
@@ -816,9 +793,9 @@ export class LibraryReaderManager {
       }
       if (reader.distant !== distant) changed = true;
       reader.distant = distant;
-      reader.model.visible = !distant;
+      reader.model.visible = !distant && !ownAvatarHidden;
       if (reader.distantPose) {
-        reader.distantPose.visible = distant;
+        reader.distantPose.visible = distant && !ownAvatarHidden;
         reader.distantPose.position.copy(reader.model.position);
       }
     }
@@ -1021,6 +998,7 @@ export class LibraryReaderManager {
     this.group.remove(reader.root);
     reader.mixer?.stopAllAction();
     reader.faceRelease?.();
+    reader.carriedBook?.dispose();
     for (const mat of reader.fadeMaterials) {
       mat.dispose();
     }

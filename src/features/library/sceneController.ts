@@ -1,3 +1,5 @@
+import { createRoomEnclosure } from "./roomEnclosure";
+import { CarriedBook } from "./carriedBook";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { components } from "@/api/generated/schema";
@@ -21,6 +23,8 @@ export interface SceneHoverHint {
 export interface SceneCallbacks {
   onPose?: (pose: RoomPose) => void;
   onStand?: () => void;
+  onWalk?: () => void;
+  onSeatAvailable?: (available: boolean) => void;
   onSelectBay: (bayId: string | null) => void;
   onHoverBook: (bookId: string | null) => void;
   onHoverHint?: (hint: SceneHoverHint | null) => void;
@@ -43,13 +47,10 @@ export interface SceneMetrics {
 }
 
 interface CameraGoal {
-  type: "ortho" | "persp";
   startPos: THREE.Vector3;
   endPos: THREE.Vector3;
   startTarget: THREE.Vector3;
   endTarget: THREE.Vector3;
-  startOrthoWidth: number;
-  endOrthoWidth: number;
   startFov: number;
   endFov: number;
   elapsed: number;
@@ -102,11 +103,18 @@ export class LibrarySceneController {
 
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly orthoCamera: THREE.OrthographicCamera;
-  private readonly perspCamera: THREE.PerspectiveCamera;
-  private activeCamera: THREE.OrthographicCamera | THREE.PerspectiveCamera;
+  private readonly activeCamera: THREE.PerspectiveCamera;
+  private readonly carriedBook = new CarriedBook(true);
+  private readonly carryScene = new THREE.Scene();
+  private readonly carryCamera = new THREE.PerspectiveCamera(62, 16 / 9, 0.05, 4);
+  private carriedCoverKey?: string;
+  private walkYaw = 0;
+  private walkPitch = 0;
+  private seatAvailable = false;
+  private standPose?: RoomPose;
 
   private readonly roomRoot = new THREE.Group();
+  private readonly enclosure = createRoomEnclosure();
   private readonly pickVolumesGroup = new THREE.Group();
   private readonly debugGroup = new THREE.Group();
   private readonly bookRenderer = new LibraryBookRenderer();
@@ -125,9 +133,8 @@ export class LibrarySceneController {
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
   private readonly currentTarget = new THREE.Vector3();
-  private currentOrthoWidth: number;
   private currentFov = 42;
-  private activeViewId = "home";
+  private activeViewId = "shelf";
   private activeSeat: SeatAnchor | null = null;
   private wasPdfReading = false;
   private deskStartedAt: number | null = null;
@@ -164,7 +171,6 @@ export class LibrarySceneController {
   private readonly boundPointerUp: (e: PointerEvent) => void;
   private readonly boundPointerCancel: (e: PointerEvent) => void;
   private readonly boundPointerLeave: () => void;
-  private readonly boundWheel: (e: WheelEvent) => void;
   private readonly boundContextLost: (e: Event) => void;
   private readonly boundContextRestored: () => void;
 
@@ -195,16 +201,18 @@ export class LibrarySceneController {
 
     this.disposeSky = atmosphere(this.scene);
 
-    const home = this.homeCamera();
-    this.currentOrthoWidth = home.ortho_width ?? 17.77778;
-    this.orthoCamera = new THREE.OrthographicCamera(-9, 9, 6, -6, 0.1, 120);
-    this.perspCamera = new THREE.PerspectiveCamera(42, 16 / 9, 0.08, 120);
-    this.activeCamera = this.orthoCamera;
-
-    this.applyCameraImmediate(home);
+    this.activeCamera = new THREE.PerspectiveCamera(54, 16 / 9, 0.06, 120);
+    this.carriedBook.visible = false;
+    this.carriedBook.scale.setScalar(0.88);
+    this.carriedBook.rotation.set(-0.20, -0.19, -0.08);
+    this.carryScene.add(this.carriedBook, new THREE.HemisphereLight(0xffead6, 0x9b7560, 1.35));
+    const carryKey = new THREE.DirectionalLight(0xffeedb, 1.1);
+    carryKey.position.set(-0.4, 1, 2);
+    this.carryScene.add(carryKey);
     this.setupLighting();
 
     this.roomRoot.name = "LibraryRoomRoot";
+    this.roomRoot.add(this.enclosure);
     this.pickVolumesGroup.name = "LibraryPickVolumes";
     this.debugGroup.name = "LibraryDebugOverlay";
     this.debugGroup.visible = false;
@@ -212,13 +220,13 @@ export class LibrarySceneController {
     this.scene.add(this.roomRoot, this.bookRenderer.group, this.pickVolumesGroup, this.debugGroup);
     this.buildPickVolumes();
     this.buildDebugOverlay();
+    if (manifest.bays[0]) this.focusBay(manifest.bays[0].id, undefined, true);
 
     this.boundPointerDown = this.handlePointerDown.bind(this);
     this.boundPointerMove = this.handlePointerMove.bind(this);
     this.boundPointerUp = this.handlePointerUp.bind(this);
     this.boundPointerCancel = this.handlePointerCancel.bind(this);
     this.boundPointerLeave = this.handlePointerLeave.bind(this);
-    this.boundWheel = this.handleWheel.bind(this);
     this.boundContextLost = this.handleContextLost.bind(this);
     this.boundContextRestored = this.handleContextRestored.bind(this);
 
@@ -228,7 +236,6 @@ export class LibrarySceneController {
     dom.addEventListener("pointerup", this.boundPointerUp);
     dom.addEventListener("pointercancel", this.boundPointerCancel);
     dom.addEventListener("pointerleave", this.boundPointerLeave);
-    dom.addEventListener("wheel", this.boundWheel, { passive: false });
     dom.addEventListener("webglcontextlost", this.boundContextLost);
     dom.addEventListener("webglcontextrestored", this.boundContextRestored);
 
@@ -238,16 +245,6 @@ export class LibrarySceneController {
 
     this.startLoop();
     void this.loadAssets();
-  }
-
-  private homeCamera(): CameraSpec {
-    // Center the cutaway, including the eastern reading nook and upper stacks.
-    return {
-      ...this.manifest.cameras.home,
-      position: [22.7,18.68,23.64],
-      target: [8.5,1,4],
-      ortho_width: 21.8,
-    };
   }
 
   private setupLighting() {
@@ -323,26 +320,29 @@ export class LibrarySceneController {
       if (this.disposed) return;
 
       this.controls = new RoomControls(this.container, this.manifest, this.readerManager, {
-        publish: pose => this.callbacks.onPose?.(pose),
+        publish: pose => {
+          if (pose.seat !== undefined && pose.seat !== this.standPose?.seat && !this.player?.firstPerson) {
+            this.walkYaw = Math.atan2(-Math.sin(pose.yaw), -Math.cos(pose.yaw));
+            this.walkPitch = -0.24;
+          }
+          this.standPose = pose;
+          this.callbacks.onPose?.(pose);
+        },
         stand: () => this.callbacks.onStand?.(),
         sync: () => this.syncReaders(),
         bayFocused: () => this.focusedBayId !== null,
-        walkView: () => {
-          if (this.activeViewId !== "home") {
-            this.goToPreset("home");
-            this.callbacks.onSelectBay(null);
-          }
-        },
+        walkView: () => this.walkAround(),
         readView: seat => {
           this.activeSeat = seat;
-          if (!seat) { this.goToPreset("home"); return; }
+          if (!seat) { this.walkAround(); return; }
           this.setRailObscuringHidden(false);
           this.readerManager?.setFocusedBay(null);
           this.activeViewId = "reading";
           this.focusedBayId = null;
-          this.transitionToCamera(this.wasPdfReading ? deskBookCamera(seat, this.perspCamera.aspect) : readingCamera(seat));
+          this.transitionToCamera(this.wasPdfReading ? deskBookCamera(seat, this.activeCamera.aspect) : readingCamera(seat));
         },
       });
+      if (this.focusedBayId) this.spawnAtShelf();
       this.controls.pause(this.paused);
       this.readerManager.setBooks(this.lastBooks);
       if (this.lastPresence) {
@@ -454,7 +454,7 @@ export class LibrarySceneController {
     if (Math.abs(this.bottomInsetPx - px) < 1 && this.rightInsetPx === right) return;
     this.rightInsetPx = right;
     this.bottomInsetPx = Math.max(0, px);
-    if (this.focusedBayId) this.focusBay(this.focusedBayId, this.focusedRowId);
+    if (this.focusedBayId) this.focusBay(this.focusedBayId, this.focusedRowId, true);
     this.updateCameraProjection();
     this.needsRender = true;
   }
@@ -468,9 +468,14 @@ export class LibrarySceneController {
   }
 
   updatePresence(scopeKey: string, roster: PresenceEntry[], membersById: Readonly<Record<string, Member>>, player?: Player) {
+    const pickedUp = player?.carrying && !this.player?.carrying;
+    const leavingDesk = this.player?.firstPerson && !player?.firstPerson;
     this.player = player;
     this.lastPresence = { scopeKey, roster, membersById };
     this.syncReaders();
+    if ((pickedUp || leavingDesk) && !player?.firstPerson && this.controls?.pose?.seat === undefined) {
+      this.walkAround(Boolean(pickedUp));
+    }
   }
 
   private syncReaders() {
@@ -485,17 +490,40 @@ export class LibrarySceneController {
     }
     this.readerManager.syncPresence({ ...this.lastPresence, roster });
     this.readerManager.firstPerson = player?.firstPerson ? player.id : null;
+    this.readerManager.localBrowsingViewer = player?.id ?? null;
+    this.reportSeatAvailability();
+    if (this.activeViewId === "walking" && !player?.firstPerson) this.placeWalkingCamera();
     const nextPdfReading = Boolean(player?.pdfReading);
     if (this.wasPdfReading !== nextPdfReading) {
       this.wasPdfReading = nextPdfReading;
       this.deskStartedAt = nextPdfReading ? performance.now() : null;
       this.readerManager.pdfReading = nextPdfReading;
       if (this.activeSeat && player?.firstPerson) {
-        if (nextPdfReading) this.transitionToCamera(deskBookCamera(this.activeSeat, this.perspCamera.aspect), 0.6);
+        if (nextPdfReading) this.transitionToCamera(deskBookCamera(this.activeSeat, this.activeCamera.aspect), 0.6);
         else this.transitionToCamera(readingCamera(this.activeSeat));
       }
     }
     this.needsRender = true;
+  }
+
+  setCarriedBook(placement: BookPlacement | undefined) {
+    const key = placement ? JSON.stringify([placement.bookId, placement.card.title, placement.card.cover?.public_url]) : undefined;
+    if (key === this.carriedCoverKey) return;
+    this.carriedCoverKey = key;
+    this.carriedBook.setCover(placement, () => { this.needsRender = true; });
+    this.needsRender = true;
+  }
+
+  useSeat() {
+    return this.controls?.useSeat() ?? false;
+  }
+
+  private reportSeatAvailability() {
+    const available = this.controls?.canSit ?? false;
+    if (available !== this.seatAvailable) {
+      this.seatAvailable = available;
+      this.callbacks.onSeatAvailable?.(available);
+    }
   }
 
   setFocusedBook(bookId: string | null) {
@@ -541,15 +569,16 @@ export class LibrarySceneController {
     };
   }
 
-  goToPreset(presetId: string) {
-    const preset = presetId === "home" ? this.homeCamera() :
-      this.manifest.cameras.presets.find((p) => p.id === presetId) ??
-      (presetId === "detail"
-        ? this.manifest.cameras.detail
-        : presetId === "eye_level"
-          ? this.manifest.cameras.eye_level
-          : this.manifest.cameras.home);
-    this.activeViewId = preset.id;
+  walkAround(faceAisle = false) {
+    if (this.activeViewId === "walking" || this.player?.firstPerson) return;
+    const bay = faceAisle ? this.manifest.bays.find(b => b.id === this.focusedBayId) : undefined;
+    const bearing = bay ? this.controls?.deskBearing : undefined;
+    const gaze = this.activeCamera.getWorldDirection(new THREE.Vector3());
+    if (bearing !== undefined) gaze.set(Math.sin(bearing), 0, Math.cos(bearing));
+    else if (bay) gaze.fromArray(bay.front_normal);
+    this.walkYaw = Math.atan2(-gaze.x, -gaze.z);
+    this.walkPitch = bay ? -0.27 : Math.asin(gaze.y);
+    this.activeViewId = "walking";
     if (this.hoveredBookId) this.callbacks.onHoverBook(null);
     this.hoveredBookId = null;
     this.emitHoverHint(null);
@@ -561,12 +590,42 @@ export class LibrarySceneController {
       focusedBookId: this.focusedBookId,
       focusedBayId: null,
     });
-    this.transitionToCamera(preset);
+    this.cameraGoal = null;
+    this.placeWalkingCamera();
+    this.controls?.turn(Math.atan2(gaze.x, gaze.z));
+    this.updateCameraProjection();
+    this.callbacks.onWalk?.();
+  }
+
+  private placeWalkingCamera() {
+    const pose = this.controls?.pose ?? this.standPose;
+    if (!pose) return;
+    const camera = this.activeCamera;
+    camera.position.set(pose.x, pose.seat === undefined ? 1.65 : 1.29, pose.z);
+    const flat = Math.cos(this.walkPitch);
+    this.currentTarget.copy(camera.position).add(
+      new THREE.Vector3(-Math.sin(this.walkYaw) * flat, Math.sin(this.walkPitch), -Math.cos(this.walkYaw) * flat),
+    );
+    camera.lookAt(this.currentTarget);
+    this.currentFov = 62;
+    camera.fov = this.currentFov;
+    camera.updateProjectionMatrix();
+    this.needsRender = true;
+  }
+
+  private spawnAtShelf() {
+    const point = this.cameraGoal?.endPos ?? this.activeCamera.position;
+    const target = this.cameraGoal?.endTarget ?? this.currentTarget;
+    const yaw = Math.atan2(target.x - point.x, target.z - point.z);
+    this.standPose = { x: point.x, z: point.z, yaw, zone: "stacks" };
+    this.controls?.spawnAtShelf(point, yaw);
+    this.reportSeatAvailability();
   }
 
   focusBay(bayId: string, rowId?: string, immediate = false) {
     const bay = this.manifest.bays.find((b) => b.id === bayId);
     if (!bay) return;
+    const entering = this.focusedBayId !== bay.id;
     this.emitHoverHint(null);
     this.activeViewId = `bay:${bay.id}`;
     this.focusedBayId = bay.id;
@@ -624,6 +683,7 @@ export class LibrarySceneController {
       // Keep the first and last books reachable in portrait without moving behind furniture.
       fov: Math.max(fov, THREE.MathUtils.radToDeg(2 * Math.atan(span / (2 * distance * aspect * visibleWidthFrac)))),
     }, immediate ? 0 : CAMERA_MOVE_DURATION_S);
+    if (entering && !this.player?.firstPerson) this.spawnAtShelf();
   }
 
   focusBook(placement: BookPlacement) {
@@ -632,20 +692,15 @@ export class LibrarySceneController {
   }
 
   focusReader(userId: string): boolean {
-    const view = this.readerManager?.getReaderFocusView(userId);
-    if (!view) return false;
-    this.activeViewId = `reader:${userId}`;
-    this.focusedBayId = null;
-    this.setRailObscuringHidden(false);
-    this.readerManager?.setFocusedBay(null);
-    this.transitionToCamera({
-      id: `reader:${userId}`,
-      label: "Reader",
-      type: "persp",
-      position: [view.position.x, view.position.y, view.position.z],
-      target: [view.target.x, view.target.y, view.target.z],
-      fov: 38,
-    });
+    const target = this.readerManager?.head(userId);
+    if (!target || this.player?.firstPerson) return false;
+    this.walkAround();
+    const direction = target.sub(this.activeCamera.position).normalize();
+    if (direction.lengthSq() > 0) {
+      this.walkYaw = Math.atan2(-direction.x, -direction.z);
+      this.walkPitch = Math.asin(direction.y);
+      this.placeWalkingCamera();
+    }
     return true;
   }
 
@@ -657,24 +712,15 @@ export class LibrarySceneController {
 
   private applyCameraImmediate(spec: CameraSpec) {
     this.currentTarget.set(spec.target[0], spec.target[1], spec.target[2]);
-    if (spec.type === "ortho") {
-      this.activeCamera = this.orthoCamera;
-      this.currentOrthoWidth = spec.ortho_width ?? 17.77778;
-      this.orthoCamera.position.set(spec.position[0], spec.position[1], spec.position[2]);
-      this.orthoCamera.lookAt(this.currentTarget);
-    } else {
-      this.activeCamera = this.perspCamera;
-      this.currentFov = spec.fov ?? 42;
-      this.perspCamera.fov = this.currentFov;
-      this.perspCamera.position.set(spec.position[0], spec.position[1], spec.position[2]);
-      this.perspCamera.lookAt(this.currentTarget);
-    }
+    this.currentFov = spec.fov ?? 42;
+    this.activeCamera.position.fromArray(spec.position);
+    this.activeCamera.lookAt(this.currentTarget);
     this.updateCameraProjection();
     this.needsRender = true;
   }
 
   private transitionToCamera(spec: CameraSpec, duration = CAMERA_MOVE_DURATION_S) {
-    if (spec.type === "persp") spec = { ...spec, position: interior(new THREE.Vector3().fromArray(spec.position)).toArray() };
+    spec = { ...spec, position: interior(new THREE.Vector3().fromArray(spec.position)).toArray() };
     if (this.reducedMotion || duration === 0) {
       this.cameraGoal = null;
       this.applyCameraImmediate(spec);
@@ -682,23 +728,11 @@ export class LibrarySceneController {
     }
     const startPos = this.activeCamera.position.clone();
     const startTarget = this.currentTarget.clone();
-    if (spec.type === "persp" && this.activeCamera === this.orthoCamera) {
-      this.currentFov = THREE.MathUtils.radToDeg(2*Math.atan(this.orthoCamera.top/startPos.distanceTo(startTarget)));
-    }
-    const targetType = spec.type;
-    // Fly out in perspective, then switch projections at matching scale.
-    if (targetType === "persp") this.activeCamera = this.perspCamera;
-    this.activeCamera.position.copy(startPos);
-    this.activeCamera.lookAt(startTarget);
-
     this.cameraGoal = {
-      type: targetType,
       startPos,
       endPos: new THREE.Vector3(spec.position[0], spec.position[1], spec.position[2]),
       startTarget,
       endTarget: new THREE.Vector3(spec.target[0], spec.target[1], spec.target[2]),
-      startOrthoWidth: this.currentOrthoWidth,
-      endOrthoWidth: spec.ortho_width ?? this.currentOrthoWidth,
       startFov: this.currentFov,
       endFov: spec.fov ?? 42,
       elapsed: 0,
@@ -710,10 +744,8 @@ export class LibrarySceneController {
   private finishCameraGoal() {
     if (!this.cameraGoal) return;
     const g = this.cameraGoal;
-    this.activeCamera = g.type === "ortho" ? this.orthoCamera : this.perspCamera;
     this.activeCamera.position.copy(g.endPos);
     this.currentTarget.copy(g.endTarget);
-    this.currentOrthoWidth = g.endOrthoWidth;
     this.currentFov = g.endFov;
     this.activeCamera.lookAt(this.currentTarget);
     this.cameraGoal = null;
@@ -727,38 +759,19 @@ export class LibrarySceneController {
     if (width <= 0 || height <= 0) return;
 
     const aspect = width / height;
-    // On portrait mobile screens in home view, zoom slightly closer toward first occupied bay
-    // while keeping full room easy to pan so targets are never microscopic!
-    const portraitScale = aspect < 0.85 && this.activeViewId === "home" ? 0.88 : 1.0;
-    const baseHalfW = (this.currentOrthoWidth * portraitScale) * 0.5;
-    // Preserve the vertical room framing on wide screens
-    // so all four leather wingbacks and the full foreground floor stay comfortably visible.
-    const minHomeHalfH = this.activeViewId === "home" && aspect > 1.38
-      ? (this.currentOrthoWidth / 1.38) * 0.5
-      : 0;
-    const halfH = Math.max(baseHalfW / aspect, minHomeHalfH);
-    const halfW = halfH * aspect;
-
-    this.orthoCamera.left = -halfW;
-    this.orthoCamera.right = halfW;
-    this.orthoCamera.top = halfH;
-    this.orthoCamera.bottom = -halfH;
-    // Reframe active content smoothly above bottom mobile sheet when open
-    if (this.rightInsetPx > 0 && width > this.rightInsetPx + 220) {
-      this.orthoCamera.clearViewOffset();
-      this.perspCamera.setViewOffset(width, height, this.rightInsetPx * .5, 0, width, height);
-    } else if (this.bottomInsetPx > 0 && height > this.bottomInsetPx + 120) {
-      this.orthoCamera.setViewOffset(width, height, 0, this.bottomInsetPx * 0.42, width, height);
-      this.perspCamera.setViewOffset(width, height, 0, this.bottomInsetPx * 0.42, width, height);
+    if (this.focusedBayId && this.rightInsetPx > 0 && width > this.rightInsetPx + 220) {
+      this.activeCamera.setViewOffset(width, height, this.rightInsetPx * .5, 0, width, height);
+    } else if (this.focusedBayId && this.bottomInsetPx > 0 && height > this.bottomInsetPx + 120) {
+      this.activeCamera.setViewOffset(width, height, 0, this.bottomInsetPx * .42, width, height);
     } else {
-      this.orthoCamera.clearViewOffset();
-      this.perspCamera.clearViewOffset();
+      this.activeCamera.clearViewOffset();
     }
-    this.orthoCamera.updateProjectionMatrix();
 
-    this.perspCamera.aspect = aspect;
-    this.perspCamera.fov = this.currentFov;
-    this.perspCamera.updateProjectionMatrix();
+    this.carryCamera.aspect = aspect;
+    this.carryCamera.updateProjectionMatrix();
+    this.activeCamera.aspect = aspect;
+    this.activeCamera.fov = this.currentFov;
+    this.activeCamera.updateProjectionMatrix();
   }
 
   private handleResize() {
@@ -791,6 +804,7 @@ export class LibrarySceneController {
   }
 
   private handlePointerMove(e: PointerEvent) {
+    if (this.player?.firstPerson) return;
     if (this.activePointerId === e.pointerId) {
       const totalDx = e.clientX - this.pointerDownPos.x;
       const totalDy = e.clientY - this.pointerDownPos.y;
@@ -802,7 +816,11 @@ export class LibrarySceneController {
       if (this.pointerMoved) {
         const dx = e.clientX - this.pointerLastPos.x;
         const dy = e.clientY - this.pointerLastPos.y;
-        this.panCameraByPixels(dx, dy);
+        this.walkAround();
+        this.walkYaw -= dx * 0.004;
+        this.walkPitch = THREE.MathUtils.clamp(this.walkPitch - dy * 0.004, -1.32, 1.18);
+        this.placeWalkingCamera();
+        this.controls?.turn(Math.atan2(-Math.sin(this.walkYaw), -Math.cos(this.walkYaw)));
         this.pointerLastPos = { x: e.clientX, y: e.clientY };
       }
       return;
@@ -934,7 +952,7 @@ export class LibrarySceneController {
       // Ignore.
     }
     this.activePointerId = null;
-    if (!this.pointerMoved) {
+    if (!this.pointerMoved && !this.player?.firstPerson) {
       this.handleTap(e);
     }
   }
@@ -943,70 +961,6 @@ export class LibrarySceneController {
     if (this.activePointerId === e.pointerId) {
       this.activePointerId = null;
       this.pointerMoved = false;
-    }
-  }
-
-  private handleWheel(e: WheelEvent) {
-    if (this.player?.firstPerson) return;
-    e.preventDefault();
-    this.cameraGoal = null;
-    const factor = Math.exp(e.deltaY * 0.0012);
-    if (this.activeCamera === this.orthoCamera) {
-      this.currentOrthoWidth = Math.max(5.5, Math.min(22.0, this.currentOrthoWidth * factor));
-      this.updateCameraProjection();
-    } else {
-      const offset = this.perspCamera.position.clone().sub(this.currentTarget);
-      const dist = offset.length();
-      const nextDist = Math.max(.62, Math.min(10.0, dist * factor));
-      offset.setLength(nextDist);
-      this.perspCamera.position.copy(this.currentTarget).add(offset);
-      this.clampCameraInsideBounds();
-    }
-    this.needsRender = true;
-  }
-
-  private panCameraByPixels(dx: number, dy: number) {
-    const width = Math.max(1, this.container.clientWidth);
-    const scale =
-      this.activeCamera === this.orthoCamera
-        ? this.currentOrthoWidth / width
-        : (this.perspCamera.position.distanceTo(this.currentTarget) * 1.15) / width;
-
-    const right = new THREE.Vector3();
-    const up = new THREE.Vector3();
-    this.activeCamera.matrixWorld.extractBasis(right, up, new THREE.Vector3());
-    // Project pan onto horizontal floor plane so user never dives below the floorboards!
-    right.y = 0;
-    if (right.lengthSq() > 1e-6) right.normalize();
-    const bay = this.manifest.bays.find(b => b.id === this.focusedBayId);
-    const forwardFlat = new THREE.Vector3(-right.z, 0, right.x);
-
-    const delta = new THREE.Vector3()
-      .addScaledVector(right, -dx * scale)
-      .addScaledVector(forwardFlat, bay ? 0 : dy * scale);
-    if (bay) {
-      const y = this.currentTarget.y;
-      delta.y = THREE.MathUtils.clamp(y + dy * scale, bay.bounds.min[1], bay.bounds.max[1]) - y;
-    }
-
-    this.currentTarget.add(delta);
-    this.activeCamera.position.add(delta);
-    this.clampCameraInsideBounds();
-    this.needsRender = true;
-  }
-
-  private clampCameraInsideBounds() {
-    const eye = this.activeCamera.position;
-    const target = this.currentTarget;
-    const old = target.clone();
-    target.x = THREE.MathUtils.clamp(target.x,0,18.4);
-    target.z = THREE.MathUtils.clamp(target.z,-.95,12.85);
-    eye.add(target.clone().sub(old));
-    if (this.activeCamera === this.perspCamera) {
-      const before = eye.clone();
-      interior(eye);
-      target.add(eye.clone().sub(before));
-      this.activeCamera.lookAt(target);
     }
   }
 
@@ -1118,27 +1072,7 @@ export class LibrarySceneController {
         const t = 1 - (1 - rawT) ** 3;
         this.activeCamera.position.lerpVectors(this.cameraGoal.startPos, this.cameraGoal.endPos, t);
         this.currentTarget.lerpVectors(this.cameraGoal.startTarget, this.cameraGoal.endTarget, t);
-        this.currentOrthoWidth = THREE.MathUtils.lerp(
-          this.cameraGoal.startOrthoWidth,
-          this.cameraGoal.endOrthoWidth,
-          t,
-        );
         this.currentFov = THREE.MathUtils.lerp(this.cameraGoal.startFov, this.cameraGoal.endFov, t);
-        const goal = this.cameraGoal;
-        if (this.activeCamera === this.perspCamera) {
-          // Clear desk lamps and chair backs when crossing between low views.
-          const span = goal.startPos.distanceTo(goal.endPos);
-          if (goal.type === "persp" && goal.startPos.y < 5 && span > 2) {
-            this.activeCamera.position.y += 1.55 * Math.sin(Math.PI*t);
-            interior(this.activeCamera.position);
-          }
-          if (goal.type === "ortho") {
-            const aspect = this.perspCamera.aspect;
-            const halfH = goal.endOrthoWidth / (2*Math.min(aspect, this.activeViewId === "home" ? 1.38 : aspect));
-            const fov = THREE.MathUtils.radToDeg(2*Math.atan(halfH/goal.endPos.distanceTo(goal.endTarget)));
-            this.currentFov = THREE.MathUtils.lerp(goal.startFov,fov,t);
-          }
-        }
         this.activeCamera.lookAt(this.currentTarget);
         this.updateCameraProjection();
         this.needsRender = true;
@@ -1146,16 +1080,16 @@ export class LibrarySceneController {
       }
 
       const moved = this.controls?.step(this.activeCamera, dt);
-      if (moved && !this.cameraGoal && this.activeCamera === this.orthoCamera) {
-        const focus = new THREE.Vector3(moved.x,.8,moved.z);
-        const screen = focus.clone().project(this.activeCamera);
-        if (Math.abs(screen.x) > .68 || Math.abs(screen.y) > .57) {
-          const delta = focus.sub(this.currentTarget).multiplyScalar(1-Math.exp(-5*dt));
-          delta.y = 0;
-          this.activeCamera.position.add(delta);
-          this.currentTarget.add(delta);
-          this.needsRender = true;
-        }
+      if (moved && this.activeViewId === "walking") {
+        this.placeWalkingCamera();
+        this.reportSeatAvailability();
+      }
+      this.carriedBook.visible = Boolean(this.player?.carrying && !this.player.firstPerson && this.activeViewId === "walking");
+      if (this.carriedBook.visible) {
+        const sway = this.reducedMotion || !moved ? 0 : Math.sin(now / 100) * 0.006;
+        const y = -0.21 + sway;
+        if (this.carriedBook.position.y !== y) this.needsRender = true;
+        this.carriedBook.placeInView(this.activeCamera.aspect, y);
       }
       if (this.bookRenderer.animate(dt, this.reducedMotion)) this.needsRender = true;
       if (this.readerManager?.setView(this.activeCamera)) this.needsRender = true;
@@ -1167,8 +1101,17 @@ export class LibrarySceneController {
 
       if (this.needsRender) {
         const t0 = performance.now();
-        this.scene.fog = this.activeCamera === this.orthoCamera ? null : this.fog;
+        this.scene.fog = this.fog;
         this.renderer.render(this.scene, this.activeCamera);
+        // The hands and book have their own depth buffer so a nearby shelf cannot clip through them.
+        if (this.carriedBook.visible) {
+          this.renderer.autoClear = false;
+          this.renderer.info.autoReset = false;
+          this.renderer.clearDepth();
+          this.renderer.render(this.carryScene, this.carryCamera);
+          this.renderer.info.autoReset = true;
+          this.renderer.autoClear = true;
+        }
         if (this.deskStartedAt !== null && !this.cameraGoal) {
           this.deskStartedAt = null;
           this.callbacks.onDeskReady?.();
@@ -1200,10 +1143,16 @@ export class LibrarySceneController {
     dom.removeEventListener("pointerup", this.boundPointerUp);
     dom.removeEventListener("pointercancel", this.boundPointerCancel);
     dom.removeEventListener("pointerleave", this.boundPointerLeave);
-    dom.removeEventListener("wheel", this.boundWheel);
     dom.removeEventListener("webglcontextlost", this.boundContextLost);
     dom.removeEventListener("webglcontextrestored", this.boundContextRestored);
 
+    this.enclosure.traverse(object => {
+      if (object instanceof THREE.Mesh) {
+        object.geometry.dispose();
+        object.material.dispose();
+      }
+    });
+    this.carriedBook.dispose();
     this.bookRenderer.dispose();
     this.readerManager?.dispose();
 

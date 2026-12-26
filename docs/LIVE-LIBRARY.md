@@ -115,8 +115,8 @@ The GLBs contain embedded images. Three.js uses fetch on blob URLs to decode tho
 ## 5. Fallback, Accessibility, and Catalog Integrity
 
 - **Zero Fake Books**: Every spine in the 3D room is built from the authorized `getShelfSnapshot` catalog via `buildLibraryCatalogLayout` (`src/features/library/layout.ts`). Empty spaces show empty shelves and a clear `"Add first book"` prompt.
-- **Overflow Beyond 1,780 Books**: Catalogs exceeding 1,780 volumes partition into numbered room sections (`Section 1/N`) with previous/next controls; every volume remains searchable in Find and Index.
-- **WebGL Fallback**: If WebGL is unavailable, context is permanently lost, or `room.glb`/`manifest.json` fails to load, the view falls back gracefully to the clean empty-room `poster.webp` with `"Retry library"`, `"Open Index"`, and `"Browse catalog"`. Clicking `"Open Index"` switches to Index for the current session only (`persist: false`) without overwriting the user's saved `shelf.view` preference.
+- Catalogs above 1,780 volumes use numbered room sections. Find searches every section.
+- Each space opens in the 3D library. If WebGL or room assets fail, the room poster stays visible. Choose **Retry library** to reload the scene or **Browse catalog** to open Find and access books without WebGL.
 - **Keyboard & Screen Readers**: Includes a `"Skip 3D room to catalog search"` link, semantic `<h1>` space heading, accessible Find/Bay/People/More sheets, and full preservation of existing shortcuts (`/` search, `v` view toggle, `Escape` close).
 
 ---

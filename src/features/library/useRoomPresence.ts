@@ -56,7 +56,7 @@ function isDocumentVisible(): boolean {
 
 /**
  * Workspace-level live room presence hook.
- * Survives book detail, PDF reader, Index, and modal transitions while inside a space.
+ * Survives book detail, PDF reader, and modal transitions while inside a space.
  * Only activity, public room pose and explicitly sent bubbles enter a lease.
  */
 export function useRoomPresence({

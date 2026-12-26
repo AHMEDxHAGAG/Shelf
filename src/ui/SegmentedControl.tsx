@@ -19,11 +19,7 @@ export interface SegmentedControlProps<T extends string> {
   className?: string;
 }
 
-/**
- * Shared segmented view switcher used consistently across the 3D Library HUD,
- * Index view, and Portfolio so navigation chrome keeps one height, radius,
- * surface treatment, and active state everywhere.
- */
+/** Shared segmented control for related views. */
 export function SegmentedControl<T extends string>({
   value,
   onChange,

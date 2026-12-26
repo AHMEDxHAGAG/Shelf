@@ -1,3 +1,5 @@
+import { createPortal } from "react-dom";
+import { RoomChat } from "./RoomChat";
 import { DeskReadyContext } from "./deskTransition";
 import { hasKeyboardOverlay, isEditableTarget } from "@/features/shortcuts/useGlobalShortcuts";
 import {
@@ -5,6 +7,7 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -17,15 +20,12 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
-  Compass,
   FolderOpen,
-  Home,
+  Footprints,
+  Minus,
   Keyboard,
   Library,
-  List,
   Mail,
-  MessageCircle,
-  Send,
   MapPin,
   MoreHorizontal,
   Pencil,
@@ -49,13 +49,14 @@ import {
 } from "@/features/shelf/readingStatus";
 import {
   SHELF_SORT_OPTIONS,
+  describeActiveShelfFilters,
   type ReaderFilter,
   type ShelfSort,
 } from "@/features/shelf/shelfQuery";
 import type { BookLaunchOrigin } from "@/features/shelf/types";
 import { ContinueReadingCard } from "@/features/shelf/ContinueReadingCard";
 import { formatClock } from "@/features/study/format";
-import { Avatar, BookCover, Button, SegmentedControl, SelectMenu } from "@/ui";
+import { Avatar, BookCover, Button, SelectMenu } from "@/ui";
 import { buildLibraryCatalogLayout } from "./layout";
 import type { LiveLibraryCanvasHandle } from "./LiveLibraryCanvas";
 import type { SceneHoverHint } from "./sceneController";
@@ -78,6 +79,7 @@ type Collection = components["schemas"]["Collection"];
 export type LibrarySheet = null | "bay" | "find" | "people" | "more";
 
 export interface LiveLibraryViewProps {
+  roomToolbar?: HTMLDivElement | null;
   readingBookId?: string | null;
   readingPanel?: ReactNode;
   onReadHere?: (id: string | null) => void;
@@ -92,8 +94,6 @@ export interface LiveLibraryViewProps {
   membersById: Readonly<Record<string, Member>>;
   presence: RoomPresenceValue;
   browsing: boolean;
-  indexView: boolean;
-  onViewChange: (next: "shelf" | "index", options?: { persist?: boolean }) => void;
   headingRef: RefObject<HTMLHeadingElement | null>;
   searchInputRef: RefObject<HTMLInputElement | null>;
   // Filters & sorting
@@ -176,8 +176,6 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     membersById,
     presence,
     browsing,
-    indexView,
-    onViewChange,
     headingRef,
     searchInputRef,
     query,
@@ -236,23 +234,22 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   } = props;
 
   const { readingBookId, onReadHere, onStandUp, panelResetTick, onRoomUnavailableChange } = props;
-  const [chatOpen, setChatOpen] = useState(false);
-  const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
-  const [chatError, setChatError] = useState(false);
+  const [heldBook, setHeldBook] = useState<{ id: string; resume: { bookId: string; chapterId: string | null } | null }>();
+  const [canSit, setCanSit] = useState(false);
+  const [walking, setWalking] = useState(false);
   const mySlot = membersById[currentUserId]?.room_slot ?? space.my_membership?.room_slot ?? null;
   const player = useMemo(() => ({
     id: currentUserId,
     slot: mySlot,
     reading: Boolean(readingBookId) || presence.myState === "reading",
     firstPerson: Boolean(readingBookId),
+    carrying: Boolean(heldBook),
     pdfReading: presence.pdfReading,
     serverTime: presence.serverTime,
-  }), [currentUserId, mySlot, presence.myState, presence.pdfReading, presence.serverTime, readingBookId]);
+  }), [currentUserId, mySlot, presence.myState, presence.pdfReading, presence.serverTime, readingBookId, heldBook]);
 
   const leaveDesk = useCallback(() => {
     presence.stopManualReading();
-    setActivePreset("home");
     setFocusedBayId(null);
     setFocusedBookId(null);
     if (onStandUp) onStandUp();
@@ -266,14 +263,12 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     if (!readingBookId) {
       if (prev) {
         presence.stopManualReading();
-        setActivePreset("home");
         setFocusedBayId(null);
         setFocusedBookId(null);
       }
       return;
     }
     setActiveSheet(null);
-    setChatOpen(false);
     setHoveredBookId(null);
     presence.startManualReading();
     const key = (event: KeyboardEvent) => {
@@ -290,12 +285,10 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     if (!panelResetTick) return;
     setActiveSheet(null);
     setSelectedReaderId(null);
-    setChatOpen(false);
     setHoveredBookId(null);
     setFocusedBayId(null);
     setFocusedBookId(null);
-    setActivePreset("home");
-    canvasRef.current?.goToPreset("home");
+    canvasRef.current?.walkAround();
   }, [panelResetTick]);
 
   const canvasRef = useRef<LiveLibraryCanvasHandle>(null);
@@ -308,7 +301,6 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const [retryKey, setRetryKey] = useState(0);
 
   const [section, setSection] = useState(0);
-  const [activePreset, setActivePreset] = useState<string>("home");
   const [focusedBayId, setFocusedBayId] = useState<string | null>(null);
   const [selectedRowId, setSelectedRowId] = useState<string>();
   const [focusedBookId, setFocusedBookId] = useState<string | null>(null);
@@ -384,25 +376,20 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
   useEffect(() => {
     setLocalSeat(undefined);
+    setHeldBook(undefined);
+    setWalking(false);
   }, [space.id]);
 
-  // Escape closes topmost in-room sheet first (and exits bay focus cleanly)
+  const shelfLauncherRef = useRef<HTMLButtonElement>(null);
+  // Escape closes a sheet without moving the player or changing the selected row.
   useEffect(() => {
     if (!browsing || !activeSheet) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && !e.repeat && !hasKeyboardOverlay(false)) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (activeSheet === "bay") {
-          setFocusedBayId(null);
-          setFocusedBookId(null);
-          setHoveredBookId(null);
-          setActivePreset("home");
-          canvasRef.current?.goToPreset("home");
-        }
-        setActiveSheet(null);
-        setSelectedReaderId(null);
-      }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.repeat || hasKeyboardOverlay(false)) return;
+      event.preventDefault();
+      setActiveSheet(null);
+      setSelectedReaderId(null);
+      if (activeSheet === "bay") shelfLauncherRef.current?.focus();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -426,6 +413,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     onRestoreHandled();
     const placement = layout.byBookId.get(lastClosedBookId);
     if (placement) {
+      setWalking(false);
+      setActiveSheet("bay");
       setSection(placement.address.section);
       setSelectedRowId(placement.address.rowId);
       setFocusedBayId(placement.address.bayId);
@@ -485,12 +474,13 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     return map;
   }, [allBooks]);
 
-  const activeBayBooks = useMemo(() => {
-    if (!activeBayEntry) return [];
-    return activeBayEntry.bookIds
-      .map((id) => cardsById.get(id))
-      .filter((c): c is Card => Boolean(c));
-  }, [activeBayEntry, cardsById]);
+  const rowBooks = useMemo(() => rows.map(row =>
+    (activeBayEntry?.bookIds ?? [])
+      .filter(id => layout?.byBookId.get(id)?.address.rowId === row.id)
+      .map(id => cardsById.get(id))
+      .filter((card): card is Card => Boolean(card))
+  ), [rows, activeBayEntry, layout, cardsById]);
+  const visibleBooks = rowBooks[rowIndex] ?? [];
 
   const hoveredBook = hoveredBookId ? cardsById.get(hoveredBookId) ?? null : null;
 
@@ -525,11 +515,11 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       const roomAvailable = sceneReady && !sceneError && !manifestError;
       if (roomAvailable) {
         setActiveSheet(null);
-        setChatOpen(false);
         setHoveredBookId(null);
       }
-      if (onReadHere && roomAvailable) {
-        onReadHere(bookId);
+      if (roomAvailable && mySlot !== null) {
+        setHeldBook({ id: bookId, resume: resumeTarget });
+        if (localSeat === undefined) canvasRef.current?.walkAround(true);
         return;
       }
       const placement = layout?.byBookId.get(bookId);
@@ -546,36 +536,38 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           : undefined;
       onSelectBook(bookId, origin, false, resumeTarget);
     },
-    [cardsById, layout, manifestError, onBookOpenSound, onReadHere, onSelectBook, reducedMotion, sceneReady, sceneError],
+    [cardsById, layout, manifestError, mySlot, localSeat, onBookOpenSound, onSelectBook, reducedMotion, sceneReady, sceneError],
   );
 
-  const handleGoHome = useCallback(() => {
-    setFocusedBayId(null);
+  const handleWalk = useCallback(() => {
+    setWalking(true);
     setFocusedBookId(null);
     setHoveredBookId(null);
-    setSelectedRowId(undefined);
-    setActivePreset("home");
-    setActiveSheet((cur) => (cur === "bay" ? null : cur));
-    setSelectedReaderId(null);
-    canvasRef.current?.goToPreset("home");
+    setActiveSheet((current) => current === "bay" ? null : current);
   }, []);
 
   const closeActiveSheet = useCallback(() => {
-    if (activeSheet === "bay") {
-      handleGoHome();
-      return;
-    }
     setActiveSheet(null);
     setSelectedReaderId(null);
-  }, [activeSheet, handleGoHome]);
+    if (activeSheet === "bay") shelfLauncherRef.current?.focus();
+  }, [activeSheet]);
 
-  const handleSelectPreset = useCallback((presetId: string) => {
-    setFocusedBayId(null);
-    setActivePreset(presetId);
-    canvasRef.current?.goToPreset(presetId);
-  }, []);
+  const openedAtSeat = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (localSeat === undefined) {
+      openedAtSeat.current = undefined;
+      return;
+    }
+    if (!heldBook || readingBookId || !browsing || openedAtSeat.current === localSeat) return;
+    openedAtSeat.current = localSeat;
+    if (onReadHere && !heldBook.resume) onReadHere(heldBook.id);
+    else onSelectBook(heldBook.id, undefined, false, heldBook.resume);
+  }, [browsing, heldBook, localSeat, onReadHere, onSelectBook, readingBookId]);
 
   const handleFocusBay = useCallback((bayId: string, openSheet = true, rowId?: string) => {
+    setWalking(false);
+    setHeldBook(undefined);
+    setHoveredBookId(null);
     setFocusedBayId(bayId);
     setFocusedBookId(null);
     const bay = manifest?.bays.find((b) => b.id === bayId);
@@ -584,7 +576,6 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       : undefined;
     const targetRowId = rowId ?? topRowId;
     setSelectedRowId(targetRowId);
-    setActivePreset(`bay:${bayId}`);
     if (openSheet) setActiveSheet("bay");
     canvasRef.current?.focusBay(bayId, targetRowId);
   }, [manifest]);
@@ -595,42 +586,49 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     const key = `${space.id}:${retryKey}`;
     if (!sceneReady || !allBooks || !primaryOccupiedBay || openedCanvas.current === key) return;
     openedCanvas.current = key;
-    if (!browsing || readingBookId || lastClosedBookId || focusedBayId || activeSheet || activePreset !== "home") return;
+    if (!browsing || readingBookId || lastClosedBookId || focusedBayId || activeSheet || walking) return;
     const bayId = primaryOccupiedBay.bay.id;
     setFocusedBayId(bayId);
     setSelectedRowId(rows[0]?.id);
-    setActivePreset(`bay:${bayId}`);
+    setActiveSheet("bay");
     canvasRef.current?.focusBay(bayId, rows[0]?.id, true);
   }, [sceneReady, allBooks, primaryOccupiedBay, space.id, retryKey, browsing, readingBookId,
-    lastClosedBookId, focusedBayId, activeSheet, activePreset, rows]);
+    lastClosedBookId, focusedBayId, activeSheet, walking, rows]);
+
+  // Move keyboard focus after the next row has mounted, including empty rows.
+  const pendingRowFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!pendingRowFocus.current) return;
+    pendingRowFocus.current = false;
+    const selector = focusedBookId ? `[data-bay-book="${focusedBookId}"]` : '[data-row][aria-pressed="true"]';
+    const button = sheetRef.current?.querySelector<HTMLButtonElement>(selector);
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView?.({ block: "nearest" });
+  }, [focusedBookId, rowIndex]);
 
   const stepSelection = useCallback((dx: number, dy: number) => {
     const target = rows[rowIndex + dy];
-    if (!target || !layout || !focusedBayId) return;
-    const books = (activeBayEntry?.bookIds ?? [])
-      .map(id => layout.byBookId.get(id))
-      .filter(p => p?.address.rowId === target.id);
-    const current = books.findIndex(p => p?.bookId === focusedBookId);
+    if (!target || !focusedBayId) return;
+    const books = rowBooks[rowIndex + dy] ?? [];
+    const current = books.findIndex(book => book.id === focusedBookId);
     const index = dy
       ? Math.min(books.length - 1, selectedBook?.address.slotIndex ?? 0)
       : current < 0 ? (dx < 0 ? books.length - 1 : 0)
       : Math.min(books.length - 1, Math.max(0, current + dx));
-    const book = books[index];
+    const next = books[index]?.id ?? null;
+    if (!dy && next === focusedBookId) return;
+    pendingRowFocus.current = true;
     setSelectedRowId(target.id);
-    setFocusedBookId(book?.bookId ?? null);
-    canvasRef.current?.focusBay(focusedBayId, target.id);
-    if (book) {
-      const button = sheetRef.current?.querySelector<HTMLButtonElement>(`[data-bay-book="${book.bookId}"]`);
-      button?.focus({ preventScroll: true });
-      button?.scrollIntoView?.({ block: "nearest" });
-    }
-  }, [rows, rowIndex, layout, focusedBayId, activeBayEntry, focusedBookId, selectedBook]);
+    setFocusedBookId(next);
+    if (dy) canvasRef.current?.focusBay(focusedBayId, target.id);
+  }, [rows, rowIndex, focusedBayId, rowBooks, focusedBookId, selectedBook]);
 
   useEffect(() => {
-    if (!browsing || !focusedBayId || readingBookId || chatOpen || (activeSheet && activeSheet !== "bay")) return;
+    if (!browsing || !focusedBayId || readingBookId || activeSheet !== "bay") return;
     function navigate(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
           isEditableTarget(event.target) || hasKeyboardOverlay(false)) return;
+      if (!(event.target instanceof Element && event.target.closest("[data-library-bay]"))) return;
       const key = event.key;
       if (key === "Enter" || key === " ") {
         if (!focusedBookId || event.repeat ||
@@ -645,7 +643,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     }
     window.addEventListener("keydown", navigate);
     return () => window.removeEventListener("keydown", navigate);
-  }, [activeSheet, browsing, chatOpen, focusedBayId, focusedBookId, openBookFromRoom, readingBookId, stepSelection]);
+  }, [activeSheet, browsing, focusedBayId, focusedBookId, openBookFromRoom, readingBookId, stepSelection]);
 
   const handleStandUpFromSeat = useCallback(() => {
     canvasRef.current?.standUp?.();
@@ -656,6 +654,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   useEffect(() => {
     const bookId = props.returnToShelfBookId;
     if (!bookId || readingBookId || !layout) return;
+    setHeldBook(undefined);
     const placement = layout.byBookId.get(bookId);
     const targetBayId = placement?.address.bayId ?? layout.firstOccupiedBayId ?? manifest?.bays[0]?.id;
     const targetRowId = placement?.address.rowId;
@@ -686,9 +685,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const seatedWithoutBook =
     localSeat !== undefined &&
     !readingBookId &&
-    !focusedBayId &&
-    !activeSheet &&
-    !chatOpen;
+    !heldBook &&
+    !activeSheet;
 
   useEffect(() => {
     if (!browsing || !seatedWithoutBook) return;
@@ -717,11 +715,11 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     (bookId: string) => {
       const placement = layout?.byBookId.get(bookId);
       if (!placement) return;
+      setWalking(false);
       setSection(placement.address.section);
       setSelectedRowId(placement.address.rowId);
       setFocusedBayId(placement.address.bayId);
       setFocusedBookId(bookId);
-      setActivePreset(`bay:${placement.address.bayId}`);
       setActiveSheet("bay");
       canvasRef.current?.focusBook(placement);
     },
@@ -738,11 +736,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const handleLocateReader = useCallback((userId: string) => {
     setSelectedReaderId(userId);
     setActiveSheet("people");
-    const focused = canvasRef.current?.focusReader(userId);
-    if (focused) {
-      setFocusedBayId(null);
-      setActivePreset(`reader:${userId}`);
-    }
+    canvasRef.current?.focusReader(userId);
   }, []);
 
   const handleInteractiveAction = useCallback(
@@ -772,6 +766,146 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   }, [onRoomUnavailableChange, roomFailed]);
   const sectionRange = layout?.sectionRange(section);
   const totalBooksCount = allBooks?.length ?? 0;
+
+  const roomTools = (
+    <div className="library-hud-top" hidden={Boolean(readingBookId)}>
+      <div className="library-room-tools">
+        <div className="library-plaque library-title-card">
+          <h1 ref={headingRef} tabIndex={-1} dir="auto" className="sr-only">
+            {space.name}
+          </h1>
+          <div className="library-title-row">
+            <button
+              type="button"
+              ref={shelfLauncherRef}
+              onClick={() => {
+                if (activeSheet === "bay") return closeActiveSheet();
+                const bay = focusedBayEntry?.bay ?? primaryOccupiedBay?.bay;
+                if (bay) handleFocusBay(bay.id, true, row?.id);
+                else setActiveSheet("find");
+              }}
+              aria-expanded={activeSheet === "bay"}
+              aria-controls={activeSheet === "bay" ? "library-accessible-catalog" : undefined}
+              aria-label={focusedBayEntry && !walking ? `Focus ${focusedBayEntry.bay.label}` : "Open shelf"}
+              className="library-location-btn text-left font-medium text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              <Library size={14} aria-hidden="true" />
+              <span>Shelves</span>
+            </button>
+          </div>
+        </div>
+        {sceneReady && !roomFailed && (
+          <RoomChat key={space.id} presence={presence} members={membersById} currentUserId={currentUserId}
+            hidden={Boolean(readingBookId) || player.reading} />
+        )}
+      </div>
+
+      <div className="library-actions-cluster">
+        {/* Online presence & capacity counter */}
+        <button
+          type="button"
+          onClick={() => setActiveSheet((cur) => (cur === "people" ? null : "people"))}
+          aria-pressed={activeSheet === "people"}
+          className="library-plaque library-pill-btn focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          aria-label={`People in library: ${presence.onlineCount} online, ${totalMembersCount} of ${maxMembers} members`}
+        >
+          <span
+            aria-hidden="true"
+            className={`h-2 w-2 rounded-full ${
+              presence.status === "live"
+                ? "bg-accent"
+                : presence.status === "connecting"
+                  ? "bg-[var(--shelf-warning)]"
+                  : "bg-muted/60"
+            }`}
+          />
+          <span className="library-desktop-only tabular-nums">
+            {presence.status === "unavailable"
+              ? `${totalMembersCount}/${maxMembers} members`
+              : `${presence.onlineCount} online`}
+          </span>
+          <span className="md:hidden">{presence.onlineCount} online</span>
+        </button>
+
+        {/* Compact running Study Timer pill (visible on desktop & mobile whenever a session is active) */}
+        {hasActiveStudySession && (
+          <button
+            type="button"
+            onClick={onOpenStudy}
+            aria-label={`Study timer, ${formatClock(studyElapsedSeconds)}`}
+            title="Open Study timer"
+            className="library-plaque library-pill-btn border-accent/40 text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            {studyRunning ? (
+              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-accent animate-pulse" />
+            ) : (
+              <Timer size={14} aria-hidden="true" />
+            )}
+            <span className="font-mono text-xs font-semibold tabular-nums">
+              {formatClock(studyElapsedSeconds)}
+            </span>
+          </button>
+        )}
+
+        {/* Find a book */}
+        <button
+          type="button"
+          aria-label="Find a book"
+          aria-keyshortcuts="/ Control+k Meta+k"
+          aria-pressed={activeSheet === "find"}
+          onClick={(event) => {
+            const trigger = event.currentTarget;
+            const opening = activeSheet !== "find";
+            setActiveSheet(opening ? "find" : null);
+            if (opening) {
+              requestAnimationFrame(() => {
+                const active = document.activeElement;
+                if (active === document.body || active === trigger) {
+                  searchInputRef.current?.focus();
+                }
+              });
+            }
+          }}
+          className="library-plaque library-pill-btn library-desktop-only focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          <Search size={14} aria-hidden="true" />
+          <span>{hasFilters && filteredBooks ? `Find (${filteredBooks.length})` : "Find"}</span>
+        </button>
+
+        {/* Permission-aware Add book */}
+        {canAddBooks && (
+          <Button
+            size="sm"
+            variant="primary"
+            aria-label="Add Book"
+            onClick={openAdd}
+            className="library-desktop-only min-h-[2.35rem] rounded-lg px-3 text-xs font-semibold shadow-md"
+          >
+            <Plus size={14} aria-hidden="true" />
+            <span>Add book</span>
+          </Button>
+        )}
+
+        {/* Secondary tools under clearly labelled More menu */}
+        <button
+          type="button"
+          aria-label="More library tools"
+          aria-pressed={activeSheet === "more"}
+          onClick={() => setActiveSheet((cur) => (cur === "more" ? null : "more"))}
+          className="library-plaque library-pill-btn library-desktop-only relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          <MoreHorizontal size={15} aria-hidden="true" />
+          <span>More</span>
+          {(hasActivityUnread || studyRunning) && (
+            <span
+              aria-hidden="true"
+              className="h-2 w-2 rounded-full bg-accent"
+            />
+          )}
+        </button>
+      </div>
+    </div>
+  );
 
   return (
     <section
@@ -803,7 +937,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       />
 
       {/* Lazy-loaded Three.js WebGL room canvas */}
-      {!roomFailed && manifest && layout && !indexView && (
+      {!roomFailed && manifest && layout && (
         <Suspense fallback={null}>
           <LazyLiveLibraryCanvas
             key={`${space.id}:${retryKey}`}
@@ -814,6 +948,9 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             matchingBookIds={matchingBookIds}
             scopeKey={`${currentUserId}:${space.id}`}
             player={player}
+            carriedBookId={heldBook?.id}
+            onWalk={handleWalk}
+            onSeatAvailable={setCanSit}
             onPose={(pose) => {
               setLocalSeat(pose.seat);
               presence.updatePose?.(pose);
@@ -842,11 +979,11 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               setFocusedBayId(bayId);
               if (!bayId) {
                 setActiveSheet(null);
-                setActivePreset("home");
                 setFocusedBookId(null);
               }
               if (bayId) {
-                setActivePreset(`bay:${bayId}`);
+                setHeldBook(undefined);
+                setWalking(false);
                 setActiveSheet("bay");
               }
             }}
@@ -859,7 +996,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             onError={(msg) => setSceneError(msg)}
             onContextLost={(permanent) => {
               if (permanent) {
-                setSceneError("WebGL graphics context was lost. You can retry or switch to Index.");
+                setSceneError("WebGL graphics context was lost. You can retry or browse the catalog.");
               }
             }}
           />
@@ -935,167 +1072,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
       {/* Structured HUD overlay grid */}
       <div className="library-hud-layer">
-      {/* Top HUD Bar */}
-      <div className="library-hud-top">
-        <div className="library-plaque library-title-card">
-          <h1 ref={headingRef} tabIndex={-1} dir="auto" className="sr-only">
-            {space.name}
-          </h1>
-          <div className="library-title-row">
-            {focusedBayEntry ? (
-              <button
-                type="button"
-                onClick={() => handleFocusBay(focusedBayEntry.bay.id, true, row?.id)}
-                className="library-location-btn text-left font-medium text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                aria-label={`Focus ${focusedBayEntry.bay.label}`}
-              >
-                <MapPin size={13} className="shrink-0 text-accent" aria-hidden="true" />
-                <span className="truncate">{focusedBayEntry.bay.label}</span>
-              </button>
-            ) : (
-              <span className="text-xs font-medium text-ink">Library overview</span>
-            )}
-            <span className="shrink-0 text-xs font-medium text-muted tabular-nums">
-              {focusedBayEntry
-                ? `${focusedBayEntry.bookIds.length} ${focusedBayEntry.bookIds.length === 1 ? "book" : "books"}`
-                : allBooks
-                  ? `${totalBooksCount} ${totalBooksCount === 1 ? "book" : "books"}`
-                  : "Loading…"}
-            </span>
-          </div>
-        </div>
-
-        <div className="library-actions-cluster">
-          {/* Online presence & capacity counter */}
-          <button
-            type="button"
-            onClick={() => setActiveSheet((cur) => (cur === "people" ? null : "people"))}
-            aria-pressed={activeSheet === "people"}
-            className="library-plaque library-pill-btn focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-            aria-label={`People in library: ${presence.onlineCount} online, ${totalMembersCount} of ${maxMembers} members`}
-          >
-            <span
-              aria-hidden="true"
-              className={`h-2 w-2 rounded-full ${
-                presence.status === "live"
-                  ? "bg-accent"
-                  : presence.status === "connecting"
-                    ? "bg-[var(--shelf-warning)]"
-                    : "bg-muted/60"
-              }`}
-            />
-            <span className="tabular-nums">
-              {presence.status === "unavailable"
-                ? `${totalMembersCount}/${maxMembers} members`
-                : `${presence.onlineCount} online · ${totalMembersCount}/${maxMembers} members`}
-            </span>
-          </button>
-
-          {/* Compact running Study Timer pill (visible on desktop & mobile whenever a session is active) */}
-          {hasActiveStudySession && (
-            <button
-              type="button"
-              onClick={onOpenStudy}
-              aria-label={`Study timer, ${formatClock(studyElapsedSeconds)}`}
-              title="Open Study timer"
-              className="library-plaque library-pill-btn border-accent/40 text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-            >
-              {studyRunning ? (
-                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-accent animate-pulse" />
-              ) : (
-                <Timer size={14} aria-hidden="true" />
-              )}
-              <span className="font-mono text-xs font-semibold tabular-nums">
-                {formatClock(studyElapsedSeconds)}
-              </span>
-            </button>
-          )}
-
-          {/* Library / Index switch (directly accessible on both desktop and mobile) */}
-          <SegmentedControl
-            ariaLabel="Collection view"
-            surface="floating"
-            value={indexView ? "index" : "shelf"}
-            onChange={(next) => onViewChange(next)}
-            options={[
-              {
-                value: "shelf",
-                label: "Library",
-                ariaLabel: "Library view",
-                icon: <Library size={14} aria-hidden="true" />,
-                keyShortcuts: "v",
-                hideLabelOnMobile: true,
-              },
-              {
-                value: "index",
-                label: "Index",
-                ariaLabel: "Index view",
-                icon: <List size={14} aria-hidden="true" />,
-                keyShortcuts: "v",
-                hideLabelOnMobile: true,
-              },
-            ]}
-          />
-
-          {/* Find a book */}
-          <button
-            type="button"
-            aria-label="Find a book"
-            aria-keyshortcuts="/ Control+k Meta+k"
-            aria-pressed={activeSheet === "find"}
-            onClick={(event) => {
-              const trigger = event.currentTarget;
-              const opening = activeSheet !== "find";
-              setActiveSheet(opening ? "find" : null);
-              if (opening) {
-                requestAnimationFrame(() => {
-                  const active = document.activeElement;
-                  if (active === document.body || active === trigger) {
-                    searchInputRef.current?.focus();
-                  }
-                });
-              }
-            }}
-            className="library-plaque library-pill-btn library-desktop-only focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-          >
-            <Search size={14} aria-hidden="true" />
-            <span>{hasFilters && filteredBooks ? `Find (${filteredBooks.length})` : "Find"}</span>
-          </button>
-
-          {/* Permission-aware Add book */}
-          {canAddBooks && (
-            <Button
-              size="sm"
-              variant="primary"
-              aria-label="Add Book"
-              onClick={openAdd}
-              className="library-desktop-only min-h-[2.35rem] rounded-lg px-3 text-xs font-semibold shadow-md"
-            >
-              <Plus size={14} aria-hidden="true" />
-              <span>Add book</span>
-            </Button>
-          )}
-
-          {/* Secondary tools under clearly labelled More menu */}
-          <button
-            type="button"
-            aria-label="More library tools"
-            aria-pressed={activeSheet === "more"}
-            onClick={() => setActiveSheet((cur) => (cur === "more" ? null : "more"))}
-            className="library-plaque library-pill-btn library-desktop-only relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-          >
-            <MoreHorizontal size={15} aria-hidden="true" />
-            <span>More</span>
-            {(hasActivityUnread || studyRunning) && (
-              <span
-                aria-hidden="true"
-                className="h-2 w-2 rounded-full bg-accent"
-              />
-            )}
-          </button>
-        </div>
-      </div>
-
+        {props.roomToolbar ? createPortal(roomTools, props.roomToolbar) : roomTools}
       {/* Middle HUD slot: Active-filter chip + Fallback / Error Banner */}
       <div className="library-hud-middle gap-2">
         {hasFilters && (
@@ -1106,21 +1083,12 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           >
             <span className="truncate font-medium">
               {(() => {
-                const parts: string[] = [];
+                const parts = describeActiveShelfFilters(
+                  { query, statusFilter, readerFilter, noChaptersOnly }, membersById,
+                );
                 const activeCol = collections.find((c) => c.id === collectionFilter);
                 if (activeCol) parts.push(`Collection: ${activeCol.name}`);
                 if (tagFilter !== "all") parts.push(`#${tagFilter}`);
-                if (statusFilter !== "all") {
-                  parts.push(
-                    statusFilter === "untracked"
-                      ? "Not tracking"
-                      : READING_STATUS_META[statusFilter].label,
-                  );
-                }
-                if (readerFilter === "active") parts.push("Active readers");
-                else if (readerFilter !== "all") parts.push(membersById[readerFilter]?.profile.display_name ?? "Member");
-                if (noChaptersOnly) parts.push("No chapters");
-                if (query.trim()) parts.push(`“${query.trim()}”`);
                 const matchLabel = filteredBooks ? `${filteredBooks.length} ${filteredBooks.length === 1 ? "match" : "matches"}` : "";
                 return parts.length > 0 ? `${parts.join(" · ")}${matchLabel ? ` (${matchLabel})` : ""}` : matchLabel || "Filtered";
               })()}
@@ -1152,9 +1120,6 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               <Button size="sm" variant="primary" onClick={handleRetryLibrary}>
                 <RefreshCw size={13} aria-hidden="true" /> Retry library
               </Button>
-              <Button size="sm" variant="secondary" onClick={() => onViewChange("index", { persist: false })}>
-                <List size={13} aria-hidden="true" /> Open Index
-              </Button>
               <Button
                 size="sm"
                 variant="ghost"
@@ -1169,11 +1134,11 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
       {/* Bottom HUD row: left controls, center hover caption, right empty prompt / room chat */}
       <div className="library-hud-bottom">
-      {/* Bottom-left quiet corner: Resume + Authored Viewpoints + Section Pager */}
+      {/* Resume, section navigation and walking controls */}
       <div className="library-hud-bottom-left">
-        {continueReading && !focusedBayId && (
+        {continueReading && !heldBook && !activeSheet && (
           <ContinueReadingCard
-            floating
+            className={walking ? "library-desktop-only" : undefined}
             book={continueReading.book}
             meta={continueReading.meta}
             onOpen={() => {
@@ -1212,48 +1177,28 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           </div>
         )}
 
-        {/* Authored camera viewpoints */}
-        <div
-          role="group"
-          aria-label="Library viewpoints"
-          className="library-plaque library-viewpoints-bar library-desktop-only"
-        >
-          {(manifest?.cameras.presets ?? [
-            { id: "home", label: "Home" },
-            { id: "stacks", label: "Stacks" },
-            { id: "gallery", label: "Gallery" },
-            { id: "desks", label: "Desks" },
-            { id: "lounge", label: "Lounge" },
-          ]).map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              aria-pressed={activePreset === preset.id}
-              onClick={() =>
-                preset.id === "home" ? handleGoHome() : handleSelectPreset(preset.id)
-              }
-              className="library-viewpoint-btn focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-            >
-              {preset.id === "home" && <Home size={12} aria-hidden="true" />}
-              <span>{preset.label}</span>
-            </button>
-          ))}
-          {import.meta.env.DEV && (
-            <button
-              type="button"
-              aria-pressed={debugVisible}
-              onClick={() => setDebugVisible((v) => !v)}
-              className="library-viewpoint-btn text-[11px]"
-              title="Toggle 3D anchor & bay debug overlay (dev only)"
-            >
-              <Compass size={12} aria-hidden="true" />
-              <span>Debug</span>
-            </button>
-          )}
-        </div>
+        {sceneReady && !roomFailed && (
+          <div className={`library-plaque library-walk-controls ${!walking || heldBook || canSit ? "library-desktop-only" : ""}`} aria-label="Room controls">
+            {!walking && (
+              <button type="button" className="library-pill-btn" onClick={() => canvasRef.current?.walkAround(true)}>
+                <Footprints size={15} aria-hidden="true" /> Walk
+              </button>
+            )}
+            {walking && !activeSheet && (
+              <div className="library-walk-help">
+                <span className="library-desktop-only">WASD or arrows · Drag to look</span>
+                <span className="library-touch-tip">Tap the floor to walk · Drag to look</span>
+              </div>
+            )}
+            {import.meta.env.DEV && (
+              <button type="button" className="library-pill-btn" aria-pressed={debugVisible}
+                onClick={() => setDebugVisible(value => !value)}>Debug</button>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Hovered spine caption in close bay view OR overview interactive landmark caption */}
+      {/* Book and landmark captions */}
       {hoveredBook && (!activeSheet || activeSheet === "bay") ? (
         <div className="library-plaque library-hover-caption" role="status" aria-live="polite">
           <p dir="auto" className="truncate font-serif text-sm font-semibold text-ink">
@@ -1294,35 +1239,32 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               </Button>
             )}
           </aside>
-        ) : sceneReady && !player.reading && !activeSheet ? (
-          <div className="library-chat library-plaque">
-            {!chatOpen ? (
-              <button type="button" onClick={() => setChatOpen(true)} aria-label="Chat in this library" title="Visible to active space members for 10 seconds">
-                <MessageCircle size={16} /> Chat
-              </button>
-            ) : (
-              <form onSubmit={async event => {
-                event.preventDefault();
-                if (!draft.trim() || sending) return;
-                setSending(true);
-                const sent = await presence.sendMessage?.(draft);
-                setSending(false);
-                setChatError(!sent);
-                if (sent) { setDraft(""); setChatOpen(false); }
-              }}>
-                <input autoFocus dir="auto" maxLength={160} value={draft} disabled={sending}
-                  placeholder="Message the room" aria-label="Message the room"
-                  onKeyDown={event => { if (event.key === "Escape") setChatOpen(false); }}
-                  onChange={event => { setChatError(false); setDraft(event.target.value); }} />
-                <button type="submit" aria-label="Send" disabled={!draft.trim() || sending}><Send size={16} /></button>
-                <button type="button" aria-label="Close chat" onClick={() => setChatOpen(false)}><X size={16} /></button>
-                {chatError && <span role="alert">Couldn’t send. Try again in a few seconds.</span>}
-              </form>
-            )}
-          </div>
         ) : null}
       </div>
       </div>
+
+      {(heldBook || (walking && canSit)) && !activeSheet && !readingBookId && (
+        <section className="library-plaque library-carry-hud" aria-label={heldBook ? "Held book" : "Chair nearby"}>
+          {heldBook && (
+            <>
+              <BookOpen size={18} aria-hidden="true" className="shrink-0 text-accent" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold text-ink" dir="auto">{cardsById.get(heldBook.id)?.title}</p>
+                <p className="text-xs text-muted">{canSit ? "Desk available" : <>
+                  <span className="library-desktop-only">Take this book to a desk</span>
+                  <span className="library-touch-tip">Tap the floor to walk · Drag to look</span>
+                </>}</p>
+              </div>
+              <button type="button" className="library-pill-btn" aria-label="Put book back" onClick={() => setHeldBook(undefined)}>
+                <X size={15} aria-hidden="true" />
+              </button>
+            </>
+          )}
+          {canSit && <Button type="button" size="sm" variant="primary" onClick={() => canvasRef.current?.useSeat()}>
+            Sit <kbd className="library-desktop-only text-[10px]">E</kbd>
+          </Button>}
+        </section>
+      )}
 
       {/* Contextual Side / Bottom Sheet */}
       {activeSheet && (
@@ -1338,6 +1280,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   ? "People in this library"
                   : "Library tools"
           }
+          data-library-bay={activeSheet === "bay" ? "" : undefined}
           className="library-plaque library-sheet"
         >
           <div className="library-sheet-header">
@@ -1360,15 +1303,11 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               )}
             </div>
             {activeSheet === "bay" ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={handleGoHome}
-                aria-label="Back to room"
-                className="shrink-0"
-              >
-                <ArrowLeft size={13} aria-hidden="true" /> Room
-              </Button>
+              <div className="flex shrink-0">
+                <button type="button" className="library-icon" aria-label="Prev bay" title="Previous bay" onClick={() => handleStepBay(-1)}><ChevronLeft size={17} /></button>
+                <button type="button" className="library-icon" aria-label="Next bay" title="Next bay" onClick={() => handleStepBay(1)}><ChevronRight size={17} /></button>
+                <button type="button" className="library-icon" aria-label="Minimize shelf" title="Minimize shelf" onClick={closeActiveSheet}><Minus size={17} /></button>
+              </div>
             ) : (
               <button
                 type="button"
@@ -1381,70 +1320,55 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             )}
           </div>
 
-          <div className="library-sheet-body space-y-3">
-            {/* BAY INSPECTOR SHEET */}
+          {activeSheet === "bay" && (
+            <div className="library-row-picker" role="group" aria-label="Shelf row">
+              <span className="text-xs font-medium text-muted">Row</span>
+              {rows.map((item, index) => {
+                const count = rowBooks[index]?.length ?? 0;
+                const label = `Row ${index + 1}, ${count} ${count === 1 ? "book" : "books"}`;
+                return (
+                  <button key={item.id} type="button" className="library-icon" data-row={index + 1}
+                    aria-label={label} title={label} aria-pressed={item === row}
+                    onClick={() => {
+                      if (focusedBayId && item !== row) handleFocusBay(focusedBayId, true, item.id);
+                    }}>
+                    {index + 1}
+                    {count > 0 && <span aria-hidden="true" />}
+                  </button>
+                );
+              })}
+              {canAddBooks && <button className="library-icon ml-auto" type="button" aria-label="Add volume"
+                title={`Add a book to row ${rowIndex + 1}`} onClick={openAdd}><Plus size={17} /></button>}
+            </div>
+          )}
+          <div className="library-sheet-body space-y-3" key={activeSheet === "bay" ? row?.id : activeSheet}>
             {activeSheet === "bay" && (
               <>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Button size="sm" variant="secondary" aria-label="Prev bay" onClick={() => handleStepBay(-1)}>
-                    <ChevronLeft size={14} aria-hidden="true" /> <span className="hidden sm:inline">Prev bay</span>
-                  </Button>
-                  <Button size="sm" variant="secondary" aria-label="Next bay" onClick={() => handleStepBay(1)}>
-                    <span className="hidden sm:inline">Next bay</span> <ChevronRight size={14} aria-hidden="true" />
-                  </Button>
-                  {canAddBooks && activeBayBooks.length > 0 && (
-                    <Button size="sm" variant="secondary" onClick={openAdd} className="ml-auto">
-                      <Plus size={13} aria-hidden="true" /> Add volume
-                    </Button>
-                  )}
-                </div>
-
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-line/70 bg-canvas/45 px-2 py-1.5">
-                  <Button size="sm" variant="ghost" disabled={rowIndex <= 0} onClick={() => stepSelection(0, -1)}>↑ Up</Button>
-                  <span aria-live="polite" className="text-xs font-medium text-muted tabular-nums">Row {rowIndex + 1} of {rows.length}</span>
-                  <Button size="sm" variant="ghost" disabled={rowIndex >= rows.length - 1} onClick={() => stepSelection(0, 1)}>↓ Down</Button>
-                </div>
-                {activeBayBooks.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-line bg-canvas/55 p-4 text-center space-y-2.5">
-                    <p className="font-serif text-sm text-ink">This bay is open for new volumes</p>
-                    {canAddBooks && (
-                      <Button size="sm" variant="primary" onClick={openAdd}>
-                        <Plus size={14} aria-hidden="true" /> Add volume
-                      </Button>
-                    )}
+                {visibleBooks.length === 0 ? (
+                  <div className="py-6 text-center space-y-3">
+                    <p className="font-serif text-base text-ink">Row {rowIndex + 1} is empty</p>
+                    {canAddBooks && <Button size="sm" variant="primary" onClick={openAdd}>
+                      <Plus size={14} aria-hidden="true" /> Add a book here
+                    </Button>}
                   </div>
                 ) : (
-                  <ul className="space-y-1.5" aria-label={`Books in ${activeBayEntry?.bay.label ?? "bay"}`}>
-                    {activeBayBooks.map((book) => {
+                  <ul className="library-volumes" aria-label={`Books in ${activeBayEntry?.bay.label ?? "bay"}, row ${rowIndex + 1}`}>
+                    {visibleBooks.map((book) => {
                       const dimmed = matchingBookIds !== null && !matchingBookIds.has(book.id);
                       const mine = book.readers.find((r) => r.user_id === currentUserId);
                       const myStatus = mine ? resolveReadingStatus(mine) : null;
-                      const bookPlacement = layout?.byBookId.get(book.id);
-                      const bookRowIndex = bookPlacement ? rows.findIndex((r) => r.id === bookPlacement.address.rowId) : -1;
-                      const focusBookRow = () => {
-                        const nextRowId = bookPlacement?.address.rowId;
-                        if (nextRowId && nextRowId !== selectedRowId) {
-                          setSelectedRowId(nextRowId);
-                          if (focusedBayId) canvasRef.current?.focusBay(focusedBayId, nextRowId);
-                        }
-                      };
                       return (
                         <li key={book.id}>
                           <button
                             type="button"
-                            onMouseEnter={() => {
-                              setHoveredBookId(book.id);
-                              focusBookRow();
-                            }}
+                            onMouseEnter={() => setHoveredBookId(book.id)}
                             onMouseLeave={() => setHoveredBookId((cur) => (cur === book.id ? null : cur))}
                             data-bay-book={book.id}
                             aria-current={book.id === focusedBookId || undefined}
-                            onFocus={() => {
-                              setFocusedBookId(book.id);
-                              focusBookRow();
-                            }}
+                            onFocus={() => setFocusedBookId(book.id)}
+                            title={`Pick up ${book.title}`}
                             onClick={() => openBookFromRoom(book.id)}
-                            className={`flex w-full items-center gap-3 rounded-xl border border-line/80 bg-canvas/65 p-2 text-left transition-colors hover:border-accent/60 hover:bg-canvas focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                            className={`flex w-full items-center gap-3 rounded-lg p-2 text-left transition-colors hover:bg-canvas focus-visible:outline-2 focus-visible:outline-accent ${
                               dimmed ? "opacity-45" : ""
                             }`}
                           >
@@ -1464,11 +1388,6 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                                 {book.author && (
                                   <span dir="auto" className="truncate">{book.author}</span>
                                 )}
-                                {bookRowIndex >= 0 && (
-                                  <span className="shrink-0 rounded bg-surface/80 px-1.5 py-0.5 text-[10px] font-medium text-muted tabular-nums">
-                                    Row {bookRowIndex + 1}
-                                  </span>
-                                )}
                               </span>
                               {myStatus && (
                                 <span className="mt-0.5 inline-block text-[11px] font-medium text-accent">
@@ -1476,7 +1395,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                                 </span>
                               )}
                             </span>
-                            <BookOpen size={15} className="shrink-0 text-muted" aria-hidden="true" />
+                            <span className="library-pickup">Pick up</span>
                           </button>
                         </li>
                       );
@@ -1621,13 +1540,6 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                         Clear filters
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => onViewChange("index")}
-                      className="font-medium text-ink underline underline-offset-4"
-                    >
-                      Full Index
-                    </button>
                   </div>
                 </div>
 
@@ -1732,10 +1644,13 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                       <Button
                         size="sm"
                         variant="primary"
-                        onClick={presence.startManualReading}
+                        onClick={() => {
+                          canvasRef.current?.walkAround();
+                          setActiveSheet(null);
+                        }}
                         disabled={presence.pdfReading}
                       >
-                        Read here
+                        Walk in room
                       </Button>
                     )}
                   </div>
@@ -1993,15 +1908,6 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   </Button>
                 )}
                 <div className="my-2 border-t border-line" />
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="min-h-10 w-full justify-start gap-2.5 text-sm"
-                  onClick={() => onViewChange("index")}
-                >
-                  <List size={15} className="text-muted" aria-hidden="true" />
-                  <span>Switch to Index view</span>
-                </Button>
                 {!reducedMotion && (
                   <Button
                     size="sm"
@@ -2074,11 +1980,11 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           </button>
           <button
             type="button"
-            onClick={handleGoHome}
+            onClick={() => walking ? shelfLauncherRef.current?.click() : canvasRef.current?.walkAround(true)}
             className="library-mobile-dock-btn"
           >
-            <Home size={17} aria-hidden="true" />
-            <span>Overview</span>
+            {walking ? <Library size={17} aria-hidden="true" /> : <Footprints size={17} aria-hidden="true" />}
+            <span>{walking ? "Shelf" : "Walk"}</span>
           </button>
           {canAddBooks ? (
             <button

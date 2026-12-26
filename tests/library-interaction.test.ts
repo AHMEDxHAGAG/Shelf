@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
 import { deskBookCamera, interior, readingCamera } from "@/features/library/atmosphere";
-import { LibraryBookRenderer } from "@/features/library/bookRenderer";
+import { getRowEndBookIds, LibraryBookRenderer } from "@/features/library/bookRenderer";
 import { buildLibraryCatalogLayout } from "@/features/library/layout";
 import { validateRoomManifest } from "@/features/library/manifest";
 import { direction, RoomWalk, seatPose } from "@/features/library/navigation";
@@ -119,7 +119,7 @@ it("projects E and plain text bubbles, stands on movement, and ignores typing", 
   };
   const key = (code: string) => window.dispatchEvent(new KeyboardEvent("keydown", { code, bubbles: true }));
   try {
-    controls.sync(player, [entry]);
+    controls.sync(player, [{ user_id: "friend", state: "browsing", slot: 1 }, { ...entry, user_id: "friend" }]);
     controls.tap(new THREE.Vector3(5.94, 0, 2.8892));
     for (let i = 0; i < 65; i++) controls.step(camera, 0.08);
     controls.project(camera);
@@ -132,7 +132,10 @@ it("projects E and plain text bubbles, stands on movement, and ignores typing", 
     expect(actions.publish.mock.lastCall?.[0].seat).toBeUndefined();
     key("KeyE");
     bayFocused.mockReturnValue(true);
-    key("ArrowDown");
+    const shelfItem = document.createElement("button");
+    shelfItem.setAttribute("data-bay-book", "example");
+    host.append(shelfItem);
+    shelfItem.dispatchEvent(new KeyboardEvent("keydown", { code: "ArrowDown", bubbles: true }));
     expect(actions.publish.mock.lastCall?.[0].seat).toBe(0);
     bayFocused.mockReturnValue(false);
     key("ArrowDown");
@@ -210,6 +213,7 @@ it("swings hovered 3D books out toward the viewer with lit PBR covers and typogr
         version: "1",
         readers: [],
       },
+      { id: "last", title: "Last book", author: "Reader", cover: null, version: "1", readers: [] },
     ],
     manifest,
   );
@@ -218,7 +222,10 @@ it("swings hovered 3D books out toward the viewer with lit PBR covers and typogr
 
   const renderer = new LibraryBookRenderer();
   renderer.setMaxAnisotropy(8);
-  renderer.setPlacements([placement!], null);
+  renderer.setPlacements(layout.placements, null);
+  expect(getRowEndBookIds(layout.placements)).toEqual(new Set(["last"]));
+  const rowCover = renderer.group.getObjectByName("RowEndCover_last");
+  expect(rowCover?.visible).toBe(true);
 
   const beforeMatrix = new THREE.Matrix4();
   renderer.pickTarget.getMatrixAt(0, beforeMatrix);
@@ -247,8 +254,9 @@ it("swings hovered 3D books out toward the viewer with lit PBR covers and typogr
 
   // Front cover uses lit PBR MeshStandardMaterial with typographic fallback & high anisotropy
   const coverMesh = renderer.group.children.find(
-    (child): child is THREE.Mesh => child instanceof THREE.Mesh && child.geometry instanceof THREE.PlaneGeometry && !child.name.startsWith("SpineLabel_"),
+    (child): child is THREE.Mesh => child instanceof THREE.Mesh && child.geometry instanceof THREE.PlaneGeometry && !child.name,
   );
+  expect(rowCover?.visible).toBe(true);
   expect(coverMesh).toBeDefined();
   expect(coverMesh!.visible).toBe(true);
   expect(coverMesh!.material).toBeInstanceOf(THREE.MeshStandardMaterial);
@@ -267,4 +275,63 @@ it("swings hovered 3D books out toward the viewer with lit PBR covers and typogr
   expect((spineMesh!.material as THREE.MeshStandardMaterial).toneMapped).toBe(true);
 
   renderer.dispose();
+});
+
+it("publishes a held book flag while walking and sits only at a nearby free desk", () => {
+  const host = document.createElement("div");
+  const publish = vi.fn();
+  const actions = { publish, sync: vi.fn(), walkView: vi.fn(), readView: vi.fn(), stand: vi.fn() };
+  const readers = { move: vi.fn(), head: vi.fn() } as unknown as LibraryReaderManager;
+  const controls = new RoomControls(host, manifest, readers, actions);
+  const desk = manifest.seats.find(seat => seat.kind === "windsor")!;
+  const camera = new THREE.PerspectiveCamera();
+  const player = { id: "me", slot: 0, reading: false, firstPerson: false, carrying: true, serverTime: null };
+  try {
+    controls.sync(player, []);
+    expect(publish.mock.lastCall?.[0]).toMatchObject({ carrying: true });
+    expect(controls.pose?.seat).toBeUndefined();
+    expect(controls.useSeat()).toBe(false);
+    controls.tap(new THREE.Vector3(...desk.position));
+    for (let frame = 0; frame < 350 && controls.step(camera, 0.08); frame++) { /* follow the floor route */ }
+    expect(controls.canSit).toBe(true);
+    expect(Math.cos(publish.mock.lastCall?.[0].yaw)).toBeCloseTo(-1);
+    expect(controls.useSeat()).toBe(true);
+    expect(publish.mock.lastCall?.[0].seat).toBe(desk.slot);
+    expect(publish.mock.lastCall?.[0].carrying).toBeUndefined();
+    expect(actions.readView).not.toHaveBeenCalled();
+    controls.sync({ ...player, firstPerson: true, reading: true }, []);
+    expect(actions.readView).toHaveBeenLastCalledWith(desk);
+  } finally {
+    controls.dispose();
+  }
+});
+
+it("faces a free desk from the opening shelf and stays seated when W repeats", () => {
+  const actions = { publish: vi.fn(), sync: vi.fn(), walkView: vi.fn(), readView: vi.fn(), stand: vi.fn() };
+  const readers = { move: vi.fn() } as unknown as LibraryReaderManager;
+  const controls = new RoomControls(document.createElement("div"), manifest, readers, actions);
+  const player = { id: "me", slot: 0, reading: false, firstPerson: false, carrying: true, serverTime: null };
+  const camera = new THREE.PerspectiveCamera();
+  const key = (code: string, repeat = false) =>
+    window.dispatchEvent(new KeyboardEvent("keydown", { code, repeat, bubbles: true }));
+  try {
+    controls.sync(player, []);
+    controls.spawnAtShelf({ x: 2.17, z: 1.4 }, Math.PI);
+    const yaw = controls.deskBearing!;
+    camera.lookAt(Math.sin(yaw), 0, Math.cos(yaw));
+    key("KeyW");
+    for (let frame = 0; frame < 120 && !controls.canSit; frame++) controls.step(camera, 1 / 60);
+    expect(controls.canSit).toBe(true);
+    key("KeyE");
+    const seat = controls.pose?.seat;
+    expect(seat).toBeDefined();
+    key("KeyW", true);
+    expect(controls.step(camera, 0.08)).toBeUndefined();
+    expect(controls.pose?.seat).toBe(seat);
+    controls.spawnAtShelf({ x: 2.17, z: 1.4 }, Math.PI);
+    controls.sync(player, [{ user_id: "friend", slot: seat!, state: "reading" }]);
+    expect(controls.deskBearing).not.toBeCloseTo(yaw);
+  } finally {
+    controls.dispose();
+  }
 });

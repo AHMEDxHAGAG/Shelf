@@ -43,6 +43,8 @@ it("maps upright portraits to both sides of the thin reader head", async () => {
     expect(uv.getY(i)).toBeCloseTo(0.5 - position.getY(i) / 0.44);
   }
   expect(sides).toEqual(new Set([-1, 1]));
+  face.geometry.computeBoundingBox();
+  expect(face.geometry.boundingBox!.getSize(new THREE.Vector3()).z).toBeLessThan(0.020);
 });
 
 it("places a mitten against a real binding in every bay, even with one book", async () => {

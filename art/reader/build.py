@@ -217,9 +217,9 @@ def panel(name,m,profiles,uv=False,uv_diameter=.440):
             layer.data[loop.index].uv=(.5+x/uv_diameter,.5+z/uv_diameter)
     return o
 
-# Sleek thin disc (~0.13m total depth, 0.25m radius) framed by a bold cartoon ink rim; no hat.
-panel('Keyline',ink,[(-.069,.219,.219),(-.068,.244,.244),(-.056,.252,.252),(-.022,.254,.254),(.022,.254,.254),(.056,.252,.252),(.068,.244,.244),(.069,.219,.219)])
-panel('Face',face,[(-.068,.220,.220)],True,.440)
+# Beveled frame around two portraits, under 2 cm deep on a 50 cm diameter.
+panel('Keyline',ink,[(-.009,.219,.219),(-.009,.244,.244),(-.006,.252,.252),(.006,.252,.252),(.009,.244,.244),(.009,.219,.219)])
+panel('Face',face,[(-.0094,.220,.220)],True,.440)
 
 # Curved sleeves and trousers use the same topology in both poses.
 def tube(points,radius,n=10):
