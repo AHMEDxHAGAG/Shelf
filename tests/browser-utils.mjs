@@ -35,7 +35,7 @@ export async function renderBrowser({ url, html, width = 760, height = 500, scre
     child.on("error", (error) => { spawnError = error; });
     const portFile = join(profile, "DevToolsActivePort");
     let port, endpoint;
-    for (let attempt = 0; attempt < 100; attempt += 1) {
+    for (let attempt = 0; attempt < 300; attempt += 1) {
       if (spawnError) throw spawnError;
       if (child.exitCode !== null) throw new Error(`Chromium did not start: ${stderr}`);
       try {

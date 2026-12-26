@@ -352,6 +352,33 @@ afterEach(() => {
 });
 
 describe("PrivatePdfReaderModal", () => {
+  it("dismisses the top control first and recognizes a bookmark on the facing page", async () => {
+    apiMock.getAnnotations.mockResolvedValueOnce({
+      pdf_id: samplePdf.id, version: "1", pages: {},
+      bookmarks: [{ page: 3, label: "Facing", created_at: "2026-12-24T00:00:00Z" }],
+    });
+    const close = vi.fn();
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} onClose={close} />);
+    const button = (name: RegExp) => screen.getByRole("button", { name });
+    await waitFor(() => expect(button(/pen tool/i)).toBeEnabled());
+    fireEvent.click(button(/^next$/i));
+    expect(button(/remove page bookmark/i)).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(button(/pen tool/i));
+    fireEvent.click(button(/personal bookmarks/i));
+    fireEvent.click(button(/more reader controls/i));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(button(/more reader controls/i)).toHaveAttribute("aria-expanded", "false");
+    expect(button(/personal bookmarks/i)).toHaveAttribute("aria-pressed", "true");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(button(/personal bookmarks/i)).toHaveAttribute("aria-pressed", "false");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(button(/pen tool/i)).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(button(/book & light settings/i));
+    fireEvent.pointerDown(document.body);
+    expect(button(/book & light settings/i)).toHaveAttribute("aria-expanded", "false");
+    expect(close).not.toHaveBeenCalled();
+  });
+
   it("persists RTL per book and reverses arrows while keeping Next and PageDown logical", async () => {
     const props = { spaceId: "s1", bookId: "b1", editionId: "e1", bookTitle: "Arabic", pdf: samplePdf, onClose: vi.fn() };
     const first = render(<PrivatePdfReaderModal {...props} />);
@@ -362,13 +389,13 @@ describe("PrivatePdfReaderModal", () => {
     expect(JSON.parse(localStorage.getItem("shelf.folio.appearance.v2.b1")!).readingDirection).toBe("rtl");
     fireEvent.keyDown(window, { key: "Escape" });
     fireEvent.keyDown(window, { key: "ArrowLeft" });
-    expect(screen.getByText(/page 3 of 10/i)).toBeInTheDocument();
+    expect(screen.getByText(/pages 2–3 of 10/i)).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "ArrowRight" });
     expect(screen.getByText(/page 1 of 10/i)).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "PageDown" });
-    expect(screen.getByText(/page 3 of 10/i)).toBeInTheDocument();
+    expect(screen.getByText(/pages 2–3 of 10/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^next$/i }));
-    expect(screen.getByText(/page 5 of 10/i)).toBeInTheDocument();
+    expect(screen.getByText(/pages 4–5 of 10/i)).toBeInTheDocument();
     first.unmount();
     const reopened = render(<PrivatePdfReaderModal {...props} />);
     await waitFor(() => expect(folioMock.lastAppearance.readingDirection).toBe("rtl"));
@@ -571,14 +598,14 @@ describe("PrivatePdfReaderModal", () => {
     });
     expect(syncSpy).not.toHaveBeenCalled();
 
-    // Navigate to page 3 -> should save once after 800ms.
+    // Navigate to the 2–3 spread -> should save once after 800ms.
     fireEvent.click(screen.getByRole("button", { name: /next/i }));
     await act(async () => {
       vi.advanceTimersByTime(850);
       await Promise.resolve();
     });
     expect(syncSpy).toHaveBeenCalledTimes(1);
-    expect(syncSpy).toHaveBeenCalledWith(3);
+    expect(syncSpy).toHaveBeenCalledWith(2);
 
     // Rerender with a brand-new inline onSyncPage function (simulating parent BookDetailDialog rerender).
     rerender(
@@ -826,7 +853,7 @@ describe("PrivatePdfReaderModal", () => {
     fireEvent.change(screen.getByLabelText(/search text in pdf/i), { target: { value: "keyword" } });
     fireEvent.click(screen.getByRole("button", { name: /^find$/i }));
     await waitFor(() => expect(screen.getByText(/match 1 of 1/i)).toBeInTheDocument());
-    expect(screen.getByText(/page 3 of 10/i)).toBeInTheDocument();
+    expect(screen.getByText(/pages 2–3 of 10/i)).toBeInTheDocument();
 
     // Zoom in and toggle reading loupe (auto-switches to 2D).
     fireEvent.click(screen.getByRole("button", { name: /zoom in/i }));
@@ -1110,7 +1137,7 @@ describe("PrivatePdfReaderModal", () => {
           total: 2,
           chapters: [
             { id: "ch-1", title: "Chapter 1", position: 0, start_page: 1 },
-            { id: "ch-2", title: "Chapter 2", position: 1, start_page: 3 },
+            { id: "ch-2", title: "Chapter 2", position: 1, start_page: 2 },
           ],
         }}
         onSyncPage={onSyncPage}
@@ -1122,13 +1149,13 @@ describe("PrivatePdfReaderModal", () => {
       await Promise.resolve();
     });
 
-    // Navigate forward across boundary into Chapter 2 (page 3).
+    // Navigate forward across boundary into Chapter 2 (spread 2–3).
     fireEvent.click(screen.getByRole("button", { name: /next/i }));
     await act(async () => {
       vi.advanceTimersByTime(850);
       await Promise.resolve();
     });
-    expect(onSyncPage).toHaveBeenCalledWith(3, { targetChapterId: "ch-2" });
+    expect(onSyncPage).toHaveBeenCalledWith(2, { targetChapterId: "ch-2" });
 
     // Navigate backward into Chapter 1 (page 1) -> surfaces confirmation instead of silently unchecking.
     fireEvent.click(screen.getByRole("button", { name: /previous/i }));

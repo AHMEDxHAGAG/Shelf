@@ -18,3 +18,18 @@ test("reader mobile header stays one row with accessible overflow at 360-480px",
     }
   } finally { server.stop(); }
 });
+
+test("portrait Folio pinch pans without turning, releases context and reopens", { timeout: 90_000 }, async () => {
+  const server = await startVite(5187);
+  try {
+    const result = browserResult(await renderBrowser({
+      url: server.url + "/tests/fixtures/folio-touch.html", width: 360, height: 740,
+    }));
+    assert.equal(result.error, undefined);
+    assert.equal(result.zoom, 1.5);
+    assert.equal(result.panning, true);
+    assert.deepEqual(result.turns, []);
+    assert.equal(result.lost, 1);
+    assert.equal(result.cleaned, true);
+  } finally { server.stop(); }
+});

@@ -1,3 +1,4 @@
+import { pageOf, pagesAt, spreadOf } from "./folio/leaves.js";
 import {
   useCallback,
   useEffect,
@@ -319,6 +320,8 @@ export default function PrivatePdfReaderModal({
   const [lighting, setLighting] = useState<LightingPreset>("daylight");
   const [appearance, setAppearance] = useState<FolioBookAppearance>(() => loadSavedAppearance(bookId));
   const [bookMenuOpen, setBookMenuOpen] = useState(false);
+  const [hintVisible, setHintVisible] = useState(true);
+  const moreTrigger = useRef<HTMLButtonElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [loupeEnabled, setLoupeEnabled] = useState(false);
@@ -469,10 +472,10 @@ export default function PrivatePdfReaderModal({
   );
   const activeChapterRef = useRef(activeChapter);
   activeChapterRef.current = activeChapter;
-  const isCurrentPageBookmarked = useMemo(
-    () => annotations.bookmarks.some((bm) => bm.page === page),
-    [annotations.bookmarks, page],
-  );
+  const spread = spreadOf(1, page);
+  const { left, right } = pagesAt(1, numPages, spread);
+  const isOpenPage = (n: number) => mode === "3d" ? n === left || n === right : n === page;
+  const isCurrentPageBookmarked = annotations.bookmarks.some(bm => isOpenPage(bm.page));
 
   const cancelActiveRenders = useCallback(async () => {
     const tasks = Array.from(activeTasksRef.current);
@@ -793,14 +796,16 @@ export default function PrivatePdfReaderModal({
       if (delta === 0) return;
       hasNavigatedRef.current = true;
       setPage((p) => {
-        const next = Math.max(1, Math.min(numPages, p + delta));
+        const next = mode === "3d"
+          ? pageOf(1, numPages, Math.min(spreadOf(1, numPages), spreadOf(1, p) + Math.sign(delta)))
+          : Math.max(1, Math.min(numPages, p + delta));
         if (next !== p) {
           triggerTurnAnimation(next > p ? 1 : -1);
         }
         return next;
       });
     },
-    [numPages, triggerTurnAnimation],
+    [mode, numPages, triggerTurnAnimation],
   );
 
   const jumpToPage = useCallback(
@@ -811,6 +816,21 @@ export default function PrivatePdfReaderModal({
     [numPages],
   );
 
+  useEffect(() => {
+    if (!bookMenuOpen && !moreOpen) return;
+    function outside(event: PointerEvent) {
+      if (!(event.target instanceof Element)) return;
+      if (!bookMenuRef.current?.contains(event.target) && !bookMenuTriggerRef.current?.contains(event.target)) {
+        setBookMenuOpen(false);
+      }
+      if (!event.target.closest("#reader-more-controls") && !moreTrigger.current?.contains(event.target)) {
+        setMoreOpen(false);
+      }
+    }
+    document.addEventListener("pointerdown", outside, true);
+    return () => document.removeEventListener("pointerdown", outside, true);
+  }, [bookMenuOpen, moreOpen]);
+
   // Capture Escape and keyboard navigation at window level.
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent) => {
@@ -818,11 +838,21 @@ export default function PrivatePdfReaderModal({
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
-        if (bookMenuOpen) { setBookMenuOpen(false); bookMenuTriggerRef.current?.focus(); }
-        else requestCloseRef.current();
+        if (bookMenuOpen) {
+          setBookMenuOpen(false);
+          const trigger = bookMenuTriggerRef.current;
+          (trigger?.closest(".hidden") && window.matchMedia?.("(max-width: 1023px)").matches
+            ? moreTrigger.current : trigger)?.focus();
+        }
+        else if (moreOpen) { setMoreOpen(false); moreTrigger.current?.focus(); }
+        else if (panel !== "none") {
+          if (panel === "search") cancelSearch();
+          setPanel("none");
+        } else if (tool !== "read") setTool("read");
+        else if (!event.repeat) requestCloseRef.current();
         return;
       }
-      if (bookMenuOpen) return;
+      if (bookMenuOpen || moreOpen) return;
       if (isEditableTarget(event.target)) return;
       if (event.key === "ArrowRight" || event.key === "PageDown") {
         event.preventDefault();
@@ -844,7 +874,7 @@ export default function PrivatePdfReaderModal({
     };
     window.addEventListener("keydown", onWindowKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", onWindowKeyDown, { capture: true });
-  }, [mode, numPages, navigate, jumpToPage, bookMenuOpen, appearance.readingDirection]);
+  }, [mode, numPages, navigate, jumpToPage, bookMenuOpen, moreOpen, panel, tool, appearance.readingDirection]);
 
   const handleDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Tab" || !dialogRef.current) return;
@@ -1290,11 +1320,12 @@ export default function PrivatePdfReaderModal({
 
   const handleToggleBookmark = () => {
     applyAnnotationMutation((prev) => {
-      const exists = prev.bookmarks.some((bm) => bm.page === page);
+      const exists = prev.bookmarks.find(bm => bm.page === page) ??
+        prev.bookmarks.find(bm => isOpenPage(bm.page));
       if (exists) {
         return {
           ...prev,
-          bookmarks: prev.bookmarks.filter((bm) => bm.page !== page),
+          bookmarks: prev.bookmarks.filter((bm) => bm.page !== exists.page),
         };
       }
       return {
@@ -1526,6 +1557,7 @@ export default function PrivatePdfReaderModal({
   };
 
   const togglePanel = (next: SidePanel) => {
+    setMoreOpen(false);
     setPanel((prev) => {
       if (prev === "search" && next !== "search") {
         cancelSearch();
@@ -1653,7 +1685,7 @@ export default function PrivatePdfReaderModal({
           >
             <Search className="h-4 w-4" aria-hidden="true" />
           </button>
-          <button type="button" aria-label="More reader controls" aria-controls="reader-more-controls" aria-expanded={moreOpen} onClick={() => { setMoreOpen((open) => !open); setBookMenuOpen(false); }} className={`rounded-lg px-2 lg:hidden ${chrome.btnIdle}`}>⋯</button>
+          <button ref={moreTrigger} type="button" aria-label="More reader controls" aria-controls="reader-more-controls" aria-expanded={moreOpen} onClick={() => { setMoreOpen((open) => !open); setBookMenuOpen(false); }} className={`rounded-lg px-2 lg:hidden ${chrome.btnIdle}`}>⋯</button>
           <div id="reader-more-controls" aria-label="Additional reader controls" className={`${moreOpen ? "flex" : "hidden"} absolute inset-x-2 top-full z-30 max-h-[75dvh] flex-wrap items-center gap-1 overflow-y-auto rounded-xl border p-2 shadow-xl lg:static lg:flex lg:max-h-none lg:flex-nowrap lg:overflow-visible lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none ${chrome.bar}`}>
           <button
             type="button"
@@ -1805,10 +1837,9 @@ export default function PrivatePdfReaderModal({
             </button>
           ) : null}
           {mode === "3d" ? (
-            <div className="relative">
               <button
                 type="button"
-                onClick={() => setBookMenuOpen((open) => !open)}
+                onClick={() => { setMoreOpen(false); setBookMenuOpen((open) => !open); }}
                 aria-label="Book & light settings"
                 ref={bookMenuTriggerRef}
                 aria-expanded={bookMenuOpen}
@@ -1820,7 +1851,9 @@ export default function PrivatePdfReaderModal({
                 <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
                 <span className="hidden sm:inline">Book &amp; light</span>
               </button>
-              {bookMenuOpen ? (
+          ) : null}
+          </div>
+          {mode === "3d" && bookMenuOpen ? (
                 <div
                   role="dialog"
                   ref={bookMenuRef}
@@ -1968,10 +2001,7 @@ export default function PrivatePdfReaderModal({
                     </div>
                   </div>
                 </div>
-              ) : null}
-            </div>
           ) : null}
-          </div>
           <Button
             size="sm"
             variant="ghost"
@@ -1979,10 +2009,7 @@ export default function PrivatePdfReaderModal({
               const nextMode = mode === "3d" ? "2d" : "3d";
               setBookMenuOpen(false);
               setMoreOpen(false);
-              if (nextMode === "3d") {
-                setTool("read");
-                setLoupeEnabled(false);
-              }
+              if (nextMode === "3d") setLoupeEnabled(false);
               setMode(nextMode);
             }}
             aria-label={mode === "3d" ? "2D mode" : "3D book"}
@@ -2008,6 +2035,8 @@ export default function PrivatePdfReaderModal({
         {/* Main reader stage */}
         <div
           className="relative flex flex-1 items-center justify-center overflow-hidden"
+          onPointerDownCapture={() => setHintVisible(false)}
+          onWheelCapture={() => setHintVisible(false)}
           onPointerDown={handleStagePointerDown}
           onPointerMove={handleStagePointerMove}
           onPointerUp={(e) => finishStagePointerDrag(e, false)}
@@ -2020,8 +2049,8 @@ export default function PrivatePdfReaderModal({
                 data-testid="pdf-reader-3d-mount"
                 className="h-full w-full touch-none"
               />
-              {!loading ? (
-                <div className={`pointer-events-none absolute bottom-14 left-1/2 -translate-x-1/2 rounded-full px-3 py-1 text-[11px] whitespace-nowrap ${chrome.hint}`}>
+              {!loading && hintVisible ? (
+                <div className={`pointer-events-none pointer-coarse:hidden max-w-[95%] truncate absolute bottom-16 left-1/2 -translate-x-1/2 rounded-full px-3 py-1 text-[11px] whitespace-nowrap ${chrome.hint}`}>
                   {tool !== "read"
                     ? "Drag on page to mark · Shift+drag to tilt · Scroll to zoom · Press 0 to reset"
                     : "Drag corners to turn · Shift+drag to tilt · Scroll or double-click to zoom · Press 0 to reset"}
@@ -2171,7 +2200,7 @@ export default function PrivatePdfReaderModal({
           {renderError && !error ? (
             <div
               role="alert"
-              className={`absolute bottom-4 left-1/2 -translate-x-1/2 rounded-lg border px-3 py-1.5 text-xs ${chrome.bannerWarn}`}
+              className={`absolute bottom-16 left-1/2 z-30 -translate-x-1/2 rounded-lg border px-3 py-1.5 text-xs ${chrome.bannerWarn}`}
             >
               {renderError}
             </div>
@@ -2464,7 +2493,7 @@ export default function PrivatePdfReaderModal({
         ) : null}
       </div>
 
-      <footer className={`flex min-h-10 flex-wrap items-center justify-center gap-4 border-t px-4 py-1.5 text-xs ${chrome.bar}`}>
+      <footer dir={appearance.readingDirection} className={`flex min-h-10 flex-wrap items-center justify-center gap-4 border-t px-4 py-1.5 text-xs ${chrome.bar}`}>
         <Button
           size="sm"
           variant="ghost"
@@ -2476,15 +2505,15 @@ export default function PrivatePdfReaderModal({
           <ChevronLeft className={`h-4 w-4 ${appearance.readingDirection === "rtl" ? "rotate-180" : ""}`} aria-hidden="true" />
           <span>Previous</span>
         </Button>
-        <span className={`tabular-nums ${chrome.muted}`}>
-          {mode === "3d" && page > 1 && page % 2 === 0 && page < numPages
-            ? `Pages ${page}–${page + 1} of ${numPages}`
+        <span dir="ltr" className={`tabular-nums ${chrome.muted}`}>
+          {mode === "3d" && left && right
+            ? `Pages ${left}–${right} of ${numPages}`
             : `Page ${page} of ${numPages}`}
         </span>
         <Button
           size="sm"
           variant="ghost"
-          disabled={page >= numPages || Boolean(error)}
+          disabled={(mode === "3d" ? spread >= spreadOf(1, numPages) : page >= numPages) || Boolean(error)}
           onClick={() => navigate(step)}
           aria-keyshortcuts={appearance.readingDirection === "rtl" ? "ArrowLeft" : "ArrowRight"}
           className={chrome.btnText}

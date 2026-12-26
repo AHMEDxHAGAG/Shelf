@@ -111,7 +111,6 @@ interface PageRecord {
   tex: THREE.CanvasTexture | null;
   height: number;
   pending: number;
-  annKey: string;
 }
 
 interface FitResult {
@@ -305,7 +304,7 @@ export class FolioBookView {
   isOpen = true;
 
   get zoomed(): boolean {
-    return this.zoomTarget > this.restZoom() * 1.05;
+    return this.zoomTarget > 1.01;
   }
 
   // Shelf integration state
@@ -328,7 +327,6 @@ export class FolioBookView {
     page: number;
     height: number;
     priority: number;
-    annKey: string;
     visit: object;
   }> = [];
   private renderRunning = false;
@@ -361,8 +359,7 @@ export class FolioBookView {
   private panTarget = new THREE.Vector2();
   private panVelX = { v: 0 };
   private panVelY = { v: 0 };
-  private soloSide: 0 | 1 = 1;
-  private aloneZoom = 0;
+  private pinching = false;
   private zoomSettleAt = 0;
   private lastReportedZoom = 1;
 
@@ -789,22 +786,10 @@ export class FolioBookView {
     return this.lightingPreset === "candle" || this.lightingPreset === "oil" || this.lightingPreset === "lamp";
   }
 
-  private restZoom(): number {
-    return this.solo && this.aloneZoom > 1 ? this.aloneZoom : 1;
-  }
-
+  // fullFit always measures the whole spread. Zoom is relative to that fit
+  // in both orientations, including the portrait turn-gesture threshold.
   private measureSoloMode() {
-    const W = this.app.width;
-    const H = this.app.height;
-    if (H > 1.05 * W) {
-      this.solo = true;
-      const singleW = this.d.Wp + this.d.ov + 1.0;
-      const openW = 2 * (this.d.Wp + this.d.ov + this.reach) + 1.0;
-      this.aloneZoom = clamp((openW / singleW) * 0.9, 1.35, 2.2);
-    } else {
-      this.solo = false;
-      this.aloneZoom = 0;
-    }
+    this.solo = this.app.height > 1.05 * this.app.width;
   }
 
   private fullFit(): FitResult {
@@ -1005,7 +990,7 @@ export class FolioBookView {
   }
 
   turnBy(delta: 1 | -1) {
-    if (this.disposed) return;
+    if (this.disposed || (delta > 0 && this.s >= spreadOf(this.d.from, this.d.pages))) return;
     if (prefersReducedMotion()) {
       const next = clamp(this.s + delta, 0, this.d.leaves);
       if (next !== this.s) {
@@ -1399,12 +1384,6 @@ export class FolioBookView {
   }
 
   // ---- Page rendering (Shelf authenticated Range PDFDocumentProxy) ----
-  private annKeyForPage(pageNum: number): string {
-    const strokes = this.annotations[String(pageNum)];
-    if (!strokes || strokes.length === 0) return "";
-    return `${strokes.length}:${strokes[strokes.length - 1]?.id ?? ""}`;
-  }
-
   private pageTexture(n: number): THREE.Texture {
     const rec = this.pages.get(n);
     if (rec?.tex) return rec.tex;
@@ -1415,14 +1394,13 @@ export class FolioBookView {
   private requestPage(n: number, priority = 2, height = this.texH) {
     if (this.disposed || !this.doc) return;
     if (n < firstInside(this.d.from) || n > this.d.pages) return;
-    const annKey = this.annKeyForPage(n);
     let rec = this.pages.get(n);
     if (!rec) {
-      rec = { tex: null, height: 0, pending: 0, annKey: "" };
+      rec = { tex: null, height: 0, pending: 0 };
       this.pages.set(n, rec);
     }
     const enough = height * 0.9;
-    if (rec.annKey === annKey && (rec.height >= enough || rec.pending >= enough)) {
+    if (rec.height >= enough || rec.pending >= enough) {
       return;
     }
     rec.pending = height;
@@ -1430,9 +1408,8 @@ export class FolioBookView {
     if (existing) {
       existing.priority = Math.min(existing.priority, priority);
       existing.height = Math.max(existing.height, height);
-      existing.annKey = annKey;
     } else {
-      this.renderQueue.push({ page: n, height, priority, annKey, visit: this.visit });
+      this.renderQueue.push({ page: n, height, priority, visit: this.visit });
     }
     this.pumpRenderQueue();
   }
@@ -1462,7 +1439,6 @@ export class FolioBookView {
   private async renderPageJob(job: {
     page: number;
     height: number;
-    annKey: string;
     visit: object;
   }) {
     const doc = this.doc;
@@ -1515,7 +1491,7 @@ export class FolioBookView {
 
       this.sampleRenderedPage(canvas, job.page);
 
-      const rec = this.pages.get(job.page) ?? { tex: null, height: 0, pending: 0, annKey: "" };
+      const rec = this.pages.get(job.page) ?? { tex: null, height: 0, pending: 0 };
       this.pages.set(job.page, rec);
       if (rec.pending === job.height) rec.pending = 0;
 
@@ -1529,7 +1505,6 @@ export class FolioBookView {
       if (rec.tex) rec.tex.dispose();
       rec.tex = tex;
       rec.height = job.height;
-      rec.annKey = job.annKey;
       this.onRenderError?.(null);
 
       const leaf = this.leafOf.get(this.leafWith(job.page));
@@ -1699,6 +1674,29 @@ export class FolioBookView {
 
   private onPointerMove = (e: PointerEvent) => {
     if (this.disposed) return;
+    const touch = this.pointers.get(e.pointerId);
+    if (touch) {
+      const other = [...this.pointers.values()].find(p => p !== touch);
+      if (this.pinching && other && this.pointers.size === 2) {
+        const before = Math.hypot(touch.x - other.x, touch.y - other.y);
+        const after = Math.hypot(e.clientX - other.x, e.clientY - other.y);
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        const x = (touch.x + other.x - rect.width) / 2 - rect.left;
+        const y = (rect.height - touch.y - other.y) / 2 + rect.top;
+        const next = clamp(this.zoomTarget * after / Math.max(1, before), MIN_ZOOM, MAX_ZOOM);
+        const prevScale = this.worldPerPx(this.zoomTarget);
+        const scale = this.worldPerPx(next);
+        this.panTarget.x += x * (prevScale - scale) - (e.clientX - touch.x) * scale / 2;
+        this.panTarget.y += y * (prevScale - scale) + (e.clientY - touch.y) * scale / 2;
+        this.zoomTarget = next;
+        this.clampPan();
+        this.zoomSettleAt = this.app.clock + 0.25;
+        this.invalidate(8);
+      }
+      touch.x = e.clientX;
+      touch.y = e.clientY;
+      if (this.pinching) return;
+    }
     if (this.pointerState && e.pointerId === this.pointerState.pointerId) {
       const st = this.pointerState;
       const now = performance.now();
@@ -1820,6 +1818,20 @@ export class FolioBookView {
 
   private onPointerDown = (e: PointerEvent) => {
     if (this.disposed || !this.canTurn()) return;
+
+    if (e.pointerType === "touch") {
+      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, t: performance.now() });
+      try { this.renderer.domElement.setPointerCapture(e.pointerId); } catch { /* Synthetic touch */ }
+      if (this.pointers.size > 1) {
+        if (this.pointerState?.mode === "turn-drag") this.releaseDrag(true);
+        if (this.pointerState?.mode === "erase") this.finishEraseGesture(true);
+        if (this.liveStroke) this.markInkDirty(this.liveStroke.page);
+        this.liveStroke = null;
+        this.pointerState = null;
+        this.pinching = true;
+        return;
+      }
+    }
 
     // Shift + drag (or middle-button drag) tilts smoothly between overhead top view and classic angle.
     if (e.button === 1 || (e.button === 0 && e.shiftKey)) {
@@ -1951,7 +1963,7 @@ export class FolioBookView {
           : -1
         : 0
       : edge;
-    if (!dir) return;
+    if (!dir || (dir > 0 && this.s >= spreadOf(this.d.from, this.d.pages))) return;
 
     this.pointerState = {
       pointerId: e.pointerId,
@@ -1974,6 +1986,14 @@ export class FolioBookView {
   };
 
   private onPointerUp = (e: PointerEvent) => {
+    if (this.pointers.delete(e.pointerId) && this.pinching) {
+      if (this.pointers.size === 1) {
+        this.lastReportedZoom = this.zoomTarget;
+        this.onZoomChange?.(this.zoomTarget);
+      }
+      if (!this.pointers.size) this.pinching = false;
+      return;
+    }
     if (this.disposed || !this.pointerState || e.pointerId !== this.pointerState.pointerId) return;
     const st = this.pointerState;
     this.pointerState = null;

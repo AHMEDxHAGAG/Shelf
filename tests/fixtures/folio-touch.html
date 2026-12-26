@@ -1,0 +1,45 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Folio touch regression</title>
+<div id="reader" style="width:360px;height:700px"></div>
+<script type="module">
+  import { FolioBookView } from "/src/features/pdfs/FolioBookView.ts";
+  const container = document.querySelector("#reader");
+  const result = { turns: [], lost: 0 };
+  function open() {
+    return new FolioBookView({
+      container, bookId: "touch", bookTitle: "Test", pageCount: 5, initialPage: 1,
+      lighting: "lamp", zoom: 1, maxCanvasDim: 2048, maxCanvasPixels: 4194304,
+      onPageChange: page => result.turns.push(page),
+      onZoomChange: zoom => result.zoom = zoom,
+      onWebGLUnavailable: () => result.lost++,
+    });
+  }
+  try {
+    const view = open();
+    const canvas = container.querySelector("canvas");
+    const touch = (type, pointerId, clientX) => canvas.dispatchEvent(new PointerEvent(type, {
+      pointerId, pointerType: "touch", clientX, clientY: 340, button: 0,
+    }));
+    touch("pointerdown", 1, 100);
+    touch("pointerdown", 2, 200);
+    touch("pointermove", 2, 250);
+    touch("pointerup", 1, 100);
+    touch("pointerup", 2, 250);
+    touch("pointerdown", 3, 160);
+    touch("pointermove", 3, 190);
+    result.panning = view.zoomed && view.panTarget.x !== 0 && view.pointerState?.mode === "pan";
+    touch("pointerup", 3, 190);
+    canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+    view.dispose();
+    const reopened = open();
+    reopened.dispose();
+    result.cleaned = container.childElementCount === 0;
+  } catch (error) {
+    result.error = String(error);
+  }
+  const output = document.createElement("pre");
+  output.id = "browser-result";
+  output.textContent = JSON.stringify(result);
+  document.body.appendChild(output);
+</script>
