@@ -6,6 +6,7 @@ import { RoomWalk, landing, stairAxes, stairPose, movementKeys, type Point, type
 import type { RoomManifest, SeatAnchor } from "./manifest";
 import type { LibraryReaderManager } from "./readerManager";
 import type { PresenceEntry } from "./useRoomPresence";
+import { WHITEBOARD_PLACEMENT, whiteboardStandPoint } from "./whiteboardStore";
 
 export interface Player {
   id: string;
@@ -18,11 +19,12 @@ export interface Player {
   serverTime: string | null;
 }
 
-export type RoomAction = "Tune radio" | "Sit" | "Open shelf" | "Go upstairs" | "Go downstairs" | "Finish climb";
+export type RoomAction = "Tune radio" | "Use whiteboard" | "Sit" | "Open shelf" | "Go upstairs" | "Go downstairs" | "Finish climb";
 
 
 interface Actions {
   radio?: () => void;
+  whiteboard?: () => void;
   shelf?: (id: string) => void;
   actionKey?: () => ActionKey;
   orientView?: (yaw: number, pitch: number) => void;
@@ -47,6 +49,7 @@ export class RoomControls {
   private pendingSpawn?: { point: Point; yaw: number; upper: boolean };
   private stairTarget?: number;
   private approachingRadio = false;
+  private approachingWhiteboard = false;
   private stride = 0;
   private autoSeat?: SeatAnchor;
   private flight?: { axis: number; progress: number; ascending: boolean; start: Point };
@@ -70,6 +73,7 @@ export class RoomControls {
   private clear = () => {
     this.keys.clear();
     this.approachingRadio = false;
+    this.approachingWhiteboard = false;
     this.stairTarget = undefined;
     this.walk?.cancel();
     this.autoSeat = undefined;
@@ -138,6 +142,9 @@ export class RoomControls {
     if (!this.walk || this.walk.pose.seat !== undefined) return null;
     if (this.nearStairs !== undefined) return this.walk.upstairs ? "Go downstairs" : "Go upstairs";
     if (this.walk.pose.zone === "lounge" && distance(this.walk.pose,radioPoint) <= 2.5) return "Tune radio";
+    if (!this.walk.upstairs && Math.hypot(this.walk.pose.x - WHITEBOARD_PLACEMENT.x, this.walk.pose.z - WHITEBOARD_PLACEMENT.z) <= WHITEBOARD_PLACEMENT.interactRange) {
+      return "Use whiteboard";
+    }
     if (this.canSit) return "Sit";
     const shelf = this.nearbyShelves[0];
     return shelf && shelf.distance <= 1.68 ? "Open shelf" : null;
@@ -149,6 +156,18 @@ export class RoomControls {
     else {
       this.tap(new THREE.Vector3(radioPoint.x, .01, 7.15));
       this.approachingRadio = this.walk.moving;
+    }
+  }
+
+  openWhiteboard() {
+    if (!this.walk || this.blocked || this.flight) return;
+    if (this.action === "Use whiteboard" || this.walk.upstairs) {
+      this.clear();
+      this.actions.whiteboard?.();
+    } else {
+      const stand = whiteboardStandPoint();
+      this.tap(new THREE.Vector3(stand.x, WHITEBOARD_PLACEMENT.y, stand.z));
+      this.approachingWhiteboard = this.walk.moving;
     }
   }
 
@@ -165,6 +184,8 @@ export class RoomControls {
       this.takeStairs(this.nearStairs);
     } else if (this.action === "Tune radio") {
       this.openRadio();
+    } else if (this.action === "Use whiteboard") {
+      this.openWhiteboard();
     } else if (this.action === "Open shelf") {
       this.openShelf(this.nearbyShelves[0]!.bay.id);
     } else return this.useSeat();
@@ -416,6 +437,7 @@ export class RoomControls {
     if (this.walk.pose.seat !== undefined) this.useSeat();
     this.keys.clear();
     this.approachingRadio = false;
+    this.approachingWhiteboard = false;
     this.stairTarget = undefined;
     this.walk.walkTo(point);
     this.actions.walkView();
@@ -433,6 +455,17 @@ export class RoomControls {
         return this.walk.pose;
       }
     }
+    if (this.approachingWhiteboard && !this.walk.moving) {
+      this.approachingWhiteboard = false;
+      if (!this.keys.size && Math.hypot(this.walk.pose.x - WHITEBOARD_PLACEMENT.x, this.walk.pose.z - WHITEBOARD_PLACEMENT.z) <= WHITEBOARD_PLACEMENT.interactRange + 0.4) {
+        const stand = whiteboardStandPoint();
+        this.walk.pose.yaw = stand.yaw;
+        this.actions.orientView?.(stand.yaw, -0.14);
+        this.publishPose();
+        this.actions.whiteboard?.();
+        return this.walk.pose;
+      }
+    }
     if (this.autoSeat && !this.walk.moving) {
       const seat = this.autoSeat;
       this.autoSeat = undefined;
@@ -442,6 +475,7 @@ export class RoomControls {
     if (this.keys.size) {
       this.stairTarget = undefined;
       this.approachingRadio = false;
+      this.approachingWhiteboard = false;
     }
     if (this.stairTarget !== undefined && !this.walk.moving) {
       const target = this.stairTarget;

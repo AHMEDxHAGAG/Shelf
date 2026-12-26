@@ -3,7 +3,7 @@ import { floorY, type RoomPose } from "./navigation";
 import type { PresenceEntry, RoomPresenceValue, RoomRadio, VoiceLink } from "./useRoomPresence";
 
 export const radioPoint = { x: 8.55, z: 7.81, zone: "lounge", yaw: 0 } satisfies RoomPose;
-export const stations = { quiet: "Stillwater · felt piano", lofi: "After Hours · lo-fi", off: "Off" };
+export const stations = { quiet: "Stillwater · felt piano", lofi: "After Hours · lo-fi", xsong: "X song", off: "Off" };
 export function distance(a: RoomPose, b: RoomPose) {
   return Math.hypot(a.x - b.x, a.z - b.z, 1.7 * (floorY(a) - floorY(b)));
 }
@@ -114,21 +114,20 @@ class VoiceRoom {
     for (const p of this.peers.values()) this.drop(p);
   }
 
-  mix(pose: RoomPose, roster: PresenceEntry[], muted: Set<string>, silent: boolean) {
+  mix(pose: RoomPose | null, roster: PresenceEntry[], muted: Set<string>, silent: boolean) {
     for (const [uid, p] of this.peers) {
       const other = roster.find((m) => m.user_id === uid)?.pose;
-      p.source?.mix(
-        other ? distance(pose, other) : Infinity,
-        silent || muted.has(uid) || !other?.mic ? 0 : 1,
-      );
+      // Speakers default on: keep every unmuted speaker clearly audible across the room.
+      const audible = !silent && !muted.has(uid) && Boolean(other?.mic);
+      p.source?.mix(0, audible ? 1 : 0);
     }
   }
 
-  sync(pose: RoomPose, roster: PresenceEntry[]) {
+  sync(_pose: RoomPose | null, roster: PresenceEntry[]) {
     const keep = new Set<string>();
     for (const { user_id: uid, pose: other, link } of roster) {
       const target = other?.voice;
-      if (uid === this.self || !other || !target || (!other.mic && !this.track) || distance(pose, other) > 14)
+      if (uid === this.self || !other || !target || (!other.mic && !this.track))
         continue;
       keep.add(uid);
       const caller = this.self < uid;
@@ -161,6 +160,7 @@ class VoiceRoom {
           sink.muted = true;
           sink.srcObject = stream;
           void sink.play().catch(() => {});
+          void this.ctx.resume?.().catch(() => {});
           created.source = new Source(this.ctx, this.ctx.createMediaStreamSource(stream));
         };
         pc.onconnectionstatechange = () => {
@@ -290,16 +290,16 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     setConnected(0);
   }, []);
   useEffect(() => {
-    const hide = () => {
-      if (document.hidden) {
-        leave();
-        void ctx.current?.suspend();
-      } else if (ctx.current) unlock();
+    const resumeIfVisible = () => {
+      // Do not tear down voice or suspend audio when switching tabs or programs.
+      if (!document.hidden && ctx.current && ctx.current.state === "suspended") {
+        unlock();
+      }
     };
-    document.addEventListener("visibilitychange", hide);
+    document.addEventListener("visibilitychange", resumeIfVisible);
     window.addEventListener("pagehide", leave);
     return () => {
-      document.removeEventListener("visibilitychange", hide);
+      document.removeEventListener("visibilitychange", resumeIfVisible);
       window.removeEventListener("pagehide", leave);
       leave();
       void ctx.current?.close();
@@ -310,9 +310,9 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     };
   }, [uid, space, leave, unlock]);
   useEffect(() => {
-    if (presence.status !== "live") leave();
-    else if (pose.current) voice.current?.sync(pose.current, presence.roster);
-  }, [presence.status, presence.roster, voiceId, mic, leave]);
+    // Only sync signaling when live; transient hiccups must not drop an active voice call.
+    if (presence.status === "live") voice.current?.sync(pose.current, presence.roster);
+  }, [presence.status, presence.roster, voiceId, mic]);
   function join() {
     if (voice.current || presence.status !== "live") return;
     if (!presence.command || !window.RTCPeerConnection || !window.AudioContext || !crypto.randomUUID) {
@@ -394,9 +394,8 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   useEffect(() => {
     if (!voiceId && station === "off") return;
     const mix = () => {
-      if (!pose.current) return;
       voice.current?.mix(pose.current, presence.roster, muted, silent);
-      radio.current?.source.mix(distance(pose.current, radioPoint), silent ? 0 : volume);
+      if (pose.current) radio.current?.source.mix(distance(pose.current, radioPoint), silent ? 0 : volume);
     };
     mix();
     const timer = window.setInterval(mix, 100);

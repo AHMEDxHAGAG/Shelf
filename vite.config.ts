@@ -29,6 +29,51 @@ export default defineConfig({
       },
     },
     {
+      name: "shelf-excalidraw-assets",
+      configureServer(server) {
+        const root = fileURLToPath(
+          new URL("./node_modules/@excalidraw/excalidraw/dist/prod/fonts", import.meta.url),
+        );
+        server.middlewares.use("/excalidraw/fonts", (req, res, next) => {
+          const rawPath = (req.url ?? "").split("?")[0] ?? "";
+          if (!/^\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(rawPath)) {
+            next();
+            return;
+          }
+          const target = join(root, rawPath.slice(1));
+          if (!existsSync(target) || !statSync(target).isFile()) {
+            next();
+            return;
+          }
+          if (target.endsWith(".woff2")) res.setHeader("Content-Type", "font/woff2");
+          else if (target.endsWith(".css")) res.setHeader("Content-Type", "text/css");
+          else res.setHeader("Content-Type", "application/octet-stream");
+          res.end(readFileSync(target));
+        });
+      },
+      generateBundle() {
+        const root = fileURLToPath(
+          new URL("./node_modules/@excalidraw/excalidraw/dist/prod/fonts", import.meta.url),
+        );
+        if (!existsSync(root)) return;
+        for (const family of readdirSync(root)) {
+          // Skip the 12+ MB CJK font bundle so deploys stay compact.
+          if (family === "Xiaolai") continue;
+          const familyDir = join(root, family);
+          if (!statSync(familyDir).isDirectory()) continue;
+          for (const entry of readdirSync(familyDir)) {
+            const fullPath = join(familyDir, entry);
+            if (!statSync(fullPath).isFile()) continue;
+            this.emitFile({
+              type: "asset",
+              fileName: `excalidraw/fonts/${family}/${entry}`,
+              source: readFileSync(fullPath),
+            });
+          }
+        }
+      },
+    },
+    {
       name: "shelf-pdfjs-assets",
       configureServer(server) {
         const root = fileURLToPath(new URL("./node_modules/pdfjs-dist", import.meta.url));
@@ -81,6 +126,7 @@ export default defineConfig({
             { name: "vendor-three-addons", test: /node_modules[\\/]three[\\/]examples[\\/]/, priority: 23 },
             { name: "vendor-three", test: /node_modules[\\/]three[\\/]/, priority: 20 },
             { name: "vendor-pdfjs", test: /node_modules[\\/]pdfjs-dist[\\/]/, priority: 20 },
+            { name: "vendor-excalidraw", test: /node_modules[\\/](@excalidraw|roughjs|perfect-freehand)[\\/]/, priority: 20 },
           ],
         },
       },

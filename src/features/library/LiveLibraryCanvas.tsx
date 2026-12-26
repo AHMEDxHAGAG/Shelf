@@ -15,6 +15,8 @@ export interface LiveLibraryCanvasHandle {
   interact: () => boolean;
   stopMoving: () => void;
   goRadio: () => void;
+  goWhiteboard: () => void;
+  updateWhiteboardCanvas: (canvas: HTMLCanvasElement | null, backgroundColor?: string) => void;
   goToStairs: () => void;
   focusBay: (bayId: string, rowId?: string, immediate?: boolean) => void;
   focusBook: (placement: BookPlacement) => void;
@@ -26,6 +28,7 @@ export interface LiveLibraryCanvasHandle {
 }
 
 export interface LiveLibraryCanvasProps {
+  spaceId: string;
   manifest: RoomManifest;
   layout: LibraryCatalogLayout;
   section: number;
@@ -40,6 +43,7 @@ export interface LiveLibraryCanvasProps {
   actionKey: ActionKey;
   panelOpen: boolean;
   onRadio?: () => void;
+  onWhiteboard?: () => void;
   onPose?: (pose: RoomPose) => void;
   onStand: () => void;
   membersById: Readonly<Record<string, Member>>;
@@ -84,6 +88,8 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
       () => ({
         walkAround: (faceAisle) => controllerRef.current?.walkAround(faceAisle),
         goRadio: () => controllerRef.current?.goRadio(),
+        goWhiteboard: () => controllerRef.current?.goWhiteboard(),
+        updateWhiteboardCanvas: (canvas, bg) => controllerRef.current?.updateWhiteboardCanvas(canvas, bg),
         goToStairs: () => controllerRef.current?.goToStairs(),
         interact: () => controllerRef.current?.interact() ?? false,
         stopMoving: () => controllerRef.current?.stopMoving(),
@@ -110,6 +116,7 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
       try {
         controller = new LibrarySceneController(container, props.manifest, {
           onRadio: () => callbacksRef.current.onRadio?.(),
+          onWhiteboard: () => callbacksRef.current.onWhiteboard?.(),
           onPose: pose => callbacksRef.current.onPose?.(pose),
           onWalk: () => callbacksRef.current.onWalk(),
           onAction: action => callbacksRef.current.onAction(action),
@@ -141,6 +148,10 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
         }
       };
     }, [props.manifest]);
+
+    useEffect(() => {
+      controllerRef.current?.setWhiteboardSpace?.(props.spaceId);
+    }, [props.manifest, props.spaceId]);
 
     useEffect(() => {
       controllerRef.current?.updateCatalog(props.layout, props.section, props.matchingBookIds);

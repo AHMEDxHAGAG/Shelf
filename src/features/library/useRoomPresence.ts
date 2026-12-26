@@ -141,7 +141,7 @@ export function useRoomPresence({
     let pollAfter = 0;
 
     const startVisibleLoop = () => {
-      if (disposed || active.current || !isDocumentVisible()) return;
+      if (disposed || active.current) return;
       const sessionId = createTabSessionId();
       const controller = new AbortController();
       const current = () => !disposed && !controller.signal.aborted;
@@ -236,7 +236,7 @@ export function useRoomPresence({
 
       function publish(message?: string, command?: Command): Promise<boolean> {
         const run = async () => {
-          if (!current() || !isDocumentVisible()) return false;
+          if (!current()) return false;
           if (Date.now() < putAfter) {
             scheduleHeartbeat();
             return false;
@@ -289,7 +289,13 @@ export function useRoomPresence({
         const base = Math.min(MAX_BACKOFF_MS, ROSTER_POLL_BASE_MS * 2 ** Math.min(pollFailures, 3));
         const delay = Math.max(pollAfter - Date.now(), base + Math.random() * ROSTER_POLL_JITTER_MS);
         pollTimer = window.setTimeout(async () => {
-          if (!current() || !isDocumentVisible()) return;
+          if (!current()) return;
+          // Pause rapid roster polling in hidden tabs unless voice signaling is active;
+          // heartbeats still renew the lease so switching tabs/apps never disconnects you.
+          if (!isDocumentVisible() && !extras.current.voice) {
+            schedulePoll();
+            return;
+          }
           const pollSeq = seq;
           try {
             const now = Date.now();
@@ -319,8 +325,11 @@ export function useRoomPresence({
 
     const onPageHide = () => active.current?.stop(true);
     const onVisibilityChange = () => {
-      if (isDocumentVisible()) startVisibleLoop();
-      else onPageHide();
+      // Keep the presence lease alive across brief tab/program switches.
+      // Refresh immediately when returning so throttled background timers catch up.
+      if (!isDocumentVisible()) return;
+      if (!active.current) startVisibleLoop();
+      else void active.current.publish();
     };
     const onOnline = () => {
       if (!active.current) startVisibleLoop();

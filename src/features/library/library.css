@@ -958,7 +958,7 @@
   width:max-content; max-width:94%;
 }
 .seat-return button:first-child { overflow:hidden; text-overflow:ellipsis; max-width:min(52vw,22rem); }
-.room-mic { position: relative; flex: 0 0 auto; }
+.room-mic { position: relative; display: inline-flex; align-items: center; gap: .15rem; flex: 0 0 auto; }
 .room-mic-button {
   border-radius: var(--library-radius-control, .5rem);
   min-width: 2.5rem;

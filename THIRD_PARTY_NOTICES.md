@@ -79,6 +79,15 @@ The two MIT-licensed sketches credit [the original 3D Book Browsing CodePen by j
 - **[`3d-book-browsing`](https://codepen.io/Yii-Jen-Deng/pen/yybzjgr)** — Yii-Jen Deng (fork of `jkantner`), MIT License. Consulted for hinged cover-flip spread and repeating-gradient page-edge visuals.
 - **[`3d-book-browsing v2`](https://codepen.io/Om-Gupta-the-vuer/pen/zxNLrEa)** — #Om Gupta (fork of `jkantner`), MIT License. Consulted for wooden bookcase framing and cover-peek visuals.
 
+---
+
+## 3. Whiteboards + (3D rolling whiteboard frame)
+
+- **Origin:** `https://sketchfab.com/3d-models/whiteboards-7d8f4a0e7bfd4e44ad468b3a2075c4f8`
+- **Author:** Michael V (`https://sketchfab.com/bossdeff`)
+- **License:** Creative Commons Attribution 4.0 International (`CC-BY-4.0`, `http://creativecommons.org/licenses/by/4.0/`)
+- **Adapted in:** `public/library/whiteboard.glb` (via `scripts/extract-whiteboard-glb.mjs`): extracted the `WBoard_V1` rolling whiteboard frame and `WBoard_V1_Markers` mesh; stripped baked texture maps; grounded at `y = 0`; added clean UV-mapped front/back writing surfaces and library-matched PBR materials.
+
 ## Bundled frontend dependencies
 
 ### React, React DOM, and Scheduler

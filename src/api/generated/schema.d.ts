@@ -1893,7 +1893,7 @@ export interface components {
         };
         PutPresenceRequest: {
             /** @enum {string} */
-            station?: "quiet" | "lofi" | "off";
+            station?: "quiet" | "lofi" | "xsong" | "off";
             links?: {
                 [key: string]: components["schemas"]["VoiceLink"];
             };
@@ -1916,7 +1916,7 @@ export interface components {
         PresenceSnapshot: {
             radio?: {
                 /** @enum {string} */
-                station: "quiet" | "lofi" | "off";
+                station: "quiet" | "lofi" | "xsong" | "off";
                 /** Format: date-time */
                 tuned_at: string;
             };
