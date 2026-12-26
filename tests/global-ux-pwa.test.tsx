@@ -283,6 +283,7 @@ describe("document.title formatting", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Find a book" }));
     fireEvent.click(await screen.findByRole("button", { name: "Open" }));
+    await screen.findByRole("region", { name: "Dune" });
     await waitFor(() => expect(document.title).toBe("Dune · Reading Group — Shelf"));
 
     fireEvent.keyDown(document.body, { key: "Escape" });

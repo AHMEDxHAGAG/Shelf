@@ -70,6 +70,22 @@ export default defineConfig({
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "vendor-react", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 30 },
+            { name: "vendor-ui", test: /node_modules[\\/](lucide-react|motion|framer-motion)[\\/]/, priority: 25 },
+            { name: "vendor-three-core", test: /node_modules[\\/]three[\\/]build[\\/]three\.core\.js/, priority: 24 },
+            { name: "vendor-three-addons", test: /node_modules[\\/]three[\\/]examples[\\/]/, priority: 23 },
+            { name: "vendor-three", test: /node_modules[\\/]three[\\/]/, priority: 20 },
+            { name: "vendor-pdfjs", test: /node_modules[\\/]pdfjs-dist[\\/]/, priority: 20 },
+          ],
+        },
+      },
+    },
+  },
   optimizeDeps: { entries: ["index.html"] },
   server: {
     proxy: { "/api": "http://127.0.0.1:8080" },

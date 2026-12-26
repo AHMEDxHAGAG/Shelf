@@ -180,13 +180,13 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
   await screen.findByText(/the shelves are waiting/i);
 
   fireEvent.click(await screen.findByRole("button", { name: "Add Book" }));
-  const addPage = screen.getByRole("dialog", { name: "Add a book" });
+  const addPage = await screen.findByRole("dialog", { name: "Add a book" });
   expect(addPage).toHaveAttribute("aria-modal", "true");
-  fireEvent.click(within(addPage).getByRole("button", { name: "Enter book manually" }));
+  fireEvent.click(await within(addPage).findByRole("button", { name: "Enter book manually" }));
   fireEvent.change(within(addPage).getByLabelText(/title/i, { selector: "input[required]" }), {
     target: { value: "Walden" },
   });
-  fireEvent.change(within(addPage).getByLabelText(/author/i), { target: { value: "Thoreau" } });
+  fireEvent.change(within(addPage).getByLabelText(/^author/i, { selector: "input[required]" }), { target: { value: "Thoreau" } });
   fireEvent.change(within(addPage).getByLabelText("Chapter 1 title"), { target: { value: "The Pond" } });
   fireEvent.click(within(addPage).getByRole("button", { name: "Add book" }));
 

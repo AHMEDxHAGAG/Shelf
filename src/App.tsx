@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -16,17 +18,11 @@ import { SignInScreen, useAuth, type AccountInfo } from "@/auth";
 import {
   createBookDetailCache,
   type BookDetailCache,
-} from "@/features/bookDetail";
-import { SelectedBook } from "@/features/bookDetail/SelectedBook";
-import { AddBookDialog } from "@/features/bookForm";
-import { CatalogTransferDialog } from "@/features/catalogTransfer";
-import { CollectionsDialogContent, useCollections } from "@/features/collections";
-import { InvitesPanel, JoinSpacePage, clearInviteToken } from "@/features/invites";
+} from "@/features/bookDetail/bookDetailCache";
+import { useCollections } from "@/features/collections/useCollections";
+import { clearInviteToken } from "@/features/invites/inviteStorage";
 import { PdfUploadTray, pdfUploadManager } from "@/features/pdfs";
-import { ActivityPanel, useActivityUnread } from "@/features/activity";
-import { MembersPanel } from "@/features/members";
-import { PortfolioPage } from "@/features/portfolio";
-import { BookSearchPanel, CoverPicker } from "@/features/search";
+import { useActivityUnread } from "@/features/activity/useActivityUnread";
 import { ShortcutsDialog, useGlobalShortcuts } from "@/features/shortcuts";
 import { BookLaunchOverlay } from "@/features/shelf/BookLaunchOverlay";
 import { BookIndex } from "@/features/shelf/BookIndex";
@@ -55,12 +51,9 @@ import {
   ShelfBrandNavigationProvider,
   SpaceSwitcher,
 } from "@/features/spaces";
-import {
-  StudyPanel,
-  formatClock,
-  useStudyTimer,
-} from "@/features/study";
-import { TrashPanel, useTrashCount } from "@/features/trash";
+import { formatClock } from "@/features/study/format";
+import { useStudyTimer } from "@/features/study/useStudyTimer";
+import { useTrashCount } from "@/features/trash/useTrashCount";
 import { createBookSounds, prefersReducedMotion, type BookSounds } from "@/lib/audio";
 import { useShelfPolling, type ShelfCache } from "@/queries/useShelfPolling";
 import { useSpaceMembers } from "@/queries/useSpaceMembers";
@@ -82,6 +75,46 @@ import {
   SelectMenu,
   useToast,
 } from "@/ui";
+
+const LazyPortfolioPage = lazy(() =>
+  import("@/features/portfolio/PortfolioPage").then((m) => ({ default: m.PortfolioPage })),
+);
+const LazySelectedBook = lazy(() =>
+  import("@/features/bookDetail/SelectedBook").then((m) => ({ default: m.SelectedBook })),
+);
+const LazyAddBookDialog = lazy(() =>
+  import("@/features/bookForm/AddBookDialog").then((m) => ({ default: m.AddBookDialog })),
+);
+const LazyBookSearchPanel = lazy(() =>
+  import("@/features/search/BookSearchPanel").then((m) => ({ default: m.BookSearchPanel })),
+);
+const LazyCoverPicker = lazy(() =>
+  import("@/features/search/CoverPicker").then((m) => ({ default: m.CoverPicker })),
+);
+const LazyCatalogTransferDialog = lazy(() =>
+  import("@/features/catalogTransfer/CatalogTransferDialog").then((m) => ({ default: m.CatalogTransferDialog })),
+);
+const LazyStudyPanel = lazy(() =>
+  import("@/features/study/StudyPanel").then((m) => ({ default: m.StudyPanel })),
+);
+const LazyTrashPanel = lazy(() =>
+  import("@/features/trash/TrashPanel").then((m) => ({ default: m.TrashPanel })),
+);
+const LazyActivityPanel = lazy(() =>
+  import("@/features/activity/ActivityPanel").then((m) => ({ default: m.ActivityPanel })),
+);
+const LazyMembersPanel = lazy(() =>
+  import("@/features/members/MembersPanel").then((m) => ({ default: m.MembersPanel })),
+);
+const LazyInvitesPanel = lazy(() =>
+  import("@/features/invites/InvitesPanel").then((m) => ({ default: m.InvitesPanel })),
+);
+const LazyCollectionsDialogContent = lazy(() =>
+  import("@/features/collections/CollectionsDialog").then((m) => ({ default: m.CollectionsDialogContent })),
+);
+const LazyJoinSpacePage = lazy(() =>
+  import("@/features/invites/JoinSpacePage").then((m) => ({ default: m.JoinSpacePage })),
+);
 
 type Space = components["schemas"]["Space"];
 type Profile = components["schemas"]["Profile"];
@@ -241,20 +274,22 @@ export default function App() {
       >
         <OfflineBanner />
         {uploadTray}
-        <PortfolioPage
-          mode="public"
-          handle={route.portfolioHandle}
-          isAuthenticated={status === "authenticated" && Boolean(profile)}
-          onBack={authReady ? () => {
-            if (portfolioFromProfile) {
-              setPortfolioFromProfile(false);
-              navigateToProfile(true);
-            } else {
-              navigate(activeLastSpaceId);
-            }
-          } : undefined}
-          onStartOwnShelf={authReady ? () => navigate(undefined) : undefined}
-        />
+        <Suspense fallback={<main className={workspaceLayout}><LoadingState label="Loading reading portfolio..." /></main>}>
+          <LazyPortfolioPage
+            mode="public"
+            handle={route.portfolioHandle}
+            isAuthenticated={status === "authenticated" && Boolean(profile)}
+            onBack={authReady ? () => {
+              if (portfolioFromProfile) {
+                setPortfolioFromProfile(false);
+                navigateToProfile(true);
+              } else {
+                navigate(activeLastSpaceId);
+              }
+            } : undefined}
+            onStartOwnShelf={authReady ? () => navigate(undefined) : undefined}
+          />
+        </Suspense>
       </ShelfBrandNavigationProvider>
     );
   }
@@ -267,7 +302,9 @@ export default function App() {
         }}
       >
         <OfflineBanner />
-        <JoinSpacePage onJoined={joined} onCancel={() => navigate(undefined, undefined, true)} />
+        <Suspense fallback={<main className={workspaceLayout}><LoadingState label="Loading invite..." /></main>}>
+          <LazyJoinSpacePage onJoined={joined} onCancel={() => navigate(undefined, undefined, true)} />
+        </Suspense>
       </ShelfBrandNavigationProvider>
     );
   }
@@ -541,18 +578,20 @@ function AuthenticatedShelf({
         openMenuSignal={spaceSwitcherSignal}
       />
       {route.profile ? (
-        <PortfolioPage
-          mode="self"
-          onIdentitySaved={updateProfileIdentity}
-          accountInfo={accountInfo}
-          onSignOut={onSignOut}
-          onAccountDeleted={onAccountDeleted}
-          onOpenSpace={(id) => navigate(id)}
-          onOpenBook={(spaceId, bookId) => navigate(spaceId, bookId)}
-          isAuthenticated
-          onBack={() => navigate(space?.id)}
-          onOpenPublicPortfolio={onOpenPublicPortfolio}
-        />
+        <Suspense fallback={<main className={workspaceLayout}><LoadingState label="Loading your reading portfolio..." /></main>}>
+          <LazyPortfolioPage
+            mode="self"
+            onIdentitySaved={updateProfileIdentity}
+            accountInfo={accountInfo}
+            onSignOut={onSignOut}
+            onAccountDeleted={onAccountDeleted}
+            onOpenSpace={(id) => navigate(id)}
+            onOpenBook={(spaceId, bookId) => navigate(spaceId, bookId)}
+            isAuthenticated
+            onBack={() => navigate(space?.id)}
+            onOpenPublicPortfolio={onOpenPublicPortfolio}
+          />
+        </Suspense>
       ) : space ? (
         <SpaceWorkspace
           key={space.id}
@@ -1140,32 +1179,34 @@ function SpaceWorkspace({
   const fullBleedLibrary = !indexView && !fullPageBookDetail;
 
   const selectedBookNode = selectedBookId ? (
-    <SelectedBook
-      key={selectedBookId}
-      inLibrary={inLibraryDesk}
-      bookId={selectedBookId}
-      spaceId={space.id}
-      userId={profile.id}
-      membersById={membersById}
-      canTrackProgress={flags.can_track_progress}
-      canAddBooks={flags.can_add_books}
-      canEditBooks={flags.can_edit_books}
-      canDeleteBooks={flags.can_delete_books}
-      shelfRevision={snapshot?.revision}
-      bookDetailCache={bookDetailCache}
-      onBookTitleLoaded={(loadedId, title) => setLoadedBookTitle({ bookId: loadedId, title })}
-      onClose={closeBook}
-      onChanged={invalidate}
-      onOpenPortfolio={onOpenPortfolio}
-      collections={collections}
-      onCollectionsChange={setCollections}
-      initialChapterId={resumeTarget?.bookId === selectedBookId ? resumeTarget.chapterId : null}
-      openToChapters={resumeTarget?.bookId === selectedBookId}
-      onPdfReadingChange={presence.setPdfReadingActive}
-      manualReading={presence.manualReading}
-      onStartManualReading={presence.startManualReading}
-      onStopManualReading={presence.stopManualReading}
-    />
+    <Suspense fallback={<LoadingState compact label="Opening book..." />}>
+      <LazySelectedBook
+        key={selectedBookId}
+        inLibrary={inLibraryDesk}
+        bookId={selectedBookId}
+        spaceId={space.id}
+        userId={profile.id}
+        membersById={membersById}
+        canTrackProgress={flags.can_track_progress}
+        canAddBooks={flags.can_add_books}
+        canEditBooks={flags.can_edit_books}
+        canDeleteBooks={flags.can_delete_books}
+        shelfRevision={snapshot?.revision}
+        bookDetailCache={bookDetailCache}
+        onBookTitleLoaded={(loadedId, title) => setLoadedBookTitle({ bookId: loadedId, title })}
+        onClose={closeBook}
+        onChanged={invalidate}
+        onOpenPortfolio={onOpenPortfolio}
+        collections={collections}
+        onCollectionsChange={setCollections}
+        initialChapterId={resumeTarget?.bookId === selectedBookId ? resumeTarget.chapterId : null}
+        openToChapters={resumeTarget?.bookId === selectedBookId}
+        onPdfReadingChange={presence.setPdfReadingActive}
+        manualReading={presence.manualReading}
+        onStartManualReading={presence.startManualReading}
+        onStopManualReading={presence.stopManualReading}
+      />
+    </Suspense>
   ) : null;
 
   return (
@@ -1656,35 +1697,41 @@ function SpaceWorkspace({
       </div>
       )}
       {addOpen && !selectedBookId && flags.can_add_books && (
-        <AddBookDialog
-          shelfTarget={shelfTarget}
-          open
-          spaceId={space.id}
-          canEditBooks={flags.can_edit_books}
-          canTrackProgress={flags.can_track_progress}
-          onClose={() => closePanel()}
-          onCreated={(book) => {
-            if (shelfTarget) setPlacedBookId(book.id);
-            showToast("Book added to shelf");
-            afterBookMutation();
-          }}
-          onEditionAdded={(bookId) => {
-            showToast("Edition added");
-            afterBookMutation(bookId);
-          }}
-          onTrackExisting={afterBookMutation}
-          onRestoreDeleted={flags.can_delete_books ? (_id, candidate) => {
-            setRestoreCandidate(candidate);
-            openRoutePanel("trash", true);
-          } : undefined}
-          renderSearchStep={({ onSelectPrefill, onSwitchToManual }) => (
-            <BookSearchPanel initialQuery={query} spaceId={space.id} onSelectPrefill={onSelectPrefill} onManualEntry={onSwitchToManual} />
-          )}
-          renderCoverPicker={({ cover, title, providerCover, onChange, onBusyChange, disabled }) => (
-            <CoverPicker spaceId={space.id} title={title} value={cover} providerCover={providerCover}
-              onChange={onChange} onBusyChange={onBusyChange} disabled={disabled} />
-          )}
-        />
+        <Suspense fallback={null}>
+          <LazyAddBookDialog
+            shelfTarget={shelfTarget}
+            open
+            spaceId={space.id}
+            canEditBooks={flags.can_edit_books}
+            canTrackProgress={flags.can_track_progress}
+            onClose={() => closePanel()}
+            onCreated={(book) => {
+              if (shelfTarget) setPlacedBookId(book.id);
+              showToast("Book added to shelf");
+              afterBookMutation();
+            }}
+            onEditionAdded={(bookId) => {
+              showToast("Edition added");
+              afterBookMutation(bookId);
+            }}
+            onTrackExisting={afterBookMutation}
+            onRestoreDeleted={flags.can_delete_books ? (_id, candidate) => {
+              setRestoreCandidate(candidate);
+              openRoutePanel("trash", true);
+            } : undefined}
+            renderSearchStep={({ onSelectPrefill, onSwitchToManual }) => (
+              <Suspense fallback={<LoadingState compact label="Loading search..." />}>
+                <LazyBookSearchPanel initialQuery={query} spaceId={space.id} onSelectPrefill={onSelectPrefill} onManualEntry={onSwitchToManual} />
+              </Suspense>
+            )}
+            renderCoverPicker={({ cover, title, providerCover, onChange, onBusyChange, disabled }) => (
+              <Suspense fallback={<LoadingState compact label="Loading cover picker..." />}>
+                <LazyCoverPicker spaceId={space.id} title={title} value={cover} providerCover={providerCover}
+                  onChange={onChange} onBusyChange={onBusyChange} disabled={disabled} />
+              </Suspense>
+            )}
+          />
+        </Suspense>
       )}
       {fullPageBookDetail && (
         <BookDetailEntrance key={selectedBookId} reducedMotion={reducedMotion}>
@@ -1704,27 +1751,31 @@ function SpaceWorkspace({
       />
       {!selectedBookId && panel === "collections" && (
         <Dialog open onClose={() => closePanel()} returnFocusRef={manageButtonRef} title="Collections" size="md">
-          <CollectionsDialogContent
-            spaceId={space.id}
-            collections={collections}
-            canEditBooks={flags.can_edit_books}
-            activeCollectionId={collectionFilter}
-            onSelectCollection={setCollectionFilter}
-            onCollectionsChange={setCollections}
-            onClose={() => closePanel()}
-          />
+          <Suspense fallback={<LoadingState compact label="Loading collections..." />}>
+            <LazyCollectionsDialogContent
+              spaceId={space.id}
+              collections={collections}
+              canEditBooks={flags.can_edit_books}
+              activeCollectionId={collectionFilter}
+              onSelectCollection={setCollectionFilter}
+              onCollectionsChange={setCollections}
+              onClose={() => closePanel()}
+            />
+          </Suspense>
         </Dialog>
       )}
       {!selectedBookId && panel === "activity" && (
         <Dialog open onClose={() => closePanel()} returnFocusRef={activityButtonRef} title="Activity" size="md">
-          <ActivityPanel
-            spaceId={space.id}
-            onSeen={(latestId) => activityUnread.markSeen(latestId)}
-            onSelectBook={(bookId) => {
-              closePanel();
-              selectBook(bookId);
-            }}
-          />
+          <Suspense fallback={<LoadingState compact label="Loading activity..." />}>
+            <LazyActivityPanel
+              spaceId={space.id}
+              onSeen={(latestId) => activityUnread.markSeen(latestId)}
+              onSelectBook={(bookId) => {
+                closePanel();
+                selectBook(bookId);
+              }}
+            />
+          </Suspense>
         </Dialog>
       )}
       {!selectedBookId && (panel === "study-timer" || panel === "study-leaderboard") && (
@@ -1736,50 +1787,52 @@ function SpaceWorkspace({
           description="Log private focus sessions and optionally share this space's total time."
           size="md"
         >
-          <StudyPanel
-            spaceId={space.id}
-            currentUserId={profile.id}
-            initialTab={panel === "study-leaderboard" ? "leaderboard" : "timer"}
-            session={studyTimer.session}
-            elapsedSeconds={studyTimer.elapsedSeconds}
-            shareStudyTime={studyTimer.shareStudyTime}
-            history={studyTimer.history}
-            books={snapshot?.books.map((book) => ({ id: book.id, title: book.title }))}
-            busy={studyTimer.busy}
-            error={studyTimer.error}
-            refreshKey={leaderboardRefreshKey}
-            onStart={(label, bookId) => studyTimer.start(label, bookId)}
-            onPause={() => studyTimer.pause()}
-            onResume={() => studyTimer.resume()}
-            onFinish={async () => {
-              const finished = await studyTimer.finish();
-              if (finished) {
-                setLeaderboardRefreshKey((k) => k + 1);
-                showToast("Study session saved");
-              }
-              return finished;
-            }}
-            onDelete={async (sessionId) => {
-              const deleted = await studyTimer.remove(sessionId);
-              if (deleted) {
-                setLeaderboardRefreshKey((k) => k + 1);
-                showToast("Study session removed");
-              }
-              return deleted;
-            }}
-            onTogglePrivacy={async (nextShare) => {
-              const updated = await studyTimer.setPrivacy(nextShare);
-              if (updated !== null) {
-                setLeaderboardRefreshKey((k) => k + 1);
-                showToast(
-                  updated
-                    ? "Sharing your study time in this space"
-                    : "Study time set to private",
-                );
-              }
-              return updated;
-            }}
-          />
+          <Suspense fallback={<LoadingState compact label="Loading study timer..." />}>
+            <LazyStudyPanel
+              spaceId={space.id}
+              currentUserId={profile.id}
+              initialTab={panel === "study-leaderboard" ? "leaderboard" : "timer"}
+              session={studyTimer.session}
+              elapsedSeconds={studyTimer.elapsedSeconds}
+              shareStudyTime={studyTimer.shareStudyTime}
+              history={studyTimer.history}
+              books={snapshot?.books.map((book) => ({ id: book.id, title: book.title }))}
+              busy={studyTimer.busy}
+              error={studyTimer.error}
+              refreshKey={leaderboardRefreshKey}
+              onStart={(label, bookId) => studyTimer.start(label, bookId)}
+              onPause={() => studyTimer.pause()}
+              onResume={() => studyTimer.resume()}
+              onFinish={async () => {
+                const finished = await studyTimer.finish();
+                if (finished) {
+                  setLeaderboardRefreshKey((k) => k + 1);
+                  showToast("Study session saved");
+                }
+                return finished;
+              }}
+              onDelete={async (sessionId) => {
+                const deleted = await studyTimer.remove(sessionId);
+                if (deleted) {
+                  setLeaderboardRefreshKey((k) => k + 1);
+                  showToast("Study session removed");
+                }
+                return deleted;
+              }}
+              onTogglePrivacy={async (nextShare) => {
+                const updated = await studyTimer.setPrivacy(nextShare);
+                if (updated !== null) {
+                  setLeaderboardRefreshKey((k) => k + 1);
+                  showToast(
+                    updated
+                      ? "Sharing your study time in this space"
+                      : "Study time set to private",
+                  );
+                }
+                return updated;
+              }}
+            />
+          </Suspense>
         </Dialog>
       )}
       {!selectedBookId && panel === "rename" && membership.is_owner && (
@@ -1799,69 +1852,77 @@ function SpaceWorkspace({
       {!selectedBookId && panel === "members" && (
         <Dialog open onClose={() => closePanel()} returnFocusRef={manageButtonRef} title="Space members" size="lg">
           {directory.error && <ErrorBanner message={directory.error} onRetry={() => void directory.refresh()} />}
-          <MembersPanel spaceId={space.id} members={memberList} maxMembers={maxMembers} currentUserId={profile.id}
-            spaceRevision={snapshot?.revision ?? space.revision}
-            readingStatsByUserId={memberReadingStats}
-            onOpenPortfolio={onOpenPortfolio}
-            canManage={membership.is_owner} hideHeading onLeftSpace={onLeft} onRefresh={directory.refresh}
-            onMemberUpdated={(member) => {
-              directory.update(member);
-              showToast(`Permissions updated for ${member.profile.display_name}`);
-              invalidate();
-            }}
-            onMemberRemoved={(id) => {
-              const removedName = membersById[id]?.profile.display_name;
-              directory.remove(id);
-              showToast(removedName ? `Removed ${removedName}` : "Member removed");
-              invalidate();
-            }}
-            onOwnershipTransferred={({ space: transferredSpace, successor }) => {
-              if (transferredSpace) {
-                onSpaceSaved(transferredSpace);
+          <Suspense fallback={<LoadingState compact label="Loading members..." />}>
+            <LazyMembersPanel spaceId={space.id} members={memberList} maxMembers={maxMembers} currentUserId={profile.id}
+              spaceRevision={snapshot?.revision ?? space.revision}
+              readingStatsByUserId={memberReadingStats}
+              onOpenPortfolio={onOpenPortfolio}
+              canManage={membership.is_owner} hideHeading onLeftSpace={onLeft} onRefresh={directory.refresh}
+              onMemberUpdated={(member) => {
+                directory.update(member);
+                showToast(`Permissions updated for ${member.profile.display_name}`);
                 invalidate();
-              }
-              showToast(`Transferred ownership to ${successor.profile.display_name}`);
-            }} />
+              }}
+              onMemberRemoved={(id) => {
+                const removedName = membersById[id]?.profile.display_name;
+                directory.remove(id);
+                showToast(removedName ? `Removed ${removedName}` : "Member removed");
+                invalidate();
+              }}
+              onOwnershipTransferred={({ space: transferredSpace, successor }) => {
+                if (transferredSpace) {
+                  onSpaceSaved(transferredSpace);
+                  invalidate();
+                }
+                showToast(`Transferred ownership to ${successor.profile.display_name}`);
+              }} />
+          </Suspense>
         </Dialog>
       )}
       {!selectedBookId && panel === "invites" && canSeeInvites && (
         <Dialog open onClose={() => closePanel()} returnFocusRef={manageButtonRef} title="Space invites" size="lg">
-          <SpaceInvites
-            spaceId={space.id}
-            membersById={membersById}
-            memberCount={totalMembersCount}
-            maxMembers={maxMembers}
-            canInvite={flags.can_invite}
-            onChanged={invalidate}
-            onInviteCreated={() => showToast("Invite link created")}
-            onInviteRevoked={() => showToast("Invite revoked")}
-          />
+          <Suspense fallback={<LoadingState compact label="Loading invites..." />}>
+            <SpaceInvites
+              spaceId={space.id}
+              membersById={membersById}
+              memberCount={totalMembersCount}
+              maxMembers={maxMembers}
+              canInvite={flags.can_invite}
+              onChanged={invalidate}
+              onInviteCreated={() => showToast("Invite link created")}
+              onInviteRevoked={() => showToast("Invite revoked")}
+            />
+          </Suspense>
         </Dialog>
       )}
       {!selectedBookId && panel === "transfer" && canTransferCatalog && (
-        <CatalogTransferDialog
-          open
-          spaceId={space.id}
-          spaceName={space.name}
-          canImport={flags.can_add_books}
-          canExport={canExportCatalog}
-          canTrackProgress={flags.can_track_progress}
-          returnFocusRef={manageButtonRef}
-          onClose={() => closePanel()}
-          onImported={() => {
-            invalidate();
-          }}
-        />
+        <Suspense fallback={null}>
+          <LazyCatalogTransferDialog
+            open
+            spaceId={space.id}
+            spaceName={space.name}
+            canImport={flags.can_add_books}
+            canExport={canExportCatalog}
+            canTrackProgress={flags.can_track_progress}
+            returnFocusRef={manageButtonRef}
+            onClose={() => closePanel()}
+            onImported={() => {
+              invalidate();
+            }}
+          />
+        </Suspense>
       )}
       {!selectedBookId && panel === "trash" && flags.can_delete_books && (
         <Dialog open onClose={() => closePanel()} returnFocusRef={manageButtonRef} title="Deleted books" size="lg">
-          <TrashPanel spaceId={space.id} canDeleteBooks hideHeading candidate={restoreCandidate}
-            membersById={membersById}
-            onTrashCountChange={trashCount.setCount}
-            onRestored={(book) => {
-              showToast(`Restored "${book.title}"`);
-              afterBookMutation(book.id);
-            }} onSelectExisting={afterBookMutation} />
+          <Suspense fallback={<LoadingState compact label="Loading trash..." />}>
+            <LazyTrashPanel spaceId={space.id} canDeleteBooks hideHeading candidate={restoreCandidate}
+              membersById={membersById}
+              onTrashCountChange={trashCount.setCount}
+              onRestored={(book) => {
+                showToast(`Restored "${book.title}"`);
+                afterBookMutation(book.id);
+              }} onSelectExisting={afterBookMutation} />
+          </Suspense>
         </Dialog>
       )}
       <div hidden={fullPageBookDetail}>
@@ -2086,7 +2147,7 @@ function SpaceInvites({
   if (!invites && !error) return <LoadingState label="Loading invites..." />;
   return <>
     {error && <ErrorBanner message={error} onRetry={refresh} />}
-    {invites && <InvitesPanel spaceId={spaceId} invites={invites} membersById={membersById} memberCount={memberCount} maxMembers={maxMembers} canInvite={canInvite} hideHeading
+    {invites && <LazyInvitesPanel spaceId={spaceId} invites={invites} membersById={membersById} memberCount={memberCount} maxMembers={maxMembers} canInvite={canInvite} hideHeading
       onInviteCreated={() => {
         onInviteCreated?.();
         changed();

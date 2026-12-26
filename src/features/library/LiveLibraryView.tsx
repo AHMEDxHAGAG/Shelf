@@ -53,7 +53,7 @@ import {
 } from "@/features/shelf/shelfQuery";
 import type { BookLaunchOrigin } from "@/features/shelf/types";
 import { ContinueReadingCard } from "@/features/shelf/ContinueReadingCard";
-import { formatClock } from "@/features/study";
+import { formatClock } from "@/features/study/format";
 import { Avatar, BookCover, Button, SegmentedControl, SelectMenu } from "@/ui";
 import { buildLibraryCatalogLayout } from "./layout";
 import type { LiveLibraryCanvasHandle } from "./LiveLibraryCanvas";
