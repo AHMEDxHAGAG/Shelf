@@ -4,7 +4,7 @@ import { savedActionKey, type ActionKey } from "./actionKey";
 import { LibraryGuide } from "./LibraryGuide";
 import { RoomChat } from "./RoomChat";
 import { useRoomAudio } from "./roomAudio";
-import { VoiceButtons, RoomSoundPanel, RadioDial } from "./AudioControls";
+import { RoomMic, RoomSoundPanel, RadioDial } from "./AudioControls";
 import { Eye, Mic, MicOff, Radio } from "lucide-react";
 import { DeskControls, DeskReadyContext } from "./deskTransition";
 import { hasKeyboardOverlay, isEditableTarget } from "@/features/shortcuts/useGlobalShortcuts";
@@ -42,6 +42,7 @@ import {
   Search,
   Timer,
   Trash2,
+  UserRound,
   Users,
   Volume2,
   VolumeX,
@@ -822,7 +823,11 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const totalBooksCount = allBooks?.length ?? 0;
 
   const roomTools = (
-    <div className="library-hud-top" hidden={Boolean(readingBookId)}>
+    <div
+      className="library-hud-top"
+      hidden={Boolean(readingBookId) && !audio.voiceId}
+      data-voice-only={readingBookId ? "" : undefined}
+    >
       <div className="library-room-tools">
         <div className="library-plaque library-title-card">
           <h1 ref={headingRef} tabIndex={-1} dir="auto" className="sr-only">
@@ -880,6 +885,12 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           </span>
           <span className="md:hidden">{presence.onlineCount} online</span>
         </button>
+
+        <RoomMic
+          audio={audio}
+          peopleOpen={activeSheet === "people"}
+          openPeople={() => setActiveSheet(current => current === "people" ? null : "people")}
+        />
 
         {/* Compact running Study Timer pill (visible on desktop & mobile whenever a session is active) */}
         {hasActiveStudySession && (
@@ -1115,12 +1126,6 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           <button onClick={()=>setLooking(false)} className="library-pill-btn"><Eye size={15}/>{readingBookId?"Show book info":study || "Show study options"}</button>
           <button className="library-pill-btn" onClick={readingBookId?leaveDesk:handleStandUpFromSeat}>Stand up</button>
         </div>}
-      {audio.voiceId && activeSheet!=="people" && !presence.pdfReading && (
-        <div className="library-plaque voice-dock" aria-label="Voice controls">
-          <VoiceButtons audio={audio}/>
-          <button aria-label="Leave voice" title="Leave voice" className="library-icon" onClick={audio.leave}><X size={14}/></button>
-        </div>
-      )}
       {audio.near && audio.dial && !activeSheet && !readingBookId && <RadioDial audio={audio}/>}
       {seatedWithoutBook && !looking && (
         <div
@@ -1454,7 +1459,10 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                 title={`Add a book to row ${rowIndex + 1}`} onClick={openAdd}><Plus size={17} /></button>}
             </div>
           )}
-          <div className="library-sheet-body space-y-3" key={activeSheet === "bay" ? row?.id : activeSheet}>
+          <div
+            className={activeSheet === "people" ? "library-sheet-body" : "library-sheet-body space-y-3"}
+            key={activeSheet === "bay" ? row?.id : activeSheet}
+          >
             {activeSheet === "bay" && (
               <>
                 {visibleBooks.length === 0 ? (
@@ -1735,7 +1743,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             {/* PEOPLE & PRESENCE SHEET */}
             {activeSheet === "people" && (
               <>
-                <div className="flex items-center justify-between gap-3 border-b border-line pb-3">
+                <div className="people-room-state">
                   <div className="min-w-0">
                     <p className="text-sm font-medium">{presence.myState === "reading" ? "Reading" : walking ? "Exploring" : "Browsing"}</p>
                     <p className="truncate text-xs text-muted">{space.name}</p>
@@ -1744,6 +1752,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                     <Button size="sm" variant="secondary" onClick={presence.stopManualReading}>End reading</Button>
                   ) : (
                     <Button size="sm" variant="secondary" className="shrink-0 whitespace-nowrap"
+                      aria-keyshortcuts="ArrowUp ArrowLeft ArrowDown ArrowRight"
                       onClick={() => { canvasRef.current?.walkAround(true); setActiveSheet(null); }}
                       disabled={!sceneReady || presence.pdfReading}>
                       <Footprints size={14}/> Walk in room
@@ -1794,7 +1803,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                               size="sm"
                             />
                             <div className="min-w-0 flex-1">
-                              <p dir="auto" className="truncate text-sm font-medium text-ink">
+                              <p dir="auto" className="text-sm font-medium leading-snug text-ink">
                                 {member.profile.display_name}
                                 {isSelf && <span className="ml-1 text-xs font-normal text-muted">(you)</span>}
                               </p>
@@ -1803,31 +1812,34 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                                 <span className="break-words">{title ? (isReading ? "Reading · " : "Carrying · ") + title : pEntry?.pose?.study || (isReading ? "Reading · seated" : pEntry?.pose?.seat != null ? "Browsing · seated" : pEntry?.pose ? `Browsing · ${pEntry.pose.zone}` : "Browsing · at the stacks")}</span>
                               </p>
                             </div>
-                            <div className="flex shrink-0 items-center gap-1">
+                            <div className="people-member-actions">
                               {!isSelf && pEntry?.pose?.voice && (
                                 <button className="library-icon" onClick={()=>audio.toggleUser(member.profile.id)}
-                                  aria-label={(audio.muted.has(member.profile.id)?"Unmute ":"Mute ")+member.profile.display_name}>
+                                  aria-label={(audio.muted.has(member.profile.id)?"Unmute ":"Mute ")+member.profile.display_name}
+                                  title={(audio.muted.has(member.profile.id)?"Unmute ":"Mute ")+member.profile.display_name}>
                                   {audio.muted.has(member.profile.id)?<VolumeX size={15}/>:<Volume2 size={15}/>}
                                 </button>)}
                               {!isSelf && pEntry?.slot !== null && pEntry?.slot !== undefined && !roomFailed && (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
+                                <button
+                                  type="button"
+                                  className="library-icon"
                                   onClick={() => handleLocateReader(member.profile.id)}
-                                  className="px-2 text-xs"
+                                  aria-label={`Locate ${member.profile.display_name}`}
+                                  title={`Locate ${member.profile.display_name}`}
                                 >
-                                  Locate
-                                </Button>
+                                  <MapPin size={15} aria-hidden="true" />
+                                </button>
                               )}
                               {member.profile.portfolio_public && member.profile.handle && (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
+                                <button
+                                  type="button"
+                                  className="library-icon"
                                   onClick={() => onOpenPortfolio(member.profile.handle!)}
-                                  className="px-2 text-xs"
+                                  aria-label={`View ${member.profile.display_name}’s profile`}
+                                  title={`View ${member.profile.display_name}’s profile`}
                                 >
-                                  Profile
-                                </Button>
+                                  <UserRound size={15} aria-hidden="true" />
+                                </button>
                               )}
                             </div>
                           </li>
@@ -1887,7 +1899,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                     </Button>
                   )}
                 </div>
-                <p className="text-xs leading-relaxed text-muted">Members see your position, activity and chat. Your PDF, page and notes stay private.</p>
+                <p className="text-xs leading-relaxed text-muted">Position, activity and chat are shared with members. PDFs and notes are private.</p>
               </>
             )}
 

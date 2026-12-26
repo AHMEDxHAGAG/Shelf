@@ -84,7 +84,7 @@ export function LibraryGuide(props: GuideProps) {
       name: "Voice",
       icon: Headphones,
       title: "Talk to nearby friends",
-      hint: "Open People and join voice muted. Enable your mic when ready. Voices fade with distance. Mute one person beside their name, or mute incoming voices and radio together.",
+      hint: "Open People and join voice muted. Use the mic in the top bar when ready. Voices fade with distance. Mute one person beside their name, or mute incoming voices and radio together.",
       label: reading ? "" : "Open People",
       action: props.people,
     },

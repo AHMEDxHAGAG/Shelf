@@ -29,7 +29,7 @@ interface Actions {
   publish: (pose: RoomPose) => void;
   sync: () => void;
   bayFocused?: () => boolean;
-  walkView: () => void;
+  walkView: (faceAisle?: boolean) => void;
   climb?: (x: number, upper: boolean) => void;
   footstep?: (soft: boolean) => void;
   readView: (seat: SeatAnchor | null) => void;
@@ -79,9 +79,10 @@ export class RoomControls {
     if (isEditableTarget(e.target)) this.clear();
   };
   private up = (e: KeyboardEvent) => {
-    this.keys.delete(e.code);
+    this.keys.delete(e.key.startsWith("Arrow") ? e.key : e.code);
   };
   private down = (e: KeyboardEvent) => {
+    const code = e.key.startsWith("Arrow") ? e.key : e.code;
     if (
       !this.walk ||
       this.blocked ||
@@ -93,25 +94,25 @@ export class RoomControls {
       e.isComposing ||
       isEditableTarget(e.target) ||
       hasKeyboardOverlay(false) ||
-      (e.target instanceof Element && e.target.closest(".library-sheet:not([data-library-bay]), .library-chat-panel"))
+      (e.target instanceof Element && e.target.closest('.library-sheet:not([data-library-bay], [data-sheet="people"]), .library-chat-panel'))
     )
       return;
-    if (e.code.startsWith("Arrow") && this.actions.bayFocused?.() &&
-      e.target instanceof Element && e.target.closest("[data-bay-book], [data-library-bay]")) return;
-    if (movementKeys.has(e.code)) {
+    if (code.startsWith("Arrow") && this.actions.bayFocused?.() &&
+      e.target instanceof Element && e.target.closest("[data-bay-book], [data-row]")) return;
+    if (movementKeys.has(code)) {
       e.preventDefault();
       // Repeats from a held movement key must not pop us out of a chair
       // after E, or restart walking after closing chat or switching tabs.
       if (e.repeat) return;
       if (!this.keys.size) {
         if (this.walk.pose.seat !== undefined) this.useSeat();
-        this.actions.walkView();
+        this.actions.walkView(true);
       }
       // Cancel immediately, even if a quick tap ends before the next frame.
       this.walk.cancel();
       this.autoSeat = undefined;
       this.stairTarget = undefined;
-      this.keys.add(e.code);
+      this.keys.add(code);
     } else if (
       !e.repeat &&
       (e.code === "Key" + (this.actions.actionKey?.() ?? "E") || (e.key === "Escape" && this.walk.pose.seat !== undefined))

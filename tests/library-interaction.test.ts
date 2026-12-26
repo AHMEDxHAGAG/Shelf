@@ -162,6 +162,18 @@ it("projects E and plain text bubbles, stands on movement, and ignores typing", 
     key("ArrowDown");
     expect(actions.publish.mock.lastCall?.[0].seat).toBeUndefined();
     window.dispatchEvent(new Event("blur"));
+    const people = document.createElement("aside");
+    people.className = "library-sheet";
+    people.dataset.sheet = "people";
+    const voiceButton = document.createElement("button");
+    people.append(voiceButton);
+    host.append(people);
+    voiceButton.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "ArrowUp", bubbles: true, cancelable: true,
+    }));
+    expect(actions.walkView).toHaveBeenLastCalledWith(true);
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowUp" }));
+    expect(controls.step(camera, 0.1)).toBeUndefined();
     const input = document.createElement("input");
     host.append(input);
     input.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyA", bubbles: true }));

@@ -372,7 +372,7 @@ export class LibrarySceneController {
         stand: () => this.callbacks.onStand?.(),
         sync: () => this.syncReaders(),
         bayFocused: () => this.focusedBayId !== null,
-        walkView: () => this.walkAround(),
+        walkView: (faceAisle) => this.walkAround(faceAisle),
         actionKey: this.callbacks.actionKey,
         shelf: id => {
           this.focusBay(id);

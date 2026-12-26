@@ -590,7 +590,7 @@
   .library-chat-transcript { min-height: 0; }
 }
 
-.library-workspace-shell[data-reading="true"] > :not(.library-canvas-host, .library-poster-layer, .library-desk-overlay, .library-guide, .seat-return, .voice-dock) {
+.library-workspace-shell[data-reading="true"] > :not(.library-canvas-host, .library-poster-layer, .library-desk-overlay, .library-guide, .seat-return) {
   display: none;
 }
 
@@ -853,7 +853,25 @@
   align-self: start;
   width: min(22rem, 100%);
 }
-.library-sheet[data-sheet="people"] .library-sheet-body { display: grid; gap: 1rem; }
+.library-sheet[data-sheet="people"] .library-sheet-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .9rem;
+  overflow-wrap: anywhere;
+}
+.people-room-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.people-member-actions {
+  display: flex;
+  flex: 0 0 auto;
+}
+.people-member-actions .library-icon { color: var(--shelf-muted); }
+.people-member-actions .library-icon:is(:hover, :focus-visible) { color: var(--shelf-ink); }
 .library-tools-list :is(button,summary) {
   display: flex;
   width: 100%;
@@ -928,25 +946,85 @@
 }
 
 .library-desk-overlay[hidden] { display: none; }
-.seat-return, .voice-dock, .room-dial {
+.seat-return, .room-dial {
   position: absolute;
   z-index: 29;
   border-radius: .9rem;
   pointer-events: auto;
 }
-.seat-return, .voice-dock { display:flex; align-items:center; gap:.2rem; padding:.3rem; }
 .seat-return {
+  display: flex; align-items: center; gap: .2rem; padding: .3rem;
   left:50%; bottom: max(1rem, env(safe-area-inset-bottom)); transform:translateX(-50%);
   width:max-content; max-width:94%;
 }
 .seat-return button:first-child { overflow:hidden; text-overflow:ellipsis; max-width:min(52vw,22rem); }
-.voice-dock { top: .75rem; right: .75rem; }
-.room-sound { padding:.8rem; border:1px solid var(--shelf-line); border-radius:.85rem; background:#17131066; }
+.room-mic { position: relative; flex: 0 0 auto; }
+.shelf-toolbar .room-mic-button {
+  justify-content: center;
+  min-width: 2.5rem;
+  padding-inline: .55rem;
+}
+.library-hud-top[data-voice-only] { justify-content: flex-end; }
+.library-hud-top[data-voice-only] .library-room-tools,
+.library-hud-top[data-voice-only] .library-actions-cluster > :not(.room-mic) { display: none; }
+.room-mic-button[data-mic-live="true"] {
+  color: var(--shelf-accent);
+  background: color-mix(in srgb, var(--shelf-accent) 16%, transparent);
+}
+.shelf-toolbar .room-mic-button[data-mic-live="true"] { color: var(--shelf-accent); }
+.room-mic-button:disabled { opacity: .65; }
+.room-mic-error {
+  position: absolute;
+  inset-block-start: calc(100% + .45rem);
+  inset-inline-end: 0;
+  width: min(15rem, 50vw);
+  z-index: 40;
+  padding: .6rem .7rem;
+  border: 1px solid var(--shelf-line);
+  border-radius: var(--library-radius-control);
+  background: var(--shelf-surface);
+  box-shadow: 0 .4rem 1.2rem #0006;
+  font-size: .75rem;
+}
+.room-sound {
+  min-width: 0;
+  padding: .65rem .75rem;
+  border: 1px solid var(--shelf-line);
+  border-radius: var(--library-radius-surface);
+  background: #17131066;
+}
+.room-sound-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .25rem .5rem;
+}
+.room-voice-join {
+  min-height: 2.25rem;
+  padding-inline: .65rem;
+  border-radius: var(--library-radius-control);
+  background: color-mix(in srgb, var(--shelf-accent) 14%, transparent);
+  color: var(--shelf-accent);
+  font-size: .75rem;
+  font-weight: 600;
+}
+.room-voice-join:hover:not(:disabled) { background: color-mix(in srgb, var(--shelf-accent) 24%, transparent); }
+.room-voice-join:disabled { opacity: .55; }
+.room-sound-playback {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(2rem, 4.75rem) auto;
+  align-items: center;
+  gap: .4rem;
+  padding-top: .25rem;
+  margin-top: .5rem;
+  border-top: 1px solid var(--shelf-line);
+  font-size: .75rem;
+}
+.room-radio-volume { width: 100%; min-width: 0; accent-color: var(--shelf-accent); }
 .room-dial { width:min(20rem,92%); left:50%; transform:translateX(-50%); padding:.95rem; bottom:4.6rem; }
-.library-workspace-shell:has(.library-desk-overlay:not([hidden])) .voice-dock { top:auto; bottom:.75rem; }
 @media(max-width:700px) {
   .seat-return { bottom:4.5rem; }
-  .library-workspace-shell:has(.library-guide) .voice-dock {top:auto;bottom:8rem;}
   .library-desk-overlay .library-glass-bar { gap:.25rem; }
 }
 .library-workspace-shell:has(.library-guide[data-step="Radio"]) :is([data-kind="radio"],[aria-label="Find globe radio"]),
