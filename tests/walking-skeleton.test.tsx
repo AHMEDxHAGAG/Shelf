@@ -180,8 +180,8 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
   await screen.findByText(/the shelves are waiting/i);
 
   fireEvent.click(await screen.findByRole("button", { name: "Add Book" }));
-  const addPage = screen.getByRole("region", { name: "Add a book" });
-  expect(screen.queryByRole("dialog")).toBeNull();
+  const addPage = screen.getByRole("dialog", { name: "Add a book" });
+  expect(addPage).toHaveAttribute("aria-modal", "true");
   fireEvent.click(within(addPage).getByRole("button", { name: "Enter book manually" }));
   fireEvent.change(within(addPage).getByLabelText(/title/i, { selector: "input[required]" }), {
     target: { value: "Walden" },
@@ -420,11 +420,11 @@ it("avoids duplicate history entries on book close, preserves active space acros
   // Open RenameSpaceDialog and verify noValidate explicit error, dir=auto, and no-op skip
   fireEvent.click(screen.getByRole("button", { name: "More library tools" }));
   fireEvent.click(screen.getByRole("button", { name: "Rename space" }));
-  expect(await screen.findByRole("region", { name: "Rename space" })).toBeInTheDocument();
+  expect(await screen.findByRole("dialog", { name: "Rename space" })).toBeInTheDocument();
   const renameInput = screen.getByLabelText("Space name");
   expect(renameInput).toHaveAttribute("dir", "auto");
   fireEvent.click(screen.getByRole("button", { name: "Save name" }));
-  await waitFor(() => expect(screen.queryByRole("region", { name: "Rename space" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Rename space" })).toBeNull());
   expect(patchCalls).toBe(0);
 
   fireEvent.click(screen.getByRole("button", { name: "More library tools" }));
@@ -432,16 +432,16 @@ it("avoids duplicate history entries on book close, preserves active space acros
   const renameInput2 = await screen.findByLabelText("Space name");
   fireEvent.change(renameInput2, { target: { value: "   " } });
   fireEvent.click(screen.getByRole("button", { name: "Save name" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(/please enter a space name/i);
+  expect(await within(screen.getByRole("dialog", {name: "Rename space"})).findByRole("alert")).toHaveTextContent(/please enter a space name/i);
   fireEvent.keyDown(renameInput2, { key: "Escape" });
 
   // Selecting active space closes open panel
   fireEvent.click(screen.getByRole("button", { name: "More library tools" }));
   fireEvent.click(screen.getByRole("button", { name: /^Members/ }));
-  expect((await screen.findAllByRole("region", { name: "Space members" })).length).toBeGreaterThan(0);
+  expect((await screen.findAllByRole("dialog", { name: "Space members" })).length).toBeGreaterThan(0);
   fireEvent.click(screen.getByRole("combobox", { name: /your spaces/i }));
   fireEvent.click(screen.getByRole("option", { name: /Second Space/ }));
-  await waitFor(() => expect(screen.queryAllByRole("region", { name: "Space members" })).toHaveLength(0));
+  await waitFor(() => expect(screen.queryAllByRole("dialog", { name: "Space members" })).toHaveLength(0));
 
   // Preserve active space (s2) across /profile and return from /u/ada preview to /profile
   fireEvent.click(screen.getByRole("button", { name: "Reading portfolio for Ada" }));

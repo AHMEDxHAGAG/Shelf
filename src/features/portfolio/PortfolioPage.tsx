@@ -1,3 +1,4 @@
+import { Dialog } from "@/ui/Dialog";
 import {
   useCallback,
   useEffect,
@@ -364,7 +365,6 @@ function EditProfileDialog({
   const [resetting, setResetting] = useState(false);
   const [resetNotice, setResetNotice] = useState<string | null>(null);
 
-  const formRef = useRef<HTMLFormElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const wasOpenRef = useRef(false);
   const nameInputId = useId();
@@ -373,8 +373,6 @@ function EditProfileDialog({
   const handleInputRef = useRef<HTMLInputElement>(null);
   const bioInputRef = useRef<HTMLTextAreaElement>(null);
   const savingRef = useRef(false);
-  const titleId = useId();
-  const descId = useId();
   const handleInputId = useId();
   const handleHintId = useId();
   const handleErrorId = useId();
@@ -413,52 +411,6 @@ function EditProfileDialog({
     };
   }, [open, initialFocusField, portfolio]);
 
-  useEffect(() => {
-    if (!open) return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    function handleKeyDown(event: globalThis.KeyboardEvent) {
-      if (event.key === "Escape" && !savingRef.current) {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-        return;
-      }
-      if (event.key === "Tab" && formRef.current) {
-        const focusable = Array.from(
-          formRef.current.querySelectorAll<HTMLElement>(
-            'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-          ),
-        ).filter(
-          (el) =>
-            !el.classList.contains("hidden") &&
-            getComputedStyle(el).display !== "none" &&
-            !el.hidden,
-        );
-        if (focusable.length === 0) return;
-        const first = focusable[0]!;
-        const last = focusable[focusable.length - 1]!;
-        const active = document.activeElement;
-        if (!formRef.current.contains(active)) {
-          event.preventDefault();
-          (event.shiftKey ? last : first).focus();
-        } else if (event.shiftKey && active === first) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && active === last) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
-    }
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = previousOverflow;
-    };
-  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -668,51 +620,10 @@ function EditProfileDialog({
   const busy = saving || resetting;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-      aria-describedby={descId}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--shelf-overlay-scrim)] p-4 backdrop-blur-[3px]"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !savingRef.current) {
-          onClose();
-        }
-      }}
-    >
-      <form
-        ref={formRef}
-        noValidate
-        onSubmit={(event) => void handleSubmit(event)}
-        className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-line bg-surface text-ink shadow-[var(--shelf-shadow-dialog)] ring-1 ring-ink/5"
-      >
-        <div className="flex items-start justify-between gap-4 border-b border-line/80 bg-canvas/70 px-6 py-5">
-          <div className="min-w-0">
-            <p className="text-[10px] font-semibold tracking-[0.16em] text-gold-text uppercase">
-              Ex Libris Settings
-            </p>
-            <h2
-              id={titleId}
-              className="mt-1 font-serif text-2xl leading-tight tracking-[-0.02em] text-ink"
-            >
-              Edit reading profile
-            </h2>
-            <p id={descId} className="mt-1 text-xs leading-relaxed text-muted">
-              Update how you appear on Shelf and what you share on your portfolio.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={busy}
-            aria-label="Close"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-ink/8 hover:text-ink disabled:opacity-50 sm:h-9 sm:w-9"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
-
-        <div className="space-y-5 px-6 py-5">
+    <Dialog open={open} onClose={onClose} dismissible={!busy} title="Edit reading profile"
+      description="Update how you appear on Shelf and what you share on your portfolio.">
+      <form noValidate onSubmit={(event) => void handleSubmit(event)}>
+        <div className="space-y-5 pb-5">
           {formError ? <ErrorBanner message={formError} /> : null}
           {resetNotice ? (
             <p
@@ -970,7 +881,7 @@ function EditProfileDialog({
           </Button>
         </div>
       </form>
-    </div>
+    </Dialog>
   );
 }
 

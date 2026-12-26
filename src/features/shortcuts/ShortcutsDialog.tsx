@@ -1,7 +1,5 @@
-import { useEffect, useId, useRef, type RefObject } from "react";
-import { X } from "lucide-react";
-import { Button } from "@/ui";
-
+import type { RefObject } from "react";
+import { Dialog } from "@/ui";
 export interface ShortcutsDialogProps {
   open: boolean;
   onClose: () => void;
@@ -21,40 +19,6 @@ export function ShortcutsDialog({
   canAddBooks = true,
   returnFocusRef,
 }: ShortcutsDialogProps) {
-  const titleId = useId();
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const previous = document.activeElement;
-    const fallback = returnFocusRef;
-    closeButtonRef.current?.focus({ preventScroll: true });
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }
-    }
-
-    document.addEventListener("keydown", handleKeyDown, true);
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown, true);
-      requestAnimationFrame(() => {
-        const target =
-          previous instanceof HTMLElement && previous.isConnected
-            ? previous
-            : fallback?.current?.isConnected
-              ? fallback.current
-              : null;
-        target?.focus({ preventScroll: true });
-      });
-    };
-  }, [open, onClose, returnFocusRef]);
-
-  if (!open) return null;
-
   const isMac =
     typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform ?? "");
 
@@ -68,34 +32,7 @@ export function ShortcutsDialog({
   ];
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--shelf-overlay-scrim)] p-4 backdrop-blur-[2px]"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="w-full max-w-md rounded-2xl border border-line bg-surface p-6 text-ink shadow-[var(--shelf-shadow-dialog)]"
-      >
-        <div className="mb-4 flex items-center justify-between gap-3 border-b border-line pb-3">
-          <h2 id={titleId} className="font-serif text-2xl font-normal tracking-tight text-ink">
-            Keyboard shortcuts
-          </h2>
-          <Button
-            ref={closeButtonRef}
-            variant="ghost"
-            size="sm"
-            onClick={onClose}
-            aria-label="Close keyboard shortcuts"
-            className="h-9 w-9 min-h-0 min-w-0 p-0 text-muted hover:text-ink"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </Button>
-        </div>
-
+    <Dialog open={open} title="Keyboard shortcuts" size="sm" onClose={onClose} returnFocusRef={returnFocusRef}>
         <ul className="divide-y divide-line/65">
           {rows.map((row) => (
             <li key={row.description} className="flex items-center justify-between gap-4 py-2.5 text-sm">
@@ -121,7 +58,6 @@ export function ShortcutsDialog({
         <p className="mt-4 text-xs text-muted">
           Shortcuts are ignored while typing in text fields or editors.
         </p>
-      </div>
-    </div>
+    </Dialog>
   );
 }

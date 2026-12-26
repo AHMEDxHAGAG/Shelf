@@ -299,7 +299,7 @@ describe("Delete space in Manage (App integration)", () => {
   async function openDeleteDialog() {
     fireEvent.click(await screen.findByRole("button", { name: "More library tools" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete space" }));
-    return screen.findByRole("region", { name: "Delete space" });
+    return screen.findByRole("dialog", { name: "Delete space" });
   }
 
   it("owner deletes the active space and lands on the next remaining space", async () => {

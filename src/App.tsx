@@ -98,7 +98,7 @@ function parseShelfView(value: string | null): ShelfView {
 }
 
 const workspaceLayout = "mx-auto w-full max-w-[1760px] px-5 py-4 sm:px-8 sm:py-5 xl:px-12";
-const readingDeskLayout = "mx-auto w-full max-w-[1760px] px-5 py-0 sm:px-8 lg:py-0 xl:px-12";
+const readingDeskLayout = "mx-auto w-full max-w-[1760px] px-5 py-6 sm:px-8 has-[.reading-desk-viewport]:py-0 xl:px-12";
 
 function readPreference(key: string) {
   try {
@@ -1115,7 +1115,7 @@ function SpaceWorkspace({
 
   const totalMembersCount = Math.max(memberList.length, space.member_count ?? memberList.length);
   const maxMembers = space.max_members ?? 20;
-  const fullBleedLibrary = browsing && !indexView;
+  const fullBleedLibrary = !selectedBookId && !indexView;
 
   return (
     <main className={selectedBookId ? readingDeskLayout : fullBleedLibrary ? "w-full" : workspaceLayout}>
@@ -1125,7 +1125,7 @@ function SpaceWorkspace({
         </div>
       )}
       {indexView && (
-      <div hidden={!browsing}>
+      <div hidden={Boolean(selectedBookId)}>
         <div className="shelf-heading flex items-end justify-between gap-3">
           <div className="min-w-0">
             <h1 ref={heading} tabIndex={-1} dir="auto"
@@ -1817,7 +1817,7 @@ function SpaceWorkspace({
             }} onSelectExisting={afterBookMutation} />
         </Dialog>
       )}
-      <div hidden={!browsing}>
+      <div hidden={Boolean(selectedBookId)}>
         {!indexView ? (
           <LiveLibraryView
             readingBookId={roomBook}

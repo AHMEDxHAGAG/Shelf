@@ -1,8 +1,9 @@
+import { Dialog } from "@/ui/Dialog";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { Library, Plus, X } from "lucide-react";
+import { Library, Plus } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
-import { Button, ErrorBanner, cx } from "@/ui";
+import { Button, ErrorBanner } from "@/ui";
 
 type Space = components["schemas"]["Space"];
 
@@ -35,7 +36,6 @@ export function CreateSpaceDialog({
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submitting = useRef(false);
-  const formRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const inputId = useId();
   const titleId = useId();
@@ -50,47 +50,6 @@ export function CreateSpaceDialog({
     }
   }, [open]);
 
-  useEffect(() => {
-    if (!open || variant !== "modal") return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    function handleKeyDown(event: globalThis.KeyboardEvent) {
-      if (event.key === "Escape" && !submitting.current) {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-        return;
-      }
-      if (event.key === "Tab" && formRef.current) {
-        const focusable = Array.from(
-          formRef.current.querySelectorAll<HTMLElement>(
-            'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-          ),
-        ).filter((el) => getComputedStyle(el).display !== "none" && !el.hidden);
-        if (focusable.length === 0) return;
-        const first = focusable[0]!;
-        const last = focusable[focusable.length - 1]!;
-        const active = document.activeElement;
-        if (!formRef.current.contains(active)) {
-          event.preventDefault();
-          (event.shiftKey ? last : first).focus();
-        } else if (event.shiftKey && active === first) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && active === last) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
-    }
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = previousOverflow;
-    };
-  }, [open, variant, onClose]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -142,9 +101,7 @@ export function CreateSpaceDialog({
 
   const formCard = (
     <form
-      ref={formRef}
-      aria-labelledby={titleId}
-      aria-describedby={descId}
+      aria-label="New reading space"
       onSubmit={(event) => void handleSubmit(event)}
       onKeyDown={(event) => {
         if (variant !== "modal" && event.key === "Escape" && !submitting.current) {
@@ -153,15 +110,10 @@ export function CreateSpaceDialog({
         }
       }}
       noValidate
-      className={cx(
-        "overflow-hidden rounded-2xl border border-line bg-surface text-ink",
-        variant === "modal"
-          ? "w-full max-w-md shadow-[var(--shelf-shadow-dialog)] ring-1 ring-ink/5"
-          : "max-w-lg shadow-[var(--shelf-shadow-md)]",
-      )}
+      className={variant === "modal" ? "" : "max-w-lg rounded-2xl border border-line bg-surface text-ink shadow-[var(--shelf-shadow-md)]"}
     >
-      <div className="flex items-start justify-between gap-4 border-b border-line/80 bg-canvas/70 px-6 py-5">
-        <div className="flex items-start gap-3.5">
+      {variant !== "modal" && (
+        <div className="flex items-start gap-3.5 px-6 py-5">
           <span
             aria-hidden="true"
             className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-accent/15 bg-accent/10 text-accent"
@@ -177,18 +129,7 @@ export function CreateSpaceDialog({
             </p>
           </div>
         </div>
-        {variant === "modal" ? (
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={isSubmitting}
-            aria-label="Close"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-ink/8 hover:text-ink disabled:opacity-50 sm:h-9 sm:w-9"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        ) : null}
-      </div>
+      )}
 
       <div className="space-y-4 px-6 py-5">
         {error ? <ErrorBanner message={error} /> : null}
@@ -254,19 +195,11 @@ export function CreateSpaceDialog({
 
   if (variant === "modal") {
     return (
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--shelf-overlay-scrim)] p-4 backdrop-blur-[3px]"
-        onMouseDown={(event) => {
-          if (event.target === event.currentTarget && !submitting.current) {
-            onClose();
-          }
-        }}
-      >
+      <Dialog open={open} title="New reading space" onClose={onClose} dismissible={!isSubmitting}
+        initialFocusRef={inputRef} size="sm"
+        description="A shared bookshelf for your reading group, friends, or personal collection.">
         {formCard}
-      </div>
+      </Dialog>
     );
   }
 

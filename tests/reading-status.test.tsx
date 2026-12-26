@@ -215,13 +215,13 @@ describe("BookDetailDialog reading status and stop tracking", () => {
     fireEvent.click(screen.getByRole("button", { name: "Bookmark actions" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Stop tracking" }));
 
-    const dialog = screen.getByRole("region", { name: "Stop tracking this book?" });
+    const dialog = screen.getByRole("dialog", { name: "Stop tracking this book?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(onStopTracking).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Bookmark actions" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Stop tracking" }));
-    const confirmDialog = screen.getByRole("region", { name: "Stop tracking this book?" });
+    const confirmDialog = screen.getByRole("dialog", { name: "Stop tracking this book?" });
     fireEvent.click(within(confirmDialog).getByRole("button", { name: "Stop tracking" }));
     await waitFor(() => expect(onStopTracking).toHaveBeenCalledTimes(1));
   });
@@ -292,7 +292,7 @@ describe("SelectedBook stop tracking and status API wiring", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Bookmark actions" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Stop tracking" }));
-    const confirmDialog = screen.getByRole("region", { name: "Stop tracking this book?" });
+    const confirmDialog = screen.getByRole("dialog", { name: "Stop tracking this book?" });
     fireEvent.click(within(confirmDialog).getByRole("button", { name: "Stop tracking" }));
 
     await waitFor(() =>

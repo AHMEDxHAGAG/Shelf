@@ -1108,7 +1108,7 @@ describe("BookDetailDialog", () => {
       fireEvent.click(screen.getByText("Manage book").closest("summary")!);
       fireEvent.click(screen.getByRole("button", { name: "Delete Book" }));
 
-      const dialog = screen.getByRole("region", { name: "Move book to trash?" });
+      const dialog = screen.getByRole("dialog", { name: "Move book to trash?" });
       fireEvent.click(within(dialog).getByRole("button", { name: "Move to trash" }));
 
       // Shown ONLY inside the dialog while open (not duplicated on the page)
@@ -1118,7 +1118,7 @@ describe("BookDetailDialog", () => {
       // Closing clears deleteError so it does not linger on the page
       fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
       await waitFor(() =>
-        expect(screen.queryByRole("region", { name: "Move book to trash?" })).toBeNull(),
+        expect(screen.queryByRole("dialog", { name: "Move book to trash?" })).toBeNull(),
       );
       expect(screen.queryByText("Delete failed temporarily")).not.toBeInTheDocument();
 

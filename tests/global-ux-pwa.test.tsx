@@ -190,13 +190,13 @@ describe("ShelfBrand navigation", () => {
       </ToastProvider>,
     );
 
-    await screen.findAllByRole("region", { name: "Space members" });
+    await screen.findAllByRole("dialog", { name: "Space members" });
     fireEvent.click(screen.getByRole("link", { name: "Shelf home" }));
 
     await waitFor(() => {
       expect(window.location.pathname).toBe("/spaces/s1");
       expect(window.location.search).toBe("");
-      expect(screen.queryAllByRole("region", { name: "Space members" })).toHaveLength(0);
+      expect(screen.queryAllByRole("dialog", { name: "Space members" })).toHaveLength(0);
     });
   });
 });
@@ -364,17 +364,17 @@ describe("URL panel state and browser Back", () => {
     fireEvent.click(screen.getByRole("button", { name: "More library tools" }));
     fireEvent.click(screen.getByRole("button", { name: /^Members/ }));
 
-    await screen.findAllByRole("region", { name: "Space members" });
+    await screen.findAllByRole("dialog", { name: "Space members" });
     expect(window.location.pathname).toBe("/spaces/s1");
     expect(window.location.search).toBe("?panel=members");
     expect(window.history.length).toBe(historyBefore + 1);
 
     // Clicking Back button inside dialog navigates back instead of leaving the space
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => {
       expect(window.location.pathname).toBe("/spaces/s1");
       expect(window.location.search).toBe("");
-      expect(screen.queryAllByRole("region", { name: "Space members" })).toHaveLength(0);
+      expect(screen.queryAllByRole("dialog", { name: "Space members" })).toHaveLength(0);
     });
   });
 });

@@ -1,5 +1,6 @@
+import { Dialog } from "@/ui/Dialog";
 import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from "react";
-import { AlertTriangle, CheckCircle2, ExternalLink, LogOut, ShieldCheck, Trash2, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ExternalLink, LogOut, ShieldCheck, Trash2 } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import type { AccountInfo } from "@/auth/AuthProvider";
@@ -82,13 +83,8 @@ export function AccountSettingsDialog({
   const [lastOwnerBlocked, setLastOwnerBlocked] = useState(false);
   const [blockingSpaces, setBlockingSpaces] = useState<BlockingSpace[]>([]);
 
-  const panelRef = useRef<HTMLDivElement>(null);
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const deletingRef = useRef(false);
-  const busyRef = useRef(false);
-  const titleId = useId();
-  const descId = useId();
   const inputId = useId();
   const hintId = useId();
 
@@ -104,52 +100,6 @@ export function AccountSettingsDialog({
     deletingRef.current = false;
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const returnRef = returnFocusRef;
-    requestAnimationFrame(() => {
-      closeButtonRef.current?.focus({ preventScroll: true });
-    });
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        if (!busyRef.current) {
-          event.preventDefault();
-          onClose();
-        }
-        return;
-      }
-      if (event.key !== "Tab" || !panelRef.current) return;
-      const focusable = Array.from(
-        panelRef.current.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
-        ),
-      );
-      if (focusable.length === 0) return;
-      const first = focusable[0]!;
-      const last = focusable[focusable.length - 1]!;
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    }
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = previousOverflow;
-      requestAnimationFrame(() => {
-        if (returnRef?.current?.isConnected && document.activeElement === document.body) {
-          returnRef.current.focus({ preventScroll: true });
-        }
-      });
-    };
-  }, [open, onClose, returnFocusRef]);
 
   useEffect(() => {
     if (open && confirming) {
@@ -160,7 +110,6 @@ export function AccountSettingsDialog({
   if (!open) return null;
 
   const busy = deleting || signingOut;
-  busyRef.current = busy;
   const matches = confirmation === CONFIRM_PHRASE;
   const sessionCreated = formatSessionDate(accountInfo?.sessionCreatedAt);
   const sessionExpires = formatSessionDate(accountInfo?.sessionExpiresAt);
@@ -217,50 +166,9 @@ export function AccountSettingsDialog({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[2px]"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !busy) {
-          onClose();
-        }
-      }}
-    >
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={descId}
-        className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-line bg-surface text-ink shadow-[var(--shelf-shadow-dialog)] ring-1 ring-ink/5"
-      >
-        <div className="flex items-start justify-between gap-4 border-b border-line/80 bg-canvas/70 px-6 py-5">
-          <div className="min-w-0">
-            <p className="text-[10px] font-semibold tracking-[0.16em] text-gold-text uppercase">
-              Ex Libris Settings
-            </p>
-            <h2
-              id={titleId}
-              className="mt-1 font-serif text-2xl leading-tight tracking-[-0.02em] text-ink"
-            >
-              Account settings
-            </h2>
-            <p id={descId} className="mt-1 text-xs leading-relaxed text-muted">
-              Review your connected Google account, active session, and account controls.
-            </p>
-          </div>
-          <button
-            ref={closeButtonRef}
-            type="button"
-            onClick={onClose}
-            disabled={busy}
-            aria-label="Close"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-ink/8 hover:text-ink disabled:opacity-50 sm:h-9 sm:w-9"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
-
-        <div className="space-y-6 px-6 py-5">
+    <Dialog open={open} onClose={onClose} returnFocusRef={returnFocusRef} dismissible={!busy}
+      title="Account settings" description="Review your connected Google account, active session, and account controls.">
+        <div className="space-y-6">
         <section
           aria-label="Connected account and session"
           className="space-y-4 rounded-xl border border-line bg-canvas/55 p-4"
@@ -473,7 +381,6 @@ export function AccountSettingsDialog({
           )}
         </section>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

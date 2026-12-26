@@ -300,9 +300,6 @@
   background-color: var(--shelf-warning-soft);
 }
 
-.reading-page:has(~ .reading-page) {
-  display: none;
-}
 
 @media (hover: hover) {
   .shelf3d-slot:not(:hover, :focus-within) .shelf3d-readers {
@@ -407,18 +404,18 @@ button:not(:disabled) {
 
 /* Viewport-locked desktop Reading Desk; falls back to document scroll on short viewports and high zoom */
 @media (min-width: 1024px) and (min-height: 680px) {
-  main:has(.reading-desk-viewport) {
+  main:has(.reading-desk-viewport:not([hidden])) {
     display: flex;
     flex-direction: column;
     height: calc(100dvh - 3.35rem);
     overflow: hidden;
   }
 
-  main:has(.reading-desk-viewport) > [role="alert"] {
+  main:has(.reading-desk-viewport:not([hidden])) > [role="alert"] {
     flex-shrink: 0;
   }
 
-  main:has(.reading-desk-viewport) > :has(> .reading-desk-viewport) {
+  main:has(.reading-desk-viewport:not([hidden])) > :has(> .reading-desk-viewport) {
     display: flex;
     flex: 1 1 0%;
     flex-direction: column;
