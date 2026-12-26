@@ -4,15 +4,15 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import type { BookPlacement } from "./layout";
 
 const MAX_INSTANCES = 2048;
-const SWING_HOVER_TARGET = 0.88;
+const SWING_HOVER_TARGET = 0.92;
 const SWING_FOCUS_TARGET = 1.0;
-const SWING_YAW_RAD = THREE.MathUtils.degToRad(68);
-const SWING_TILT_X_RAD = THREE.MathUtils.degToRad(2);
-const SWING_LIFT_M = 0.014;
+const SWING_YAW_RAD = THREE.MathUtils.degToRad(66);
+const SWING_TILT_X_RAD = THREE.MathUtils.degToRad(3.2);
+const SWING_LIFT_M = 0.016;
 const SPINE_LABEL_WIDTH = 160;
 const SPINE_LABEL_HEIGHT = 896;
-const COVER_CANVAS_WIDTH = 512;
-const COVER_CANVAS_HEIGHT = 768;
+const COVER_CANVAS_WIDTH = 640;
+const COVER_CANVAS_HEIGHT = 960;
 const MAX_SPINE_TEXTURES = 96;
 
 interface SpineOverlay {
@@ -172,6 +172,65 @@ function createTypographicCoverTexture(
   return texture;
 }
 
+function createHardcoverArtTexture(
+  image: HTMLImageElement,
+  placement: BookPlacement,
+  anisotropy: number,
+): THREE.CanvasTexture | null {
+  const natW = image.naturalWidth || image.width;
+  const natH = image.naturalHeight || image.height;
+  if (!natW || !natH) return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = COVER_CANVAS_WIDTH;
+  canvas.height = COVER_CANVAS_HEIGHT;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.fillStyle = placement.cloth;
+  ctx.fillRect(0, 0, COVER_CANVAS_WIDTH, COVER_CANVAS_HEIGHT);
+
+  // Aspect-preserving object-fit: cover crop so artwork never stretches or squashes
+  const targetRatio = COVER_CANVAS_WIDTH / COVER_CANVAS_HEIGHT;
+  const srcRatio = natW / natH;
+  let sx = 0;
+  let sy = 0;
+  let sw = natW;
+  let sh = natH;
+  if (srcRatio > targetRatio) {
+    sw = natH * targetRatio;
+    sx = (natW - sw) * 0.5;
+  } else {
+    sh = natW / targetRatio;
+    sy = (natH - sh) * 0.5;
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(image, sx, sy, sw, sh, 0, 0, COVER_CANVAS_WIDTH, COVER_CANVAS_HEIGHT);
+
+  // Subtle physical hardcover spine-hinge groove & soft edge vignette
+  const hinge = ctx.createLinearGradient(0, 0, COVER_CANVAS_WIDTH, 0);
+  hinge.addColorStop(0, "rgba(0,0,0,0.34)");
+  hinge.addColorStop(0.035, "rgba(255,255,255,0.12)");
+  hinge.addColorStop(0.06, "rgba(0,0,0,0.20)");
+  hinge.addColorStop(0.085, "rgba(255,255,255,0.06)");
+  hinge.addColorStop(0.14, "rgba(0,0,0,0)");
+  hinge.addColorStop(0.95, "rgba(0,0,0,0)");
+  hinge.addColorStop(1, "rgba(0,0,0,0.16)");
+  ctx.fillStyle = hinge;
+  ctx.fillRect(0, 0, COVER_CANVAS_WIDTH, COVER_CANVAS_HEIGHT);
+
+  try {
+    // Verify canvas is not CORS-tainted before turning it into a WebGL texture
+    ctx.getImageData(0, 0, 1, 1);
+  } catch {
+    return null;
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  configureCrispTexture(texture, anisotropy);
+  return texture;
+}
+
 function createSpineLabelTexture(placement: BookPlacement, anisotropy: number): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = SPINE_LABEL_WIDTH;
@@ -254,12 +313,14 @@ export class LibraryBookRenderer {
   private readonly pulls = new Map<string, number>();
   private readonly coverMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.48,
-    metalness: 0.04,
+    emissive: 0x261d14,
+    emissiveIntensity: 0.16,
+    roughness: 0.42,
+    metalness: 0.03,
     toneMapped: true,
     polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
   private readonly cover = new THREE.Mesh(new THREE.PlaneGeometry(), this.coverMat);
   private coverKey?: string;
@@ -460,15 +521,21 @@ export class LibraryBookRenderer {
 
   private computeBookTransform(p: BookPlacement, t: number) {
     const clamped = THREE.MathUtils.clamp(t, 0, 1);
-    const pullFrac = THREE.MathUtils.smoothstep(Math.min(1, clamped * 1.45), 0, 1);
-    const swingFrac = THREE.MathUtils.smoothstep(clamped, 0.16, 1);
-    const pullDist = (p.depth * 0.88 + 0.045) * pullFrac;
+    const pullFrac = THREE.MathUtils.smoothstep(Math.min(1, clamped * 1.5), 0, 1);
+    const swingFrac = THREE.MathUtils.smoothstep(clamped, 0.22, 1);
+    const pullDist = (p.depth * 0.96 + 0.055) * pullFrac;
     const lift = SWING_LIFT_M * pullFrac;
     const [cx, cy, cz] = p.center;
     const [nx, ny, nz] = p.frontNormal;
-    const px = cx + nx * pullDist;
+    // Shift slightly along the shelf's +right tangent while swinging so edge books
+    // (especially slot 0 next to a bay upright) clear the bookcase pillar cleanly.
+    const rightX = nz;
+    const rightZ = -nx;
+    const clearShift =
+      (p.address.slotIndex === 0 ? 0.068 : p.address.slotIndex === 1 ? 0.036 : 0.018) * swingFrac;
+    const px = cx + nx * pullDist + rightX * clearShift;
     const py = cy + ny * pullDist + lift;
-    const pz = cz + nz * pullDist;
+    const pz = cz + nz * pullDist + rightZ * clearShift;
     this.tempEuler.set(
       SWING_TILT_X_RAD * swingFrac,
       p.yaw - SWING_YAW_RAD * swingFrac,
@@ -562,7 +629,7 @@ export class LibraryBookRenderer {
     const t = this.getSwingProgress(p.bookId);
     const { px, py, pz, quat } = this.computeBookTransform(p, t);
 
-    this.highlightBox.visible = true;
+    this.highlightBox.visible = t < 0.2;
     this.tempOffset.set(0, p.height * 0.49, p.depth * 0.5 + 0.004).applyQuaternion(quat);
     this.highlightBox.position.set(
       px + this.tempOffset.x,
@@ -584,38 +651,62 @@ export class LibraryBookRenderer {
       this.coverMat.needsUpdate = true;
 
       if (url) {
-        new THREE.TextureLoader().load(
-          url,
-          (texture) => {
-            if (reqId !== this.coverRequestId || nextCoverKey !== this.coverKey) {
-              texture.dispose();
-              return;
+        const applyTexture = (texture: THREE.Texture) => {
+          if (reqId !== this.coverRequestId || nextCoverKey !== this.coverKey) {
+            texture.dispose();
+            return;
+          }
+          this.coverMat.map?.dispose();
+          this.coverMat.map = texture;
+          this.coverMat.needsUpdate = true;
+          this.updateHighlightRim();
+          this.onChange?.();
+        };
+
+        const loadViaThree = () => {
+          new THREE.TextureLoader().load(
+            url,
+            (texture) => {
+              configureCrispTexture(texture, this.maxAnisotropy);
+              applyTexture(texture);
+            },
+            undefined,
+            () => {
+              /* Keep the crisp typographic front cover if remote cover fails to load. */
+            },
+          );
+        };
+
+        if (typeof Image !== "undefined" && typeof document !== "undefined") {
+          const img = new Image();
+          img.crossOrigin = "anonymous";
+          img.onload = () => {
+            if (reqId !== this.coverRequestId || nextCoverKey !== this.coverKey) return;
+            const composed = createHardcoverArtTexture(img, p, this.maxAnisotropy);
+            if (composed) {
+              applyTexture(composed);
+            } else {
+              loadViaThree();
             }
-            configureCrispTexture(texture, this.maxAnisotropy);
-            this.coverMat.map?.dispose();
-            this.coverMat.map = texture;
-            this.coverMat.needsUpdate = true;
-            this.updateHighlightRim();
-            this.onChange?.();
-          },
-          undefined,
-          () => {
-            /* Keep the crisp typographic front cover if remote cover fails to load. */
-          },
-        );
+          };
+          img.onerror = loadViaThree;
+          img.src = url;
+        } else {
+          loadViaThree();
+        }
       }
     }
 
     this.cover.visible = Boolean(this.coverMat.map);
     this.cover.receiveShadow = true;
-    this.tempOffset.set(p.thickness * 0.5 + 0.0016, 0, 0).applyQuaternion(quat);
+    this.tempOffset.set(p.thickness * 0.5 + 0.0008, 0, 0).applyQuaternion(quat);
     this.cover.position.set(
       px + this.tempOffset.x,
       py + this.tempOffset.y,
       pz + this.tempOffset.z,
     );
     this.cover.quaternion.copy(quat).multiply(this.coverRotQuat);
-    this.cover.scale.set(p.depth * 0.97, p.height * 0.985, 1);
+    this.cover.scale.set(p.depth * 0.992, p.height * 0.994, 1);
   }
 
   private syncSpineOverlays() {
