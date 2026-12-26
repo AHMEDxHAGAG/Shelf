@@ -736,6 +736,7 @@ function SpaceWorkspace({
     },
   });
   const [findOpenSignal, setFindOpenSignal] = useState(0);
+  const [roomBook, setRoomBook] = useState<string | null>(null);
   const [lastClosedBookId, setLastClosedBookId] = useState<string | null>(null);
   const studyTimer = useStudyTimer({ enabled: !lostAccess, spaceId: space.id });
   const [leaderboardRefreshKey, setLeaderboardRefreshKey] = useState(0);
@@ -1040,7 +1041,7 @@ function SpaceWorkspace({
   const browsing = !addOpen && !selectedBookId && !panel;
 
   useGlobalShortcuts({
-    enabled: !lostAccess,
+    enabled: !lostAccess && !roomBook,
     browsing: browsing && !shortcutsOpen,
     canAddBooks: flags.can_add_books,
     onFocusSearch: () => {
@@ -1819,6 +1820,27 @@ function SpaceWorkspace({
       <div hidden={!browsing}>
         {!indexView ? (
           <LiveLibraryView
+            readingBookId={roomBook}
+            onReadHere={setRoomBook}
+            readingPanel={roomBook && (
+              <SelectedBook
+                key={roomBook}
+                inLibrary
+                bookId={roomBook}
+                spaceId={space.id}
+                userId={profile.id}
+                membersById={membersById}
+                canTrackProgress={flags.can_track_progress}
+                canAddBooks={flags.can_add_books}
+                canEditBooks={flags.can_edit_books}
+                canDeleteBooks={flags.can_delete_books}
+                shelfRevision={snapshot?.revision}
+                bookDetailCache={bookDetailCache}
+                onClose={() => setRoomBook(null)}
+                onChanged={invalidate}
+                onPdfReadingChange={presence.setPdfReadingActive}
+              />
+            )}
             space={space}
             currentUserId={profile.id}
             allBooks={snapshot?.books}
@@ -1826,7 +1848,7 @@ function SpaceWorkspace({
             members={memberList}
             membersById={membersById}
             presence={presence}
-            browsing={browsing}
+            browsing={browsing && !shortcutsOpen}
             indexView={indexView}
             onViewChange={onViewChange}
             headingRef={heading}

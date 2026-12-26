@@ -11,6 +11,26 @@ import { validateRoomManifest, type RoomManifest } from "@/features/library/mani
 import { LiveLibraryView } from "@/features/library/LiveLibraryView";
 import { useRoomPresence } from "@/features/library/useRoomPresence";
 
+// Exercise the real HUD/reader boundary without needing WebGL in jsdom.
+vi.mock("@/features/library/sceneController", () => ({
+  LibrarySceneController: class {
+    constructor(_host: HTMLElement, _manifest: RoomManifest, callbacks: { onReady: () => void }) {
+      callbacks.onReady();
+    }
+    setDebugVisible() {}
+    setPaused() {}
+    setBottomInset() {}
+    setReducedMotion() {}
+    setFocusedBook() {}
+    updatePresence() {}
+    updateCatalog() {}
+    goToPreset() {}
+    focusBook() {}
+    focusBay() {}
+    dispose() {}
+  },
+}));
+
 type Card = components["schemas"]["Card"];
 type Space = components["schemas"]["Space"];
 type Member = components["schemas"]["Member"];
@@ -201,16 +221,22 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
   };
 
   it("renders space name once, presence/member count, Find & People sheets, and Read here toggle", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as WebGL2RenderingContext);
+    const sendMessage = vi.fn().mockResolvedValue(true);
     const startManualReading = vi.fn();
     const stopManualReading = vi.fn();
     const onSelectBook = vi.fn();
     const books = [makeCard("b1", "The Left Hand of Darkness", "Ursula K. Le Guin"), makeCard("b2", "Ficciones", "Jorge Luis Borges")];
 
     function Workspace({ catalog }: { catalog: Card[] }) {
+      const [reading, setReading] = useState<string | null>(null);
       const [closed, setClosed] = useState<string | null>(null);
       return <>
         <button onClick={() => setClosed("b1")}>Return from book</button>
         <LiveLibraryView
+          readingBookId={reading}
+          onReadHere={setReading}
+          readingPanel={<span>Chapter controls for {reading}</span>}
           space={hagagSpace}
           currentUserId="u1"
           allBooks={catalog}
@@ -228,6 +254,7 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
             manualReading: false,
             pdfReading: false,
             serverTime: "2026-12-26T00:00:00Z",
+            sendMessage,
             startManualReading,
             stopManualReading,
             setPdfReadingActive: vi.fn(),
@@ -296,6 +323,12 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     }
     const view = render(<Workspace catalog={books} />);
     const focusFirst = await screen.findByRole("button", { name: /Focus North Stacks.*Bay 1/i });
+    fireEvent.click(await screen.findByRole("button", { name: "Chat in this library" }));
+    const message = screen.getByRole("textbox", { name: "Message the room" });
+    fireEvent.change(message, { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(sendMessage).toHaveBeenCalledWith("Hello");
+    await screen.findByRole("button", { name: "Chat in this library" });
     fireEvent.click(screen.getByText("Return from book"));
     fireEvent.click(focusFirst);
     fireEvent.click(screen.getByRole("button", { name: /Next bay/i }));
@@ -318,7 +351,16 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     expect(screen.getByText("The Left Hand of Darkness")).toBeInTheDocument();
     const openButtons = screen.getAllByRole("button", { name: "Open" });
     fireEvent.click(openButtons[0]!);
-    expect(onSelectBook).toHaveBeenCalledWith("b1", undefined, false, null);
+    expect(onSelectBook).not.toHaveBeenCalled();
+    expect(screen.getByText("Chapter controls for b1")).toBeInTheDocument();
+    expect(screen.getByTestId("live-library-canvas-host")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Chat in this library" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Stand up" }));
+    expect(stopManualReading).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Find a book" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Open" })[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "Book details" }));
+    expect(onSelectBook).toHaveBeenCalledWith("b1");
   });
 
   it("shows empty-room fallback when WebGL is unavailable and keeps saved view preference on Open Index", async () => {

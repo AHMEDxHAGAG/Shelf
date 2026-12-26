@@ -74,6 +74,7 @@ type Reader = components["schemas"]["Reader"];
 export type ChapterPositionMode = "current" | "finished" | "reset";
 
 export interface BookDetailDialogProps {
+  inLibrary?: boolean;
   open: boolean;
   onClose: () => void;
   book: Book | null;
@@ -709,6 +710,7 @@ function AddEditionModal({ open, onClose, spaceId, bookId, onCreated }: AddEditi
 }
 
 export function BookDetailDialog({
+  inLibrary,
   open,
   onClose,
   book,
@@ -1730,6 +1732,95 @@ export function BookDetailDialog({
       ? `Tracking ${cleanEditionLabel(editionLabelsById.get(mine.edition_id) ?? "another edition", book?.title)}`
       : "Not started";
 
+  const pdfPanel = spaceId && book && edition ? (
+    <PrivatePdfPanel
+      spaceId={spaceId}
+      bookId={book.id}
+      editionId={edition.id}
+      bookTitle={book.title}
+      edition={edition}
+      currentUserId={currentUserId}
+      canUpload={Boolean(canAddBooks || canEditBooks)}
+      canEditBooks={Boolean(canEditBooks)}
+      canManageAnyPdf={Boolean(
+        canEditBooks ||
+          canDeleteBooks ||
+          (currentUserId && membersById[currentUserId]?.is_owner),
+      )}
+      initialPage={progress?.mine?.edition_id === edition.id ? progress.mine.current_page ?? null : null}
+      onEditionUpdated={onEditionUpdated}
+      onReaderActiveChange={onPdfReadingChange}
+      onSyncPage={
+        canTrackProgress
+          ? onSyncReadingPage
+            ? (page, options) => onSyncReadingPage(page, options)
+            : onSetPageBookmark &&
+                progress?.mine?.edition_id === edition.id &&
+                (progress.mine.current_chapter_id || isZeroChapterPageEdition)
+              ? (page) => {
+                  if (progress.mine?.edition_id === edition.id) {
+                    return onSetPageBookmark(
+                      progress.mine.current_chapter_id ?? null,
+                      page,
+                    );
+                  }
+                  return false;
+                }
+              : undefined
+          : undefined
+      }
+    />
+  ) : null;
+
+  if (inLibrary) {
+    return (
+      <section ref={sectionRef} tabIndex={-1} className="mt-4 outline-none" aria-label="Reading controls">
+        {isLoading && !book && <p role="status">Opening book…</p>}
+        {error && <ErrorBanner message={error} onRetry={onRetry} />}
+        {book && (
+          <>
+            <h2 className="font-serif text-2xl leading-tight" dir="auto">{book.title}</h2>
+            <p className="mt-1 text-sm text-muted" dir="auto">{book.author}</p>
+            {pdfPanel}
+            <div className="mt-4 border-t border-line pt-3">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted">My bookmark</p>
+              <p className="my-2 text-sm" role="status">{myBookmarkSummaryText}</p>
+              {pageBookmark}
+              {canTrackProgress && edition && !trackingViewedEdition && (
+                <Button disabled={progressBusy || isTrackingPending} onClick={() => void onTrackProgress?.(edition.id)}>
+                  Track this edition
+                </Button>
+              )}
+              {sortedChapters.length > 0 && (
+                <label className="mt-3 block text-sm">Chapter
+                  <select className="mt-1 block w-full rounded-lg border border-line bg-surface p-2"
+                    disabled={!canTrackProgress || !trackingViewedEdition || progressBusy}
+                    value={myCurrentChapter?.id ?? ""}
+                    onChange={event => {
+                      const index = sortedChapters.findIndex(c => c.id === event.target.value);
+                      if (index >= 0) handleRequestSetChapter(sortedChapters[index]!, index);
+                    }}>
+                    <option value="" disabled>Choose chapter</option>
+                    {sortedChapters.map((c,i) => <option key={c.id} value={c.id}>{i+1}. {c.title}</option>)}
+                  </select>
+                </label>
+              )}
+              {pendingBackwardJump && (
+                <div className="mt-2 text-sm" role="alert">
+                  Moving back will uncheck {pendingBackwardJump.uncheckCount} completed chapters.
+                  <div className="mt-2 flex gap-2">
+                    <Button size="sm" onClick={() => void executeSetPosition("current", pendingBackwardJump.chapter)}>Move back</Button>
+                    <Button size="sm" variant="secondary" onClick={() => setPendingBackwardJump(null)}>Cancel</Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </section>
+    );
+  }
+
   const hasActionsBeforeDelete = Boolean(
     (spaceId && (canAddBooks || canEditBooks)) ||
       (canEditBooks && onEditMetadata) ||
@@ -1953,45 +2044,7 @@ export function BookDetailDialog({
               </div>
 
               {/* Hero Reading Action (Private Space PDF) */}
-              {spaceId && book && edition ? (
-                <PrivatePdfPanel
-                  spaceId={spaceId}
-                  bookId={book.id}
-                  editionId={edition.id}
-                  bookTitle={book.title}
-                  edition={edition}
-                  currentUserId={currentUserId}
-                  canUpload={Boolean(canAddBooks || canEditBooks)}
-                  canEditBooks={Boolean(canEditBooks)}
-                  canManageAnyPdf={Boolean(
-                    canEditBooks ||
-                      canDeleteBooks ||
-                      (currentUserId && membersById[currentUserId]?.is_owner),
-                  )}
-                  initialPage={progress?.mine?.edition_id === edition.id ? progress.mine.current_page ?? null : null}
-                  onEditionUpdated={onEditionUpdated}
-                  onReaderActiveChange={onPdfReadingChange}
-                  onSyncPage={
-                    canTrackProgress
-                      ? onSyncReadingPage
-                        ? (page, options) => onSyncReadingPage(page, options)
-                        : onSetPageBookmark &&
-                            progress?.mine?.edition_id === edition.id &&
-                            (progress.mine.current_chapter_id || isZeroChapterPageEdition)
-                          ? (page) => {
-                              if (progress.mine?.edition_id === edition.id) {
-                                return onSetPageBookmark(
-                                  progress.mine.current_chapter_id ?? null,
-                                  page,
-                                );
-                              }
-                              return false;
-                            }
-                          : undefined
-                      : undefined
-                  }
-                />
-              ) : null}
+              {pdfPanel}
 
               {/* Explicit Read here action for physical / external books (live room presence) */}
               {spaceId && book && (onStartManualReading || onStopManualReading) ? (

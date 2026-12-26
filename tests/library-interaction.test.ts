@@ -1,0 +1,129 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+import * as THREE from "three";
+import { interior, readingCamera } from "@/features/library/atmosphere";
+import { validateRoomManifest } from "@/features/library/manifest";
+import { direction, RoomWalk, seatPose } from "@/features/library/navigation";
+import { RoomControls } from "@/features/library/roomControls";
+import type { LibraryReaderManager } from "@/features/library/readerManager";
+
+const manifest = validateRoomManifest(JSON.parse(readFileSync("public/library/manifest.json", "utf8")));
+
+describe("ground floor", () => {
+  it("keeps WASD and arrows view-relative and normalizes diagonal speed", () => {
+    expect(direction(new Set(["KeyD"]), 0)).toEqual({ x: 1, z: 0 });
+    expect(direction(new Set(["ArrowUp"]), Math.PI / 2).x).toBeCloseTo(-1);
+    const { x, z } = direction(new Set(["KeyW", "ArrowRight"]), 1);
+    expect(Math.hypot(x, z)).toBeCloseTo(1);
+  });
+
+  it("starts all members on a clear floor, and routes around desks to every chair", () => {
+    for (const seat of manifest.seats) {
+      const walk = new RoomWalk(manifest, seat.slot);
+      expect(walk.free(walk.pose)).toBe(true);
+      expect(walk.free(seatPose(seat))).toBe(false);
+      walk.walkTo(seatPose(seat));
+      for (let i = 0; i < 350 && walk.advance(new Set(), 0, 0.08); i++) {
+        expect(walk.free(walk.pose)).toBe(true);
+      }
+      expect(walk.nearest(new Set())?.slot, seat.id).toBe(seat.slot);
+      expect(walk.nearest(new Set([seat.slot]))?.slot).not.toBe(seat.slot);
+      const before = walk.pose;
+      walk.sit(seat);
+      expect(walk.pose.seat).toBe(seat.slot);
+      walk.stand();
+      expect(walk.pose).toMatchObject({ x: before.x, z: before.z });
+    }
+  });
+
+  it("cannot cross room boundaries or the globe and vitrine", () => {
+    const walk = new RoomWalk(manifest, 0);
+    for (const [x, z] of [
+      [0, 0],
+      [19, 4],
+      [4, 14],
+      [7.56, 8.26],
+      [3.15, 10.31],
+      [13.34, 0.45],
+    ] as const)
+      expect(walk.free({ x, z })).toBe(false);
+    for (let i = 0; i < 120; i++) walk.advance(new Set(["KeyW"]), 0, 0.1);
+    expect(walk.free(walk.pose)).toBe(true);
+  });
+});
+
+it("keeps the lens inside the walls and looks down at the book from each seat", () => {
+  expect(interior(new THREE.Vector3(-50, -4, -2)).toArray()).toEqual([0.72, 0.38, 0.68]);
+  expect(interior(new THREE.Vector3(90, 8, 40)).toArray()).toEqual([18.42, 5.1, 12.84]);
+  for (const seat of manifest.seats) {
+    const view = readingCamera(seat);
+    expect(interior(new THREE.Vector3(...view.position)).toArray()).toEqual(view.position);
+    expect(view.target[1]).toBeLessThan(view.position[1]);
+  }
+});
+
+it("allows Three ImageBitmapLoader to fetch embedded textures under the deployed CSP", () => {
+  const config = JSON.parse(readFileSync("vercel.json", "utf8"));
+  const policies = config.headers
+    .flatMap((h: { headers: { key: string; value: string }[] }) => h.headers)
+    .filter((h: { key: string }) => h.key === "Content-Security-Policy");
+  expect(policies.length).toBeGreaterThan(0);
+  for (const policy of policies) expect(policy.value).toMatch(/connect-src [^;]*blob:/);
+});
+
+it("projects E and plain text bubbles, stands on movement, and ignores typing", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const actions = { publish: vi.fn(), sync: vi.fn(), walkView: vi.fn(), readView: vi.fn(), stand: vi.fn() };
+  const readers = { move: vi.fn(), head: () => new THREE.Vector3() } as unknown as LibraryReaderManager;
+  const controls = new RoomControls(host, manifest, readers, actions);
+  const camera = new THREE.OrthographicCamera(-20, 20, 20, -20, 0.1, 100);
+  camera.position.z = 30;
+  camera.updateMatrixWorld();
+  const player = {
+    id: "me",
+    slot: 0,
+    reading: false,
+    firstPerson: false,
+    serverTime: new Date(0).toISOString(),
+  };
+  const entry = {
+    user_id: "me",
+    state: "browsing" as const,
+    slot: 0,
+    message: "<img onerror=alert(1)>",
+    message_until: new Date(9000).toISOString(),
+  };
+  const key = (code: string) => window.dispatchEvent(new KeyboardEvent("keydown", { code, bubbles: true }));
+  try {
+    controls.sync(player, [entry]);
+    controls.tap(new THREE.Vector3(5.94, 0, 2.8892));
+    for (let i = 0; i < 65; i++) controls.step(camera, 0.08);
+    controls.project(camera);
+    const prompt = host.querySelector("button")!;
+    expect(prompt.hidden).toBe(false);
+    expect(prompt.textContent).toBe("[E] Sit");
+    expect(host.querySelector("img")).toBeNull();
+    expect(host.querySelector("[role=status]")?.textContent).toBe(entry.message);
+    prompt.click();
+    expect(actions.publish.mock.lastCall?.[0].seat).toBe(0);
+    key("KeyE");
+    expect(actions.publish.mock.lastCall?.[0].seat).toBeUndefined();
+    key("KeyE");
+    key("ArrowDown");
+    expect(actions.publish.mock.lastCall?.[0].seat).toBeUndefined();
+    window.dispatchEvent(new Event("blur"));
+    const input = document.createElement("input");
+    host.append(input);
+    input.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyA", bubbles: true }));
+    expect(controls.step(camera, 0.1)).toBeUndefined();
+    controls.sync({ ...player, reading: true, firstPerson: true }, [entry]);
+    expect(actions.readView).toHaveBeenCalledWith(expect.objectContaining({ kind: "windsor" }));
+    expect(host.querySelector("[role=status]")).toBeNull();
+    controls.sync(player, []);
+    expect(actions.readView).toHaveBeenLastCalledWith(null);
+  } finally {
+    controls.dispose();
+    host.remove();
+  }
+});

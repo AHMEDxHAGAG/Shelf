@@ -2,9 +2,14 @@ package presence
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"regexp"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
@@ -23,10 +28,34 @@ const (
 
 var sessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 
+type Pose struct {
+	X    *float64 `json:"x"`
+	Z    *float64 `json:"z"`
+	Yaw  *float64 `json:"yaw"`
+	Zone string   `json:"zone"`
+	Seat *int     `json:"seat,omitempty"`
+}
+
+func (p *Pose) valid() bool {
+	return p == nil || (p.X != nil && *p.X >= 0 && *p.X <= 18.8 && p.Z != nil && *p.Z >= 0 && *p.Z <= 13.2 &&
+		p.Yaw != nil && *p.Yaw >= -3.142 && *p.Yaw <= 3.142 &&
+		(p.Zone == "stacks" || p.Zone == "lounge" || p.Zone == "desks") &&
+		(p.Seat == nil || *p.Seat >= 0 && *p.Seat < 20))
+}
+
+func validMessage(s string, state string) bool {
+	return state == "browsing" && strings.TrimSpace(s) != "" && utf8.RuneCountInString(s) <= 160 && strings.IndexFunc(s, unicode.IsControl) < 0
+}
+
+var errChatLimited = errors.New("room chat cooldown")
+
 type Entry struct {
-	UserID string `json:"user_id"`
-	State  string `json:"state"`
-	Slot   *int   `json:"slot"`
+	Pose         *Pose      `json:"pose,omitempty"`
+	Message      *string    `json:"message,omitempty"`
+	MessageUntil *time.Time `json:"message_until,omitempty"`
+	UserID       string     `json:"user_id"`
+	State        string     `json:"state"`
+	Slot         *int       `json:"slot"`
 }
 
 type Snapshot struct {
@@ -59,26 +88,32 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID) (Snapshot
 	if err := q.QueryRow(ctx, "SELECT now()").Scan(&serverNow); err != nil {
 		return Snapshot{}, err
 	}
-	rows, err := q.Query(ctx, `SELECT
-			m.user_id,
-			CASE WHEN BOOL_OR(l.state = 'reading') THEN 'reading' ELSE 'browsing' END AS state,
-			m.room_slot
+	rows, err := q.Query(ctx, `WITH active AS (
+		SELECT m.user_id, m.room_slot, l.state, l.pose,
+			first_value(l.message) OVER bubble AS message,
+			first_value(l.message_at) OVER bubble AS sent,
+			row_number() OVER (
+				PARTITION BY m.user_id
+				ORDER BY (l.state='reading') DESC, l.updated_at DESC, l.session_id
+			) AS priority
 		FROM shelf.presence_leases l
-		JOIN shelf.members m
-			ON m.space_id = l.space_id
-			AND m.user_id = l.user_id
-		WHERE l.space_id = $1
-			AND m.left_at IS NULL
-			AND l.membership_joined_at = m.joined_at
-			AND l.expires_at > now()
-		GROUP BY m.user_id, m.room_slot
-		ORDER BY m.room_slot NULLS LAST, m.user_id`, spaceID)
+		JOIN shelf.members m ON m.space_id=l.space_id AND m.user_id=l.user_id
+		WHERE l.space_id=$1 AND m.left_at IS NULL
+			AND l.membership_joined_at=m.joined_at AND l.expires_at>now()
+		WINDOW bubble AS (PARTITION BY m.user_id ORDER BY l.message_at DESC NULLS LAST)
+	)
+	SELECT user_id, state, room_slot, pose,
+		CASE WHEN state='browsing' AND sent>now()-interval '10 seconds' THEN message END,
+		CASE WHEN state='browsing' AND sent>now()-interval '10 seconds' AND message IS NOT NULL
+			THEN sent+interval '10 seconds' END
+	FROM active WHERE priority=1
+	ORDER BY room_slot NULLS LAST, user_id`, spaceID)
 	if err != nil {
 		return Snapshot{}, err
 	}
 	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
 		var e Entry
-		err := row.Scan(&e.UserID, &e.State, &e.Slot)
+		err := row.Scan(&e.UserID, &e.State, &e.Slot, &e.Pose, &e.Message, &e.MessageUntil)
 		return e, err
 	})
 	if err != nil {
@@ -128,14 +163,22 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	var input struct {
-		State string `json:"state"`
-		Seq   *int64 `json:"seq"`
+		Pose    *Pose   `json:"pose"`
+		Message *string `json:"message"`
+		State   string  `json:"state"`
+		Seq     *int64  `json:"seq"`
 	}
 	if err := httpx.DecodeJSONLimit(w, req, &input, maxBodyBytes); err != nil {
 		httpx.WriteError(w, req, err)
 		return
 	}
 	var invalid []string
+	if !input.Pose.valid() {
+		invalid = append(invalid, "pose")
+	}
+	if input.Message != nil && !validMessage(*input.Message, input.State) {
+		invalid = append(invalid, "message")
+	}
 	if !validState(input.State) {
 		invalid = append(invalid, "state")
 	}
@@ -147,12 +190,39 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	// QueryExecModeExec sends untyped parameters. Marshal the validated
+	// struct explicitly, preserving SQL NULL for clients without poses.
+	var pose *string
+	if input.Pose != nil {
+		raw, err := json.Marshal(input.Pose)
+		if err != nil {
+			httpx.WriteError(w, req, err)
+			return
+		}
+		value := string(raw)
+		pose = &value
+	}
 	sub := auth.Subject(req.Context())
 	var snap Snapshot
 	err = r.database.Transaction(req.Context(), pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(ctx context.Context, tx pgx.Tx) error {
 		member, err := policy.RequireRoute(ctx, tx, spaceID, sub, req)
 		if err != nil {
 			return err
+		}
+		// Serialize sends across tabs and server instances. Release keeps the timestamp
+		// so reopening a tab cannot bypass the cooldown.
+		if input.Message != nil {
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM shelf.members WHERE space_id=$1 AND user_id=$2 AND left_at IS NULL FOR NO KEY UPDATE`, spaceID, sub); err != nil {
+				return err
+			}
+			var recent bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM shelf.presence_leases
+				WHERE space_id=$1 AND user_id=$2 AND message_at>now()-interval '3 seconds')`, spaceID, sub).Scan(&recent); err != nil {
+				return err
+			}
+			if recent {
+				return errChatLimited
+			}
 		}
 		// Bounded cleanup of stale leases in this space so expired tabs don't accumulate.
 		if _, err := tx.Exec(ctx, `DELETE FROM shelf.presence_leases
@@ -166,18 +236,22 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 
 		// Upsert caller's tab lease with monotonic seq protection against delayed retries.
 		if _, err := tx.Exec(ctx, `INSERT INTO shelf.presence_leases
-				(space_id, user_id, session_id, membership_joined_at, state, seq, updated_at, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6, now(), now() + make_interval(secs => $7))
+				(space_id, user_id, session_id, membership_joined_at, state, seq, updated_at, expires_at, pose, message, message_at)
+			VALUES ($1, $2, $3, $4, $5, $6, now(), now() + make_interval(secs => $7), $8, $9, CASE WHEN $9::text IS NOT NULL THEN now() END)
 			ON CONFLICT (space_id, user_id, session_id) DO UPDATE
 			SET membership_joined_at = EXCLUDED.membership_joined_at,
-				state = EXCLUDED.state,
+				state = EXCLUDED.state, pose = EXCLUDED.pose,
+				message = CASE WHEN EXCLUDED.state='reading' THEN NULL
+					WHEN EXCLUDED.message IS NOT NULL THEN EXCLUDED.message
+					WHEN shelf.presence_leases.message_at>now()-interval '10 seconds' THEN shelf.presence_leases.message END,
+				message_at = COALESCE(EXCLUDED.message_at, shelf.presence_leases.message_at),
 				seq = EXCLUDED.seq,
 				updated_at = now(),
 				expires_at = EXCLUDED.expires_at
 			WHERE shelf.presence_leases.expires_at > shelf.presence_leases.updated_at
 				AND shelf.presence_leases.membership_joined_at = EXCLUDED.membership_joined_at
 				AND EXCLUDED.seq > shelf.presence_leases.seq`,
-			spaceID, sub, sessionID, member.JoinedAt, input.State, *input.Seq, LeaseTTLSeconds); err != nil {
+			spaceID, sub, sessionID, member.JoinedAt, input.State, *input.Seq, LeaseTTLSeconds, pose, input.Message); err != nil {
 			return err
 		}
 
@@ -187,7 +261,8 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 				AND session_id IN (
 					SELECT session_id FROM shelf.presence_leases
 					WHERE space_id = $1 AND user_id = $2 AND expires_at > now()
-					ORDER BY updated_at DESC, session_id DESC
+					ORDER BY COALESCE(message_at > now() - interval '3 seconds', false) DESC,
+						updated_at DESC, session_id DESC
 					OFFSET $3
 				)`, spaceID, sub, maxSessionsPerUser); err != nil {
 			return err
@@ -196,6 +271,10 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 		snap, err = queryRoster(ctx, tx, spaceID)
 		return err
 	})
+	if errors.Is(err, errChatLimited) {
+		httpx.WriteRateLimited(w, req, 3)
+		return
+	}
 	if err != nil {
 		httpx.WriteError(w, req, policy.Missing(err))
 		return
@@ -226,7 +305,7 @@ func (r routes) release(w http.ResponseWriter, req *http.Request) {
 			(space_id, user_id, session_id, membership_joined_at, state, seq, updated_at, expires_at)
 			VALUES ($1, $2, $3, $4, 'browsing', 0, now(), now())
 			ON CONFLICT (space_id,user_id,session_id) DO UPDATE
-			SET state = 'browsing', updated_at = now(), expires_at = now()`,
+			SET state = 'browsing', pose=NULL, message=NULL, updated_at = now(), expires_at = now()`,
 			spaceID, sub, sessionID, member.JoinedAt)
 		return err
 	})

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { RoomPose } from "./navigation";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 
@@ -19,12 +20,14 @@ export interface RoomPresenceValue {
   startManualReading: () => void;
   stopManualReading: () => void;
   setPdfReadingActive: (active: boolean) => void;
+  updatePose?: (pose: RoomPose) => void;
+  sendMessage?: (text: string) => Promise<boolean>;
   retry: () => void;
 }
 
 const HEARTBEAT_MS = 15_000;
-const ROSTER_POLL_BASE_MS = 4_500;
-const ROSTER_POLL_JITTER_MS = 800;
+const ROSTER_POLL_BASE_MS = 1_650;
+const ROSTER_POLL_JITTER_MS = 350;
 const MAX_BACKOFF_MS = 30_000;
 
 function createTabSessionId(): string {
@@ -47,7 +50,7 @@ function isDocumentVisible(): boolean {
 /**
  * Workspace-level live room presence hook.
  * Survives book detail, PDF reader, Index, and modal transitions while inside a space.
- * Shares only coarse activity ("browsing" | "reading") and never bumps shelf revisions.
+ * Only activity, public room pose and explicitly sent bubbles enter a lease.
  */
 export function useRoomPresence({
   spaceId,
@@ -68,6 +71,8 @@ export function useRoomPresence({
   const myStateRef = useRef<PresenceState>(myState);
   myStateRef.current = myState;
 
+  const pose = useRef<RoomPose | undefined>(undefined);
+  const poseTimer = useRef<number | undefined>(undefined);
   const sessionIdRef = useRef("");
   const seqRef = useRef<number>(0);
   const generationRef = useRef<number>(0);
@@ -86,10 +91,12 @@ export function useRoomPresence({
     setManualReading(false);
     setPdfReading(false);
     seqRef.current = 0;
+    pose.current = undefined;
   }, [spaceId]);
 
   const sendPut = useCallback(
-    (nextState: PresenceState, gen: number, controller: AbortController): Promise<void> => {
+    (nextState: PresenceState, gen: number, controller: AbortController, message?: string): Promise<boolean> => {
+      let delivered = false;
       const nextSeq = ++seqRef.current;
       const sessionId = sessionIdRef.current;
       const run = async () => {
@@ -97,11 +104,12 @@ export function useRoomPresence({
         try {
           const { data } = await api.PUT("/spaces/{spaceId}/presence/{sessionId}", {
             params: { path: { spaceId, sessionId } },
-            body: { state: nextState, seq: nextSeq },
+            body: { state: nextState, seq: nextSeq, pose: pose.current, message },
             signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
           });
           if (!sessionId || sessionId !== sessionIdRef.current || generationRef.current !== gen || controller.signal.aborted) return;
           if (data) {
+            delivered = true;
             lastPutAtRef.current = Date.now();
             setRoster(data.members);
             setServerTime(data.server_time);
@@ -109,6 +117,7 @@ export function useRoomPresence({
           }
         } catch (cause) {
           if (!sessionId || sessionId !== sessionIdRef.current || generationRef.current !== gen || controller.signal.aborted) return;
+          if (message && cause instanceof ApiError && cause.status === 429) return;
           if (cause instanceof ApiError && (cause.status === 403 || cause.status === 404)) {
             setRoster([]);
             setStatus("unavailable");
@@ -124,10 +133,29 @@ export function useRoomPresence({
         }
       };
       putChainRef.current = putChainRef.current.then(run, run);
-      return putChainRef.current;
+      return putChainRef.current.then(() => delivered);
     },
     [spaceId],
   );
+
+  // Coalesce movement to a single trailing sample, including the final stop.
+  const updatePose = useCallback((next: RoomPose) => {
+    pose.current = next;
+    if (poseTimer.current !== undefined || !sessionIdRef.current) return;
+    const gen = generationRef.current;
+    poseTimer.current = window.setTimeout(async () => {
+      const sample = pose.current;
+      await sendPut(myStateRef.current, gen, new AbortController());
+      if (gen !== generationRef.current) return;
+      poseTimer.current = undefined;
+      if (pose.current && pose.current !== sample) updatePose(pose.current);
+    }, 850);
+  }, [sendPut]);
+
+  const sendMessage = useCallback((text: string) => {
+    if (!sessionIdRef.current || myStateRef.current === "reading") return Promise.resolve(false);
+    return sendPut("browsing", generationRef.current, new AbortController(), text.trim());
+  }, [sendPut]);
 
   const sendRelease = useCallback((targetSpaceId: string, sessionId: string) => {
     void api
@@ -180,7 +208,7 @@ export function useRoomPresence({
         const polledSession = sessionIdRef.current;
         const pollSeq = seqRef.current;
         // Skip redundant GET when a heartbeat PUT just updated the roster.
-        if (Date.now() - lastPutAtRef.current < 2_500) {
+        if (Date.now() - lastPutAtRef.current < 1_000) {
           schedulePoll();
           return;
         }
@@ -228,6 +256,8 @@ export function useRoomPresence({
 
     const onPageHide = () => {
       clearTimers();
+      window.clearTimeout(poseTimer.current);
+      poseTimer.current = undefined;
       const released = sessionIdRef.current;
       sessionIdRef.current = "";
       if (released) sendRelease(spaceId, released);
@@ -294,6 +324,8 @@ export function useRoomPresence({
     startManualReading,
     stopManualReading,
     setPdfReadingActive,
+    updatePose,
+    sendMessage,
     retry,
   };
 }

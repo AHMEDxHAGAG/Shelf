@@ -49,10 +49,12 @@ jobs:
           go run ./cmd/migrate -dir up
           go run ./cmd/migrate -dir down
           go run ./cmd/migrate -dir up
+          go run ./cmd/migrate -dir down -version 0020_room_interaction
           go run ./cmd/migrate -dir down -version 0019_room_slot_reassignment
           go run ./cmd/migrate -dir down -version 0018_live_library_presence
           go run ./cmd/migrate -dir up -version 0018_live_library_presence
           go run ./cmd/migrate -dir up -version 0019_room_slot_reassignment
+          go run ./cmd/migrate -dir up -version 0020_room_interaction
 
       - name: Create isolated empty databases for Go integration tests
         env:
