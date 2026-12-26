@@ -11,7 +11,7 @@ type Member = components["schemas"]["Member"];
 
 export interface LiveLibraryCanvasHandle {
   goToPreset: (presetId: string) => void;
-  focusBay: (bayId: string) => void;
+  focusBay: (bayId: string, rowId?: string) => void;
   focusBook: (placement: BookPlacement) => void;
   focusReader: (userId: string) => boolean;
   setFocusedBook: (bookId: string | null) => void;
@@ -67,7 +67,7 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
       ref,
       () => ({
         goToPreset: (presetId) => controllerRef.current?.goToPreset(presetId),
-        focusBay: (bayId) => controllerRef.current?.focusBay(bayId),
+        focusBay: (bayId, rowId) => controllerRef.current?.focusBay(bayId, rowId),
         focusBook: (placement) => controllerRef.current?.focusBook(placement),
         focusReader: (userId) => controllerRef.current?.focusReader(userId) ?? false,
         setFocusedBook: (bookId) => controllerRef.current?.setFocusedBook(bookId),

@@ -112,8 +112,8 @@ describe("buildLibraryCatalogLayout", () => {
     expect(two.byBookId.get("b-1")?.address).toEqual(p1.address);
     const p2 = two.byBookId.get("b-2")!;
     expect(p2.address.bayId).toBe("rear_bay_1");
-    expect(p2.address.rowIndex).toBe(3);
-    expect(p2.address.slotIndex).toBe(1);
+    expect(p2.address.rowIndex).toBe(2);
+    expect(p2.address.slotIndex).toBe(0);
   });
 
   it("handles last slot of row, next row, next bay, last available slot, and capacity + 1 overflow", () => {
@@ -133,12 +133,12 @@ describe("buildLibraryCatalogLayout", () => {
     expect(layout.byAddress.size).toBe(totalRoomCap + 1);
 
     // Last slot of first row
-    const lastInRow0 = layout.byBookId.get(`book-${firstRowCap - 1}`)!;
+    const lastInRow0 = layout.byBookId.get(`book-${(firstRowCap - 1) * firstBay.rows.length}`)!;
     expect(lastInRow0.address.bayId).toBe("rear_bay_1");
     expect(lastInRow0.address.slotIndex).toBe(firstRowCap - 1);
 
     // First slot of next row
-    const firstInRow1 = layout.byBookId.get(`book-${firstRowCap}`)!;
+    const firstInRow1 = layout.byBookId.get(`book-1`)!;
     expect(firstInRow1.address.bayId).toBe("rear_bay_1");
     expect(firstInRow1.address.rowIndex).toBe(2); // second eye-level row
     expect(firstInRow1.address.slotIndex).toBe(0);
@@ -345,6 +345,14 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     await screen.findByRole("button", { name: "Chat in this library" });
     fireEvent.click(screen.getByText("Return from book"));
     fireEvent.click(focusFirst);
+    fireEvent.keyDown(document.body, { key: "ArrowRight", code: "ArrowRight" });
+    expect(document.activeElement).toHaveAttribute("data-bay-book", "b1");
+    fireEvent.keyDown(document.body, { key: "ArrowDown", code: "ArrowDown" });
+    expect(document.activeElement).toHaveAttribute("data-bay-book", "b2");
+    fireEvent.click(screen.getByRole("button", { name: "Add volume" }));
+    expect(openAdd).toHaveBeenCalledWith(expect.objectContaining({ rowId: "rear_bay_1_r2" }));
+    fireEvent.keyDown(document.body, { key: "ArrowUp", code: "ArrowUp" });
+    expect(document.activeElement).toHaveAttribute("data-bay-book", "b1");
     fireEvent.click(screen.getByRole("button", { name: /Next bay/i }));
     fireEvent.click(screen.getByRole("button", { name: "Add volume" }));
     expect(openAdd).toHaveBeenCalledWith({ id: "rear_bay_2", label: "North Stacks · Bay 2" });

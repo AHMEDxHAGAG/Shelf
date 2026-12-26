@@ -4,7 +4,7 @@ import type { RoomManifest, ShelfBayManifest, ShelfRowManifest, Vec3 } from "./m
 
 type Card = components["schemas"]["Card"];
 
-export const LIBRARY_LAYOUT_VERSION = 1;
+export const LIBRARY_LAYOUT_VERSION = 2;
 export const DEFAULT_SLOT_PITCH_M = 0.050;
 const SLOT_GAP_M = 0.004;
 
@@ -130,6 +130,10 @@ export function buildLibraryCatalogLayout(
         });
       }
     }
+    // Interleave rows within each bay, starting at eye level.
+    const baySlots = templates.splice(templates.length - bayCap, bayCap);
+    baySlots.sort((a, b) => a.slotIndex - b.slotIndex || a.row.fill_order - b.row.fill_order);
+    templates.push(...baySlots);
     bayCapacityMap.set(bay.id, bayCap);
   }
 

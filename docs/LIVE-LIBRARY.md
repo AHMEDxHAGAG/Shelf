@@ -104,7 +104,9 @@ Implemented in `internal/presence/presence.go` and `src/features/library/useRoom
 
 ### Exploring and reading
 
-Use WASD, arrows or a floor click to walk on the ground floor. The gallery remains a camera destination. The floor plan in `navigation.ts` follows the dimensions in `art/library/scene.json`. A chair click routes to a clear approach. Use the nearby E button or key to sit, and E, Escape or movement to stand. Sitting by itself leaves chat enabled.
+Use WASD, arrows outside a focused bay, or a floor click to walk on the ground floor. The gallery remains a camera destination. The floor plan in `navigation.ts` follows the dimensions in `art/library/scene.json`. A chair click routes to a clear approach. Use the nearby E button or key to sit, and E, Escape or movement to stand. Sitting by itself leaves chat enabled.
+
+In a focused bay, Left and Right select books. Up and Down move between rows, including empty ones. Enter or Space opens the selected volume. Add volume uses the focused bay and any selected row. Layout version 2 distributes books across rows in eye-level order. Apply migration `0021_book_placement` before deploying the API.
 
 Selecting a book in a ready 3D room opens the desk view. Its progress controls and PDF reader share the existing SelectedBook state and permissions. Stand up returns to the library. Book details is the explicit route to the full page. The no-WebGL catalog still opens that page directly.
 

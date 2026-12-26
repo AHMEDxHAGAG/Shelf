@@ -74,7 +74,8 @@ it("allows Three ImageBitmapLoader to fetch embedded textures under the deployed
 it("projects E and plain text bubbles, stands on movement, and ignores typing", () => {
   const host = document.createElement("div");
   document.body.append(host);
-  const actions = { publish: vi.fn(), sync: vi.fn(), walkView: vi.fn(), readView: vi.fn(), stand: vi.fn() };
+  const bayFocused = vi.fn(() => false);
+  const actions = { bayFocused, publish: vi.fn(), sync: vi.fn(), walkView: vi.fn(), readView: vi.fn(), stand: vi.fn() };
   const readers = { move: vi.fn(), head: () => new THREE.Vector3() } as unknown as LibraryReaderManager;
   const controls = new RoomControls(host, manifest, readers, actions);
   const camera = new THREE.OrthographicCamera(-20, 20, 20, -20, 0.1, 100);
@@ -110,6 +111,10 @@ it("projects E and plain text bubbles, stands on movement, and ignores typing", 
     key("KeyE");
     expect(actions.publish.mock.lastCall?.[0].seat).toBeUndefined();
     key("KeyE");
+    bayFocused.mockReturnValue(true);
+    key("ArrowDown");
+    expect(actions.publish.mock.lastCall?.[0].seat).toBe(0);
+    bayFocused.mockReturnValue(false);
     key("ArrowDown");
     expect(actions.publish.mock.lastCall?.[0].seat).toBeUndefined();
     window.dispatchEvent(new Event("blur"));

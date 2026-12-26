@@ -275,6 +275,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const [section, setSection] = useState(0);
   const [activePreset, setActivePreset] = useState<string>("home");
   const [focusedBayId, setFocusedBayId] = useState<string | null>(null);
+  const [selectedRowId, setSelectedRowId] = useState<string>();
   const [focusedBookId, setFocusedBookId] = useState<string | null>(null);
   const [hoveredBookId, setHoveredBookId] = useState<string | null>(null);
   const [activeSheet, setActiveSheet] = useState<LibrarySheet>(null);
@@ -368,6 +369,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     const placement = layout.byBookId.get(lastClosedBookId);
     if (placement) {
       setSection(placement.address.section);
+      setSelectedRowId(placement.address.rowId);
       setFocusedBayId(placement.address.bayId);
       setFocusedBookId(placement.bookId);
       canvasRef.current?.focusBook(placement);
@@ -396,9 +398,23 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     return bayOccupancy.find((b) => b.bay.id === targetId) ?? primaryOccupiedBay ?? null;
   }, [bayOccupancy, focusedBayId, primaryOccupiedBay]);
 
+  const rows = useMemo(() => [...(activeBayEntry?.bay.rows ?? [])].sort(
+    (a, b) => a.start[1] - b.start[1]), [activeBayEntry]);
+  const selectedBook = focusedBookId ? layout?.byBookId.get(focusedBookId) : undefined;
+  const row = rows.find(r => r.id === selectedRowId) ??
+    rows.find(r => r.id === selectedBook?.address.rowId) ??
+    rows.find(r => r.id === layout?.byBookId.get(activeBayEntry?.bookIds[0] ?? "")?.address.rowId) ??
+    activeBayEntry?.bay.rows[0];
+  const rowIndex = row ? rows.indexOf(row) : -1;
+
   function openAdd() {
     const bay = activeBayEntry?.bay;
-    onOpenAdd(bay && bay.id === focusedBayId ? { id: bay.id, label: bay.label } : undefined);
+    const chosen = row && selectedRowId === row.id;
+    onOpenAdd(bay && bay.id === focusedBayId ? {
+      id: bay.id,
+      label: chosen ? `${bay.label} · Row ${rowIndex + 1}` : bay.label,
+      ...(chosen && { rowId: row.id }),
+    } : undefined);
   }
 
   const cardsById = useMemo(() => {
@@ -480,10 +496,55 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
   const handleFocusBay = useCallback((bayId: string, openSheet = true) => {
     setFocusedBayId(bayId);
+    setFocusedBookId(null);
+    setSelectedRowId(undefined);
     setActivePreset(`bay:${bayId}`);
     if (openSheet) setActiveSheet("bay");
     canvasRef.current?.focusBay(bayId);
   }, []);
+
+  const stepSelection = useCallback((dx: number, dy: number) => {
+    const target = rows[rowIndex + dy];
+    if (!target || !layout || !focusedBayId) return;
+    const books = (activeBayEntry?.bookIds ?? [])
+      .map(id => layout.byBookId.get(id))
+      .filter(p => p?.address.rowId === target.id);
+    const current = books.findIndex(p => p?.bookId === focusedBookId);
+    const index = dy
+      ? Math.min(books.length - 1, selectedBook?.address.slotIndex ?? 0)
+      : current < 0 ? (dx < 0 ? books.length - 1 : 0)
+      : Math.min(books.length - 1, Math.max(0, current + dx));
+    const book = books[index];
+    setSelectedRowId(target.id);
+    setFocusedBookId(book?.bookId ?? null);
+    canvasRef.current?.focusBay(focusedBayId, target.id);
+    if (book) {
+      const button = sheetRef.current?.querySelector<HTMLButtonElement>(`[data-bay-book="${book.bookId}"]`);
+      button?.focus({ preventScroll: true });
+      button?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [rows, rowIndex, layout, focusedBayId, activeBayEntry, focusedBookId, selectedBook]);
+
+  useEffect(() => {
+    if (!browsing || !focusedBayId || readingBookId || chatOpen || (activeSheet && activeSheet !== "bay")) return;
+    function navigate(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
+          isEditableTarget(event.target) || hasKeyboardOverlay(false)) return;
+      const key = event.key;
+      if (key === "Enter" || key === " ") {
+        if (!focusedBookId || event.repeat ||
+            (event.target instanceof Element && event.target.closest("button:not([data-bay-book]), a"))) return;
+        event.preventDefault();
+        openBookFromRoom(focusedBookId);
+      } else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(key)) {
+        event.preventDefault();
+        stepSelection(Number(key === "ArrowRight") - Number(key === "ArrowLeft"),
+          Number(key === "ArrowUp") - Number(key === "ArrowDown"));
+      }
+    }
+    window.addEventListener("keydown", navigate);
+    return () => window.removeEventListener("keydown", navigate);
+  }, [activeSheet, browsing, chatOpen, focusedBayId, focusedBookId, openBookFromRoom, readingBookId, stepSelection]);
 
   const handleStepBay = useCallback(
     (delta: number) => {
@@ -501,6 +562,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       const placement = layout?.byBookId.get(bookId);
       if (!placement) return;
       setSection(placement.address.section);
+      setSelectedRowId(placement.address.rowId);
       setFocusedBayId(placement.address.bayId);
       setFocusedBookId(bookId);
       setActivePreset(`bay:${placement.address.bayId}`);
@@ -604,6 +666,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             bottomInsetPx={sheetHeightPx}
             rightInsetPx={sheetWidthPx}
             onSelectBay={(bayId) => {
+              setSelectedRowId(undefined);
+              setFocusedBookId(null);
               setFocusedBayId(bayId);
               if (!bayId) {
                 setActiveSheet(null);
@@ -1052,6 +1116,14 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   </Button>
                 </div>
 
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button size="sm" variant="secondary" disabled={rowIndex <= 0} onClick={() => stepSelection(0, -1)}>↓ Down</Button>
+                  <span aria-live="polite" className="text-xs text-muted">Row {rowIndex + 1} of {rows.length}</span>
+                  <Button size="sm" variant="secondary" disabled={rowIndex >= rows.length - 1} onClick={() => stepSelection(0, 1)}>↑ Up</Button>
+                  {canAddBooks && activeBayBooks.length > 0 && (
+                    <Button size="sm" variant="ghost" onClick={openAdd}>Add volume</Button>
+                  )}
+                </div>
                 {activeBayBooks.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-line bg-canvas/55 p-4 text-center space-y-2.5">
                     <p className="font-serif text-sm text-ink">This bay is open for new volumes</p>
@@ -1073,7 +1145,12 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                             type="button"
                             onMouseEnter={() => setHoveredBookId(book.id)}
                             onMouseLeave={() => setHoveredBookId((cur) => (cur === book.id ? null : cur))}
-                            onFocus={() => setFocusedBookId(book.id)}
+                            data-bay-book={book.id}
+                            aria-current={book.id === focusedBookId || undefined}
+                            onFocus={() => {
+                              setFocusedBookId(book.id);
+                              setSelectedRowId(layout?.byBookId.get(book.id)?.address.rowId);
+                            }}
                             onClick={() => openBookFromRoom(book.id)}
                             className={`flex w-full items-center gap-3 rounded-xl border border-line/80 bg-canvas/65 p-2 text-left transition-colors hover:border-accent/60 hover:bg-canvas focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
                               dimmed ? "opacity-45" : ""

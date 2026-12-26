@@ -16,6 +16,7 @@ export interface Player {
 interface Actions {
   publish: (pose: RoomPose) => void;
   sync: () => void;
+  bayFocused?: () => boolean;
   walkView: () => void;
   readView: (seat: SeatAnchor | null) => void;
   stand: () => void;
@@ -72,6 +73,7 @@ export class RoomControls {
       hasKeyboardOverlay()
     )
       return;
+    if (e.code.startsWith("Arrow") && this.actions.bayFocused?.()) return;
     if (movementKeys.has(e.code)) {
       e.preventDefault();
       if (!this.keys.size) {

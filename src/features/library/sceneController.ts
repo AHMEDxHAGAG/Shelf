@@ -122,6 +122,7 @@ export class LibrarySceneController {
   private currentFov = 42;
   private activeViewId = "home";
   private focusedBayId: string | null = null;
+  private focusedRowId?: string;
   private hoveredBookId: string | null = null;
   private focusedBookId: string | null = null;
   private cameraGoal: CameraGoal | null = null;
@@ -307,6 +308,7 @@ export class LibrarySceneController {
         publish: pose => this.callbacks.onPose?.(pose),
         stand: () => this.callbacks.onStand?.(),
         sync: () => this.syncReaders(),
+        bayFocused: () => this.focusedBayId !== null,
         walkView: () => {
           if (this.activeViewId !== "home") {
             this.goToPreset("home");
@@ -427,6 +429,7 @@ export class LibrarySceneController {
     if (Math.abs(this.bottomInsetPx - px) < 1 && this.rightInsetPx === right) return;
     this.rightInsetPx = right;
     this.bottomInsetPx = Math.max(0, px);
+    if (this.focusedBayId) this.focusBay(this.focusedBayId, this.focusedRowId);
     this.updateCameraProjection();
     this.needsRender = true;
   }
@@ -514,11 +517,12 @@ export class LibrarySceneController {
     this.transitionToCamera(preset);
   }
 
-  focusBay(bayId: string) {
+  focusBay(bayId: string, rowId?: string) {
     const bay = this.manifest.bays.find((b) => b.id === bayId);
     if (!bay) return;
     this.activeViewId = `bay:${bay.id}`;
     this.focusedBayId = bay.id;
+    this.focusedRowId = rowId;
     this.setRailObscuringHidden(bay.obstructed_by_rail);
     this.readerManager?.setFocusedBay(bay.id);
     this.bookRenderer.setHighlightState({
@@ -526,22 +530,18 @@ export class LibrarySceneController {
       focusedBookId: this.focusedBookId,
       focusedBayId: bay.id,
     });
-    const books = this.lastBooks.filter(p => p.address.bayId === bayId);
+    const row = bay.rows.find(candidate => candidate.id === rowId);
     const center = new THREE.Vector3().fromArray(bay.camera.target);
+    center.y = row ? row.start[1] + row.clear_height / 2 : (bay.bounds.min[1] + bay.bounds.max[1]) / 2;
     const normal = new THREE.Vector3().fromArray(bay.front_normal);
-    let distance = 2.55;
-    if (books.length > 0) {
-      const bounds = new THREE.Box3();
-      for (const p of books) {
-        const c = new THREE.Vector3().fromArray(p.center).addScaledVector(normal,p.depth/2);
-        const size = new THREE.Vector3(p.thickness/2,p.height/2,p.thickness/2);
-        bounds.expandByPoint(c.clone().sub(size));
-        bounds.expandByPoint(c.add(size));
-      }
-      bounds.getCenter(center);
-      const size = bounds.getSize(new THREE.Vector3());
-      distance = Math.max(.92,size.y*1.92,Math.max(size.x,size.z)*1.9/this.perspCamera.aspect);
-    }
+    // Fit the whole bay (or a selected row and its neighbors) in the uncovered viewport.
+    const height = Math.max(1, this.container.clientHeight);
+    const visibleWidth = Math.max(220, this.container.clientWidth - this.rightInsetPx);
+    const visibleHeight = Math.max(120, height - this.bottomInsetPx);
+    const span = Math.max(...bay.rows.map(r => r.usable_width)) + 0.12;
+    const vertical = row ? row.clear_height * 2.4 : bay.bounds.max[1] - bay.bounds.min[1];
+    const distance = 0.56 * Math.max(vertical * height / visibleHeight, span * height / visibleWidth)
+      / Math.tan(THREE.MathUtils.degToRad(19));
     this.transitionToCamera({
       id: `bay:${bay.id}`,
       label: bay.label,
@@ -553,7 +553,7 @@ export class LibrarySceneController {
   }
 
   focusBook(placement: BookPlacement) {
-    this.focusBay(placement.address.bayId);
+    this.focusBay(placement.address.bayId, placement.address.rowId);
     this.setFocusedBook(placement.bookId);
   }
 
@@ -693,6 +693,7 @@ export class LibrarySceneController {
     if (width <= 0 || height <= 0) return;
     this.renderer.setSize(width, height, false);
     this.updateCameraProjection();
+    if (this.focusedBayId) this.focusBay(this.focusedBayId, this.focusedRowId);
     this.needsRender = true;
   }
 
@@ -807,11 +808,16 @@ export class LibrarySceneController {
     // Project pan onto horizontal floor plane so user never dives below the floorboards!
     right.y = 0;
     if (right.lengthSq() > 1e-6) right.normalize();
+    const bay = this.manifest.bays.find(b => b.id === this.focusedBayId);
     const forwardFlat = new THREE.Vector3(-right.z, 0, right.x);
 
     const delta = new THREE.Vector3()
       .addScaledVector(right, -dx * scale)
-      .addScaledVector(forwardFlat, dy * scale);
+      .addScaledVector(forwardFlat, bay ? 0 : dy * scale);
+    if (bay) {
+      const y = this.currentTarget.y;
+      delta.y = THREE.MathUtils.clamp(y + dy * scale, bay.bounds.min[1], bay.bounds.max[1]) - y;
+    }
 
     this.currentTarget.add(delta);
     this.activeCamera.position.add(delta);
