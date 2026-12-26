@@ -1118,7 +1118,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       <div className="library-hud-bottom">
       {/* Bottom-left quiet corner: Resume + Authored Viewpoints + Section Pager */}
       <div className="library-hud-bottom-left">
-        {continueReading && (
+        {continueReading && !focusedBayId && (
           <ContinueReadingCard
             floating
             book={continueReading.book}
@@ -1366,17 +1366,29 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                       const dimmed = matchingBookIds !== null && !matchingBookIds.has(book.id);
                       const mine = book.readers.find((r) => r.user_id === currentUserId);
                       const myStatus = mine ? resolveReadingStatus(mine) : null;
+                      const bookPlacement = layout?.byBookId.get(book.id);
+                      const bookRowIndex = bookPlacement ? rows.findIndex((r) => r.id === bookPlacement.address.rowId) : -1;
+                      const focusBookRow = () => {
+                        const nextRowId = bookPlacement?.address.rowId;
+                        if (nextRowId && nextRowId !== selectedRowId) {
+                          setSelectedRowId(nextRowId);
+                          if (focusedBayId) canvasRef.current?.focusBay(focusedBayId, nextRowId);
+                        }
+                      };
                       return (
                         <li key={book.id}>
                           <button
                             type="button"
-                            onMouseEnter={() => setHoveredBookId(book.id)}
+                            onMouseEnter={() => {
+                              setHoveredBookId(book.id);
+                              focusBookRow();
+                            }}
                             onMouseLeave={() => setHoveredBookId((cur) => (cur === book.id ? null : cur))}
                             data-bay-book={book.id}
                             aria-current={book.id === focusedBookId || undefined}
                             onFocus={() => {
                               setFocusedBookId(book.id);
-                              setSelectedRowId(layout?.byBookId.get(book.id)?.address.rowId);
+                              focusBookRow();
                             }}
                             onClick={() => openBookFromRoom(book.id)}
                             className={`flex w-full items-center gap-3 rounded-xl border border-line/80 bg-canvas/65 p-2 text-left transition-colors hover:border-accent/60 hover:bg-canvas focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
@@ -1395,11 +1407,16 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                               <span dir="auto" className="block truncate font-serif text-sm font-medium text-ink">
                                 {book.title}
                               </span>
-                              {book.author && (
-                                <span dir="auto" className="block truncate text-xs text-muted">
-                                  {book.author}
-                                </span>
-                              )}
+                              <span className="flex items-center gap-1.5 text-xs text-muted">
+                                {book.author && (
+                                  <span dir="auto" className="truncate">{book.author}</span>
+                                )}
+                                {bookRowIndex >= 0 && (
+                                  <span className="shrink-0 rounded bg-surface/80 px-1.5 py-0.5 text-[10px] font-medium text-muted tabular-nums">
+                                    Row {bookRowIndex + 1}
+                                  </span>
+                                )}
+                              </span>
                               {myStatus && (
                                 <span className="mt-0.5 inline-block text-[11px] font-medium text-accent">
                                   {READING_STATUS_META[myStatus].label}

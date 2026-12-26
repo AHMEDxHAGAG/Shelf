@@ -574,23 +574,51 @@ export class LibrarySceneController {
     });
     const row = bay.rows.find(candidate => candidate.id === rowId);
     const center = new THREE.Vector3().fromArray(bay.camera.target);
-    center.y = row ? row.start[1] + row.clear_height / 2 : (bay.bounds.min[1] + bay.bounds.max[1]) / 2;
-    const normal = new THREE.Vector3().fromArray(bay.front_normal);
-    // Fit the whole bay (or a selected row and its neighbors) in the uncovered viewport.
+    const bayMinY = bay.bounds.min[1];
+    const bayMaxY = bay.bounds.max[1];
+    const bayMidY = (bayMinY + bayMaxY) * 0.5;
+    center.y = row
+      ? THREE.MathUtils.clamp(row.start[1] + row.clear_height * 0.5, bayMinY + 0.24, bayMaxY - 0.12)
+      : bayMidY;
+    const normal = new THREE.Vector3().fromArray(bay.front_normal).normalize();
+    const right = new THREE.Vector3(normal.z, 0, -normal.x);
+    // Fit the full bay width (with swung-out cover clearance) and vertical span cleanly inside
+    // the uncovered viewport area to the left of the Bay sheet and between top/bottom HUD bars.
+    const width = Math.max(1, this.container.clientWidth);
     const height = Math.max(1, this.container.clientHeight);
-    const visibleWidth = Math.max(220, this.container.clientWidth - this.rightInsetPx);
-    const visibleHeight = Math.max(120, height - this.bottomInsetPx);
-    const span = Math.max(...bay.rows.map(r => r.usable_width)) + 0.12;
-    const vertical = row ? row.clear_height * 2.4 : bay.bounds.max[1] - bay.bounds.min[1];
-    const distance = 0.56 * Math.max(vertical * height / visibleHeight, span * height / visibleWidth)
-      / Math.tan(THREE.MathUtils.degToRad(19));
+    const aspect = width / height;
+    const fov = 38;
+    const tanHalfV = Math.tan(THREE.MathUtils.degToRad(fov * 0.5));
+    const tanHalfH = tanHalfV * aspect;
+    const rightInset = Math.min(width * 0.48, Math.max(0, this.rightInsetPx));
+    const topPad = 68;
+    const bottomPad = Math.max(68, this.bottomInsetPx);
+    const visibleWidthFrac = Math.max(0.42, (width - rightInset - 36) / width);
+    const visibleHeightFrac = Math.max(0.48, (height - topPad - bottomPad) / height);
+    const span = Math.max(...bay.rows.map(r => r.usable_width)) + 0.58;
+    const bayHeight = Math.max(0.8, bayMaxY - bayMinY);
+    const vertical = row
+      ? Math.min(bayHeight + 0.28, Math.max(row.clear_height * 3.1, 1.05))
+      : bayHeight + 0.3;
+    const distForHeight = (vertical * 0.5) / (tanHalfV * visibleHeightFrac);
+    const distForWidth = (span * 0.5) / (tanHalfH * visibleWidthFrac);
+    const distance = Math.max(distForHeight, distForWidth) * 1.08;
+    const worldWidthAtDist = 2 * distance * tanHalfH;
+    // Shift camera + target along +right so the bay centers cleanly in the open area left of the Bay sheet
+    // while preserving left-edge margin for swung-out slot-0 covers.
+    const shiftRight = rightInset > 0 ? (rightInset / (2 * width)) * worldWidthAtDist * 0.58 : 0;
+    const framedTarget = center.clone().addScaledVector(right, shiftRight);
+    const framedPosition = framedTarget
+      .clone()
+      .addScaledVector(normal, distance)
+      .addScaledVector(right, distance * 0.06);
     this.transitionToCamera({
       id: `bay:${bay.id}`,
       label: bay.label,
       type: "persp",
-      position: center.clone().addScaledVector(normal,distance).addScaledVector(new THREE.Vector3(normal.z,0,-normal.x),distance*.14).toArray(),
-      target: center.toArray(),
-      fov: 38,
+      position: framedPosition.toArray(),
+      target: framedTarget.toArray(),
+      fov,
     });
   }
 
