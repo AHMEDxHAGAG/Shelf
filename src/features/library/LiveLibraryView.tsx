@@ -536,6 +536,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     setFocusedBayId(null);
     setFocusedBookId(null);
     setHoveredBookId(null);
+    setSelectedRowId(undefined);
     setActivePreset("home");
     setActiveSheet((cur) => (cur === "bay" ? null : cur));
     setSelectedReaderId(null);
@@ -1206,14 +1207,26 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                 </p>
               )}
             </div>
-            <button
-              type="button"
-              onClick={closeActiveSheet}
-              aria-label="Close panel"
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-canvas hover:text-ink"
-            >
-              <X size={16} aria-hidden="true" />
-            </button>
+            {activeSheet === "bay" ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={handleGoHome}
+                aria-label="Back to room"
+                className="shrink-0"
+              >
+                <ArrowLeft size={13} aria-hidden="true" /> Room
+              </Button>
+            ) : (
+              <button
+                type="button"
+                onClick={closeActiveSheet}
+                aria-label="Close panel"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-canvas hover:text-ink"
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            )}
           </div>
 
           <div className="library-sheet-body space-y-3">
@@ -1227,18 +1240,17 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   <Button size="sm" variant="secondary" onClick={() => handleStepBay(1)}>
                     Next bay <ChevronRight size={14} aria-hidden="true" />
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={handleGoHome} className="ml-auto">
-                    <ArrowLeft size={13} aria-hidden="true" /> Room
-                  </Button>
+                  {canAddBooks && activeBayBooks.length > 0 && (
+                    <Button size="sm" variant="secondary" onClick={openAdd} className="ml-auto">
+                      <Plus size={13} aria-hidden="true" /> Add volume
+                    </Button>
+                  )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button size="sm" variant="secondary" disabled={rowIndex <= 0} onClick={() => stepSelection(0, -1)}>↓ Down</Button>
-                  <span aria-live="polite" className="text-xs text-muted">Row {rowIndex + 1} of {rows.length}</span>
-                  <Button size="sm" variant="secondary" disabled={rowIndex >= rows.length - 1} onClick={() => stepSelection(0, 1)}>↑ Up</Button>
-                  {canAddBooks && activeBayBooks.length > 0 && (
-                    <Button size="sm" variant="ghost" onClick={openAdd}>Add volume</Button>
-                  )}
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-line/70 bg-canvas/45 px-2 py-1.5">
+                  <Button size="sm" variant="ghost" disabled={rowIndex <= 0} onClick={() => stepSelection(0, -1)}>↓ Down</Button>
+                  <span aria-live="polite" className="text-xs font-medium text-muted tabular-nums">Row {rowIndex + 1} of {rows.length}</span>
+                  <Button size="sm" variant="ghost" disabled={rowIndex >= rows.length - 1} onClick={() => stepSelection(0, 1)}>↑ Up</Button>
                 </div>
                 {activeBayBooks.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-line bg-canvas/55 p-4 text-center space-y-2.5">

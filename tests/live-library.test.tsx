@@ -381,8 +381,18 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     expect(openAdd).toHaveBeenCalledWith({ id: "rear_bay_2", label: "North Stacks · Bay 2" });
     view.rerender(<Workspace catalog={[...books, makeCard("b3", "Remote addition")]} />);
     expect(screen.getByRole("button", { name: /Focus North Stacks.*Bay 2/i })).toBeInTheDocument();
-    // Closing the Bay sheet exits bay focus cleanly back to Library overview
-    fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
+    // Bay sheet header replaces the X close icon with a single "← Room" button (#205)
+    expect(screen.queryByRole("button", { name: "Close panel" })).toBeNull();
+    const roomButtons = screen.getAllByRole("button", { name: /Back to room|Room/i });
+    expect(roomButtons).toHaveLength(1);
+    fireEvent.click(roomButtons[0]!);
+    expect(screen.getByText("Library overview")).toBeInTheDocument();
+
+    // Escape in Bay view also exits cleanly back to Library overview (#205)
+    fireEvent.click(screen.getByText("Return from book"));
+    fireEvent.click(await screen.findByRole("button", { name: /Focus North Stacks.*Bay 1/i }));
+    expect(screen.getByRole("button", { name: "Back to room" })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.getByText("Library overview")).toBeInTheDocument();
 
     expect(screen.getByRole("heading", { name: "Hagag" })).toBeInTheDocument();
