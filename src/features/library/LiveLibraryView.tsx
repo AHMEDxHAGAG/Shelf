@@ -79,6 +79,9 @@ export interface LiveLibraryViewProps {
   readingBookId?: string | null;
   readingPanel?: ReactNode;
   onReadHere?: (id: string | null) => void;
+  onStandUp?: () => void;
+  panelResetTick?: number;
+  onRoomUnavailableChange?: (unavailable: boolean) => void;
   space: Space;
   currentUserId: string;
   allBooks: Card[] | undefined;
@@ -228,7 +231,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     onRestoreHandled,
   } = props;
 
-  const { readingBookId, onReadHere } = props;
+  const { readingBookId, onReadHere, onStandUp, panelResetTick, onRoomUnavailableChange } = props;
   const [chatOpen, setChatOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -243,15 +246,30 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   }), [currentUserId, mySlot, presence.myState, presence.serverTime, readingBookId]);
 
   const leaveDesk = useCallback(() => {
-    onReadHere?.(null);
     presence.stopManualReading();
     setActivePreset("home");
     setFocusedBayId(null);
     setFocusedBookId(null);
-  }, [onReadHere, presence.stopManualReading]);
+    if (onStandUp) onStandUp();
+    else onReadHere?.(null);
+  }, [onReadHere, onStandUp, presence.stopManualReading]);
 
+  const prevReadingBookRef = useRef<string | null | undefined>(readingBookId);
   useEffect(() => {
-    if (!readingBookId) return;
+    const prev = prevReadingBookRef.current;
+    prevReadingBookRef.current = readingBookId;
+    if (!readingBookId) {
+      if (prev) {
+        presence.stopManualReading();
+        setActivePreset("home");
+        setFocusedBayId(null);
+        setFocusedBookId(null);
+      }
+      return;
+    }
+    setActiveSheet(null);
+    setChatOpen(false);
+    setHoveredBookId(null);
     presence.startManualReading();
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.repeat ||
@@ -261,7 +279,19 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [readingBookId, leaveDesk, presence.startManualReading]);
+  }, [readingBookId, leaveDesk, presence.startManualReading, presence.stopManualReading]);
+
+  useEffect(() => {
+    if (!panelResetTick) return;
+    setActiveSheet(null);
+    setSelectedReaderId(null);
+    setChatOpen(false);
+    setHoveredBookId(null);
+    setFocusedBayId(null);
+    setFocusedBookId(null);
+    setActivePreset("home");
+    canvasRef.current?.goToPreset("home");
+  }, [panelResetTick]);
 
   const canvasRef = useRef<LiveLibraryCanvasHandle>(null);
   const sheetRef = useRef<HTMLElement>(null);
@@ -451,20 +481,27 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   );
 
   const openBookFromRoom = useCallback(
-    (bookId: string, rect?: { left: number; top: number; width: number; height: number } | null) => {
+    (
+      bookId: string,
+      rect?: { left: number; top: number; width: number; height: number } | null,
+      resumeTarget: { bookId: string; chapterId: string | null } | null = null,
+    ) => {
       const card = cardsById.get(bookId);
       if (!card) return;
       onBookOpenSound();
       setFocusedBookId(bookId);
-      if (onReadHere && sceneReady && !sceneError) {
+      const roomAvailable = sceneReady && !sceneError && !manifestError;
+      if (roomAvailable) {
         setActiveSheet(null);
         setChatOpen(false);
         setHoveredBookId(null);
+      }
+      if (onReadHere && roomAvailable) {
         onReadHere(bookId);
         return;
       }
       const placement = layout?.byBookId.get(bookId);
-      const launchRect = rect ?? canvasRef.current?.getBookScreenRect(bookId) ?? null;
+      const launchRect = !roomAvailable ? (rect ?? canvasRef.current?.getBookScreenRect(bookId) ?? null) : null;
       const origin: BookLaunchOrigin | undefined =
         !reducedMotion && launchRect && placement
           ? {
@@ -475,9 +512,9 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               foil: placement.foil,
             }
           : undefined;
-      onSelectBook(bookId, origin, false, null);
+      onSelectBook(bookId, origin, false, resumeTarget);
     },
-    [cardsById, layout, onBookOpenSound, onReadHere, onSelectBook, reducedMotion, sceneReady, sceneError],
+    [cardsById, layout, manifestError, onBookOpenSound, onReadHere, onSelectBook, reducedMotion, sceneReady, sceneError],
   );
 
   const handleGoHome = useCallback(() => {
@@ -611,6 +648,9 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   }, []);
 
   const roomFailed = Boolean(manifestError || sceneError);
+  useEffect(() => {
+    onRoomUnavailableChange?.(roomFailed);
+  }, [onRoomUnavailableChange, roomFailed]);
   const sectionRange = layout?.sectionRange(section);
   const totalBooksCount = allBooks?.length ?? 0;
 
@@ -660,7 +700,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             roster={presence.roster}
             membersById={membersById}
             focusedBookId={focusedBookId}
-            paused={!browsing || presence.pdfReading}
+            paused={(!browsing && !readingBookId) || presence.pdfReading}
             reducedMotion={reducedMotion}
             debugVisible={debugVisible}
             bottomInsetPx={sheetHeightPx}
@@ -695,15 +735,19 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       )}
 
       {readingBookId && (
-        <div className="library-desk library-plaque" role="region" aria-label="Reading at the library desk">
-          <div className="flex items-center justify-between gap-2">
-            <Button size="sm" variant="secondary" onClick={leaveDesk}><ArrowLeft size={14} /> Stand up</Button>
-            <Button size="sm" variant="secondary" onClick={() => {
-              leaveDesk();
-              onSelectBook(readingBookId);
-            }}>Book details <ArrowRight size={14} /></Button>
-          </div>
-          {props.readingPanel}
+        <div
+          className="library-desk-overlay"
+          role="region"
+          aria-label="Reading at the library desk"
+          data-testid="library-desk-overlay"
+        >
+          {props.readingPanel ?? (
+            <div className="library-glass-bar">
+              <Button size="sm" variant="secondary" onClick={leaveDesk}>
+                <ArrowLeft size={14} aria-hidden="true" /> Stand up
+              </Button>
+            </div>
+          )}
         </div>
       )}
 
@@ -918,9 +962,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             <button
               type="button"
               onClick={() => {
-                if (onReadHere && sceneReady && !sceneError) return openBookFromRoom(continueReading.book.id);
-                onBookOpenSound();
-                onSelectBook(continueReading.book.id, undefined, false, {
+                openBookFromRoom(continueReading.book.id, null, {
                   bookId: continueReading.book.id,
                   chapterId: continueReading.reader.current_chapter_id ?? null,
                 });

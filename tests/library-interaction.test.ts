@@ -132,3 +132,49 @@ it("projects E and plain text bubbles, stands on movement, and ignores typing", 
     host.remove();
   }
 });
+
+it("always picks an unoccupied windsor desk chair for first-person reading even from a lounge chair or null slot", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const actions = { publish: vi.fn(), sync: vi.fn(), walkView: vi.fn(), readView: vi.fn(), stand: vi.fn() };
+  const readers = { move: vi.fn(), head: () => new THREE.Vector3() } as unknown as LibraryReaderManager;
+  const controls = new RoomControls(host, manifest, readers, actions);
+  const firstWindsor = manifest.seats.find((s) => s.kind === "windsor")!;
+  const loungeSeat = manifest.seats.find((s) => s.kind === "wingback")!;
+  const otherReaderAtDesk0 = {
+    user_id: "other",
+    state: "reading" as const,
+    slot: firstWindsor.slot,
+    pose: { x: firstWindsor.position[0], z: firstWindsor.position[2], yaw: firstWindsor.facing_yaw, zone: "desks" as const, seat: firstWindsor.slot },
+  };
+  try {
+    // Case 1: null slot (no local walk) + seats[0] occupied -> must pick another unoccupied windsor desk chair
+    controls.sync(
+      { id: "me", slot: null, reading: true, firstPerson: true, serverTime: new Date(0).toISOString() },
+      [otherReaderAtDesk0],
+    );
+    const chosenNullSlot = actions.readView.mock.lastCall?.[0];
+    expect(chosenNullSlot?.kind).toBe("windsor");
+    expect(chosenNullSlot?.slot).not.toBe(firstWindsor.slot);
+
+    // Case 2: seated in a wingback lounge chair -> opening a book moves to an unoccupied windsor desk chair
+    controls.sync(
+      { id: "me", slot: 2, reading: false, firstPerson: false, serverTime: new Date(0).toISOString() },
+      [otherReaderAtDesk0],
+    );
+    const walk = new RoomWalk(manifest, 2);
+    walk.sit(loungeSeat);
+    (controls as unknown as { walk: RoomWalk }).walk = walk;
+    controls.sync(
+      { id: "me", slot: 2, reading: true, firstPerson: true, serverTime: new Date(0).toISOString() },
+      [otherReaderAtDesk0],
+    );
+    const chosenFromLounge = actions.readView.mock.lastCall?.[0];
+    expect(chosenFromLounge?.kind).toBe("windsor");
+    expect(chosenFromLounge?.slot).not.toBe(loungeSeat.slot);
+    expect(chosenFromLounge?.slot).not.toBe(firstWindsor.slot);
+  } finally {
+    controls.dispose();
+    host.remove();
+  }
+});

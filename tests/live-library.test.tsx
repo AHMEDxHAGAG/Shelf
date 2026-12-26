@@ -245,12 +245,20 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     function Workspace({ catalog }: { catalog: Card[] }) {
       const [reading, setReading] = useState<string | null>(null);
       const [closed, setClosed] = useState<string | null>(null);
+      const [resetTick, setResetTick] = useState(0);
       return <>
         <button onClick={() => setClosed("b1")}>Return from book</button>
+        <button onClick={() => { setResetTick((t) => t + 1); setReading(null); }}>Shelf logo</button>
         <LiveLibraryView
           readingBookId={reading}
-          onReadHere={setReading}
-          readingPanel={<span>Chapter controls for {reading}</span>}
+          onStandUp={() => setReading(null)}
+          panelResetTick={resetTick}
+          readingPanel={reading && (
+            <div className="library-desk-sheet">
+              <button type="button" onClick={() => setReading(null)}>Stand up</button>
+              <span>Chapter controls for {reading}</span>
+            </div>
+          )}
           space={hagagSpace}
           currentUserId="u1"
           allBooks={catalog}
@@ -274,7 +282,7 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
             setPdfReadingActive: vi.fn(),
             retry: vi.fn(),
           }}
-          browsing
+          browsing={!reading}
           indexView={false}
           onViewChange={vi.fn()}
           headingRef={{ current: null }}
@@ -312,9 +320,23 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
           hasActiveStudySession={false}
           sound={false}
           reducedMotion
-          continueReading={null}
+          continueReading={{
+            book: books[0]!,
+            reader: {
+              user_id: "u1",
+              edition_id: "e1",
+              done: 2,
+              total: 10,
+              percent: 20,
+              current_chapter_id: "ch-3",
+            },
+            meta: "Ch. 3 · 20%",
+          }}
           onToggleSound={vi.fn()}
-          onSelectBook={onSelectBook}
+          onSelectBook={(id, _origin, _replace, resumeTarget) => {
+            onSelectBook(id, resumeTarget);
+            setReading(id);
+          }}
           onBookOpenSound={vi.fn()}
           onOpenAdd={openAdd}
           onOpenMembers={vi.fn()}
@@ -370,21 +392,29 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     fireEvent.click(screen.getByRole("button", { name: "Read here" }));
     expect(startManualReading).toHaveBeenCalledTimes(1);
 
-    // Open Find sheet and open a book directly
+    // Open Find sheet and open a book directly into the seated frosted-glass desk overlay
     fireEvent.click(screen.getByRole("button", { name: "Find a book" }));
-    expect(screen.getByText("The Left Hand of Darkness")).toBeInTheDocument();
+    expect(screen.getAllByText("The Left Hand of Darkness").length).toBeGreaterThanOrEqual(2);
     const openButtons = screen.getAllByRole("button", { name: "Open" });
     fireEvent.click(openButtons[0]!);
-    expect(onSelectBook).not.toHaveBeenCalled();
+    expect(onSelectBook).toHaveBeenCalledWith("b1", null);
+    expect(screen.getByTestId("library-desk-overlay")).toBeInTheDocument();
     expect(screen.getByText("Chapter controls for b1")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Book details/i })).toBeNull();
     expect(screen.getByTestId("live-library-canvas-host")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Chat in this library" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Stand up" }));
-    expect(stopManualReading).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "Find a book" }));
-    fireEvent.click(screen.getAllByRole("button", { name: "Open" })[0]!);
-    fireEvent.click(screen.getByRole("button", { name: "Book details" }));
-    expect(onSelectBook).toHaveBeenCalledWith("b1");
+    expect(stopManualReading).toHaveBeenCalledTimes(1);
+
+    // Resume reading preserves the reader's current chapter target into the seated desk
+    fireEvent.click(screen.getByRole("button", { name: /Resume reading/i }));
+    expect(onSelectBook).toHaveBeenLastCalledWith("b1", { bookId: "b1", chapterId: "ch-3" });
+    expect(screen.getByTestId("library-desk-overlay")).toBeInTheDocument();
+
+    // Clicking the Shelf logo (panelResetTick) exits cleanly and stops manual reading
+    fireEvent.click(screen.getByText("Shelf logo"));
+    expect(screen.queryByTestId("library-desk-overlay")).toBeNull();
+    expect(stopManualReading).toHaveBeenCalledTimes(2);
   });
 
   it("shows empty-room fallback when WebGL is unavailable and keeps saved view preference on Open Index", async () => {

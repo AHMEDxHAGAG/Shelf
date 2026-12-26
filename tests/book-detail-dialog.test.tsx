@@ -1487,4 +1487,74 @@ describe("BookDetailDialog", () => {
     fireEvent.click(adaLink);
     expect(onOpenPortfolio).toHaveBeenCalledWith("ada-lovelace");
   });
+
+  it("renders the full frosted-glass Book Detail layout when seated in the 3D library (#199)", () => {
+    const onClose = vi.fn();
+    const onToggleChapter = vi.fn();
+    const onSelectEdition = vi.fn();
+    const onSetStatus = vi.fn();
+    const progress: Progress = {
+      readers: [
+        { user_id: "u1", edition_id: "e1", status: "reading", done: 1, total: 2, percent: 50, current_chapter_id: "c1" },
+        { user_id: "u2", edition_id: "e1", status: "reading", done: 2, total: 2, percent: 100 },
+      ],
+      mine: {
+        user_id: "u1",
+        edition_id: "e1",
+        status: "reading",
+        done: 1,
+        total: 2,
+        percent: 50,
+        current_chapter_id: "c1",
+        checked_chapter_ids: ["c1"],
+        version: "1",
+      },
+    };
+
+    const { container } = render(
+      <BookDetailDialog
+        inLibrary
+        open
+        onClose={onClose}
+        book={book}
+        progress={progress}
+        edition={edition}
+        membersById={membersById}
+        currentUserId="u1"
+        spaceId="s1"
+        canTrackProgress
+        canEditBooks
+        canDeleteBooks
+        onToggleChapter={onToggleChapter}
+        onSelectEdition={onSelectEdition}
+        onSetStatus={onSetStatus}
+        onStartManualReading={vi.fn()}
+        onStopManualReading={vi.fn()}
+      />,
+    );
+
+    // Frosted-glass layout surfaces over the 3D seated desk
+    expect(container.querySelector(".library-desk-sheet")).toBeInTheDocument();
+    expect(container.querySelector(".library-glass-bar")).toBeInTheDocument();
+    expect(container.querySelectorAll(".library-glass-pane").length).toBeGreaterThanOrEqual(3);
+
+    // Complete book detail controls are exposed directly (no barebones <select> fallback)
+    expect(screen.getByRole("button", { name: "Stand up" })).toBeInTheDocument();
+    expect(screen.getByText("Seated at the reading desk")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Reading Circle" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mark chapter 2 complete: The Shadow" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Edition" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Reading status" })).toBeInTheDocument();
+    expect(screen.getByText("Manage book")).toBeInTheDocument();
+    // Redundant "Take a chair in the room" box is omitted when already seated
+    expect(screen.queryByText(/Reading a physical or external copy/i)).not.toBeInTheDocument();
+
+    // Layered Escape closes Manage book popover before standing up
+    fireEvent.click(screen.getByText("Manage book"));
+    expect(screen.getByRole("button", { name: "Delete Book" })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
 });

@@ -1631,7 +1631,7 @@ export function BookDetailDialog({
   }
 
   useEffect(() => {
-    if (!open || inLibrary) return;
+    if (!open) return;
     function onEscape(event: KeyboardEvent) {
       if (event.key !== "Escape" || event.defaultPrevented || event.repeat ||
           document.querySelector('[role="listbox"], dialog[open], [aria-modal="true"]')) return;
@@ -1652,7 +1652,7 @@ export function BookDetailDialog({
     }
     document.addEventListener("keydown", onEscape);
     return () => document.removeEventListener("keydown", onEscape);
-  }, [open, inLibrary, manageMenuOpen, bookmarkMenuOpen, pendingBackwardJump, previewedReaderId, onClose]);
+  }, [open, manageMenuOpen, bookmarkMenuOpen, pendingBackwardJump, previewedReaderId, onClose]);
 
   if (!open) return null;
 
@@ -1796,55 +1796,6 @@ export function BookDetailDialog({
     />
   ) : null;
 
-  if (inLibrary) {
-    return (
-      <section ref={sectionRef} tabIndex={-1} className="mt-4 outline-none" aria-label="Reading controls">
-        {isLoading && !book && <p role="status">Opening book…</p>}
-        {error && <ErrorBanner message={error} onRetry={onRetry} />}
-        {book && (
-          <>
-            <h2 className="font-serif text-2xl leading-tight" dir="auto">{book.title}</h2>
-            <p className="mt-1 text-sm text-muted" dir="auto">{book.author}</p>
-            {pdfPanel}
-            <div className="mt-4 border-t border-line pt-3">
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted">My bookmark</p>
-              <p className="my-2 text-sm" role="status">{myBookmarkSummaryText}</p>
-              {pageBookmark}
-              {canTrackProgress && edition && !trackingViewedEdition && (
-                <Button disabled={progressBusy || isTrackingPending} onClick={() => void onTrackProgress?.(edition.id)}>
-                  Track this edition
-                </Button>
-              )}
-              {sortedChapters.length > 0 && (
-                <label className="mt-3 block text-sm">Chapter
-                  <select className="mt-1 block w-full rounded-lg border border-line bg-surface p-2"
-                    disabled={!canTrackProgress || !trackingViewedEdition || progressBusy}
-                    value={myCurrentChapter?.id ?? ""}
-                    onChange={event => {
-                      const index = sortedChapters.findIndex(c => c.id === event.target.value);
-                      if (index >= 0) handleRequestSetChapter(sortedChapters[index]!, index);
-                    }}>
-                    <option value="" disabled>Choose chapter</option>
-                    {sortedChapters.map((c,i) => <option key={c.id} value={c.id}>{i+1}. {c.title}</option>)}
-                  </select>
-                </label>
-              )}
-              {pendingBackwardJump && (
-                <div className="mt-2 text-sm" role="alert">
-                  Moving back will uncheck {pendingBackwardJump.uncheckCount} completed chapters.
-                  <div className="mt-2 flex gap-2">
-                    <Button size="sm" onClick={() => void executeSetPosition("current", pendingBackwardJump.chapter)}>Move back</Button>
-                    <Button size="sm" variant="secondary" onClick={() => setPendingBackwardJump(null)}>Cancel</Button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </>
-        )}
-      </section>
-    );
-  }
-
   const hasActionsBeforeDelete = Boolean(
     (spaceId && (canAddBooks || canEditBooks)) ||
       (canEditBooks && onEditMetadata) ||
@@ -1858,18 +1809,52 @@ export function BookDetailDialog({
         tabIndex={-1}
         aria-labelledby={titleId}
         aria-describedby={book ? authorId : undefined}
-        className="reading-page reading-desk-viewport w-full pb-8 focus:outline-none focus-visible:outline-none lg:flex lg:flex-col lg:pb-0"
+        className={cx(
+          "reading-page w-full focus:outline-none focus-visible:outline-none",
+          inLibrary
+            ? "library-desk-sheet flex h-full min-h-0 flex-col"
+            : "reading-desk-viewport pb-8 lg:flex lg:flex-col lg:pb-0",
+        )}
       >
         {/* Top Utility Strip */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line/85 py-2.5 lg:py-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onClose}
-            className="-ml-2.5 min-h-9 text-muted hover:text-ink"
-          >
-            <ArrowLeft size={16} aria-hidden="true" /> Back
-          </Button>
+        <div
+          className={cx(
+            "flex shrink-0 items-center justify-between gap-3",
+            inLibrary
+              ? "library-glass-bar"
+              : "border-b border-line/85 py-2.5 lg:py-2",
+          )}
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            {inLibrary ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={onClose}
+                className="min-h-8 shrink-0"
+              >
+                <ArrowLeft size={15} aria-hidden="true" /> Stand up
+              </Button>
+            ) : (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={onClose}
+                className="-ml-2.5 min-h-9 text-muted hover:text-ink"
+              >
+                <ArrowLeft size={16} aria-hidden="true" /> Back
+              </Button>
+            )}
+            {inLibrary ? (
+              <span className="hidden items-center gap-1.5 text-xs font-medium text-muted sm:inline-flex">
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.65)]"
+                />
+                <span>Seated at the reading desk</span>
+              </span>
+            ) : null}
+          </div>
           {book && edition ? (
             <div className="flex items-center gap-2 text-xs text-muted tabular-nums">
               {sortedChapters.length > 0 ? (
@@ -1905,14 +1890,14 @@ export function BookDetailDialog({
         ) : null}
 
         {isLoading && !book ? (
-          <div className="py-12">
+          <div className={cx("py-12", inLibrary && "library-glass-pane mt-3 flex flex-1 items-center justify-center")}>
             <h2 id={titleId} className="sr-only">
               Book details
             </h2>
             <LoadingState label="Loading book details..." />
           </div>
         ) : !book ? (
-          <div className="py-12 text-center">
+          <div className={cx("py-12 text-center", inLibrary && "library-glass-pane mt-3 flex flex-1 items-center justify-center")}>
             <h2 id={titleId} className="sr-only">
               Book details
             </h2>
@@ -1929,13 +1914,16 @@ export function BookDetailDialog({
             className={cx(
               "grid min-w-0 grid-cols-[minmax(0,1fr)] lg:min-h-0 lg:flex-1",
               "lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:grid-rows-[auto_minmax(0,1fr)] xl:grid-cols-[minmax(380px,1.15fr)_minmax(320px,1fr)_280px] xl:grid-rows-[minmax(0,1fr)]",
+              inLibrary && "mt-3 gap-3 lg:gap-3.5",
             )}
           >
             {/* ZONE 1 — Calm Right Book Dossier */}
             <aside
               className={cx(
-                "min-w-0 border-b border-line/85 py-4 editorial-scroll",
-                "lg:col-span-2 lg:order-1 lg:max-h-[42dvh] lg:overflow-y-auto lg:py-3.5 xl:col-span-1 xl:order-3 xl:min-h-0 xl:max-h-none xl:border-b-0 xl:border-r-0 xl:py-5 xl:pl-7 xl:pr-0",
+                "min-w-0 editorial-scroll",
+                inLibrary
+                  ? "library-glass-pane p-4 lg:col-span-2 lg:order-1 lg:max-h-[40dvh] lg:overflow-y-auto xl:col-span-1 xl:order-3 xl:min-h-0 xl:max-h-none xl:p-5"
+                  : "border-b border-line/85 py-4 lg:col-span-2 lg:order-1 lg:max-h-[42dvh] lg:overflow-y-auto lg:py-3.5 xl:col-span-1 xl:order-3 xl:min-h-0 xl:max-h-none xl:border-b-0 xl:border-r-0 xl:py-5 xl:pl-7 xl:pr-0",
               )}
             >
               <div
@@ -1947,7 +1935,8 @@ export function BookDetailDialog({
                 {/* Borderless Tonal Plinth + 3D Hardcover Showcase */}
                 <div
                   className={cx(
-                    "relative flex shrink-0 items-center justify-center rounded-xl bg-[var(--shelf-plinth)] px-3.5 py-3 pr-5",
+                    "relative flex shrink-0 items-center justify-center rounded-xl px-3.5 py-3 pr-5",
+                    inLibrary ? "library-glass-plinth" : "bg-[var(--shelf-plinth)]",
                     "xl:w-full xl:px-5 xl:py-5",
                   )}
                 >
@@ -2037,8 +2026,8 @@ export function BookDetailDialog({
               {/* Hero Reading Action (Private Space PDF) */}
               {pdfPanel}
 
-              {/* Explicit Read here action for physical / external books (live room presence) */}
-              {spaceId && book && (onStartManualReading || onStopManualReading) ? (
+              {/* Explicit Read here action for physical / external books (live room presence — only in full-page fallback, already seated when inLibrary) */}
+              {!inLibrary && spaceId && book && (onStartManualReading || onStopManualReading) ? (
                 <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-line/80 bg-surface/65 px-3 py-2">
                   <div className="min-w-0">
                     <p className="text-xs font-medium text-ink">
@@ -2241,7 +2230,7 @@ export function BookDetailDialog({
             </aside>
 
             {/* Mobile (<1024px) Pinned Bookmark Bar + Segmented Reading Circle | Chapters Switch */}
-            <div className="min-w-0 lg:hidden">
+            <div className={cx("min-w-0 lg:hidden", inLibrary && "library-glass-pane px-3.5 pt-0.5")}>
               <div className="flex items-center justify-between gap-3 border-b border-line/70 py-2.5">
                 <div className="flex min-w-0 items-center gap-2">
                   <Bookmark className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
@@ -2314,7 +2303,10 @@ export function BookDetailDialog({
               id={circlePanelId}
               aria-labelledby={friendsHeadingId}
               className={cx(
-                "min-w-0 py-4 lg:order-3 lg:min-h-0 lg:sticky lg:top-13 lg:self-start lg:max-h-full lg:bg-canvas lg:overflow-y-auto lg:border-r-0 lg:py-5 lg:pl-6 lg:pr-0 xl:order-2 xl:border-r xl:border-line/80 xl:px-7 editorial-scroll",
+                "min-w-0 editorial-scroll",
+                inLibrary
+                  ? "library-glass-pane p-4 lg:order-3 lg:min-h-0 lg:overflow-y-auto lg:p-5 xl:order-2"
+                  : "py-4 lg:order-3 lg:min-h-0 lg:sticky lg:top-13 lg:self-start lg:max-h-full lg:bg-canvas lg:overflow-y-auto lg:border-r-0 lg:py-5 lg:pl-6 lg:pr-0 xl:order-2 xl:border-r xl:border-line/80 xl:px-7",
                 effectiveMobileTab !== "circle" && "max-lg:hidden",
               )}
             >
@@ -2734,8 +2726,10 @@ export function BookDetailDialog({
               id={chaptersPanelId}
               aria-labelledby={chaptersHeadingId}
               className={cx(
-                "relative flex min-w-0 flex-col py-4 lg:min-h-0 lg:pt-5 lg:pb-0 lg:pl-0 lg:pr-6",
-                "lg:order-2 lg:border-r lg:border-line/80 xl:order-1 xl:pl-0 xl:pr-7",
+                "relative flex min-w-0 flex-col",
+                inLibrary
+                  ? "library-glass-pane p-4 lg:min-h-0 lg:order-2 lg:p-5 lg:pb-0 xl:order-1"
+                  : "py-4 lg:min-h-0 lg:pt-5 lg:pb-0 lg:pl-0 lg:pr-6 lg:order-2 lg:border-r lg:border-line/80 xl:order-1 xl:pl-0 xl:pr-7",
                 effectiveMobileTab !== "chapters" && "max-lg:hidden",
               )}
             >
@@ -2753,7 +2747,8 @@ export function BookDetailDialog({
                 onKeyDown={chaptersPanelResize.handleKeyDown}
                 onDoubleClick={chaptersPanelResize.resetWidth}
                 className={cx(
-                  "group absolute inset-y-0 right-0 z-20 hidden w-3 cursor-col-resize touch-none items-stretch justify-center focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent xl:flex",
+                  "group absolute inset-y-0 z-20 hidden w-3 cursor-col-resize touch-none items-stretch justify-center focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent xl:flex",
+                  inLibrary ? "-right-3" : "right-0",
                   chaptersPanelResize.isDragging && "bg-accent/10",
                 )}
               >
@@ -2775,7 +2770,14 @@ export function BookDetailDialog({
 
               {/* Pinned Top Control Header (Never Scrolls Away on Desktop;
                   sticky in page-scroll/mobile contexts so progress stays visible) */}
-              <div className="shrink-0 border-b border-line/85 pb-3 max-lg:sticky max-lg:top-13 max-lg:z-10 max-lg:bg-canvas max-lg:pt-2">
+              <div
+                className={cx(
+                  "shrink-0 border-b border-line/85 pb-3",
+                  inLibrary
+                    ? "max-lg:sticky max-lg:top-0 max-lg:z-10 max-lg:-mx-4 max-lg:-mt-4 max-lg:px-4 max-lg:pt-4 library-glass-sticky"
+                    : "max-lg:sticky max-lg:top-13 max-lg:z-10 max-lg:bg-canvas max-lg:pt-2",
+                )}
+              >
                 <button
                   type="button"
                   aria-controls={circlePanelId}

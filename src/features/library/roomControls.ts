@@ -94,6 +94,20 @@ export class RoomControls {
     if (value) this.clear();
   }
 
+  private pickDeskSeat(currentSeat?: number): SeatAnchor {
+    const current = currentSeat !== undefined
+      ? this.room.seats.find((s) => s.slot === currentSeat)
+      : undefined;
+    if (current && current.kind === "windsor" && !this.busy.has(current.slot)) {
+      return current;
+    }
+    return (
+      this.room.seats.find((s) => s.kind === "windsor" && !this.busy.has(s.slot)) ??
+      this.room.seats.find((s) => s.kind === "windsor") ??
+      this.room.seats[0]!
+    );
+  }
+
   sync(player: Player, roster: PresenceEntry[]) {
     const prev = this.player;
     this.player = player;
@@ -103,19 +117,30 @@ export class RoomControls {
       this.actions.publish(this.walk.pose);
     }
     const walk = this.walk;
+    const prevSeat = walk?.pose.seat;
     this.busy.clear();
     for (const entry of roster) {
       if (entry.user_id === player.id) continue;
       const slot = entry.pose?.seat ?? (entry.state === "reading" ? entry.slot : null);
       if (slot != null) this.busy.add(slot);
     }
-    if (walk && player.reading && !prev?.reading) {
+    const currentSeatObj = walk?.pose.seat !== undefined
+      ? this.room.seats.find((s) => s.slot === walk.pose.seat)
+      : undefined;
+    const needDeskSeat =
+      player.firstPerson &&
+      (!prev?.firstPerson ||
+        !currentSeatObj ||
+        currentSeatObj.kind !== "windsor" ||
+        this.busy.has(currentSeatObj.slot));
+    if (walk && (needDeskSeat || (player.reading && (!prev?.reading || walk.pose.seat === undefined)))) {
       this.clear();
-      const seat =
-        this.room.seats.find((s) => s.slot === walk.pose.seat) ??
-        this.room.seats.find((s) => s.kind === "windsor" && !this.busy.has(s.slot)) ??
-        this.room.seats.find((s) => !this.busy.has(s.slot));
-      if (seat) walk.sit(seat);
+      const seat = player.firstPerson
+        ? this.pickDeskSeat(walk.pose.seat)
+        : (currentSeatObj && !this.busy.has(currentSeatObj.slot)
+            ? currentSeatObj
+            : this.pickDeskSeat(walk.pose.seat));
+      walk.sit(seat);
       this.actions.publish(walk.pose);
     } else if (walk && !player.reading && prev?.reading) {
       walk.stand();
@@ -136,16 +161,22 @@ export class RoomControls {
       );
     if (walk && lostSeat) {
       walk.stand();
-      const alternate = this.room.seats.find((seat) => !this.busy.has(seat.slot));
-      if (alternate && player.reading) walk.sit(alternate);
+      const alternate = player.firstPerson
+        ? this.pickDeskSeat()
+        : (this.room.seats.find((seat) => !this.busy.has(seat.slot)) ?? this.pickDeskSeat());
+      if (player.reading) walk.sit(alternate);
       this.actions.publish(walk.pose);
     }
-    if (player.firstPerson !== Boolean(prev?.firstPerson) || (lostSeat && player.firstPerson)) {
+    const seatMovedInFirstPerson =
+      player.firstPerson && Boolean(prev?.firstPerson) && walk?.pose.seat !== prevSeat;
+    if (
+      player.firstPerson !== Boolean(prev?.firstPerson) ||
+      (lostSeat && player.firstPerson) ||
+      seatMovedInFirstPerson
+    ) {
       this.clear();
       this.actions.readView(
-        player.firstPerson
-          ? (this.room.seats.find((s) => s.slot === walk?.pose.seat) ?? this.room.seats[0]!)
-          : null,
+        player.firstPerson ? this.pickDeskSeat(walk?.pose.seat) : null,
       );
     }
     const active = new Set<string>();

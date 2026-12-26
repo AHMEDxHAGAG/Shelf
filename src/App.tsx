@@ -738,13 +738,19 @@ function SpaceWorkspace({
   const [findOpenSignal, setFindOpenSignal] = useState(0);
   const [shelfTarget, setShelfTarget] = useState<import("@/features/library/layout").ShelfTarget>();
   const [placedBookId, setPlacedBookId] = useState<string>();
-  const [roomBook, setRoomBook] = useState<string | null>(null);
+  const [roomUnavailable, setRoomUnavailable] = useState(false);
   const [lastClosedBookId, setLastClosedBookId] = useState<string | null>(null);
   const studyTimer = useStudyTimer({ enabled: !lostAccess, spaceId: space.id });
   const [leaderboardRefreshKey, setLeaderboardRefreshKey] = useState(0);
   const canSeeInvites = flags.can_invite || membership.is_owner;
   const canExportCatalog = membership.is_owner || flags.can_edit_books;
   const canTransferCatalog = canExportCatalog || flags.can_add_books;
+
+  useEffect(() => {
+    setRoomUnavailable(false);
+  }, [space.id, indexView]);
+
+  const inLibraryDesk = Boolean(selectedBookId && !indexView && !roomUnavailable);
 
   const addOpen = !selectedBookId && !modalPanel && routePanel === "add" && flags.can_add_books;
   useEffect(() => {
@@ -786,6 +792,7 @@ function SpaceWorkspace({
     setRestoreCandidate(undefined);
     setSettings(false);
     setShortcutsOpen(false);
+    setLastClosedBookId(null);
     openedPanelFromShelfRef.current = false;
   }, [panelResetTick]);
 
@@ -868,7 +875,7 @@ function SpaceWorkspace({
     deletedBookRef.current = false;
     openedFromShelfRef.current = false;
     setLaunchOrigin(null);
-    setLastClosedBookId(wasDeleted || indexView ? null : previous);
+    setLastClosedBookId(wasDeleted || indexView || !roomUnavailable ? null : previous);
     closeSoundRef.current();
     // Deep links and deleted books have no opener.
     requestAnimationFrame(() => {
@@ -878,7 +885,7 @@ function SpaceWorkspace({
       if (!wasDeleted && trigger?.isConnected) trigger.focus({ preventScroll: true });
       else heading.current?.focus({ preventScroll: true });
     });
-  }, [selectedBookId, indexView]);
+  }, [selectedBookId, indexView, roomUnavailable]);
 
   const openRoutePanel = useCallback(
     (nextPanel: RoutePanel, replace = false) => {
@@ -1046,7 +1053,7 @@ function SpaceWorkspace({
   const browsing = !addOpen && !selectedBookId && !panel;
 
   useGlobalShortcuts({
-    enabled: !lostAccess && !roomBook,
+    enabled: !lostAccess && !inLibraryDesk,
     browsing: browsing && !shortcutsOpen && !settings,
     canAddBooks: indexView && flags.can_add_books,
     onFocusSearch: () => {
@@ -1122,13 +1129,43 @@ function SpaceWorkspace({
 
   const totalMembersCount = Math.max(memberList.length, space.member_count ?? memberList.length);
   const maxMembers = space.max_members ?? 20;
-  const fullBleedLibrary = !selectedBookId && !indexView;
+  const fullPageBookDetail = Boolean(selectedBookId && !inLibraryDesk);
+  const fullBleedLibrary = !indexView && !fullPageBookDetail;
+
+  const selectedBookNode = selectedBookId ? (
+    <SelectedBook
+      key={selectedBookId}
+      inLibrary={inLibraryDesk}
+      bookId={selectedBookId}
+      spaceId={space.id}
+      userId={profile.id}
+      membersById={membersById}
+      canTrackProgress={flags.can_track_progress}
+      canAddBooks={flags.can_add_books}
+      canEditBooks={flags.can_edit_books}
+      canDeleteBooks={flags.can_delete_books}
+      shelfRevision={snapshot?.revision}
+      bookDetailCache={bookDetailCache}
+      onBookTitleLoaded={(loadedId, title) => setLoadedBookTitle({ bookId: loadedId, title })}
+      onClose={closeBook}
+      onChanged={invalidate}
+      onOpenPortfolio={onOpenPortfolio}
+      collections={collections}
+      onCollectionsChange={setCollections}
+      initialChapterId={resumeTarget?.bookId === selectedBookId ? resumeTarget.chapterId : null}
+      openToChapters={resumeTarget?.bookId === selectedBookId}
+      onPdfReadingChange={presence.setPdfReadingActive}
+      manualReading={presence.manualReading}
+      onStartManualReading={presence.startManualReading}
+      onStopManualReading={presence.stopManualReading}
+    />
+  ) : null;
 
   return (
-    <main className={selectedBookId ? readingDeskLayout : fullBleedLibrary ? "w-full" : workspaceLayout}>
+    <main className={fullPageBookDetail ? readingDeskLayout : fullBleedLibrary ? "w-full" : workspaceLayout}>
       {error && (
         <div className={fullBleedLibrary ? "mx-auto max-w-[1760px] px-4 pt-3" : undefined}>
-          <ErrorBanner className={selectedBookId ? "my-3" : "mb-4"} message={error} onRetry={invalidate} />
+          <ErrorBanner className={fullPageBookDetail ? "my-3" : "mb-4"} message={error} onRetry={invalidate} />
         </div>
       )}
       {indexView && (
@@ -1625,32 +1662,9 @@ function SpaceWorkspace({
           )}
         />
       )}
-      {selectedBookId && (
+      {fullPageBookDetail && (
         <BookDetailEntrance key={selectedBookId} reducedMotion={reducedMotion}>
-          <SelectedBook
-            bookId={selectedBookId}
-            spaceId={space.id}
-            userId={profile.id}
-            membersById={membersById}
-            canTrackProgress={flags.can_track_progress}
-            canAddBooks={flags.can_add_books}
-            canEditBooks={flags.can_edit_books}
-            canDeleteBooks={flags.can_delete_books}
-            shelfRevision={snapshot?.revision}
-            bookDetailCache={bookDetailCache}
-            onBookTitleLoaded={(loadedId, title) => setLoadedBookTitle({ bookId: loadedId, title })}
-            onClose={closeBook}
-            onChanged={invalidate}
-            onOpenPortfolio={onOpenPortfolio}
-            collections={collections}
-            onCollectionsChange={setCollections}
-            initialChapterId={resumeTarget?.bookId === selectedBookId ? resumeTarget.chapterId : null}
-            openToChapters={resumeTarget?.bookId === selectedBookId}
-            onPdfReadingChange={presence.setPdfReadingActive}
-            manualReading={presence.manualReading}
-            onStartManualReading={presence.startManualReading}
-            onStopManualReading={presence.stopManualReading}
-          />
+          {selectedBookNode}
         </BookDetailEntrance>
       )}
       <BookLaunchOverlay
@@ -1826,30 +1840,14 @@ function SpaceWorkspace({
             }} onSelectExisting={afterBookMutation} />
         </Dialog>
       )}
-      <div hidden={Boolean(selectedBookId)}>
+      <div hidden={fullPageBookDetail}>
         {!indexView ? (
           <LiveLibraryView
-            readingBookId={roomBook}
-            onReadHere={setRoomBook}
-            readingPanel={roomBook && (
-              <SelectedBook
-                key={roomBook}
-                inLibrary
-                bookId={roomBook}
-                spaceId={space.id}
-                userId={profile.id}
-                membersById={membersById}
-                canTrackProgress={flags.can_track_progress}
-                canAddBooks={flags.can_add_books}
-                canEditBooks={flags.can_edit_books}
-                canDeleteBooks={flags.can_delete_books}
-                shelfRevision={snapshot?.revision}
-                bookDetailCache={bookDetailCache}
-                onClose={() => setRoomBook(null)}
-                onChanged={invalidate}
-                onPdfReadingChange={presence.setPdfReadingActive}
-              />
-            )}
+            readingBookId={inLibraryDesk ? selectedBookId : null}
+            onStandUp={() => closeBook(false)}
+            readingPanel={inLibraryDesk ? selectedBookNode : null}
+            panelResetTick={panelResetTick}
+            onRoomUnavailableChange={setRoomUnavailable}
             space={space}
             currentUserId={profile.id}
             allBooks={snapshot?.books}
