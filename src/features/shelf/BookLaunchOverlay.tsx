@@ -213,7 +213,7 @@ export function BookLaunchOverlay({ origin, reducedMotion, onDone }: BookLaunchO
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-50 overflow-hidden"
+      className="pointer-events-none fixed inset-0 z-[var(--z-modal)] overflow-hidden"
     >
       <div
         ref={cardRef}

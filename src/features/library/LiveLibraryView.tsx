@@ -670,7 +670,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           setActiveSheet("find");
           requestAnimationFrame(() => searchInputRef.current?.focus());
         }}
-        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-16 focus:z-50 focus:rounded-lg focus:bg-surface focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-ink focus:shadow-lg"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-16 focus:z-[var(--z-modal)] focus:rounded-lg focus:bg-surface focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-ink focus:shadow-lg"
       >
         Skip 3D room to catalog search
       </a>
@@ -753,34 +753,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
         </div>
       )}
 
-      {sceneReady && !player.reading && !activeSheet && (
-        <div className="library-chat library-plaque">
-          {!chatOpen ? (
-            <button type="button" onClick={() => setChatOpen(true)} aria-label="Chat in this library" title="Visible to active space members for 10 seconds">
-              <MessageCircle size={16} /> Chat
-            </button>
-          ) : (
-            <form onSubmit={async event => {
-              event.preventDefault();
-              if (!draft.trim() || sending) return;
-              setSending(true);
-              const sent = await presence.sendMessage?.(draft);
-              setSending(false);
-              setChatError(!sent);
-              if (sent) { setDraft(""); setChatOpen(false); }
-            }}>
-              <input autoFocus dir="auto" maxLength={160} value={draft} disabled={sending}
-                placeholder="Message the room" aria-label="Message the room"
-                onKeyDown={event => { if (event.key === "Escape") setChatOpen(false); }}
-                onChange={event => { setChatError(false); setDraft(event.target.value); }} />
-              <button type="submit" aria-label="Send" disabled={!draft.trim() || sending}><Send size={16} /></button>
-              <button type="button" aria-label="Close chat" onClick={() => setChatOpen(false)}><X size={16} /></button>
-              {chatError && <span role="alert">Couldn’t send. Try again in a few seconds.</span>}
-            </form>
-          )}
-        </div>
-      )}
-
+      {/* Structured HUD overlay grid */}
+      <div className="library-hud-layer">
       {/* Top HUD Bar */}
       <div className="library-hud-top">
         <div className="library-plaque library-title-card">
@@ -917,37 +891,41 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
         </div>
       </div>
 
-      {/* Fallback / Error Banner (keeps Index, Add, Resume, and Retry usable) */}
-      {roomFailed && (
-        <div role="alert" className="library-plaque library-status-banner space-y-2">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <p className="font-serif text-sm font-semibold text-ink">
-                Interactive 3D room unavailable
-              </p>
-              <p className="mt-0.5 text-xs text-muted">
-                {manifestError ?? sceneError}
-              </p>
+      {/* Middle HUD slot: Fallback / Error Banner (keeps Index, Add, Resume, and Retry usable) */}
+      <div className="library-hud-middle">
+        {roomFailed && (
+          <div role="alert" className="library-plaque library-status-banner space-y-2">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="font-serif text-sm font-semibold text-ink">
+                  Interactive 3D room unavailable
+                </p>
+                <p className="mt-0.5 text-xs text-muted">
+                  {manifestError ?? sceneError}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="primary" onClick={handleRetryLibrary}>
+                <RefreshCw size={13} aria-hidden="true" /> Retry library
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => onViewChange("index", { persist: false })}>
+                <List size={13} aria-hidden="true" /> Open Index
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setActiveSheet("find")}
+              >
+                <Search size={13} aria-hidden="true" /> Browse catalog
+              </Button>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="primary" onClick={handleRetryLibrary}>
-              <RefreshCw size={13} aria-hidden="true" /> Retry library
-            </Button>
-            <Button size="sm" variant="secondary" onClick={() => onViewChange("index", { persist: false })}>
-              <List size={13} aria-hidden="true" /> Open Index
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => setActiveSheet("find")}
-            >
-              <Search size={13} aria-hidden="true" /> Browse catalog
-            </Button>
-          </div>
-        </div>
-      )}
+        )}
+      </div>
 
+      {/* Bottom HUD row: left controls, center hover caption, right empty prompt / room chat */}
+      <div className="library-hud-bottom">
       {/* Bottom-left quiet corner: Resume + Authored Viewpoints + Section Pager */}
       <div className="library-hud-bottom-left">
         {continueReading && (
@@ -1046,22 +1024,51 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
         </div>
       )}
 
-      {/* Empty collection gentle invitation */}
-      {allBooks && allBooks.length === 0 && !activeSheet && (
-        <aside className="library-plaque library-empty-banner space-y-2.5" aria-label="Empty library">
-          <p className="font-serif text-base font-medium text-ink">
-            The shelves are waiting
-          </p>
-          <p className="text-xs leading-relaxed text-muted">
-            No books yet in {space.name}. {canAddBooks ? "Add your first volume to place it on North Stacks · Bay 1." : "Books added by members will appear on the shelves."}
-          </p>
-          {canAddBooks && (
-            <Button size="sm" variant="primary" onClick={openAdd}>
-              <Plus size={14} aria-hidden="true" /> Add first book
-            </Button>
-          )}
-        </aside>
-      )}
+      {/* Bottom-right corner: Empty prompt OR Room chat (never overlapping) */}
+      <div className="library-hud-bottom-right">
+        {allBooks && allBooks.length === 0 && !activeSheet ? (
+          <aside className="library-plaque library-empty-banner space-y-2.5" aria-label="Empty library">
+            <p className="font-serif text-base font-medium text-ink">
+              The shelves are waiting
+            </p>
+            <p className="text-xs leading-relaxed text-muted">
+              No books yet in {space.name}. {canAddBooks ? "Add your first volume to place it on North Stacks · Bay 1." : "Books added by members will appear on the shelves."}
+            </p>
+            {canAddBooks && (
+              <Button size="sm" variant="primary" onClick={openAdd}>
+                <Plus size={14} aria-hidden="true" /> Add first book
+              </Button>
+            )}
+          </aside>
+        ) : sceneReady && !player.reading && !activeSheet ? (
+          <div className="library-chat library-plaque">
+            {!chatOpen ? (
+              <button type="button" onClick={() => setChatOpen(true)} aria-label="Chat in this library" title="Visible to active space members for 10 seconds">
+                <MessageCircle size={16} /> Chat
+              </button>
+            ) : (
+              <form onSubmit={async event => {
+                event.preventDefault();
+                if (!draft.trim() || sending) return;
+                setSending(true);
+                const sent = await presence.sendMessage?.(draft);
+                setSending(false);
+                setChatError(!sent);
+                if (sent) { setDraft(""); setChatOpen(false); }
+              }}>
+                <input autoFocus dir="auto" maxLength={160} value={draft} disabled={sending}
+                  placeholder="Message the room" aria-label="Message the room"
+                  onKeyDown={event => { if (event.key === "Escape") setChatOpen(false); }}
+                  onChange={event => { setChatError(false); setDraft(event.target.value); }} />
+                <button type="submit" aria-label="Send" disabled={!draft.trim() || sending}><Send size={16} /></button>
+                <button type="button" aria-label="Close chat" onClick={() => setChatOpen(false)}><X size={16} /></button>
+                {chatError && <span role="alert">Couldn’t send. Try again in a few seconds.</span>}
+              </form>
+            )}
+          </div>
+        ) : null}
+      </div>
+      </div>
 
       {/* Contextual Side / Bottom Sheet */}
       {activeSheet && (
@@ -1823,6 +1830,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           </button>
         </nav>
       )}
+      </div>
     </section>
   );
 }

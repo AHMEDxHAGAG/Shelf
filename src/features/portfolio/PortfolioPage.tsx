@@ -1492,7 +1492,7 @@ export function PortfolioPage({
   return (
     <div className="min-h-dvh bg-canvas text-ink">
       {mode === "public" ? (
-        <header className="sticky top-0 z-30 border-b border-line/85 bg-canvas/92 text-ink backdrop-blur-md">
+        <header className="sticky top-0 z-[var(--z-header)] shrink-0 border-b border-line/85 bg-canvas/92 text-ink backdrop-blur-md">
           <div className="mx-auto flex min-h-13 max-w-[1760px] items-center justify-between gap-3 px-5 sm:px-8 xl:px-12">
             <div className="flex min-w-0 items-center gap-2 sm:gap-3">
               <ShelfBrand />

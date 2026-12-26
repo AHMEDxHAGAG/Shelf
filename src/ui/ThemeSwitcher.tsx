@@ -126,7 +126,7 @@ export function ThemeSwitcher({ align = "right", className }: ThemeSwitcherProps
           role="menu"
           aria-label="Appearance theme"
           className={cx(
-            "shelf-menu absolute top-full z-40 mt-1.5 w-36 rounded-xl border border-line bg-surface p-1.5 shadow-[var(--shelf-shadow-menu)]",
+            "shelf-menu absolute top-full z-[var(--z-dropdown)] mt-1.5 w-36 rounded-xl border border-line bg-surface p-1.5 shadow-[var(--shelf-shadow-menu)]",
             align === "right" ? "right-0" : "left-0",
           )}
         >

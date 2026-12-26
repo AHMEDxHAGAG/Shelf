@@ -1201,7 +1201,7 @@ export default function PrivatePdfReaderModal({
       aria-modal="true"
       aria-label={`Private PDF reader: ${bookTitle}`}
       onKeyDown={handleDialogKeyDown}
-      className={`fixed inset-0 z-[100] flex h-dvh w-screen flex-col overflow-hidden transition-colors duration-200 ${chrome.shell}`}
+      className={`fixed inset-0 z-[var(--z-reader)] flex h-dvh w-screen flex-col overflow-hidden transition-colors duration-200 ${chrome.shell}`}
     >
       <header className={`relative flex min-h-12 shrink-0 flex-nowrap items-center justify-between gap-2 border-b px-2 py-1.5 sm:px-4 max-lg:[&_button]:min-h-10 max-lg:[&_button]:min-w-10 ${chrome.bar}`}>
         <div className="min-w-0 flex-1 lg:max-w-[170px] xl:max-w-[260px]">

@@ -27,6 +27,13 @@
 
 :root {
   color-scheme: light;
+  --z-hud: 20;
+  --z-header: 30;
+  --z-dropdown: 40;
+  --z-modal: 60;
+  --z-reader: 80;
+  --z-tray: 90;
+  --z-toast: 110;
   --shelf-canvas: #f7f5ee;
   --shelf-surface: #fffdf8;
   --shelf-ink: #22251d;
@@ -308,6 +315,18 @@ button:not(:disabled) {
     color: var(--shelf-ink);
   }
 
+  #root {
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
+  }
+
+  #root:has(.library-workspace-shell) {
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
+  }
+
   ::selection {
     background-color: color-mix(in srgb, var(--shelf-accent) 18%, transparent);
     color: var(--shelf-ink);
@@ -378,10 +397,17 @@ button:not(:disabled) {
 
 /* Viewport-locked desktop Reading Desk; falls back to document scroll on short viewports and high zoom */
 @media (min-width: 1024px) and (min-height: 680px) {
+  #root:has(.reading-desk-viewport:not([hidden])) {
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
+  }
+
   main:has(.reading-desk-viewport:not([hidden])) {
     display: flex;
+    flex: 1 1 0%;
     flex-direction: column;
-    height: calc(100dvh - 3.35rem);
+    min-height: 0;
     overflow: hidden;
   }
 
@@ -399,7 +425,6 @@ button:not(:disabled) {
   .reading-desk-viewport {
     flex: 1 1 0%;
     min-height: 0;
-    max-height: calc(100dvh - 3.35rem);
     overflow: hidden;
   }
 }

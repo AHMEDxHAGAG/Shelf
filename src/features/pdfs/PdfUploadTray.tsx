@@ -36,12 +36,13 @@ export function PdfUploadTray({ currentUserId, onOpenBook }: PdfUploadTrayProps)
     <aside
       aria-label="PDF uploads"
       aria-live="polite"
-      className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-full max-w-sm flex-col gap-2"
+      className="pointer-events-none fixed inset-x-4 bottom-4 z-[var(--z-tray)] flex flex-col items-center gap-2 sm:inset-x-auto sm:left-5 sm:bottom-5 sm:w-full sm:max-w-sm sm:items-start"
+      style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
     >
       {jobs.map((job) => (
         <div
           key={job.id}
-          className="pointer-events-auto flex items-start gap-2.5 rounded-xl border border-line bg-surface/95 p-3 shadow-[var(--shelf-shadow-menu)] backdrop-blur-sm"
+          className="pointer-events-auto flex w-full max-w-sm items-start gap-2.5 rounded-xl border border-line bg-surface/95 p-3 shadow-[var(--shelf-shadow-menu)] backdrop-blur-sm"
         >
           <div className="shrink-0 pt-0.5">
             {job.status === "uploading" ? (

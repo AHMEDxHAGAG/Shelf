@@ -1163,9 +1163,9 @@ function SpaceWorkspace({
   ) : null;
 
   return (
-    <main className={fullPageBookDetail ? readingDeskLayout : fullBleedLibrary ? "w-full" : workspaceLayout}>
+    <main className={fullPageBookDetail ? readingDeskLayout : fullBleedLibrary ? "flex flex-1 min-h-0 w-full flex-col" : workspaceLayout}>
       {error && (
-        <div className={fullBleedLibrary ? "mx-auto max-w-[1760px] px-4 pt-3" : undefined}>
+        <div className={fullBleedLibrary ? "mx-auto w-full max-w-[1760px] shrink-0 px-4 pt-3" : undefined}>
           <ErrorBanner className={fullPageBookDetail ? "my-3" : "mb-4"} message={error} onRetry={invalidate} />
         </div>
       )}
@@ -1466,7 +1466,7 @@ function SpaceWorkspace({
                 ref={manageMenuRef}
                 role="menu"
                 aria-label="Shelf settings"
-                className="shelf-menu absolute left-0 top-full z-30 mt-1.5 w-48 rounded-xl border border-line bg-surface p-1.5 shadow-[var(--shelf-shadow-menu)] sm:left-auto sm:right-0"
+                className="shelf-menu absolute left-0 top-full z-[var(--z-dropdown)] mt-1.5 w-48 rounded-xl border border-line bg-surface p-1.5 shadow-[var(--shelf-shadow-menu)] sm:left-auto sm:right-0"
               >
                 {membership.is_owner && (
                   <Button

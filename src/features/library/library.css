@@ -5,8 +5,9 @@
   --library-radius-surface: 0.75rem;
   position: relative;
   width: 100%;
-  height: calc(100dvh - 3.35rem);
-  min-height: 460px;
+  flex: 1 1 0%;
+  min-height: 0;
+  height: 100%;
   overflow: hidden;
   background: linear-gradient(#342738,#895841 57%,#321f1c);
   color: var(--shelf-ink);
@@ -51,23 +52,46 @@
   opacity: 0;
 }
 
+/* Structured full-viewport HUD grid — prevents overlapping top bars, sheets, banners, and mobile dock */
+.library-hud-layer {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-hud, 20);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 0.65rem;
+  padding: 0.75rem 1rem max(0.85rem, env(safe-area-inset-bottom));
+  pointer-events: none;
+}
+
 /* Top HUD bar floating cleanly above the room without blocking the center */
 .library-hud-top {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 20;
+  grid-row: 1;
+  grid-column: 1;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 0.5rem;
-  padding: 0.75rem 1rem 0;
   pointer-events: none;
 }
 
 .library-hud-top > * {
+  pointer-events: auto;
+}
+
+.library-hud-middle {
+  grid-row: 2;
+  grid-column: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  pointer-events: none;
+}
+
+.library-hud-middle > * {
   pointer-events: auto;
 }
 
@@ -148,21 +172,47 @@
   color: var(--shelf-surface);
 }
 
+/* Structured bottom HUD row: left controls, center caption, right banner/chat */
+.library-hud-bottom {
+  grid-row: 3;
+  grid-column: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: end;
+  gap: 0.75rem;
+  pointer-events: none;
+}
+
 /* Bottom-left quiet controls: Resume + Camera presets */
 .library-hud-bottom-left {
-  position: absolute;
-  left: 1rem;
-  bottom: max(0.85rem, env(safe-area-inset-bottom));
-  z-index: 18;
+  grid-column: 1;
+  justify-self: start;
+  align-self: end;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 0.5rem;
-  max-width: min(26rem, calc(100vw - 2rem));
+  max-width: min(26rem, 100%);
   pointer-events: none;
 }
 
 .library-hud-bottom-left > * {
+  pointer-events: auto;
+}
+
+.library-hud-bottom-right {
+  grid-column: 3;
+  justify-self: end;
+  align-self: end;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.5rem;
+  max-width: min(22rem, 100%);
+  pointer-events: none;
+}
+
+.library-hud-bottom-right > * {
   pointer-events: auto;
 }
 
@@ -201,11 +251,9 @@
 
 /* Hover caption pill at bottom center */
 .library-hover-caption {
-  position: absolute;
-  left: 50%;
-  bottom: max(1rem, env(safe-area-inset-bottom));
-  transform: translateX(-50%);
-  z-index: 19;
+  grid-column: 2;
+  justify-self: center;
+  align-self: end;
   max-width: min(24rem, calc(100vw - 2rem));
   border-radius: var(--library-radius-control);
   padding: 0.45rem 0.85rem;
@@ -215,16 +263,19 @@
 
 /* Side inspector sheet (desktop right) / Bottom sheet (mobile) */
 .library-sheet {
-  position: absolute;
-  top: 4.5rem;
-  right: 1rem;
-  bottom: max(1rem, env(safe-area-inset-bottom));
-  z-index: 25;
+  grid-row: 2 / 4;
+  grid-column: 1;
+  justify-self: end;
+  align-self: stretch;
+  z-index: calc(var(--z-hud, 20) + 5);
   width: min(24rem, calc(100vw - 2rem));
+  max-height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   border-radius: var(--library-radius-surface);
   overflow: hidden;
+  pointer-events: auto;
 }
 
 .library-sheet-header {
@@ -245,23 +296,14 @@
 
 /* Empty room gentle prompt */
 .library-empty-banner {
-  position: absolute;
-  right: 1rem;
-  bottom: max(1rem, env(safe-area-inset-bottom));
-  z-index: 18;
-  max-width: min(22rem, calc(100vw - 2rem));
+  max-width: min(22rem, 100%);
   border-radius: var(--library-radius-surface);
   padding: 0.9rem 1rem;
 }
 
 /* Fallback / loading status pill */
 .library-status-banner {
-  position: absolute;
-  left: 50%;
-  top: 4.75rem;
-  transform: translateX(-50%);
-  z-index: 22;
-  max-width: min(30rem, calc(100vw - 2rem));
+  max-width: min(30rem, 100%);
   border-radius: var(--library-radius-surface);
   padding: 0.75rem 1rem;
 }
@@ -272,12 +314,10 @@
 }
 
 @media (max-width: 767px) {
-  .library-workspace-shell {
-    height: calc(100dvh - 3.25rem);
-  }
-
-  .library-hud-top {
-    padding: 0.5rem 0.65rem 0;
+  .library-hud-layer {
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    gap: 0.5rem;
+    padding: 0.5rem 0.65rem max(0.55rem, env(safe-area-inset-bottom));
   }
 
   .library-title-card {
@@ -288,31 +328,43 @@
     display: none !important;
   }
 
+  .library-hud-bottom {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+
   .library-hud-bottom-left {
-    left: 0.65rem;
-    right: 0.65rem;
-    bottom: calc(4.25rem + env(safe-area-inset-bottom));
+    width: 100%;
     max-width: none;
+    align-items: stretch;
+  }
+
+  .library-hud-bottom-right {
+    width: 100%;
+    max-width: none;
+    align-items: flex-end;
+  }
+
+  .library-hover-caption {
+    align-self: center;
   }
 
   .library-empty-banner {
-    left: 0.65rem;
-    right: 0.65rem;
-    bottom: calc(4.35rem + env(safe-area-inset-bottom));
+    width: 100%;
     max-width: none;
   }
 
   .library-mobile-dock {
-    position: absolute;
-    left: 0.65rem;
-    right: 0.65rem;
-    bottom: max(0.55rem, env(safe-area-inset-bottom));
-    z-index: 24;
+    grid-row: 4;
+    grid-column: 1;
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 0.3rem;
     border-radius: var(--library-radius-surface);
     padding: 0.3rem;
+    pointer-events: auto;
   }
 
   .library-mobile-dock-btn {
@@ -329,6 +381,7 @@
   }
 
   .library-sheet {
+    position: absolute;
     top: auto;
     left: 0;
     right: 0;
@@ -343,6 +396,7 @@
 
 @media (max-height: 520px) and (orientation: landscape) {
   .library-sheet {
+    position: absolute;
     top: 3.6rem;
     left: auto;
     right: 0.5rem;
@@ -370,7 +424,7 @@
   color: var(--shelf-ink);
   font-size: .875rem;
   line-height: 1.35;
-  z-index: 3;
+  z-index: 18;
 }
 .library-seat { cursor: pointer; font-weight: 600; }
 .library-seat:hover { background: color-mix(in srgb, var(--shelf-gold) 14%, var(--shelf-surface)); }
@@ -395,10 +449,6 @@
   100% { opacity: 0; }
 }
 .library-chat {
-  position: absolute;
-  bottom: max(1rem, env(safe-area-inset-bottom));
-  right: 1rem;
-  z-index: 21;
   border-radius: var(--library-radius-surface);
   font-size: .875rem;
 }
@@ -550,11 +600,6 @@
 }
 
 @media (max-width: 767px) {
-  .library-chat {
-    bottom: calc(7.5rem + env(safe-area-inset-bottom));
-    right: 0.6rem;
-  }
-
   .library-desk-overlay {
     padding: 0.55rem 0.55rem calc(0.75rem + env(safe-area-inset-bottom));
   }

@@ -160,7 +160,7 @@ export function SpaceSwitcher({
     <>
       <header
         className={cx(
-          "sticky top-0 z-30 border-b border-line/85 bg-canvas/92 text-ink backdrop-blur-md",
+          "sticky top-0 z-[var(--z-header)] shrink-0 border-b border-line/85 bg-canvas/92 text-ink backdrop-blur-md",
           className,
         )}
       >
@@ -221,7 +221,7 @@ export function SpaceSwitcher({
 
                 {menuOpen ? (
                   <div
-                    className="shelf-menu absolute top-full -left-20 z-40 mt-2 w-64 sm:left-0 origin-top-left overflow-hidden rounded-xl border border-line bg-surface shadow-[var(--shelf-shadow-popover)] ring-1 ring-ink/5"
+                    className="shelf-menu absolute top-full -left-20 z-[var(--z-dropdown)] mt-2 w-64 sm:left-0 origin-top-left overflow-hidden rounded-xl border border-line bg-surface shadow-[var(--shelf-shadow-popover)] ring-1 ring-ink/5"
                   >
                     <div className="px-3 pt-2.5 pb-1.5">
                       <p className="text-[10px] font-semibold tracking-[0.14em] text-muted uppercase">

@@ -244,14 +244,33 @@ export class RoomControls {
   }
 
   project(camera: THREE.Camera) {
-    const place = (el: HTMLElement, point: THREE.Vector3 | null) => {
+    const hostWidth = this.host.clientWidth;
+    const hostHeight = this.host.clientHeight;
+    const clampY = (el: HTMLElement, rawTopPct: number, padTop: number) => {
+      if (hostHeight > 0) {
+        const elHeight = Math.max(36, el.offsetHeight + 16);
+        const minTop = Math.min(hostHeight - 40, Math.max(padTop, elHeight + 56));
+        const maxTop = Math.max(minTop, hostHeight - 72);
+        return `${Math.max(minTop, Math.min(maxTop, (rawTopPct / 100) * hostHeight))}px`;
+      }
+      return `${Math.max(16, Math.min(84, rawTopPct))}%`;
+    };
+    const place = (el: HTMLElement, point: THREE.Vector3 | null, padTop = 84) => {
       point?.project(camera);
       el.hidden = !point || Math.abs(point.z) > 1 || Math.abs(point.x) > 1 || Math.abs(point.y) > 1;
       if (!point || el.hidden) return;
-      el.style.left = (point.x + 1) * 50 + "%";
-      el.style.top = (1 - point.y) * 50 + "%";
+      const rawLeftPct = (point.x + 1) * 50;
+      const rawTopPct = (1 - point.y) * 50;
+      if (hostWidth > 0 && hostHeight > 0) {
+        const halfW = Math.max(48, Math.min(el.offsetWidth / 2 + 12, hostWidth * 0.4));
+        const pxX = Math.max(halfW, Math.min(hostWidth - halfW, (rawLeftPct / 100) * hostWidth));
+        el.style.left = `${pxX}px`;
+      } else {
+        el.style.left = `${Math.max(12, Math.min(88, rawLeftPct))}%`;
+      }
+      el.style.top = clampY(el, rawTopPct, padTop);
     };
-    for (const [id, el] of this.bubbles) place(el, this.readers.head(id));
+    for (const [id, el] of this.bubbles) place(el, this.readers.head(id), 128);
     const walk = this.walk;
     const seated = walk?.pose.seat !== undefined;
     const seat = seated ? this.room.seats.find((s) => s.slot === walk.pose.seat) : walk?.nearest(this.busy);
@@ -266,10 +285,10 @@ export class RoomControls {
     }
     const point = new THREE.Vector3().fromArray(seat.position);
     point.y += seated ? 1.58 : 0.95;
-    place(this.prompt, point);
+    place(this.prompt, point, 84);
     head.project(camera);
     if (!this.prompt.hidden && head.z >= -1 && head.z <= 1) {
-      this.prompt.style.top = (1 - Math.max(point.y, head.y)) * 50 + "%";
+      this.prompt.style.top = clampY(this.prompt, (1 - Math.max(point.y, head.y)) * 50, 84);
     }
   }
 

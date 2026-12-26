@@ -102,7 +102,7 @@ export function Dialog({
   if (!open) return null;
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--shelf-overlay-scrim)] p-4 backdrop-blur-[3px]"
+      className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-[var(--shelf-overlay-scrim)] p-4 backdrop-blur-[3px]"
       onMouseDown={event => {
         if (dismissible && event.target === event.currentTarget) onClose();
       }}

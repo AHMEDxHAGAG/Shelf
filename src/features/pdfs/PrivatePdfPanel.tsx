@@ -373,7 +373,7 @@ export function PrivatePdfPanel({
       {readerOpen && pdf ? (
         <Suspense
           fallback={createPortal(
-            <div className="fixed inset-0 z-[100] flex h-dvh w-screen items-center justify-center bg-[#1b1916] text-sm text-[#f5efe6]/75">
+            <div className="fixed inset-0 z-[var(--z-reader)] flex h-dvh w-screen items-center justify-center bg-[#1b1916] text-sm text-[#f5efe6]/75">
               Opening book on the desk…
             </div>,
             document.body,

@@ -281,7 +281,7 @@ export function SelectMenu({
           role="listbox"
           aria-label={ariaLabel}
           className={cx(
-            "shelf-menu z-40 w-max overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-[var(--shelf-shadow-menu)] editorial-scroll",
+            "shelf-menu z-[var(--z-dropdown)] w-max overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-[var(--shelf-shadow-menu)] editorial-scroll",
             menuClassName,
           )}
         >
