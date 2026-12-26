@@ -468,28 +468,30 @@
 
 /* Seated 3D Desk — Translucent Gaussian-blur frosted glass Book Detail overlay */
 .library-desk-overlay {
-  --library-glass-bg: rgba(252, 249, 241, 0.76);
-  --library-glass-bar-bg: rgba(252, 249, 241, 0.8);
-  --library-glass-border: color-mix(in srgb, var(--shelf-gold-border) 55%, rgba(255, 252, 244, 0.65));
-  --library-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.68);
-  --library-glass-shadow: 0 18px 48px -12px rgba(14, 9, 5, 0.36), 0 4px 16px -4px rgba(14, 9, 5, 0.18);
-  --library-glass-plinth-bg: rgba(236, 229, 214, 0.56);
-  --shelf-muted: #4e4d44;
-  --shelf-line: rgba(114, 99, 76, 0.24);
-  --shelf-canvas: rgba(250, 246, 236, 0.62);
-  --shelf-surface: rgba(255, 253, 248, 0.82);
+  --library-glass-bg: rgba(253, 250, 243, 0.66);
+  --library-glass-bar-bg: rgba(253, 250, 243, 0.72);
+  --library-glass-border: rgba(255, 255, 255, 0.68);
+  --library-glass-outer-ring: 0 0 0 1px rgba(138, 118, 86, 0.2);
+  --library-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --library-glass-shadow: 0 24px 60px -16px rgba(16, 11, 7, 0.34), 0 6px 20px -6px rgba(16, 11, 7, 0.16);
+  --library-glass-plinth-bg: rgba(236, 229, 214, 0.42);
+  --shelf-ink: #1b1e16;
+  --shelf-muted: #46443b;
+  --shelf-line: rgba(102, 86, 62, 0.22);
+  --shelf-canvas: rgba(250, 246, 236, 0.56);
+  --shelf-surface: rgba(255, 253, 248, 0.74);
   position: absolute;
   inset: 0;
   z-index: 24;
   display: flex;
   flex-direction: column;
-  padding: clamp(0.65rem, 1.6vw, 1.25rem) clamp(0.75rem, 2.4vw, 2rem);
+  padding: clamp(0.75rem, 1.8vw, 1.35rem) clamp(0.9rem, 2.6vw, 2.25rem);
   overflow-y: auto;
   overscroll-behavior: contain;
   background: radial-gradient(
-    ellipse at 50% 42%,
-    rgba(18, 12, 8, 0.08) 0%,
-    rgba(12, 8, 5, 0.34) 100%
+    ellipse 64% 58% at 50% 56%,
+    rgba(16, 11, 7, 0.02) 0%,
+    rgba(10, 7, 4, 0.24) 100%
   );
   transition: opacity 220ms ease;
 }
@@ -500,30 +502,34 @@
 }
 
 :root[data-theme="dark"] .library-desk-overlay {
-  --library-glass-bg: rgba(24, 20, 17, 0.72);
-  --library-glass-bar-bg: rgba(24, 20, 17, 0.78);
-  --library-glass-border: rgba(236, 210, 168, 0.18);
-  --library-glass-highlight: inset 0 1px 0 rgba(255, 244, 220, 0.1);
-  --library-glass-shadow: 0 22px 56px -12px rgba(0, 0, 0, 0.62), 0 4px 18px -4px rgba(0, 0, 0, 0.38);
-  --library-glass-plinth-bg: rgba(46, 39, 32, 0.58);
-  --shelf-muted: #c7bfb0;
-  --shelf-line: rgba(226, 208, 180, 0.16);
-  --shelf-canvas: rgba(28, 24, 20, 0.68);
-  --shelf-surface: rgba(36, 31, 26, 0.84);
+  --library-glass-bg: rgba(19, 15, 12, 0.56);
+  --library-glass-bar-bg: rgba(19, 15, 12, 0.64);
+  --library-glass-border: rgba(245, 222, 184, 0.16);
+  --library-glass-outer-ring: 0 0 0 1px rgba(0, 0, 0, 0.28);
+  --library-glass-highlight: inset 0 1px 0 rgba(255, 246, 228, 0.12);
+  --library-glass-shadow: 0 28px 68px -16px rgba(0, 0, 0, 0.68), 0 6px 20px -6px rgba(0, 0, 0, 0.42);
+  --library-glass-plinth-bg: rgba(46, 39, 32, 0.44);
+  --shelf-ink: #f4efe6;
+  --shelf-muted: #ccc3b3;
+  --shelf-line: rgba(235, 215, 184, 0.16);
+  --shelf-canvas: rgba(24, 20, 16, 0.56);
+  --shelf-surface: rgba(34, 29, 24, 0.76);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .library-desk-overlay {
-    --library-glass-bg: rgba(24, 20, 17, 0.72);
-    --library-glass-bar-bg: rgba(24, 20, 17, 0.78);
-    --library-glass-border: rgba(236, 210, 168, 0.18);
-    --library-glass-highlight: inset 0 1px 0 rgba(255, 244, 220, 0.1);
-    --library-glass-shadow: 0 22px 56px -12px rgba(0, 0, 0, 0.62), 0 4px 18px -4px rgba(0, 0, 0, 0.38);
-    --library-glass-plinth-bg: rgba(46, 39, 32, 0.58);
-    --shelf-muted: #c7bfb0;
-    --shelf-line: rgba(226, 208, 180, 0.16);
-    --shelf-canvas: rgba(28, 24, 20, 0.68);
-    --shelf-surface: rgba(36, 31, 26, 0.84);
+    --library-glass-bg: rgba(19, 15, 12, 0.56);
+    --library-glass-bar-bg: rgba(19, 15, 12, 0.64);
+    --library-glass-border: rgba(245, 222, 184, 0.16);
+    --library-glass-outer-ring: 0 0 0 1px rgba(0, 0, 0, 0.28);
+    --library-glass-highlight: inset 0 1px 0 rgba(255, 246, 228, 0.12);
+    --library-glass-shadow: 0 28px 68px -16px rgba(0, 0, 0, 0.68), 0 6px 20px -6px rgba(0, 0, 0, 0.42);
+    --library-glass-plinth-bg: rgba(46, 39, 32, 0.44);
+    --shelf-ink: #f4efe6;
+    --shelf-muted: #ccc3b3;
+    --shelf-line: rgba(235, 215, 184, 0.16);
+    --shelf-canvas: rgba(24, 20, 16, 0.56);
+    --shelf-surface: rgba(34, 29, 24, 0.76);
   }
 }
 
@@ -534,22 +540,22 @@
 }
 
 .library-glass-bar {
-  border-radius: 0.75rem;
-  padding: 0.55rem 0.85rem;
+  border-radius: 0.9rem;
+  padding: 0.45rem 0.75rem;
   background: var(--library-glass-bar-bg);
   border: 1px solid var(--library-glass-border);
-  box-shadow: var(--library-glass-shadow), var(--library-glass-highlight);
-  backdrop-filter: blur(22px) saturate(1.35);
-  -webkit-backdrop-filter: blur(22px) saturate(1.35);
+  box-shadow: var(--library-glass-shadow), var(--library-glass-highlight), var(--library-glass-outer-ring);
+  -webkit-backdrop-filter: blur(26px) saturate(1.45);
+  backdrop-filter: blur(26px) saturate(1.45);
 }
 
 .library-glass-pane {
-  border-radius: 0.75rem;
+  border-radius: 1rem;
   background: var(--library-glass-bg);
   border: 1px solid var(--library-glass-border);
-  box-shadow: var(--library-glass-shadow), var(--library-glass-highlight);
-  backdrop-filter: blur(22px) saturate(1.35);
-  -webkit-backdrop-filter: blur(22px) saturate(1.35);
+  box-shadow: var(--library-glass-shadow), var(--library-glass-highlight), var(--library-glass-outer-ring);
+  -webkit-backdrop-filter: blur(26px) saturate(1.45);
+  backdrop-filter: blur(26px) saturate(1.45);
 }
 
 .library-glass-plinth {
@@ -561,8 +567,8 @@
   .library-glass-sticky {
     border-radius: 0.75rem 0.75rem 0 0;
     background: var(--library-glass-bar-bg);
-    backdrop-filter: blur(22px) saturate(1.35);
     -webkit-backdrop-filter: blur(22px) saturate(1.35);
+    backdrop-filter: blur(22px) saturate(1.35);
   }
 }
 
@@ -584,8 +590,9 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .library-desk-overlay {
-    animation: library-desk-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  .library-desk-overlay .library-glass-bar,
+  .library-desk-overlay .library-glass-pane {
+    animation: library-desk-in 300ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
 }
 
@@ -596,7 +603,7 @@
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
@@ -626,8 +633,8 @@
   box-shadow:
     0 22px 54px -18px rgba(18, 13, 9, 0.42),
     inset 0 1px 0 rgba(255, 255, 255, 0.65);
-  backdrop-filter: blur(22px) saturate(1.4);
   -webkit-backdrop-filter: blur(22px) saturate(1.4);
+  backdrop-filter: blur(22px) saturate(1.4);
 }
 
 :root[data-theme="dark"] .library-seated-prompt-card {

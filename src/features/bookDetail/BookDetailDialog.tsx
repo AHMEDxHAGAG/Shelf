@@ -1831,11 +1831,14 @@ export function BookDetailDialog({
           className={cx(
             "flex shrink-0 items-center justify-between gap-3",
             inLibrary
-              ? "library-glass-bar"
+              ? "pointer-events-none"
               : "border-b border-line/85 py-2.5 lg:py-2",
           )}
         >
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className={cx(
+            "flex min-w-0 items-center gap-2.5",
+            inLibrary && "library-glass-bar pointer-events-auto",
+          )}>
             {inLibrary ? (
               <Button
                 variant="secondary"
@@ -1856,7 +1859,7 @@ export function BookDetailDialog({
               </Button>
             )}
             {inLibrary ? (
-              <span className="hidden items-center gap-1.5 text-xs font-medium text-muted sm:inline-flex">
+              <span className="hidden items-center gap-1.5 pr-1 text-xs font-medium text-muted sm:inline-flex">
                 <span
                   aria-hidden="true"
                   className="h-1.5 w-1.5 rounded-full bg-accent"
@@ -1866,7 +1869,12 @@ export function BookDetailDialog({
             ) : null}
           </div>
           {book && edition ? (
-            <div className="flex items-center gap-2 text-xs text-muted tabular-nums">
+            <div
+              className={cx(
+                "flex items-center gap-2 text-xs text-muted tabular-nums",
+                inLibrary && "library-glass-bar pointer-events-auto px-3 py-1.5",
+              )}
+            >
               {sortedChapters.length > 0 ? (
                 <span>
                   {sortedChapters.length}{" "}
@@ -1917,14 +1925,15 @@ export function BookDetailDialog({
           <div
             ref={chaptersPanelResize.containerRef}
             style={
-              chaptersPanelResize.gridTemplateColumns
+              !inLibrary && chaptersPanelResize.gridTemplateColumns
                 ? { gridTemplateColumns: chaptersPanelResize.gridTemplateColumns }
                 : undefined
             }
             className={cx(
               "grid min-w-0 grid-cols-[minmax(0,1fr)] lg:min-h-0 lg:flex-1",
-              "lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:grid-rows-[auto_minmax(0,1fr)] xl:grid-cols-[minmax(380px,1.15fr)_minmax(320px,1fr)_280px] xl:grid-rows-[minmax(0,1fr)]",
-              inLibrary && "mt-3 gap-3 lg:gap-3.5",
+              inLibrary
+                ? "mt-3.5 items-start gap-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:grid-rows-[auto_minmax(0,1fr)] xl:grid-cols-[minmax(360px,430px)_minmax(340px,1fr)_minmax(310px,360px)] xl:grid-rows-[minmax(0,1fr)] xl:gap-5"
+                : "lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:grid-rows-[auto_minmax(0,1fr)] xl:grid-cols-[minmax(380px,1.15fr)_minmax(320px,1fr)_280px] xl:grid-rows-[minmax(0,1fr)]",
             )}
           >
             {/* ZONE 1 — Calm Right Book Dossier */}
@@ -1932,29 +1941,30 @@ export function BookDetailDialog({
               className={cx(
                 "min-w-0 editorial-scroll",
                 inLibrary
-                  ? "library-glass-pane p-4 lg:col-span-2 lg:order-1 lg:max-h-[40dvh] lg:overflow-y-auto xl:col-span-1 xl:order-3 xl:min-h-0 xl:max-h-none xl:p-5"
+                  ? "library-glass-pane p-4 lg:col-span-2 lg:order-1 lg:max-h-[40dvh] lg:overflow-y-auto xl:col-span-1 xl:order-3 xl:max-h-full xl:overflow-y-auto xl:p-5"
                   : "border-b border-line/85 py-4 lg:col-span-2 lg:order-1 lg:max-h-[42dvh] lg:overflow-y-auto lg:py-3.5 xl:col-span-1 xl:order-3 xl:min-h-0 xl:max-h-none xl:border-b-0 xl:border-r-0 xl:py-5 xl:pl-7 xl:pr-0",
               )}
             >
               <div
                 className={cx(
                   "flex min-w-0 flex-row items-start gap-4",
-                  "xl:flex-col xl:items-stretch xl:gap-5",
+                  !inLibrary && "xl:flex-col xl:items-stretch xl:gap-5",
                 )}
               >
                 {/* Borderless Tonal Plinth + 3D Hardcover Showcase */}
                 <div
                   className={cx(
-                    "relative flex shrink-0 items-center justify-center rounded-xl px-3.5 py-3 pr-5",
-                    inLibrary ? "library-glass-plinth" : "bg-[var(--shelf-plinth)]",
-                    "xl:w-full xl:px-5 xl:py-5",
+                    "relative flex shrink-0 items-center justify-center rounded-xl",
+                    inLibrary
+                      ? "p-1 pr-2.5"
+                      : "bg-[var(--shelf-plinth)] px-3.5 py-3 pr-5 xl:w-full xl:px-5 xl:py-5",
                   )}
                 >
                   <div
                     aria-hidden="true"
                     className={cx(
-                      "pointer-events-none absolute bottom-2.5 h-3.5 w-20 rounded-full bg-[radial-gradient(ellipse_at_center,var(--shelf-plinth-shadow)_0%,transparent_72%)]",
-                      "xl:bottom-3.5 xl:h-4 xl:w-36",
+                      "pointer-events-none absolute bottom-1.5 h-3 w-16 rounded-full bg-[radial-gradient(ellipse_at_center,var(--shelf-plinth-shadow)_0%,transparent_72%)]",
+                      !inLibrary && "bottom-2.5 h-3.5 w-20 xl:bottom-3.5 xl:h-4 xl:w-36",
                     )}
                   />
                   <div className="book-stage-volume" data-book-stage-target>
@@ -1965,8 +1975,9 @@ export function BookDetailDialog({
                         cover={book.cover}
                         size="lg"
                         className={cx(
-                          "h-24 w-[4.2rem] rounded-none shadow-none ring-0 sm:h-28 sm:w-[4.9rem]",
-                          "xl:h-52 xl:w-[9.1rem]",
+                          inLibrary
+                            ? "h-[7.25rem] w-[5rem] rounded-none shadow-none ring-0"
+                            : "h-24 w-[4.2rem] rounded-none shadow-none ring-0 sm:h-28 sm:w-[4.9rem] xl:h-52 xl:w-[9.1rem]",
                         )}
                       />
                     </span>
@@ -1975,14 +1986,14 @@ export function BookDetailDialog({
                 </div>
 
                 {/* Title, Author, Edition & Quiet Manage Menu */}
-                <div className="min-w-0 flex-1 space-y-3">
+                <div className="min-w-0 flex-1 space-y-2.5">
                   <div className="min-w-0">
                     <h2
                       id={titleId}
                       dir="auto"
                       className={cx(
                         "font-serif text-2xl leading-[1.1] tracking-[-0.028em] text-ink wrap-anywhere",
-                        "xl:text-[1.75rem]",
+                        inLibrary ? "xl:text-[1.6rem]" : "xl:text-[1.75rem]",
                       )}
                     >
                       {book.title}
@@ -2327,7 +2338,7 @@ export function BookDetailDialog({
               className={cx(
                 "min-w-0 editorial-scroll",
                 inLibrary
-                  ? "library-glass-pane p-4 lg:order-3 lg:min-h-0 lg:overflow-y-auto lg:p-5 xl:order-2"
+                  ? "library-glass-pane p-4 lg:order-3 lg:max-h-full lg:overflow-y-auto lg:p-5 xl:order-2 xl:max-w-[34rem] xl:justify-self-center xl:w-full"
                   : "py-4 lg:order-3 lg:min-h-0 lg:sticky lg:top-13 lg:self-start lg:max-h-full lg:bg-canvas lg:overflow-y-auto lg:border-r-0 lg:py-5 lg:pl-6 lg:pr-0 xl:order-2 xl:border-r xl:border-line/80 xl:px-7",
                 effectiveMobileTab !== "circle" && "max-lg:hidden",
               )}
@@ -2780,12 +2791,13 @@ export function BookDetailDialog({
               className={cx(
                 "relative flex min-w-0 flex-col",
                 inLibrary
-                  ? "library-glass-pane p-4 lg:min-h-0 lg:order-2 lg:p-5 lg:pb-0 xl:order-1"
+                  ? "library-glass-pane p-4 lg:order-2 lg:max-h-full lg:p-5 lg:pb-3 xl:order-1"
                   : "py-4 lg:min-h-0 lg:pt-5 lg:pb-0 lg:pl-0 lg:pr-6 lg:order-2 lg:border-r lg:border-line/80 xl:order-1 xl:pl-0 xl:pr-7",
                 effectiveMobileTab !== "chapters" && "max-lg:hidden",
               )}
             >
-              {/* Resize Handle — xl only; drag or use arrow keys. Hidden below xl. */}
+              {/* Resize Handle — xl only (full-page index detail only; seated frosted glass uses breathable floating cards). */}
+              {!inLibrary ? (
               <div
                 role="separator"
                 aria-orientation="vertical"
@@ -2799,8 +2811,7 @@ export function BookDetailDialog({
                 onKeyDown={chaptersPanelResize.handleKeyDown}
                 onDoubleClick={chaptersPanelResize.resetWidth}
                 className={cx(
-                  "group absolute inset-y-0 z-20 hidden w-3 cursor-col-resize touch-none items-stretch justify-center focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent xl:flex",
-                  inLibrary ? "-right-3" : "right-0",
+                  "group absolute inset-y-0 right-0 z-20 hidden w-3 cursor-col-resize touch-none items-stretch justify-center focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent xl:flex",
                   chaptersPanelResize.isDragging && "bg-accent/10",
                 )}
               >
@@ -2819,6 +2830,7 @@ export function BookDetailDialog({
                   )}
                 />
               </div>
+              ) : null}
 
               {/* Pinned Top Control Header (Never Scrolls Away on Desktop;
                   sticky in page-scroll/mobile contexts so progress stays visible) */}
