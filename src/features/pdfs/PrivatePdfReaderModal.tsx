@@ -7,7 +7,6 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -16,18 +15,13 @@ import {
   ChevronRight,
   Download,
   Eraser,
-  Flame,
   Highlighter,
-  Lamp,
-  Layers,
   ListTree,
-  Moon,
   Pen,
   Pencil,
   Redo2,
   Search,
   SlidersHorizontal,
-  Sun,
   Undo2,
   X,
   ZoomIn,
@@ -35,7 +29,7 @@ import {
 } from "lucide-react";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import type { PDFDocumentProxy } from "pdfjs-dist";
 import { ApiError, onSessionInvalidated } from "@/api/client";
 import { Button } from "@/ui";
 import {
@@ -59,23 +53,17 @@ import {
   replaceEditionChapters,
   type Edition,
   type EditionPDF,
-  type PDFAnnotationStroke,
 } from "./api";
 import {
   INK_COLORS,
   TOOL_DEFAULTS,
-  clampNorm,
   createAnnotationHistory,
-  generateStrokeId,
   eraseStrokesFromPages,
-  hitTestStroke,
   pushAnnotationHistory,
   redoAnnotationHistory,
-  renderStrokesOnCanvas,
   undoAnnotationHistory,
   type AnnotationHistory,
   type AnnotationTool,
-  type DrawingTool,
 } from "./annotations";
 import {
   createAnnotationPersistenceController,
@@ -95,7 +83,8 @@ import {
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
-type LightingPreset = FolioLightingPreset;
+// Locked to the single warm desk banker's lamp matching the seated 3D library desk.
+const DESK_LIGHTING: FolioLightingPreset = "lamp";
 type SidePanel = "none" | "search" | "outline" | "bookmarks";
 
 const APPEARANCE_STORAGE_PREFIX = "shelf.folio.appearance.v2.";
@@ -137,17 +126,6 @@ function saveAppearance(bookId: string, next: FolioBookAppearance): void {
     // Ignore storage quota or privacy-mode errors.
   }
 }
-
-const FOLIO_LIGHT_OPTIONS: ReadonlyArray<{ id: LightingPreset; label: string }> = [
-  { id: "daylight", label: "Daylight" },
-  { id: "sun", label: "Sunny window" },
-  { id: "rain", label: "Rainy window" },
-  { id: "lamp", label: "Banker's lamp" },
-  { id: "oil", label: "Oil lamp" },
-  { id: "candle", label: "Candle" },
-  { id: "fire", label: "Fireside" },
-  { id: "dark", label: "Night pages" },
-];
 
 const FOLIO_PAPER_OPTIONS: ReadonlyArray<{ id: FolioPaperMood; label: string }> = [
   { id: "wove", label: "Book wove" },
@@ -199,35 +177,6 @@ const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 6;
 const ZOOM_STEP = 0.25;
 const ZOOM_STEP_HIGH = 0.5;
-const MARGIN_DRAG_RATIO = 0.22;
-const TURN_COMMIT_THRESHOLD = 0.25;
-
-const LIGHTING: Record<
-  LightingPreset,
-  { bg: number; ambient: number; ambientIntensity: number; key: number; keyIntensity: number; invert: boolean }
-> = {
-  daylight: { bg: 0xede7dc, ambient: 0xfffaf0, ambientIntensity: 1.75, key: 0xffffff, keyIntensity: 1.15, invert: false },
-  sun: { bg: 0xf1eadb, ambient: 0xfff7e6, ambientIntensity: 1.65, key: 0xffe9c2, keyIntensity: 1.25, invert: false },
-  rain: { bg: 0xd9dde2, ambient: 0xdbe3ee, ambientIntensity: 1.45, key: 0xcdd8e6, keyIntensity: 0.9, invert: false },
-  lamp: { bg: 0x26211c, ambient: 0xffd7a3, ambientIntensity: 0.85, key: 0xffc67a, keyIntensity: 0.95, invert: false },
-  oil: { bg: 0x221b14, ambient: 0xffcb88, ambientIntensity: 0.8, key: 0xffae52, keyIntensity: 0.95, invert: false },
-  candle: { bg: 0x1a130e, ambient: 0xffae66, ambientIntensity: 0.72, key: 0xff9244, keyIntensity: 0.95, invert: false },
-  fire: { bg: 0x1c120d, ambient: 0xff9e57, ambientIntensity: 0.72, key: 0xff7b36, keyIntensity: 0.95, invert: false },
-  dark: { bg: 0x141517, ambient: 0xd9e0ea, ambientIntensity: 0.9, key: 0xffffff, keyIntensity: 0.55, invert: true },
-};
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
-
-function isCancelledRenderError(cause: unknown): boolean {
-  if (!(cause instanceof Error)) return false;
-  return cause.name === "RenderingCancelledException" || cause.name === "AbortException";
-}
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -257,14 +206,6 @@ export function computeCappedScale(
     return null;
   }
   return scale;
-}
-
-function clearCanvas(canvas: HTMLCanvasElement | null, fillStyle = "#1b1916") {
-  if (!canvas) return;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  ctx.fillStyle = fillStyle;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
 }
 
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
@@ -316,16 +257,14 @@ export default function PrivatePdfReaderModal({
 
   const [page, setPage] = useState(startPage);
   const [numPages, setNumPages] = useState(pdf.page_count);
-  const [mode, setMode] = useState<"3d" | "2d">(() => (prefersReducedMotion() ? "2d" : "3d"));
-  const [lighting, setLighting] = useState<LightingPreset>("daylight");
+  const [webglUnavailable, setWebglUnavailable] = useState(false);
+  const [webglRetryTick, setWebglRetryTick] = useState(0);
   const [appearance, setAppearance] = useState<FolioBookAppearance>(() => loadSavedAppearance(bookId));
   const [bookMenuOpen, setBookMenuOpen] = useState(false);
   const [hintVisible, setHintVisible] = useState(true);
   const moreTrigger = useRef<HTMLButtonElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
-  const [loupeEnabled, setLoupeEnabled] = useState(false);
-  const [loupePos, setLoupePos] = useState<{ x: number; y: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
@@ -345,9 +284,6 @@ export default function PrivatePdfReaderModal({
   // Side panels
   const [panel, setPanel] = useState<SidePanel>("none");
 
-  // Interactive page turn preview (for 2D slide and accessibility status)
-  const [turnDragOffset, setTurnDragOffset] = useState(0);
-
   // Personal annotations, highlights & bookmarks
   const [tool, setTool] = useState<AnnotationTool>("read");
   const [inkColor, setInkColor] = useState<string>(TOOL_DEFAULTS.pen.color);
@@ -362,7 +298,6 @@ export default function PrivatePdfReaderModal({
   });
   const [closingFlush, setClosingFlush] = useState(false);
   const [closePrompt, setClosePrompt] = useState(false);
-  const [activeStroke, setActiveStroke] = useState<PDFAnnotationStroke | null>(null);
   const [pendingBackwardSync, setPendingBackwardSync] = useState<{
     chapterId: string;
     chapterTitle: string;
@@ -401,15 +336,9 @@ export default function PrivatePdfReaderModal({
 
   const docRef = useRef<PDFDocumentProxy | null>(null);
   const mount3DRef = useRef<HTMLDivElement | null>(null);
-  const stage2DRef = useRef<HTMLDivElement | null>(null);
-  const canvas2DRef = useRef<HTMLCanvasElement | null>(null);
-  const overlay2DRef = useRef<HTMLCanvasElement | null>(null);
-  const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const folioViewRef = useRef<FolioBookView | null>(null);
   const pageRef = useRef(page);
   pageRef.current = page;
-  const lightingRef = useRef(lighting);
-  lightingRef.current = lighting;
   const appearanceRef = useRef(appearance);
   appearanceRef.current = appearance;
   const zoomRef = useRef(zoom);
@@ -417,33 +346,12 @@ export default function PrivatePdfReaderModal({
   const folioSyncedPageRef = useRef<number | null>(null);
   const folioSyncedZoomRef = useRef<number | null>(null);
 
-  const activeTasksRef = useRef<Set<RenderTask>>(new Set());
-  const renderSerialRef = useRef(0);
-  const renderChainRef = useRef<Promise<void>>(Promise.resolve());
-
   const textCacheRef = useRef<Map<number, string>>(new Map());
   const searchControllerRef = useRef<AbortController | null>(null);
   const outlineControllerRef = useRef<AbortController | null>(null);
   const exportControllerRef = useRef<AbortController | null>(null);
 
   const persistenceRef = useRef<AnnotationPersistenceController | null>(null);
-  const drawingPointerRef = useRef<number | null>(null);
-  const activeStrokeRef = useRef<PDFAnnotationStroke | null>(null);
-
-  const dragTurnRef = useRef<{
-    pointerId: number;
-    direction: 1 | -1;
-    startX: number;
-    width: number;
-    progress: number;
-  } | null>(null);
-
-  const animTurnRef = useRef<{
-    direction: 1 | -1;
-    progress: number;
-    target: number;
-    active: boolean;
-  }>({ direction: 1, progress: 0, target: 0, active: false });
 
   const onSyncPageRef = useRef(onSyncPage);
   onSyncPageRef.current = onSyncPage;
@@ -464,7 +372,7 @@ export default function PrivatePdfReaderModal({
   const annotations = annHistory.present;
   const annHistoryRef = useRef(annHistory);
   annHistoryRef.current = annHistory;
-  const canEditAnnotations = annPersist.status === "ready" && !error;
+  const canEditAnnotations = annPersist.status === "ready" && !error && !webglUnavailable;
   const logicalPage = Math.max(1, page - pdf.printed_page_offset);
   const activeChapter = useMemo(
     () => findChapterForPage(edition?.chapters, logicalPage),
@@ -474,21 +382,8 @@ export default function PrivatePdfReaderModal({
   activeChapterRef.current = activeChapter;
   const spread = spreadOf(1, page);
   const { left, right } = pagesAt(1, numPages, spread);
-  const isOpenPage = (n: number) => mode === "3d" ? n === left || n === right : n === page;
+  const isOpenPage = (n: number) => n === left || n === right;
   const isCurrentPageBookmarked = annotations.bookmarks.some(bm => isOpenPage(bm.page));
-
-  const cancelActiveRenders = useCallback(async () => {
-    const tasks = Array.from(activeTasksRef.current);
-    for (const task of tasks) {
-      try {
-        task.cancel();
-      } catch {
-        // Task may have already settled.
-      }
-    }
-    await Promise.allSettled(tasks.map((task) => task.promise));
-    activeTasksRef.current.clear();
-  }, []);
 
   const purgeVisualResources = useCallback(() => {
     searchControllerRef.current?.abort();
@@ -504,8 +399,6 @@ export default function PrivatePdfReaderModal({
     if (view) {
       view.dispose();
     }
-    clearCanvas(canvas2DRef.current);
-    clearCanvas(overlay2DRef.current, "transparent");
   }, []);
 
   // Save previous focus, focus the modal, and restore focus on close/unmount.
@@ -631,7 +524,6 @@ export default function PrivatePdfReaderModal({
       if (!active) return;
       active = false;
       controller.abort();
-      void cancelActiveRenders();
       const doc = docRef.current;
       docRef.current = null;
       if (doc) void doc.cleanup();
@@ -640,8 +532,6 @@ export default function PrivatePdfReaderModal({
       purgeVisualResources();
       // Purge all sensitive annotation, search, and outline UI state immediately.
       setAnnHistory(createAnnotationHistory());
-      activeStrokeRef.current = null;
-      setActiveStroke(null);
       setSearchQuery("");
       setSearchMatches([]);
       setSearchIndex(0);
@@ -654,8 +544,6 @@ export default function PrivatePdfReaderModal({
       setImportError(null);
       setImportSuccess(null);
       setPanel("none");
-      setLoupeEnabled(false);
-      setLoupePos(null);
       setPendingBackwardSync(null);
       setClosePrompt(false);
       setLoading(false);
@@ -709,14 +597,13 @@ export default function PrivatePdfReaderModal({
       active = false;
       controller.abort();
       scheduler.abort();
-      void cancelActiveRenders();
       const doc = docRef.current;
       docRef.current = null;
       if (doc) void doc.cleanup();
       if (loadingTask) void loadingTask.destroy().catch(() => {});
       purgeVisualResources();
     };
-  }, [spaceId, bookId, editionId, pdf.id, pdf.byte_size, pdf.max_chunk_bytes, cancelActiveRenders, purgeVisualResources]);
+  }, [spaceId, bookId, editionId, pdf.id, pdf.byte_size, pdf.max_chunk_bytes, purgeVisualResources]);
 
   // Debounced Shelf reading progress sync — uses stable ref and deduplicates saved page.
   useEffect(() => {
@@ -779,33 +666,18 @@ export default function PrivatePdfReaderModal({
     };
   }, [page, pdf.id, pdf.printed_page_offset, loading, error]);
 
-  const step = mode === "3d" ? 2 : 1;
-
-  const triggerTurnAnimation = useCallback((direction: 1 | -1) => {
-    if (prefersReducedMotion()) return;
-    animTurnRef.current = {
-      direction,
-      progress: 0.01,
-      target: 1,
-      active: true,
-    };
-  }, []);
+  const step = 2;
 
   const navigate = useCallback(
     (delta: number) => {
       if (delta === 0) return;
       hasNavigatedRef.current = true;
       setPage((p) => {
-        const next = mode === "3d"
-          ? pageOf(1, numPages, Math.min(spreadOf(1, numPages), spreadOf(1, p) + Math.sign(delta)))
-          : Math.max(1, Math.min(numPages, p + delta));
-        if (next !== p) {
-          triggerTurnAnimation(next > p ? 1 : -1);
-        }
-        return next;
+        const nextSpread = Math.max(0, Math.min(spreadOf(1, numPages), spreadOf(1, p) + Math.sign(delta)));
+        return pageOf(1, numPages, nextSpread);
       });
     },
-    [mode, numPages, triggerTurnAnimation],
+    [numPages],
   );
 
   const jumpToPage = useCallback(
@@ -856,10 +728,10 @@ export default function PrivatePdfReaderModal({
       if (isEditableTarget(event.target)) return;
       if (event.key === "ArrowRight" || event.key === "PageDown") {
         event.preventDefault();
-        navigate((mode === "3d" ? 2 : 1) * (event.key === "PageDown" ? 1 : readingSign(appearance.readingDirection)));
+        navigate(2 * (event.key === "PageDown" ? 1 : readingSign(appearance.readingDirection)));
       } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
         event.preventDefault();
-        navigate((mode === "3d" ? -2 : -1) * (event.key === "PageUp" ? 1 : readingSign(appearance.readingDirection)));
+        navigate(-2 * (event.key === "PageUp" ? 1 : readingSign(appearance.readingDirection)));
       } else if (event.key === "Home") {
         event.preventDefault();
         jumpToPage(1);
@@ -874,7 +746,7 @@ export default function PrivatePdfReaderModal({
     };
     window.addEventListener("keydown", onWindowKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", onWindowKeyDown, { capture: true });
-  }, [mode, numPages, navigate, jumpToPage, bookMenuOpen, moreOpen, panel, tool, appearance.readingDirection]);
+  }, [numPages, navigate, jumpToPage, bookMenuOpen, moreOpen, panel, tool, appearance.readingDirection]);
 
   const handleDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Tab" || !dialogRef.current) return;
@@ -894,9 +766,9 @@ export default function PrivatePdfReaderModal({
     }
   };
 
-  // Mount & explicitly dispose the real Folio 3D open-book engine whenever 3D mode is active.
+  // Mount & explicitly dispose the real Folio 3D open-book engine locked to the seated warm desk lamp.
   useEffect(() => {
-    if (mode !== "3d" || error || !mount3DRef.current) return;
+    if (error || webglUnavailable || !mount3DRef.current) return;
     const container = mount3DRef.current;
     folioSyncedPageRef.current = null;
     folioSyncedZoomRef.current = null;
@@ -907,7 +779,7 @@ export default function PrivatePdfReaderModal({
       bookTitle,
       pageCount: Math.max(1, numPages),
       initialPage: pageRef.current,
-      lighting: lightingRef.current,
+      lighting: DESK_LIGHTING,
       appearance: appearanceRef.current,
       zoom: zoomRef.current,
       maxCanvasDim: MAX_CANVAS_DIM,
@@ -943,9 +815,12 @@ export default function PrivatePdfReaderModal({
         });
       },
       onRenderError: (msg) => setRenderError(msg),
-      onWebGLUnavailable: () => setMode("2d"),
+      onWebGLUnavailable: () => setWebglUnavailable(true),
     });
-    if (!view) return;
+    if (!view) {
+      setWebglUnavailable(true);
+      return;
+    }
 
     folioViewRef.current = view;
     setSceneReady((n) => n + 1);
@@ -954,13 +829,13 @@ export default function PrivatePdfReaderModal({
       folioViewRef.current = null;
       view.dispose();
     };
-  }, [mode, error, bookId, bookTitle]);
+  }, [error, webglUnavailable, webglRetryTick, bookId, bookTitle]);
 
   // Attach Shelf's authenticated Range PDFDocumentProxy once loaded, sampling median aspect across interior pages.
   useEffect(() => {
     const view = folioViewRef.current;
     const doc = docRef.current;
-    if (mode !== "3d" || !view || !doc || loading || error) return;
+    if (!view || !doc || loading || error || webglUnavailable) return;
 
     let active = true;
     void sampleBookMetrics(doc)
@@ -978,13 +853,9 @@ export default function PrivatePdfReaderModal({
     return () => {
       active = false;
     };
-  }, [mode, loading, error, sceneReady]);
+  }, [loading, error, webglUnavailable, sceneReady]);
 
-  // Sync lighting, appearance, bookmarks, zoom, page jumps, and personal annotations into Folio 3D view.
-  useEffect(() => {
-    folioViewRef.current?.setLighting(lighting);
-  }, [lighting, sceneReady]);
-
+  // Sync appearance, bookmarks, zoom, page jumps, and personal annotations into Folio 3D view.
   useEffect(() => {
     folioViewRef.current?.setAppearance(appearance);
     saveAppearance(bookId, appearance);
@@ -1012,204 +883,20 @@ export default function PrivatePdfReaderModal({
 
   useEffect(() => {
     const view = folioViewRef.current;
-    if (!view || mode !== "3d") return;
+    if (!view) return;
     if (folioSyncedPageRef.current === page) {
       folioSyncedPageRef.current = null;
       return;
     }
     view.goToPage(page);
-  }, [page, mode, sceneReady]);
+  }, [page, sceneReady]);
 
-  // Draw personal strokes onto the 2D overlay canvas whenever strokes or activeStroke change.
-  const drawOverlay2D = useCallback(() => {
-    const overlay = overlay2DRef.current;
-    const base = canvas2DRef.current;
-    if (!overlay || !base) return;
-    if (overlay.width !== base.width || overlay.height !== base.height) {
-      overlay.width = base.width;
-      overlay.height = base.height;
-    }
-    const ctx = overlay.getContext("2d");
-    if (!ctx) return;
-    ctx.clearRect(0, 0, overlay.width, overlay.height);
-    const pageStrokes = annotations.pages[String(page)] ?? [];
-    renderStrokesOnCanvas(ctx, overlay.width, overlay.height, pageStrokes);
-    if (activeStroke) {
-      renderStrokesOnCanvas(ctx, overlay.width, overlay.height, [activeStroke]);
-    }
-  }, [annotations.pages, page, activeStroke]);
-
-  useEffect(() => {
-    if (mode === "2d") {
-      drawOverlay2D();
-    }
-  }, [mode, drawOverlay2D]);
-
-  // Serialized, cancellable PDF.js rendering to 3D spread textures or 2D canvas.
-  useEffect(() => {
-    const doc = docRef.current;
-    if (!doc || loading || error) return;
-
-    const runId = ++renderSerialRef.current;
-    const invert = LIGHTING[lighting].invert;
-
-    const renderSinglePage = async (
-      pageNumber: number,
-      targetCanvas: HTMLCanvasElement,
-      desiredScale: number,
-      compositeAnnotations: boolean,
-    ) => {
-      if (runId !== renderSerialRef.current) return;
-      const ctx = targetCanvas.getContext("2d");
-      if (!ctx) return;
-
-      if (pageNumber < 1 || pageNumber > doc.numPages) {
-        targetCanvas.width = 768;
-        targetCanvas.height = 1024;
-        ctx.fillStyle = invert ? "#1d1f22" : "#f7f3ea";
-        ctx.fillRect(0, 0, targetCanvas.width, targetCanvas.height);
-        return;
-      }
-
-      const pdfPage = await doc.getPage(pageNumber);
-      try {
-        if (runId !== renderSerialRef.current) return;
-        const baseViewport = pdfPage.getViewport({ scale: 1 });
-        const cappedScale = computeCappedScale(baseViewport.width, baseViewport.height, desiredScale);
-        if (cappedScale === null) {
-          throw new Error("This PDF page has invalid dimensions and cannot be rendered.");
-        }
-        const viewport = pdfPage.getViewport({ scale: cappedScale });
-
-        const canvasW = Math.min(MAX_CANVAS_DIM, Math.max(1, Math.floor(viewport.width)));
-        const canvasH = Math.min(MAX_CANVAS_DIM, Math.max(1, Math.floor(viewport.height)));
-        targetCanvas.width = canvasW;
-        targetCanvas.height = canvasH;
-        ctx.save();
-        ctx.fillStyle = "#faf6ee";
-        ctx.fillRect(0, 0, targetCanvas.width, targetCanvas.height);
-
-        const task = pdfPage.render({ canvasContext: ctx, viewport, canvas: targetCanvas });
-        activeTasksRef.current.add(task);
-        try {
-          await task.promise;
-        } finally {
-          activeTasksRef.current.delete(task);
-        }
-
-        if (runId === renderSerialRef.current && invert) {
-          ctx.globalCompositeOperation = "difference";
-          ctx.fillStyle = "#ffffff";
-          ctx.fillRect(0, 0, targetCanvas.width, targetCanvas.height);
-        }
-        ctx.restore();
-
-        if (runId === renderSerialRef.current && compositeAnnotations) {
-          renderStrokesOnCanvas(ctx, canvasW, canvasH, annotations.pages[String(pageNumber)]);
-        }
-      } finally {
-        pdfPage.cleanup();
-      }
-    };
-
-    const run = async () => {
-      await cancelActiveRenders();
-      if (runId !== renderSerialRef.current) return;
-      setRenderError(null);
-
-      if (mode === "2d" && canvas2DRef.current) {
-        await renderSinglePage(page, canvas2DRef.current, 1.4 * zoom, false);
-        if (runId === renderSerialRef.current) {
-          drawOverlay2D();
-        }
-      }
-    };
-
-    renderChainRef.current = renderChainRef.current
-      .catch(() => {})
-      .then(run)
-      .catch((cause: unknown) => {
-        if (runId !== renderSerialRef.current || isCancelledRenderError(cause)) return;
-        setRenderError(cause instanceof Error ? cause.message : "Could not render this page.");
-      });
-
-    return () => {
-      renderSerialRef.current += 1;
-      void cancelActiveRenders();
-    };
-  }, [page, mode, lighting, zoom, loading, error, sceneReady, annotations.pages, cancelActiveRenders, drawOverlay2D]);
-
-  // Margin drag handlers for interactive page turning in 2D mode (Folio handles 3D corner peel & drag directly).
-  const handleStagePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (error || loading || tool !== "read" || loupeEnabled) return;
-    if (mode === "3d") return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    const width = Math.max(1, rect.width);
-    const relX = (event.clientX - rect.left) / width;
-    let direction: 1 | -1 | null = null;
-    const readingX = appearance.readingDirection === "rtl" ? 1 - relX : relX;
-    if (readingX >= 1 - MARGIN_DRAG_RATIO && page < numPages) {
-      direction = 1;
-    } else if (readingX <= MARGIN_DRAG_RATIO && page > 1) {
-      direction = -1;
-    }
-    if (!direction) return;
-
-    dragTurnRef.current = {
-      pointerId: event.pointerId,
-      direction,
-      startX: event.clientX,
-      width,
-      progress: 0,
-    };
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // jsdom or synthetic pointer events may not support capture.
-    }
-  };
-
-  const handleStagePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = dragTurnRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    const dx = event.clientX - drag.startX;
-    const directedDx = dx * readingSign(appearance.readingDirection);
-    const signed = drag.direction === 1 ? -directedDx : directedDx;
-    const progress = Math.max(0, Math.min(1, signed / Math.max(80, drag.width * 0.45)));
-    drag.progress = progress;
-    if (mode === "2d" && !prefersReducedMotion()) {
-      setTurnDragOffset((drag.direction === 1 ? -progress * 48 : progress * 48) * readingSign(appearance.readingDirection));
-    }
-  };
-
-  const finishStagePointerDrag = (event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
-    const drag = dragTurnRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    dragTurnRef.current = null;
-    setTurnDragOffset(0);
-    if (!cancelled && drag.progress >= TURN_COMMIT_THRESHOLD) {
-      navigate(drag.direction * step);
-    }
-  };
-
-  // Annotation pointer handlers (works natively in both 3D curved-page mode and 2D mode).
+  // In-book annotation tool selection (operates directly on the curved 3D pages).
   const selectTool = (nextTool: AnnotationTool) => {
     setTool(nextTool);
-    if (nextTool !== "read") {
-      setLoupeEnabled(false);
-      if (nextTool === "pen" || nextTool === "pencil" || nextTool === "highlighter") {
-        setInkColor(TOOL_DEFAULTS[nextTool].color);
-      }
+    if (nextTool === "pen" || nextTool === "pencil" || nextTool === "highlighter") {
+      setInkColor(TOOL_DEFAULTS[nextTool].color);
     }
-  };
-
-  const getNormalizedPoint = (
-    event: ReactPointerEvent<HTMLCanvasElement>,
-  ): [number, number] => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    const w = Math.max(1, rect.width);
-    const h = Math.max(1, rect.height);
-    return [clampNorm((event.clientX - rect.left) / w), clampNorm((event.clientY - rect.top) / h)];
   };
 
   const applyAnnotationMutation = useCallback(
@@ -1224,81 +911,6 @@ export default function PrivatePdfReaderModal({
     [],
   );
   applyAnnotationMutationRef.current = applyAnnotationMutation;
-
-  const handleOverlayPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (tool === "read" || error || loading || !canEditAnnotations) return;
-    event.stopPropagation();
-    const pt = getNormalizedPoint(event);
-
-    if (tool === "eraser") {
-      const pageKey = String(page);
-      const current = annotations.pages[pageKey] ?? [];
-      const hitId = hitTestStroke(current, pt[0], pt[1]);
-      if (hitId) {
-        applyAnnotationMutation((prev) => {
-          const remaining = (prev.pages[pageKey] ?? []).filter((s) => s.id !== hitId);
-          const nextPages = { ...prev.pages };
-          if (remaining.length === 0) {
-            delete nextPages[pageKey];
-          } else {
-            nextPages[pageKey] = remaining;
-          }
-          return { ...prev, pages: nextPages };
-        });
-      }
-      return;
-    }
-
-    const drawTool: DrawingTool = tool;
-    const defaults = TOOL_DEFAULTS[drawTool];
-    const stroke: PDFAnnotationStroke = {
-      id: generateStrokeId(),
-      tool: drawTool,
-      color: inkColor,
-      width: defaults.width,
-      opacity: defaults.opacity,
-      points: [pt, pt],
-    };
-    drawingPointerRef.current = event.pointerId;
-    activeStrokeRef.current = stroke;
-    setActiveStroke(stroke);
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // Ignore in synthetic environments.
-    }
-  };
-
-  const handleOverlayPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (drawingPointerRef.current !== event.pointerId || !activeStrokeRef.current) return;
-    const pt = getNormalizedPoint(event);
-    const current = activeStrokeRef.current;
-    if (current.points.length >= 499) return;
-    const updated: PDFAnnotationStroke = {
-      ...current,
-      points: [...current.points, pt],
-    };
-    activeStrokeRef.current = updated;
-    setActiveStroke(updated);
-  };
-
-  const finishOverlayStroke = (event: ReactPointerEvent<HTMLCanvasElement>, cancelled: boolean) => {
-    if (drawingPointerRef.current !== event.pointerId) return;
-    drawingPointerRef.current = null;
-    const finished = activeStrokeRef.current;
-    activeStrokeRef.current = null;
-    setActiveStroke(null);
-    if (cancelled || !finished || finished.points.length < 2) return;
-
-    const pageKey = String(page);
-    applyAnnotationMutation((prev) => ({
-      ...prev,
-      pages: {
-        ...prev.pages,
-        [pageKey]: [...(prev.pages[pageKey] ?? []), finished],
-      },
-    }));
-  };
 
   const handleUndo = () => {
     const ctrl = persistenceRef.current;
@@ -1340,36 +952,6 @@ export default function PrivatePdfReaderModal({
         ].sort((a, b) => a.page - b.page),
       };
     });
-  };
-
-  // Reading loupe pointer tracking (2D mode).
-  const handleLoupeMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!loupeEnabled || mode !== "2d" || !canvas2DRef.current) return;
-    const canvas = canvas2DRef.current;
-    const rect = canvas.getBoundingClientRect();
-    const relX = event.clientX - rect.left;
-    const relY = event.clientY - rect.top;
-    if (relX < 0 || relY < 0 || relX > rect.width || relY > rect.height) {
-      setLoupePos(null);
-      return;
-    }
-    setLoupePos({ x: relX, y: relY });
-
-    const loupe = loupeCanvasRef.current;
-    if (!loupe) return;
-    const lctx = loupe.getContext("2d");
-    if (!lctx) return;
-    const scaleX = canvas.width / Math.max(1, rect.width);
-    const scaleY = canvas.height / Math.max(1, rect.height);
-    const srcW = loupe.width / 2.2;
-    const srcH = loupe.height / 2.2;
-    const sx = Math.max(0, Math.min(canvas.width - srcW, relX * scaleX - srcW / 2));
-    const sy = Math.max(0, Math.min(canvas.height - srcH, relY * scaleY - srcH / 2));
-    lctx.clearRect(0, 0, loupe.width, loupe.height);
-    lctx.drawImage(canvas, sx, sy, srcW, srcH, 0, 0, loupe.width, loupe.height);
-    if (overlay2DRef.current) {
-      lctx.drawImage(overlay2DRef.current, sx, sy, srcW, srcH, 0, 0, loupe.width, loupe.height);
-    }
   };
 
   // In-book text search (bounded, lazy, cancellable).
@@ -1575,81 +1157,41 @@ export default function PrivatePdfReaderModal({
     };
   }, []);
 
-  // Match the reader shell chrome to the active room lighting so daylight/sun/rain
-  // feel natively integrated with Shelf's parchment theme, while evening modes
-  // dim gracefully to warm walnut-espresso.
-  const isLightChrome = lighting === "daylight" || lighting === "sun" || lighting === "rain";
-  const chrome = isLightChrome
-    ? {
-        shell: "bg-canvas text-ink",
-        bar: "border-line/90 bg-surface/88 backdrop-blur-md",
-        muted: "text-muted",
-        subtle: "text-muted/80",
-        divider: "bg-line",
-        btnIdle: "text-muted hover:bg-ink/6 hover:text-ink",
-        btnActive: "bg-accent/12 text-accent ring-1 ring-accent/25",
-        btnAccent: "bg-accent/12 text-accent ring-1 ring-accent/30",
-        btnText: "text-ink/85 hover:bg-ink/6 hover:text-ink",
-        swatchIdle: "border-ink/20",
-        swatchActive: "scale-110 border-accent ring-1 ring-accent",
-        popover: "border-line bg-surface/98 text-ink shadow-[var(--shelf-shadow-popover)]",
-        popoverLabel: "text-muted",
-        popoverChipIdle: "bg-canvas text-ink/80 hover:bg-ink/6",
-        popoverChipActive: "bg-accent/12 font-medium text-accent ring-1 ring-accent/35",
-        swatchRingOffset: "ring-accent ring-offset-2 ring-offset-surface",
-        swatchRingIdle: "ring-1 ring-ink/20 hover:scale-110",
-        slider: "accent-accent",
-        hint: "border border-line/80 bg-surface/82 text-muted shadow-xs backdrop-blur-sm",
-        loadingOverlay: "bg-canvas/85 text-muted",
-        sidePanel: "border-line bg-surface text-ink",
-        sideHeading: "text-ink",
-        input: "border-line bg-canvas text-ink placeholder:text-muted/75 focus:border-accent focus:outline-none",
-        listItemIdle: "bg-canvas/70 text-ink/80 hover:bg-canvas",
-        listItemActive: "bg-accent/12 text-ink ring-1 ring-accent/25",
-        matchPage: "text-accent",
-        outlineBtn: "text-ink/85 hover:bg-ink/6",
-        statusChip: "bg-amber-100/90 text-amber-950 border border-amber-300/70",
-        linkHover: "underline hover:opacity-75",
-        bannerWarn: "border-amber-400/60 bg-amber-50/95 text-amber-950",
-        bannerErr: "border-danger-border bg-danger-soft text-danger-text",
-        bannerOk: "border-accent/30 bg-accent/10 text-accent",
-        loupeBorder: "border-accent/80",
-      }
-    : {
-        shell: "bg-[#1b1916] text-[#f5efe6]",
-        bar: "border-white/10 bg-[#1b1916]/88 backdrop-blur-md",
-        muted: "text-white/60",
-        subtle: "text-white/50",
-        divider: "bg-white/12",
-        btnIdle: "text-white/65 hover:bg-white/10 hover:text-white",
-        btnActive: "bg-white/18 text-white ring-1 ring-white/20",
-        btnAccent: "bg-amber-200/20 text-amber-100 ring-1 ring-amber-200/35",
-        btnText: "text-white/85 hover:bg-white/10 hover:text-white",
-        swatchIdle: "border-white/30",
-        swatchActive: "scale-110 border-white",
-        popover: "border-white/12 bg-[#23201c]/95 text-[#f5efe6] shadow-2xl",
-        popoverLabel: "text-white/50",
-        popoverChipIdle: "bg-white/6 text-white/75 hover:bg-white/12",
-        popoverChipActive: "bg-amber-200/20 font-medium text-amber-100 ring-1 ring-amber-200/40",
-        swatchRingOffset: "ring-white ring-offset-2 ring-offset-[#23201c]",
-        swatchRingIdle: "ring-1 ring-white/25 hover:scale-110",
-        slider: "accent-amber-200",
-        hint: "border border-white/10 bg-[#1b1916]/60 text-white/75 backdrop-blur-sm",
-        loadingOverlay: "bg-[#1b1916]/85 text-white/75",
-        sidePanel: "border-white/10 bg-[#211e1a] text-[#f5efe6]",
-        sideHeading: "text-white",
-        input: "border-white/15 bg-black/25 text-white placeholder:text-white/45 focus:border-amber-200/60 focus:outline-none",
-        listItemIdle: "bg-black/20 text-white/75 hover:bg-white/10",
-        listItemActive: "bg-white/15 text-white",
-        matchPage: "text-amber-200",
-        outlineBtn: "text-white/80 hover:bg-white/10",
-        statusChip: "bg-amber-950/85 text-amber-100 border border-amber-400/30",
-        linkHover: "underline hover:text-white",
-        bannerWarn: "border-amber-400/35 bg-amber-950/60 text-amber-100",
-        bannerErr: "border-red-400/30 bg-red-950/55 text-red-100",
-        bannerOk: "bg-emerald-950/70 text-emerald-200",
-        loupeBorder: "border-amber-300/80",
-      };
+  // Warm walnut-espresso chrome unified with the seated 3D library reading desk.
+  const chrome = {
+    shell: "bg-[#1b1916] text-[#f5efe6]",
+    bar: "border-white/10 bg-[#1b1916]/88 backdrop-blur-md",
+    muted: "text-white/60",
+    subtle: "text-white/50",
+    divider: "bg-white/12",
+    btnIdle: "text-white/65 hover:bg-white/10 hover:text-white",
+    btnActive: "bg-white/18 text-white ring-1 ring-white/20",
+    btnAccent: "bg-amber-200/20 text-amber-100 ring-1 ring-amber-200/35",
+    btnText: "text-white/85 hover:bg-white/10 hover:text-white",
+    swatchIdle: "border-white/30",
+    swatchActive: "scale-110 border-white",
+    popover: "border-white/12 bg-[#23201c]/95 text-[#f5efe6] shadow-2xl",
+    popoverLabel: "text-white/50",
+    popoverChipIdle: "bg-white/6 text-white/75 hover:bg-white/12",
+    popoverChipActive: "bg-amber-200/20 font-medium text-amber-100 ring-1 ring-amber-200/40",
+    swatchRingOffset: "ring-white ring-offset-2 ring-offset-[#23201c]",
+    swatchRingIdle: "ring-1 ring-white/25 hover:scale-110",
+    slider: "accent-amber-200",
+    hint: "border border-white/10 bg-[#1b1916]/60 text-white/75 backdrop-blur-sm",
+    loadingOverlay: "bg-[#1b1916]/85 text-white/75",
+    sidePanel: "border-white/10 bg-[#211e1a] text-[#f5efe6]",
+    sideHeading: "text-white",
+    input: "border-white/15 bg-black/25 text-white placeholder:text-white/45 focus:border-amber-200/60 focus:outline-none",
+    listItemIdle: "bg-black/20 text-white/75 hover:bg-white/10",
+    listItemActive: "bg-white/15 text-white",
+    matchPage: "text-amber-200",
+    outlineBtn: "text-white/80 hover:bg-white/10",
+    statusChip: "bg-amber-950/85 text-amber-100 border border-amber-400/30",
+    linkHover: "underline hover:text-white",
+    bannerWarn: "border-amber-400/35 bg-amber-950/60 text-amber-100",
+    bannerErr: "border-red-400/30 bg-red-950/55 text-red-100",
+    bannerOk: "bg-emerald-950/70 text-emerald-200",
+  };
 
   return createPortal(
     <div
@@ -1763,26 +1305,6 @@ export default function PrivatePdfReaderModal({
 
           <button
             type="button"
-            onClick={() => {
-              const next = !loupeEnabled;
-              setLoupeEnabled(next);
-              setLoupePos(null);
-              if (next) {
-                setTool("read");
-                if (mode === "3d") setMode("2d");
-              }
-            }}
-            aria-label="Toggle reading loupe"
-            aria-pressed={loupeEnabled}
-            className={`rounded-lg px-2 py-1 text-xs whitespace-nowrap transition ${
-              loupeEnabled ? chrome.btnActive : chrome.btnIdle
-            }`}
-          >
-            Loupe
-          </button>
-
-          <button
-            type="button"
             onClick={() => void handleExportAnnotatedPdf()}
             disabled={Boolean(exportStatus) || loading || Boolean(error)}
             aria-label="Export annotated PDF"
@@ -1795,71 +1317,45 @@ export default function PrivatePdfReaderModal({
 
           <span className={`mx-0.5 h-4 w-px ${chrome.divider}`} aria-hidden="true" />
 
-          {/* Lighting presets */}
-          {(
-            [
-              ["daylight", Sun, "Daylight"],
-              ["lamp", Lamp, "Lamp"],
-              ["candle", Flame, "Candle"],
-              ["dark", Moon, "Dark pages"],
-            ] as const
-          ).map(([id, Icon, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setLighting(id)}
-              title={label}
-              aria-label={label}
-              className={`rounded-lg p-1.5 text-xs transition ${
-                lighting === id ? chrome.btnActive : chrome.btnIdle
-              }`}
-            >
-              <Icon className="h-4 w-4" aria-hidden="true" />
-            </button>
-          ))}
-          {mode === "3d" ? (
-            <button
-              type="button"
-              onClick={() =>
-                setAppearance((prev) => ({
-                  ...prev,
-                  tiltDeg: prev.tiltDeg <= 4 ? 22 : 0,
-                }))
-              }
-              aria-label={appearance.tiltDeg <= 4 ? "Switch to angled 3D view" : "Switch to overhead top view"}
-              aria-pressed={appearance.tiltDeg <= 4}
-              title={appearance.tiltDeg <= 4 ? "Return to classic 22° desk angle" : "Tilt book up for a flat top-down 3D view"}
-              className={`rounded-lg px-2 py-1 text-xs whitespace-nowrap transition ${
-                appearance.tiltDeg <= 4 ? chrome.btnAccent : chrome.btnText
-              }`}
-            >
-              {appearance.tiltDeg <= 4 ? "Angled view" : "Top view"}
-            </button>
-          ) : null}
-          {mode === "3d" ? (
-              <button
-                type="button"
-                onClick={() => { setMoreOpen(false); setBookMenuOpen((open) => !open); }}
-                aria-label="Book & light settings"
-                ref={bookMenuTriggerRef}
-                aria-expanded={bookMenuOpen}
-                title="Book binding, paper & room lighting"
-                className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs whitespace-nowrap transition ${
-                  bookMenuOpen ? chrome.btnActive : chrome.btnText
-                }`}
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">Book &amp; light</span>
-              </button>
-          ) : null}
+          <button
+            type="button"
+            onClick={() =>
+              setAppearance((prev) => ({
+                ...prev,
+                tiltDeg: prev.tiltDeg <= 4 ? 22 : 0,
+              }))
+            }
+            aria-label={appearance.tiltDeg <= 4 ? "Switch to angled 3D view" : "Switch to overhead top view"}
+            aria-pressed={appearance.tiltDeg <= 4}
+            title={appearance.tiltDeg <= 4 ? "Return to classic 22° desk angle" : "Tilt book up for a flat top-down 3D view"}
+            className={`rounded-lg px-2 py-1 text-xs whitespace-nowrap transition ${
+              appearance.tiltDeg <= 4 ? chrome.btnAccent : chrome.btnText
+            }`}
+          >
+            {appearance.tiltDeg <= 4 ? "Angled view" : "Top view"}
+          </button>
+          <button
+            type="button"
+            onClick={() => { setMoreOpen(false); setBookMenuOpen((open) => !open); }}
+            aria-label="Book settings"
+            ref={bookMenuTriggerRef}
+            aria-expanded={bookMenuOpen}
+            title="Book binding, paper & view angle"
+            className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs whitespace-nowrap transition ${
+              bookMenuOpen ? chrome.btnActive : chrome.btnText
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Book</span>
+          </button>
           </div>
-          {mode === "3d" && bookMenuOpen ? (
+          {bookMenuOpen ? (
                 <div
                   role="dialog"
                   ref={bookMenuRef}
                   tabIndex={-1}
                   aria-modal="true"
-                  aria-label="Book and light preferences"
+                  aria-label="Book preferences"
                   className={`absolute right-0 top-full z-40 mt-2 max-h-[65dvh] w-64 space-y-3 overflow-y-auto max-lg:fixed max-lg:inset-x-3 max-lg:top-16 max-lg:w-auto rounded-xl border p-3 text-xs backdrop-blur-md ${chrome.popover}`}
                 >
                   <label className="flex items-center justify-between gap-2">
@@ -1915,28 +1411,6 @@ export default function PrivatePdfReaderModal({
                       }
                       className={`w-full ${chrome.slider}`}
                     />
-                  </div>
-                  <div className="space-y-1.5">
-                    <div className={`text-[10px] font-semibold uppercase tracking-[0.12em] ${chrome.popoverLabel}`}>
-                      Room lighting
-                    </div>
-                    <div className="grid grid-cols-2 gap-1">
-                      {FOLIO_LIGHT_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => setLighting(opt.id)}
-                          aria-pressed={lighting === opt.id}
-                          className={`rounded-md px-2 py-1 text-left transition ${
-                            lighting === opt.id
-                              ? chrome.popoverChipActive
-                              : chrome.popoverChipIdle
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
                   </div>
                   <div className="space-y-1.5">
                     <div className={`text-[10px] font-semibold uppercase tracking-[0.12em] ${chrome.popoverLabel}`}>
@@ -2002,22 +1476,6 @@ export default function PrivatePdfReaderModal({
                   </div>
                 </div>
           ) : null}
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              const nextMode = mode === "3d" ? "2d" : "3d";
-              setBookMenuOpen(false);
-              setMoreOpen(false);
-              if (nextMode === "3d") setLoupeEnabled(false);
-              setMode(nextMode);
-            }}
-            aria-label={mode === "3d" ? "2D mode" : "3D book"}
-            className={`text-xs ${chrome.btnText}`}
-          >
-            <Layers className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">{mode === "3d" ? "2D mode" : "3D book"}</span>
-          </Button>
           <button
             ref={closeButtonRef}
             type="button"
@@ -2032,17 +1490,13 @@ export default function PrivatePdfReaderModal({
       </header>
 
       <div className="relative flex flex-1 overflow-hidden">
-        {/* Main reader stage */}
+        {/* Main 3D table reader stage */}
         <div
           className="relative flex flex-1 items-center justify-center overflow-hidden"
           onPointerDownCapture={() => setHintVisible(false)}
           onWheelCapture={() => setHintVisible(false)}
-          onPointerDown={handleStagePointerDown}
-          onPointerMove={handleStagePointerMove}
-          onPointerUp={(e) => finishStagePointerDrag(e, false)}
-          onPointerCancel={(e) => finishStagePointerDrag(e, true)}
         >
-          {!error && mode === "3d" ? (
+          {!error && !webglUnavailable ? (
             <>
               <div
                 ref={mount3DRef}
@@ -2059,8 +1513,8 @@ export default function PrivatePdfReaderModal({
             </>
           ) : null}
 
-          {/* Floating in-book ink tray (works natively on both curved 3D pages and 2D pages, inspired by Folio #tray) */}
-          {!error ? (
+          {/* Floating in-book ink tray (operates natively on the curved 3D pages) */}
+          {!error && !webglUnavailable ? (
             <div
               role="toolbar"
               aria-label="In-book marking tools"
@@ -2136,53 +1590,37 @@ export default function PrivatePdfReaderModal({
             </div>
           ) : null}
 
-          {!error && mode === "2d" ? (
+          {!error && webglUnavailable ? (
             <div
-              ref={stage2DRef}
-              onPointerMove={handleLoupeMove}
-              onPointerLeave={() => setLoupePos(null)}
-              className="flex h-full w-full items-center justify-center overflow-auto p-4"
+              role="alert"
+              data-testid="pdf-reader-webgl-fallback"
+              className="mx-4 max-w-md space-y-3 rounded-xl border border-white/12 bg-[#23201c]/95 p-5 text-center shadow-2xl"
             >
-              <div
-                className="relative inline-block transition-transform duration-150"
-                style={{
-                  transform: turnDragOffset !== 0 ? `translateX(${turnDragOffset}px)` : undefined,
-                }}
-              >
-                <canvas
-                  ref={canvas2DRef}
-                  data-testid="pdf-reader-2d-canvas"
-                  className="max-h-[82vh] max-w-full rounded shadow-2xl"
-                />
-                <canvas
-                  ref={overlay2DRef}
-                  data-testid="pdf-annotation-overlay"
-                  onPointerDown={handleOverlayPointerDown}
-                  onPointerMove={handleOverlayPointerMove}
-                  onPointerUp={(e) => finishOverlayStroke(e, false)}
-                  onPointerCancel={(e) => finishOverlayStroke(e, true)}
-                  className={`absolute inset-0 h-full w-full touch-none ${
-                    tool === "read" ? "pointer-events-none" : "cursor-crosshair"
-                  }`}
-                />
-                {loupeEnabled && loupePos ? (
-                  <canvas
-                    ref={loupeCanvasRef}
-                    data-testid="pdf-reading-loupe"
-                    width={168}
-                    height={168}
-                    style={{
-                      left: Math.max(8, loupePos.x - 84),
-                      top: Math.max(8, loupePos.y - 84),
-                    }}
-                    className={`pointer-events-none absolute z-20 rounded-full border-2 shadow-2xl ${chrome.loupeBorder}`}
-                  />
-                ) : null}
+              <p className="font-serif text-lg font-medium text-[#f5efe6]">
+                3D book view requires WebGL
+              </p>
+              <p className="text-xs leading-relaxed text-white/70">
+                This browser or device could not create a WebGL graphics context for the interactive 3D reading table.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => {
+                    setWebglUnavailable(false);
+                    setWebglRetryTick((n) => n + 1);
+                  }}
+                >
+                  Retry 3D reader
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => requestClose()}>
+                  Return to desk
+                </Button>
               </div>
             </div>
           ) : null}
 
-          {loading && !error ? (
+          {loading && !error && !webglUnavailable ? (
             <div className={`absolute inset-0 flex items-center justify-center text-sm ${chrome.loadingOverlay}`}>
               Streaming private PDF…
             </div>
@@ -2497,7 +1935,7 @@ export default function PrivatePdfReaderModal({
         <Button
           size="sm"
           variant="ghost"
-          disabled={page <= 1 || Boolean(error)}
+          disabled={page <= 1 || Boolean(error) || webglUnavailable}
           onClick={() => navigate(-step)}
           aria-keyshortcuts={appearance.readingDirection === "rtl" ? "ArrowRight" : "ArrowLeft"}
           className={chrome.btnText}
@@ -2506,14 +1944,14 @@ export default function PrivatePdfReaderModal({
           <span>Previous</span>
         </Button>
         <span dir="ltr" className={`tabular-nums ${chrome.muted}`}>
-          {mode === "3d" && left && right
+          {left && right
             ? `Pages ${left}–${right} of ${numPages}`
             : `Page ${page} of ${numPages}`}
         </span>
         <Button
           size="sm"
           variant="ghost"
-          disabled={(mode === "3d" ? spread >= spreadOf(1, numPages) : page >= numPages) || Boolean(error)}
+          disabled={spread >= spreadOf(1, numPages) || Boolean(error) || webglUnavailable}
           onClick={() => navigate(step)}
           aria-keyshortcuts={appearance.readingDirection === "rtl" ? "ArrowLeft" : "ArrowRight"}
           className={chrome.btnText}
@@ -2646,7 +2084,7 @@ export default function PrivatePdfReaderModal({
           </span>
         ) : null}
         {exportError ? (
-          <span role="alert" className={isLightChrome ? "text-danger-text" : "text-red-300"}>
+          <span role="alert" className="text-red-300">
             {exportError}
           </span>
         ) : null}

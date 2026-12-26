@@ -447,6 +447,12 @@
     rgba(18, 12, 8, 0.08) 0%,
     rgba(12, 8, 5, 0.34) 100%
   );
+  transition: opacity 220ms ease;
+}
+
+.library-desk-overlay[data-pdf-reading="true"] {
+  opacity: 0;
+  pointer-events: none;
 }
 
 :root[data-theme="dark"] .library-desk-overlay {

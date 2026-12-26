@@ -65,3 +65,43 @@ it("places a mitten against a real binding in every bay, even with one book", as
     expect(center.distanceTo(spine)).toBeCloseTo(0.056, 3);
   }
 });
+
+it("hides the placeholder OpenBook on the local first-person desk when PDF reading is active (#200)", async () => {
+  const [{ scene: roomScene }, { scene: readerScene, animations }] = await Promise.all([load("room"), load("reader")]);
+  vi.stubGlobal("document", { createElement: () => ({ getContext: () => null }) });
+  const manager = new LibraryReaderManager({
+    manifest,
+    roomRoot: roomScene.clone(true),
+    onNeedsRender: vi.fn(),
+  });
+  (manager as unknown as { template: { scene: THREE.Group; clip: THREE.AnimationClip | null } }).template = {
+    scene: readerScene,
+    clip: animations[0] ?? null,
+  };
+  manager.syncPresence({
+    scopeKey: "s1",
+    roster: [{ user_id: "me", state: "reading", slot: 0 }],
+    membersById: {},
+  });
+  manager.firstPerson = "me";
+  const camera = new THREE.PerspectiveCamera(58, 1.5, 0.1, 100);
+  camera.position.set(4.5, 1.3, 3.0);
+  camera.updateMatrixWorld();
+
+  const activeReader = (manager as unknown as { readers: Map<string, { openBookNode: THREE.Object3D | null; headNode: THREE.Object3D | null }> }).readers.get("me")!;
+  expect(activeReader.openBookNode).not.toBeNull();
+
+  manager.pdfReading = false;
+  manager.setView(camera);
+  expect(activeReader.headNode?.visible).toBe(false);
+  expect(activeReader.openBookNode?.visible).toBe(true);
+
+  manager.pdfReading = true;
+  manager.setView(camera);
+  expect(activeReader.openBookNode?.visible).toBe(false);
+
+  manager.pdfReading = false;
+  manager.setView(camera);
+  expect(activeReader.openBookNode?.visible).toBe(true);
+  manager.dispose();
+});

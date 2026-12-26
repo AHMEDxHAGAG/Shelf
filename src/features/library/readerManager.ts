@@ -39,6 +39,7 @@ interface ActiveReader {
   model: THREE.Group;
   headNode: THREE.Object3D | null;
   coatNode: THREE.Object3D | null;
+  openBookNode: THREE.Object3D | null;
   mixer: THREE.AnimationMixer | null;
   action: THREE.AnimationAction | null;
   faceMaterial: THREE.MeshStandardMaterial | null;
@@ -139,6 +140,7 @@ function loadReaderTemplate(url: string): Promise<ReaderTemplate> {
  */
 export class LibraryReaderManager {
   firstPerson: string | null = null;
+  pdfReading = false;
   readonly group = new THREE.Group();
 
   private readonly manifest: RoomManifest;
@@ -349,12 +351,14 @@ export class LibraryReaderManager {
     let faceMaterial: THREE.MeshStandardMaterial | null = null;
     let headNode: THREE.Object3D | null = null;
     let coatNode: THREE.Object3D | null = null;
+    let openBookNode: THREE.Object3D | null = null;
     const fadeMaterials: THREE.Material[] = [];
 
     model.traverse((obj) => {
       obj.userData.readerUserId = userId;
       if (obj.name === "Head") headNode = obj;
       if (obj.name === "Coat") coatNode = obj;
+      if (obj.name === "OpenBook") openBookNode = obj;
       if (obj instanceof THREE.Mesh) {
         obj.castShadow = true;
         obj.receiveShadow = true;
@@ -410,6 +414,7 @@ export class LibraryReaderManager {
       model,
       headNode,
       coatNode,
+      openBookNode,
       mixer,
       action,
       faceMaterial,
@@ -652,6 +657,7 @@ export class LibraryReaderManager {
       reader.root.getWorldPosition(worldPosition);
       const firstPerson = this.firstPerson === reader.userId;
       if (reader.headNode) reader.headNode.visible = !firstPerson;
+      if (reader.openBookNode) reader.openBookNode.visible = !(firstPerson && this.pdfReading);
       const distant = !firstPerson && !reader.transition && (camera instanceof THREE.OrthographicCamera
         ? (camera.right - camera.left) / camera.zoom > 8
         : camera.position.distanceToSquared(worldPosition) > (reader.distant ? 2.7 ** 2 : 3.3 ** 2));

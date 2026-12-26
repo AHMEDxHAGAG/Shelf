@@ -460,6 +460,15 @@ export class LibrarySceneController {
     }
     this.readerManager.syncPresence({ ...this.lastPresence, roster });
     this.readerManager.firstPerson = player?.firstPerson ? player.id : null;
+    const nextPdfReading = Boolean(player?.pdfReading);
+    const pdfChanged = this.readerManager.pdfReading !== nextPdfReading;
+    this.readerManager.pdfReading = nextPdfReading;
+    if (pdfChanged) {
+      this.readerManager.setView(this.activeCamera);
+      if (nextPdfReading && !this.disposed) {
+        this.renderer.render(this.scene, this.activeCamera);
+      }
+    }
     this.needsRender = true;
   }
 

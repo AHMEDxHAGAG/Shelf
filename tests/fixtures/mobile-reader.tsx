@@ -21,7 +21,7 @@ try {
   const closedHeight = header.getBoundingClientRect().height;
   const closed = [...header.querySelectorAll("button")].filter(visible).map((el) => ({ label: el.getAttribute("aria-label"), width: el.getBoundingClientRect().width, height: el.getBoundingClientRect().height }));
   button("More reader controls").click(); await pause(100);
-  const expected = ["Zoom in", "Zoom out", "PDF outline", "Personal bookmarks", "Export annotated PDF", "Book & light settings", "Dark pages"];
+  const expected = ["Zoom in", "Zoom out", "PDF outline", "Personal bookmarks", "Export annotated PDF", "Book settings"];
   const overflow = expected.map((label) => ({ label, visible: Boolean(button(label) && visible(button(label))) }));
   const openHeight = header.getBoundingClientRect().height;
   parent.postMessage({ viewport: innerWidth, closedHeight, openHeight, closed, overflow, scrollWidth: document.documentElement.scrollWidth }, location.origin);

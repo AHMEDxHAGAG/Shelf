@@ -10,6 +10,7 @@ export interface Player {
   slot: number | null;
   reading: boolean;
   firstPerson: boolean;
+  pdfReading?: boolean;
   serverTime: string | null;
 }
 

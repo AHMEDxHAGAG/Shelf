@@ -242,8 +242,9 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     slot: mySlot,
     reading: Boolean(readingBookId) || presence.myState === "reading",
     firstPerson: Boolean(readingBookId),
+    pdfReading: presence.pdfReading,
     serverTime: presence.serverTime,
-  }), [currentUserId, mySlot, presence.myState, presence.serverTime, readingBookId]);
+  }), [currentUserId, mySlot, presence.myState, presence.pdfReading, presence.serverTime, readingBookId]);
 
   const leaveDesk = useCallback(() => {
     presence.stopManualReading();
@@ -740,6 +741,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           role="region"
           aria-label="Reading at the library desk"
           data-testid="library-desk-overlay"
+          data-pdf-reading={presence.pdfReading ? "true" : "false"}
         >
           {props.readingPanel ?? (
             <div className="library-glass-bar">

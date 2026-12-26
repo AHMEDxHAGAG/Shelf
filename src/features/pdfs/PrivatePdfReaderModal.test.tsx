@@ -373,9 +373,9 @@ describe("PrivatePdfReaderModal", () => {
     expect(button(/personal bookmarks/i)).toHaveAttribute("aria-pressed", "false");
     fireEvent.keyDown(window, { key: "Escape" });
     expect(button(/pen tool/i)).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(button(/book & light settings/i));
+    fireEvent.click(button(/book settings/i));
     fireEvent.pointerDown(document.body);
-    expect(button(/book & light settings/i)).toHaveAttribute("aria-expanded", "false");
+    expect(button(/book settings/i)).toHaveAttribute("aria-expanded", "false");
     expect(close).not.toHaveBeenCalled();
   });
 
@@ -383,7 +383,7 @@ describe("PrivatePdfReaderModal", () => {
     const props = { spaceId: "s1", bookId: "b1", editionId: "e1", bookTitle: "Arabic", pdf: samplePdf, onClose: vi.fn() };
     const first = render(<PrivatePdfReaderModal {...props} />);
     await waitFor(() => expect(folioMock.instances).toBe(1));
-    fireEvent.click(screen.getByRole("button", { name: /book & light settings/i }));
+    fireEvent.click(screen.getByRole("button", { name: /book settings/i }));
     fireEvent.change(screen.getByRole("combobox", { name: /reading direction/i }), { target: { value: "rtl" } });
     await waitFor(() => expect(folioMock.lastAppearance.readingDirection).toBe("rtl"));
     expect(JSON.parse(localStorage.getItem("shelf.folio.appearance.v2.b1")!).readingDirection).toBe("rtl");
@@ -402,25 +402,6 @@ describe("PrivatePdfReaderModal", () => {
     reopened.unmount();
     render(<PrivatePdfReaderModal {...props} bookId="other-book" />);
     await waitFor(() => expect(folioMock.lastAppearance.readingDirection).toBe("ltr"));
-  });
-
-  it("advances RTL single-page mode with a left-margin drag towards the right", async () => {
-    localStorage.setItem("shelf.folio.appearance.v2.rtl-book", JSON.stringify({ readingDirection: "rtl" }));
-    render(<PrivatePdfReaderModal spaceId="s1" bookId="rtl-book" editionId="e1" bookTitle="Manga" pdf={samplePdf} onClose={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByText(/streaming private pdf/i)).not.toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: /2d mode/i }));
-    const stage = screen.getByTestId("pdf-reader-2d-canvas").closest("div.relative.flex.flex-1")!;
-    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
-      left: 0, top: 0, width: 1000, height: 600, right: 1000, bottom: 600, x: 0, y: 0, toJSON: () => ({}),
-    });
-    fireEvent.pointerDown(stage, { pointerId: 1, clientX: 100, clientY: 300 });
-    fireEvent.pointerMove(stage, { pointerId: 1, clientX: 500, clientY: 300 });
-    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 500, clientY: 300 });
-    await waitFor(() => expect(screen.getByText(/page 2 of 10/i)).toBeInTheDocument());
-    fireEvent.keyDown(window, { key: "ArrowLeft" });
-    expect(screen.getByText(/page 3 of 10/i)).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: "ArrowRight" });
-    expect(screen.getByText(/page 2 of 10/i)).toBeInTheDocument();
   });
 
   it.each(["pen", "pencil", "highlighter"] as const)("saves an overlong 3D %s stroke within the server point budget", async (tool) => {
@@ -471,12 +452,19 @@ describe("PrivatePdfReaderModal", () => {
     expect(controls).not.toHaveClass("hidden");
     expect(controls).toContainElement(screen.getByRole("button", { name: /zoom in/i }));
     expect(controls).toContainElement(screen.getByRole("button", { name: /export annotated pdf/i }));
-    fireEvent.click(screen.getByRole("button", { name: /2d mode/i }));
+    expect(screen.queryByRole("button", { name: /2d mode/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /daylight/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /dark pages/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /candle/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^lamp$/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /book settings/i }));
     expect(more).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByRole("button", { name: /3d book/i })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: /book preferences/i })).toBeInTheDocument();
   });
-  it("falls back to usable 2D canvas mode when WebGL initialization fails", async () => {
+
+  it("shows a clean WebGL fallback with retry when hardware cannot create a WebGL context (#200)", async () => {
     folioMock.throwWebGL = true;
+    const onClose = vi.fn();
     render(
       <PrivatePdfReaderModal
         spaceId="s1"
@@ -484,13 +472,21 @@ describe("PrivatePdfReaderModal", () => {
         editionId="e1"
         bookTitle="Dune"
         pdf={samplePdf}
-        onClose={vi.fn()}
+        onClose={onClose}
       />,
     );
 
+    const fallback = await screen.findByTestId("pdf-reader-webgl-fallback");
+    expect(fallback).toHaveTextContent(/3d book view requires webgl/i);
+    expect(screen.queryByTestId("pdf-reader-2d-canvas")).not.toBeInTheDocument();
+
+    // Retry recovers cleanly once WebGL is available.
+    folioMock.throwWebGL = false;
+    fireEvent.click(screen.getByRole("button", { name: /retry 3d reader/i }));
     await waitFor(() => {
-      expect(screen.getByTestId("pdf-reader-2d-canvas")).toBeInTheDocument();
-      expect(pdfMock.renderedPages).toContain(1);
+      expect(screen.queryByTestId("pdf-reader-webgl-fallback")).not.toBeInTheDocument();
+      expect(screen.getByTestId("pdf-reader-3d-mount")).toBeInTheDocument();
+      expect(folioMock.instances).toBe(1);
     });
   });
 
@@ -672,15 +668,15 @@ describe("PrivatePdfReaderModal", () => {
       const last = buttons.at(-1)!;
       last.focus(); fireEvent.keyDown(last, { key: "Tab" }); expect(first).toHaveFocus();
       fireEvent.keyDown(first, { key: "Tab", shiftKey: true }); expect(last).toHaveFocus();
-      const trigger = screen.getByRole("button", { name: /book & light settings/i });
+      const trigger = screen.getByRole("button", { name: /book settings/i });
       fireEvent.click(trigger);
-      const preferences = screen.getByRole("dialog", { name: /book and light preferences/i });
+      const preferences = screen.getByRole("dialog", { name: /book preferences/i });
       const controls = Array.from(preferences.querySelectorAll<HTMLElement>("button,input,select"));
       expect(controls[0]).toHaveFocus();
       controls.at(-1)!.focus(); fireEvent.keyDown(controls.at(-1)!, { key: "Tab" }); expect(controls[0]).toHaveFocus();
       fireEvent.keyDown(controls[0]!, { key: "Tab", shiftKey: true }); expect(controls.at(-1)).toHaveFocus();
       fireEvent.keyDown(window, { key: "Escape" });
-      expect(screen.queryByRole("dialog", { name: /book and light preferences/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("dialog", { name: /book preferences/i })).not.toBeInTheDocument();
       expect(trigger).toHaveFocus(); expect(onClose).not.toHaveBeenCalled();
       hidden.remove();
       modal.unmount();
@@ -756,8 +752,6 @@ describe("PrivatePdfReaderModal", () => {
     fireEvent.click(bookmarkBtn);
     expect(screen.getByRole("button", { name: /personal bookmarks/i })).toHaveTextContent("Bookmarks (1)");
 
-    // Undo/Redo controls live in the 2D annotation bar so the 3D header stays uncluttered.
-    fireEvent.click(screen.getByRole("button", { name: /2d mode/i }));
     fireEvent.click(screen.getByRole("button", { name: /undo annotation/i }));
     expect(screen.getByRole("button", { name: /personal bookmarks/i })).toHaveTextContent("Bookmarks (0)");
     fireEvent.click(screen.getByRole("button", { name: /redo annotation/i }));
@@ -855,11 +849,10 @@ describe("PrivatePdfReaderModal", () => {
     await waitFor(() => expect(screen.getByText(/match 1 of 1/i)).toBeInTheDocument());
     expect(screen.getByText(/pages 2–3 of 10/i)).toBeInTheDocument();
 
-    // Zoom in and toggle reading loupe (auto-switches to 2D).
+    // Zoom in works directly in 3D without any 2D loupe toggle.
     fireEvent.click(screen.getByRole("button", { name: /zoom in/i }));
     expect(screen.getByText("125%")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /toggle reading loupe/i }));
-    expect(screen.getByTestId("pdf-reader-2d-canvas")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /toggle reading loupe/i })).not.toBeInTheDocument();
 
     // Outline opens without automatically modifying chapters; user must review and confirm.
     fireEvent.click(screen.getByRole("button", { name: /pdf outline/i }));
@@ -873,42 +866,6 @@ describe("PrivatePdfReaderModal", () => {
     fireEvent.click(screen.getByRole("button", { name: /save chapters/i }));
     await waitFor(() => expect(apiMock.replaceChapters).toHaveBeenCalledTimes(1));
     expect(onEditionUpdated).toHaveBeenCalledTimes(1);
-  });
-
-  it("turns pages via interactive right-margin pointer drag in 2D mode", async () => {
-    render(
-      <PrivatePdfReaderModal
-        spaceId="s1"
-        bookId="b1"
-        editionId="e1"
-        bookTitle="Dune"
-        pdf={samplePdf}
-        onClose={vi.fn()}
-      />,
-    );
-
-    await waitFor(() => expect(screen.queryByText(/streaming private pdf/i)).not.toBeInTheDocument());
-    expect(screen.getByText(/page 1 of 10/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /2d mode/i }));
-    const stage = screen.getByTestId("pdf-reader-2d-canvas").closest("div.relative.flex.flex-1")!;
-    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
-      left: 0,
-      top: 0,
-      width: 1000,
-      height: 600,
-      right: 1000,
-      bottom: 600,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
-
-    fireEvent.pointerDown(stage, { pointerId: 1, clientX: 900, clientY: 300 });
-    fireEvent.pointerMove(stage, { pointerId: 1, clientX: 600, clientY: 300 });
-    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 600, clientY: 300 });
-
-    await waitFor(() => expect(screen.getByText(/page 2 of 10/i)).toBeInTheDocument());
   });
 
   it("flushes pending annotation edits immediately on Close/Escape instead of losing them", async () => {
@@ -1035,7 +992,6 @@ describe("PrivatePdfReaderModal", () => {
 
     // While initial GET is in flight, annotation tools are gated (disabled).
     expect(screen.getByRole("button", { name: /bookmark this page/i })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: /2d mode/i }));
     expect(screen.getByRole("button", { name: /pen tool/i })).toBeDisabled();
 
     // Initial GET fails -> surfaces visible error + Retry button, keeps editing gated.
@@ -1220,7 +1176,7 @@ describe("PrivatePdfReaderModal", () => {
     await waitFor(() => expect(folioMock.onTiltChange).not.toBeNull());
     act(() => folioMock.onTiltChange?.(17));
     expect(screen.getByRole("button", { name: /switch to overhead top view/i })).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(screen.getByRole("button", { name: /book & light settings/i }));
+    fireEvent.click(screen.getByRole("button", { name: /book settings/i }));
     expect(screen.getByLabelText(/3d book viewing angle/i)).toHaveValue("17");
     expect(JSON.parse(localStorage.getItem("shelf.folio.appearance.v2.b1")!).tiltDeg).toBe(17);
     first.unmount();
@@ -1228,7 +1184,8 @@ describe("PrivatePdfReaderModal", () => {
     await waitFor(() => expect(folioMock.lastAppearance.tiltDeg).toBe(17));
     expect(folioMock.instances).toBe(2);
   });
-  it("syncs Folio 3D page turns back to modal state and forwards lighting changes", async () => {
+
+  it("locks Folio to the warm desk lamp mode, removes lighting switchers, and forwards appearance changes (#200)", async () => {
     render(
       <PrivatePdfReaderModal
         spaceId="s1"
@@ -1241,23 +1198,23 @@ describe("PrivatePdfReaderModal", () => {
     );
 
     await waitFor(() => expect(folioMock.instances).toBe(1));
-    expect(folioMock.lastLighting).toBe("daylight");
-
-    fireEvent.click(screen.getByRole("button", { name: /candle/i }));
-    await waitFor(() => expect(folioMock.lastLighting).toBe("candle"));
+    expect(folioMock.lastLighting).toBe("lamp");
 
     act(() => {
       folioMock.onPageChange?.(4);
     });
     expect(screen.getByText(/pages 4–5 of 10/i)).toBeInTheDocument();
 
-    // Book & light popover forwards leather binding, oil lamp lighting, and paper feel to Folio.
-    fireEvent.click(screen.getByRole("button", { name: /book & light settings/i }));
-    fireEvent.click(screen.getByRole("button", { name: /oil lamp/i }));
+    // Book popover exposes binding and paper feel without extra room-lighting toggles.
+    fireEvent.click(screen.getByRole("button", { name: /book settings/i }));
+    expect(screen.queryByText(/room lighting/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /oil lamp/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /daylight/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /night pages/i })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /leather/i }));
     fireEvent.click(screen.getByRole("button", { name: /warm cream/i }));
     await waitFor(() => {
-      expect(folioMock.lastLighting).toBe("oil");
+      expect(folioMock.lastLighting).toBe("lamp");
       expect(folioMock.lastAppearance.material).toBe("leather");
       expect(folioMock.lastAppearance.paper).toBe("cream");
     });
@@ -1283,8 +1240,8 @@ describe("PrivatePdfReaderModal", () => {
     fireEvent.click(screen.getByRole("button", { name: /switch to overhead top view/i }));
     await waitFor(() => expect(folioMock.lastAppearance.tiltDeg).toBe(0));
 
-    // Slider inside Book & light popover allows fine-grained viewing angle selection.
-    fireEvent.click(screen.getByRole("button", { name: /book & light settings/i }));
+    // Slider inside Book popover allows fine-grained viewing angle selection.
+    fireEvent.click(screen.getByRole("button", { name: /book settings/i }));
     fireEvent.change(screen.getByLabelText(/3d book viewing angle/i), { target: { value: "9" } });
     await waitFor(() => expect(folioMock.lastAppearance.tiltDeg).toBe(9));
 
