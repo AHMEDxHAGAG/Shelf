@@ -656,21 +656,24 @@ function AddEditionModal({ open, onClose, spaceId, bookId, onCreated }: AddEditi
           </div>
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label htmlFor={isbnId} className="block text-sm font-medium text-ink">
-              ISBN-10 or ISBN-13 <span className="font-normal text-muted">(optional)</span>
-            </label>
-            <input
-              id={isbnId}
-              type="text"
-              value={isbn13}
-              onChange={(event) => setIsbn13(event.target.value)}
-              className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-            />
-          </div>
+        <div>
+          <label htmlFor={isbnId} className="block text-sm font-medium text-ink">
+            ISBN-10 or ISBN-13 <span className="font-normal text-muted">(optional)</span>
+          </label>
+          <input
+            id={isbnId}
+            type="text"
+            value={isbn13}
+            onChange={(event) => setIsbn13(event.target.value)}
+            className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent sm:max-w-xs"
+          />
+        </div>
 
-          <div>
+        <details open={Boolean(olEditionId.trim())} className="rounded-lg border border-line/70 bg-canvas/35 px-3.5 py-2.5">
+          <summary className="cursor-pointer text-xs font-medium text-muted hover:text-ink">
+            Advanced catalog IDs
+          </summary>
+          <div className="mt-3">
             <label htmlFor={olEdId} className="block text-sm font-medium text-ink">
               Open Library edition ID <span className="font-normal text-muted">(optional)</span>
             </label>
@@ -679,10 +682,11 @@ function AddEditionModal({ open, onClose, spaceId, bookId, onCreated }: AddEditi
               type="text"
               value={olEditionId}
               onChange={(event) => setOlEditionId(event.target.value)}
-              className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+              placeholder="e.g. OL7353617M"
+              className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
             />
           </div>
-        </div>
+        </details>
 
         <ChapterEditor
           rows={rows}
@@ -881,6 +885,12 @@ export function BookDetailDialog({
     setBookmarkMenuOpen(false);
     setStopTrackingOpen(false);
     autoAnchorKeyRef.current = null;
+  }, [book?.id]);
+
+  const [zone2Tab, setZone2Tab] = useState<"circle" | "discussions" | "reviews">("circle");
+
+  useEffect(() => {
+    setZone2Tab("circle");
   }, [book?.id]);
 
   useEffect(() => {
@@ -2082,6 +2092,18 @@ export function BookDetailDialog({
                 </div>
               ) : null}
 
+              {/* Book organization metadata (Tags, Series, Collections) inside Zone 1 dossier */}
+              {spaceId && book ? (
+                <BookOrganizationSection
+                  spaceId={spaceId}
+                  book={book}
+                  canEditBooks={canEditBooks}
+                  collections={collections}
+                  onBookUpdated={onBookUpdated}
+                  onCollectionsChange={onCollectionsChange}
+                />
+              ) : null}
+
               {/* Quiet Manage Book Popover Menu */}
               {showManagementActions ? (
                 <div className="mt-3.5 border-t border-line/70 pt-2.5">
@@ -2329,6 +2351,42 @@ export function BookDetailDialog({
                 </span>
               </div>
 
+              {spaceId && book ? (
+                <div
+                  role="tablist"
+                  aria-label="Community and notes"
+                  className="mt-3 grid grid-cols-3 rounded-lg border border-line bg-surface/75 p-0.5 text-xs font-medium"
+                >
+                  {(
+                    [
+                      { id: "circle", label: "Circle" },
+                      { id: "discussions", label: "Notes & Chat" },
+                      { id: "reviews", label: "Reviews" },
+                    ] as const
+                  ).map((tab) => {
+                    const selected = zone2Tab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        onClick={() => setZone2Tab(tab.id)}
+                        className={cx(
+                          "min-h-8 rounded-md px-2 py-1 text-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
+                          selected
+                            ? "bg-accent text-surface shadow-xs"
+                            : "text-muted hover:text-ink",
+                        )}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+
+              <div hidden={Boolean(spaceId && book) && zone2Tab !== "circle"}>
               {/* Single Crisp Horizontal Chapter Ruler */}
               {(sortedChapters.length > 0 || trackReaders.length > 0) ? (
                 <div className="mt-3 rounded-lg border border-line bg-surface/75 px-3 pt-2 pb-2.5">
@@ -2681,42 +2739,36 @@ export function BookDetailDialog({
               {showAllReaders && visibleReaders.length === 0 ? (
                 <p className="py-4 text-xs text-muted">No matching readers.</p>
               ) : null}
+              </div>
 
               {spaceId && book ? (
-                <BookOrganizationSection
-                  spaceId={spaceId}
-                  book={book}
-                  canEditBooks={canEditBooks}
-                  collections={collections}
-                  onBookUpdated={onBookUpdated}
-                  onCollectionsChange={onCollectionsChange}
-                />
+                <div hidden={zone2Tab !== "reviews"}>
+                  <BookReviewsSection
+                    spaceId={spaceId}
+                    bookId={book.id}
+                    currentUserId={currentUserId}
+                    onOpenPortfolio={onOpenPortfolio}
+                  />
+                </div>
               ) : null}
 
               {spaceId && book ? (
-                <BookReviewsSection
-                  spaceId={spaceId}
-                  bookId={book.id}
-                  currentUserId={currentUserId}
-                  onOpenPortfolio={onOpenPortfolio}
-                />
-              ) : null}
-
-              {spaceId && book ? (
-                <BookDiscussionsSection
-                  spaceId={spaceId}
-                  bookId={book.id}
-                  editionId={edition?.id ?? null}
-                  chapters={(edition?.chapters ?? []).map((chapter) => ({
-                    id: chapter.id,
-                    title: chapter.title,
-                    position: chapter.position,
-                    checked: checkedSet.has(chapter.id),
-                  }))}
-                  currentUserId={currentUserId}
-                  isOwner={Boolean(currentUserId && membersById[currentUserId]?.is_owner)}
-                  onCommentCountsChange={setCommentCounts}
-                />
+                <div hidden={zone2Tab !== "discussions"}>
+                  <BookDiscussionsSection
+                    spaceId={spaceId}
+                    bookId={book.id}
+                    editionId={edition?.id ?? null}
+                    chapters={(edition?.chapters ?? []).map((chapter) => ({
+                      id: chapter.id,
+                      title: chapter.title,
+                      position: chapter.position,
+                      checked: checkedSet.has(chapter.id),
+                    }))}
+                    currentUserId={currentUserId}
+                    isOwner={Boolean(currentUserId && membersById[currentUserId]?.is_owner)}
+                    onCommentCountsChange={setCommentCounts}
+                  />
+                </div>
               ) : null}
             </section>
 
@@ -2778,21 +2830,6 @@ export function BookDetailDialog({
                     : "max-lg:sticky max-lg:top-13 max-lg:z-10 max-lg:bg-canvas max-lg:pt-2",
                 )}
               >
-                <button
-                  type="button"
-                  aria-controls={circlePanelId}
-                  onClick={() => {
-                    selectMobileTab("circle");
-                    requestAnimationFrame(() => document.getElementById(circleTabId)?.focus());
-                  }}
-                  className="mb-2 inline-flex min-h-9 w-full items-center justify-between gap-2 rounded-lg border border-line bg-surface/80 px-2.5 text-xs font-semibold text-accent transition-colors hover:bg-accent/5 lg:hidden"
-                >
-                  <span>Reading Circle</span>
-                  <span className="inline-flex items-center gap-1 text-muted tabular-nums">
-                    {resolvedReaders.length} {resolvedReaders.length === 1 ? "reader" : "readers"}
-                    <ChevronRight size={14} aria-hidden="true" />
-                  </span>
-                </button>
                 {/* Line 1: Your bookmark + current chapter + tabular progress + ••• menu */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">

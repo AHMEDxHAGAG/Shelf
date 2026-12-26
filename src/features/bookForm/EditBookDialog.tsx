@@ -343,23 +343,31 @@ export function EditBookDialog({
           />
         </div>
 
-        <div>
-          <label htmlFor={workIdId} className="block text-sm font-medium text-ink">
-            Open Library work ID <span className="font-normal text-muted">(optional)</span>
-          </label>
-          <input
-            id={workIdId}
-            type="text"
-            value={olWorkId}
-            disabled={saving}
-            onChange={(event) => {
-              setOlWorkId(event.target.value);
-              clearIdentityConflicts();
-            }}
-            placeholder="e.g. OL45804W"
-            className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-          />
-        </div>
+        <details
+          open={Boolean(olWorkId.trim())}
+          className="rounded-lg border border-line/70 bg-canvas/35 px-3.5 py-2.5"
+        >
+          <summary className="cursor-pointer text-xs font-medium text-muted hover:text-ink">
+            Advanced catalog IDs
+          </summary>
+          <div className="mt-3">
+            <label htmlFor={workIdId} className="block text-sm font-medium text-ink">
+              Open Library work ID <span className="font-normal text-muted">(optional)</span>
+            </label>
+            <input
+              id={workIdId}
+              type="text"
+              value={olWorkId}
+              disabled={saving}
+              onChange={(event) => {
+                setOlWorkId(event.target.value);
+                clearIdentityConflicts();
+              }}
+              placeholder="e.g. OL45804W"
+              className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+            />
+          </div>
+        </details>
 
         {renderCoverPicker ? (
           <div>

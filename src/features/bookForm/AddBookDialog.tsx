@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ArrowLeft } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import {
@@ -425,7 +426,7 @@ export function AddBookDialog({
   return (
     <Dialog
       open={open}
-      onClose={mode === "manual" && renderSearchStep && !conflict ? () => setMode("search") : onClose}
+      onClose={onClose}
       title="Add a book"
       description={shelfTarget ? `Placing in ${shelfTarget.label}` : undefined}
       size="xl"
@@ -596,8 +597,8 @@ export function AddBookDialog({
           </div>
         ) : null}
 
-        {mode === "search" && renderSearchStep ? (
-          <div>
+        {renderSearchStep ? (
+          <div hidden={mode !== "search"}>
             {renderSearchStep({
               onSelectPrefill: handleSelectPrefill,
               onSwitchToManual: () => {
@@ -606,8 +607,29 @@ export function AddBookDialog({
               },
             })}
           </div>
-        ) : (
+        ) : null}
+
+        {mode === "manual" || !renderSearchStep ? (
           <form onSubmit={handleFormSubmit} noValidate className="space-y-5">
+            {renderSearchStep ? (
+              <div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={submitting}
+                  onClick={() => {
+                    setConflict(null);
+                    setError(null);
+                    setMode("search");
+                  }}
+                  className="-ml-2 text-xs text-muted hover:text-ink"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Back to search</span>
+                </Button>
+              </div>
+            ) : null}
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
                 <label htmlFor={titleId} className="block text-sm font-medium text-ink">
@@ -699,23 +721,6 @@ export function AddBookDialog({
               />
             </div>
 
-              <div>
-                <label htmlFor={workIdId} className="block text-sm font-medium text-ink">
-                  Open Library work ID <span className="font-normal text-muted">(optional)</span>
-                </label>
-                <input
-                  id={workIdId}
-                  type="text"
-                  value={olWorkId}
-                  onChange={(event) => {
-                    setOlWorkId(event.target.value);
-                    clearFieldFeedback();
-                  }}
-                  placeholder="e.g. OL45804W"
-                  className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-                />
-              </div>
-
               <div className="grid gap-4 sm:grid-cols-[1fr_9rem]">
                 <div>
                   <label htmlFor={editionLabelId} className="block text-sm font-medium text-ink">
@@ -756,22 +761,48 @@ export function AddBookDialog({
                 </div>
               </div>
 
-              <div>
-                <label htmlFor={olEditionIdId} className="block text-sm font-medium text-ink">
-                  Open Library edition ID <span className="font-normal text-muted">(optional)</span>
-                </label>
-                <input
-                  id={olEditionIdId}
-                  type="text"
-                  value={olEditionId}
-                  onChange={(event) => {
-                    setOlEditionId(event.target.value);
-                    clearFieldFeedback();
-                  }}
-                  placeholder="e.g. OL7353617M"
-                  className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-                />
-              </div>
+              <details
+                open={Boolean(olWorkId.trim() || olEditionId.trim())}
+                className="rounded-lg border border-line/70 bg-canvas/35 px-3.5 py-2.5"
+              >
+                <summary className="cursor-pointer text-xs font-medium text-muted hover:text-ink">
+                  Advanced catalog IDs
+                </summary>
+                <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor={workIdId} className="block text-sm font-medium text-ink">
+                      Open Library work ID <span className="font-normal text-muted">(optional)</span>
+                    </label>
+                    <input
+                      id={workIdId}
+                      type="text"
+                      value={olWorkId}
+                      onChange={(event) => {
+                        setOlWorkId(event.target.value);
+                        clearFieldFeedback();
+                      }}
+                      placeholder="e.g. OL45804W"
+                      className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor={olEditionIdId} className="block text-sm font-medium text-ink">
+                      Open Library edition ID <span className="font-normal text-muted">(optional)</span>
+                    </label>
+                    <input
+                      id={olEditionIdId}
+                      type="text"
+                      value={olEditionId}
+                      onChange={(event) => {
+                        setOlEditionId(event.target.value);
+                        clearFieldFeedback();
+                      }}
+                      placeholder="e.g. OL7353617M"
+                      className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                    />
+                  </div>
+                </div>
+              </details>
             </details>
 
             <ChapterEditor
@@ -813,7 +844,7 @@ export function AddBookDialog({
               </Button>
             </div>
           </form>
-        )}
+        ) : null}
       </div>
     </Dialog>
   );

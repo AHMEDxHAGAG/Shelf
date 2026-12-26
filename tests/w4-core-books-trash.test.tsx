@@ -673,7 +673,7 @@ describe("AddBookDialog ISBN handling", () => {
     expect((submittedBodies[0]?.edition as { isbn13: string | null }).isbn13).toBe("9780441172719");
 
     // 2. Going back and switching to manual mode clears stale prefill and keeps ISBN optional.
-    fireEvent.click(screen.getByRole("button", { name: /^close$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /back to search/i }));
     fireEvent.click(screen.getByRole("button", { name: "Manual Mode" }));
     expect(screen.getByLabelText(/isbn-10 or isbn-13/i)).toHaveValue("");
 

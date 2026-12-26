@@ -223,25 +223,31 @@ export function EditEditionModal({
           </div>
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label htmlFor={isbnId} className="block text-sm font-medium text-ink">
-              ISBN-10 or ISBN-13 <span className="font-normal text-muted">(optional)</span>
-            </label>
-            <input
-              id={isbnId}
-              type="text"
-              value={isbn13}
-              disabled={saving}
-              onChange={(event) => {
-                setIsbn13(event.target.value);
-                if (error) setError(null);
-              }}
-              className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-            />
-          </div>
+        <div>
+          <label htmlFor={isbnId} className="block text-sm font-medium text-ink">
+            ISBN-10 or ISBN-13 <span className="font-normal text-muted">(optional)</span>
+          </label>
+          <input
+            id={isbnId}
+            type="text"
+            value={isbn13}
+            disabled={saving}
+            onChange={(event) => {
+              setIsbn13(event.target.value);
+              if (error) setError(null);
+            }}
+            className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent sm:max-w-xs"
+          />
+        </div>
 
-          <div>
+        <details
+          open={Boolean(olEditionId.trim())}
+          className="rounded-lg border border-line/70 bg-canvas/35 px-3.5 py-2.5"
+        >
+          <summary className="cursor-pointer text-xs font-medium text-muted hover:text-ink">
+            Advanced catalog IDs
+          </summary>
+          <div className="mt-3">
             <label htmlFor={olEdId} className="block text-sm font-medium text-ink">
               Open Library edition ID <span className="font-normal text-muted">(optional)</span>
             </label>
@@ -258,7 +264,7 @@ export function EditEditionModal({
               className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
             />
           </div>
-        </div>
+        </details>
 
         <div className="flex flex-col-reverse gap-2 border-t border-line/80 pt-4 sm:flex-row sm:justify-end">
           <Button variant="secondary" onClick={onClose} disabled={saving}>

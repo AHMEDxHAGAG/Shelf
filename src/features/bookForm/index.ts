@@ -1,4 +1,3 @@
-export { ManualBookDialog, type ManualBookDialogProps } from "./ManualBookDialog";
 export {
   AddBookDialog,
   type AddBookCoverPickerHelpers,
