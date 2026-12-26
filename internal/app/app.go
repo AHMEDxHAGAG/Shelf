@@ -60,7 +60,7 @@ func DefaultRateLimitConfig() RateLimitConfig {
 		ChapterSuggest: httpx.RateLimitRule{Name: "chapter_suggest", Limit: 20, Window: time.Minute},
 		ProviderSearch: httpx.RateLimitRule{Name: "provider_search", Limit: 60, Window: time.Minute},
 		HeavyMutation:  httpx.RateLimitRule{Name: "heavy_mutation", Limit: 60, Window: time.Minute},
-		Presence:       httpx.RateLimitRule{Name: "presence", Limit: 180, Window: time.Minute},
+		Presence:       httpx.RateLimitRule{Name: "presence", Limit: 360, Window: time.Minute},
 		PresenceIP:     httpx.RateLimitRule{Name: "presence_ip", Limit: 6000, Window: time.Minute},
 		PdfRange:       httpx.RateLimitRule{Name: "pdf_range", Limit: 1200, Window: time.Minute},
 		PdfAnnotations: httpx.RateLimitRule{Name: "pdf_annotations", Limit: 120, Window: time.Minute},

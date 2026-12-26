@@ -43,7 +43,7 @@ func TestPresenceSharedWifiMemberBudgets(t *testing.T) {
 			}
 		}
 	}
-	for i := 0; i < 150; i++ {
+	for i := 0; i < DefaultRateLimitConfig().Presence.Limit; i++ {
 		reqFromIP(p, "GET", path+"/presence", "wifi01", "198.51.100.90", "")
 	}
 	rec := reqFromIP(p, "GET", path+"/presence", "wifi01", "198.51.100.91", "")

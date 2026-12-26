@@ -41,7 +41,10 @@ func TestRoomInteractionMembershipCooldownAndExpiry(t *testing.T) {
 	if roster().Message != nil {
 		t.Fatal("expired message visible")
 	}
-	p.expect("PUT", endpoint, "owner", 200, chat)
+	staleRec := p.expect("PUT", endpoint, "owner", 409, chat)
+	if !strings.Contains(staleRec.Body.String(), `"code":"stale_version"`) {
+		t.Fatalf("expected stale_version on fenced chat PUT, got %s", staleRec.Body.String())
+	}
 	if roster().Message != nil {
 		t.Fatal("stale message resurrected")
 	}

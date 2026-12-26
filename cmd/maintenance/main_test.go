@@ -571,3 +571,52 @@ func TestMaintenancePrunesProviderCacheAndAgedInvites(t *testing.T) {
 		}
 	}
 }
+
+func TestMaintenancePrunesExpiredPresenceLeases(t *testing.T) {
+	database, space := maintenanceDatabase(t)
+	ctx := t.Context()
+	up, err := migrations.Migrations.ReadFile("migrations/0018_live_library_presence.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(ctx, string(up)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := database.Exec(context.Background(), "DROP TABLE IF EXISTS shelf.presence_leases"); err != nil {
+			t.Error(err)
+		}
+	})
+
+	if _, err := database.Exec(ctx, `INSERT INTO shelf.presence_leases
+		(space_id, user_id, session_id, membership_joined_at, state, seq, updated_at, expires_at)
+		VALUES
+			($1, 'owner', 'active_session_000001', now() - interval '1 hour', 'browsing', 1, now(), now() + interval '40 seconds'),
+			($1, 'owner', 'recent_expired_000002', now() - interval '1 hour', 'browsing', 1, now() - interval '2 minutes', now() - interval '30 seconds'),
+			($1, 'owner', 'stale_expired_0000003', now() - interval '1 hour', 'browsing', 1, now() - interval '10 minutes', now() - interval '5 minutes')`,
+		space); err != nil {
+		t.Fatal(err)
+	}
+
+	count, err := countExpiredPresenceLeases(ctx, database)
+	if err != nil || count != 1 {
+		t.Fatalf("countExpiredPresenceLeases = %d, %v; want 1", count, err)
+	}
+	pruned, err := pruneExpiredPresenceLeases(ctx, database)
+	if err != nil || pruned != 1 {
+		t.Fatalf("pruneExpiredPresenceLeases = %d, %v; want 1", pruned, err)
+	}
+	for _, tc := range []struct {
+		sid  string
+		want bool
+	}{
+		{"active_session_000001", true},
+		{"recent_expired_000002", true},
+		{"stale_expired_0000003", false},
+	} {
+		var exists bool
+		if err := database.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM shelf.presence_leases WHERE session_id=$1)`, tc.sid).Scan(&exists); err != nil || exists != tc.want {
+			t.Errorf("lease %s exists=%v, want %v (err=%v)", tc.sid, exists, tc.want, err)
+		}
+	}
+}

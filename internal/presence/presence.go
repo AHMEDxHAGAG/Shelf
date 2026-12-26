@@ -235,7 +235,7 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 		}
 
 		// Upsert caller's tab lease with monotonic seq protection against delayed retries.
-		if _, err := tx.Exec(ctx, `INSERT INTO shelf.presence_leases
+		tag, err := tx.Exec(ctx, `INSERT INTO shelf.presence_leases
 				(space_id, user_id, session_id, membership_joined_at, state, seq, updated_at, expires_at, pose, message, message_at)
 			VALUES ($1, $2, $3, $4, $5, $6, now(), now() + make_interval(secs => $7), $8, $9, CASE WHEN $9::text IS NOT NULL THEN now() END)
 			ON CONFLICT (space_id, user_id, session_id) DO UPDATE
@@ -251,8 +251,16 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 			WHERE shelf.presence_leases.expires_at > shelf.presence_leases.updated_at
 				AND shelf.presence_leases.membership_joined_at = EXCLUDED.membership_joined_at
 				AND EXCLUDED.seq > shelf.presence_leases.seq`,
-			spaceID, sub, sessionID, member.JoinedAt, input.State, *input.Seq, LeaseTTLSeconds, pose, input.Message); err != nil {
+			spaceID, sub, sessionID, member.JoinedAt, input.State, *input.Seq, LeaseTTLSeconds, pose, input.Message)
+		if err != nil {
 			return err
+		}
+		if input.Message != nil && tag.RowsAffected() == 0 {
+			return &httpx.Error{
+				Status:  http.StatusConflict,
+				Code:    "stale_version",
+				Message: "Your room session changed. Please retry sending your message.",
+			}
 		}
 
 		// Cap active sessions per user in this space (keep newest N sessions).

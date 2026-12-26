@@ -133,8 +133,29 @@ export function useRoomPresence({
       let poseTimer: number | undefined;
       let pollFailures = 0;
       let lastPutAt = 0;
+      let lastSnapshotAt = 0;
       let seq = 0;
       let chain = Promise.resolve(false);
+      let channel: BroadcastChannel | null = null;
+      try {
+        if (typeof BroadcastChannel !== "undefined") {
+          channel = new BroadcastChannel(`shelf-presence:${spaceId}`);
+          channel.onmessage = (event: MessageEvent) => {
+            if (!current()) return;
+            const payload = event.data as
+              | { type?: string; sender?: string; snapshot?: PresenceSnapshot; at?: number }
+              | null;
+            if (!payload || payload.type !== "snapshot" || payload.sender === sessionId || !payload.snapshot) {
+              return;
+            }
+            lastSnapshotAt = typeof payload.at === "number" ? payload.at : Date.now();
+            pollFailures = 0;
+            accept(payload.snapshot);
+          };
+        }
+      } catch {
+        channel = null;
+      }
 
       function stop(release: boolean) {
         if (controller.signal.aborted) return;
@@ -143,6 +164,12 @@ export function useRoomPresence({
         window.clearTimeout(heartbeatTimer);
         window.clearTimeout(pollTimer);
         window.clearTimeout(poseTimer);
+        try {
+          channel?.close();
+        } catch {
+          // Ignore channel close errors.
+        }
+        channel = null;
         if (release) {
           void api.DELETE("/spaces/{spaceId}/presence/{sessionId}", {
             params: { path: { spaceId, sessionId } },
@@ -162,10 +189,23 @@ export function useRoomPresence({
         return true;
       }
 
-      function accept(data: PresenceSnapshot) {
+      function accept(data: PresenceSnapshot, broadcast = false) {
         setRoster(data.members);
         setServerTime(data.server_time);
         setStatus("live");
+        if (broadcast) {
+          lastSnapshotAt = Date.now();
+          try {
+            channel?.postMessage({
+              type: "snapshot",
+              sender: sessionId,
+              snapshot: data,
+              at: lastSnapshotAt,
+            });
+          } catch {
+            // Ignore closed/unsupported BroadcastChannel.
+          }
+        }
       }
 
       function scheduleHeartbeat() {
@@ -190,13 +230,15 @@ export function useRoomPresence({
             });
             if (!current() || !data) return false;
             lastPutAt = Date.now();
-            accept(data);
+            accept(data, true);
             return true;
           } catch (cause) {
             if (!current() || terminal(cause)) return false;
             if (cause instanceof ApiError && cause.status === 429) {
               // Retry state and the latest pose, never replay a chat message.
               putAfter = Date.now() + retryDelay(cause);
+            } else if (cause instanceof ApiError && cause.status === 409) {
+              // Stale fenced chat PUT — preserve draft and keep room live.
             } else {
               setStatus("unavailable");
             }
@@ -227,13 +269,14 @@ export function useRoomPresence({
           if (!current() || !isDocumentVisible()) return;
           const pollSeq = seq;
           try {
-            if (Date.now() - lastPutAt < 1000) return;
+            const now = Date.now();
+            if (now - lastPutAt < 1000 || now - lastSnapshotAt < ROSTER_POLL_BASE_MS) return;
             const { data } = await api.GET("/spaces/{spaceId}/presence", {
               params: { path: { spaceId } }, signal: signal(),
             });
             if (!current() || pollSeq !== seq || !data) return;
             pollFailures = 0;
-            accept(data);
+            accept(data, true);
           } catch (cause) {
             if (!current() || terminal(cause)) return;
             if (cause instanceof ApiError && cause.status === 429) {

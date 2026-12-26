@@ -109,9 +109,10 @@ func run(ctx context.Context, opts options) error {
 		expiredTrash, trashErr := countExpiredTrash(ctx, database, opts.trashRetention)
 		expiredCache, cacheErr := countExpiredProviderCache(ctx, database, opts.providerCacheRetention)
 		agedInvites, inviteErr := countAgedInvites(ctx, database, opts.inviteRetention)
-		log.Printf("DRY RUN: would purge %d expired trashed book(s), %d expired provider_cache row(s), and %d aged expired/revoked invite(s)",
-			expiredTrash, expiredCache, agedInvites)
-		return errors.Join(trashErr, cacheErr, inviteErr)
+		expiredLeases, leaseErr := countExpiredPresenceLeases(ctx, database)
+		log.Printf("DRY RUN: would purge %d expired trashed book(s), %d expired provider_cache row(s), %d aged expired/revoked invite(s), and %d expired presence lease(s)",
+			expiredTrash, expiredCache, agedInvites, expiredLeases)
+		return errors.Join(trashErr, cacheErr, inviteErr, leaseErr)
 	}
 
 	blob := covers.NewBlobClient(os.Getenv("BLOB_READ_WRITE_TOKEN"), os.Getenv("BLOB_PUBLIC_HOST"))
@@ -121,6 +122,7 @@ func run(ctx context.Context, opts options) error {
 	purgedTrash, trashErr := purgeExpiredTrash(ctx, database, opts.trashRetention)
 	prunedCache, cacheErr := pruneProviderCache(ctx, database, opts.providerCacheRetention)
 	prunedInvites, inviteErr := pruneAgedInvites(ctx, database, opts.inviteRetention)
+	prunedLeases, leaseErr := pruneExpiredPresenceLeases(ctx, database)
 	reconciled, reconcileErr := cleanCoverAttempts(ctx, database, blob.DeletePath)
 	removed, orphanErr := cleanOrphanCovers(ctx, database, blob)
 
@@ -134,9 +136,9 @@ func run(ctx context.Context, opts options) error {
 			pdfCleaned, pdfErr = pdfs.CleanExpired(ctx, database, pdfStorage.Delete)
 		}
 	}
-	log.Printf("Purged %d expired trashed book(s), pruned %d expired provider_cache row(s), pruned %d aged invite(s), reconciled %d cover upload intent(s), removed %d orphaned cover(s), and cleaned %d private PDF attempt(s)",
-		purgedTrash, prunedCache, prunedInvites, reconciled, removed, pdfCleaned)
-	return errors.Join(trashErr, cacheErr, inviteErr, reconcileErr, orphanErr, pdfErr)
+	log.Printf("Purged %d expired trashed book(s), pruned %d expired provider_cache row(s), pruned %d aged invite(s), pruned %d expired presence lease(s), reconciled %d cover upload intent(s), removed %d orphaned cover(s), and cleaned %d private PDF attempt(s)",
+		purgedTrash, prunedCache, prunedInvites, prunedLeases, reconciled, removed, pdfCleaned)
+	return errors.Join(trashErr, cacheErr, inviteErr, leaseErr, reconcileErr, orphanErr, pdfErr)
 }
 
 func boolFromEnv(name string, defaultValue bool) (bool, error) {
@@ -288,6 +290,41 @@ func pruneAgedInvites(ctx context.Context, database *db.DB, retention time.Durat
 		DELETE FROM shelf.invites i
 		USING doomed d
 		WHERE i.id = d.id`, secs, pruneBatchSize)
+		cancel()
+		if err != nil {
+			return total, err
+		}
+		n := tag.RowsAffected()
+		total += n
+		if n < pruneBatchSize || ctx.Err() != nil {
+			return total, ctx.Err()
+		}
+	}
+}
+
+func countExpiredPresenceLeases(ctx context.Context, database *db.DB) (int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, db.Timeout)
+	defer cancel()
+	var count int64
+	err := database.QueryRow(ctx, `SELECT count(*) FROM shelf.presence_leases
+		WHERE expires_at <= clock_timestamp() - interval '2 minutes'`).Scan(&count)
+	return count, err
+}
+
+func pruneExpiredPresenceLeases(ctx context.Context, database *db.DB) (int64, error) {
+	var total int64
+	for {
+		batchCtx, cancel := context.WithTimeout(ctx, db.Timeout)
+		tag, err := database.Exec(batchCtx, `WITH doomed AS (
+			SELECT ctid FROM shelf.presence_leases
+			WHERE expires_at <= clock_timestamp() - interval '2 minutes'
+			ORDER BY expires_at
+			LIMIT $1
+			FOR UPDATE SKIP LOCKED
+		)
+		DELETE FROM shelf.presence_leases l
+		USING doomed d
+		WHERE l.ctid = d.ctid`, pruneBatchSize)
 		cancel()
 		if err != nil {
 			return total, err
