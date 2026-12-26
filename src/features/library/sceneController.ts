@@ -176,6 +176,9 @@ export class LibrarySceneController {
     this.renderer.domElement.className = "library-webgl-canvas";
     this.renderer.domElement.setAttribute("aria-hidden", "true");
     this.container.appendChild(this.renderer.domElement);
+    this.bookRenderer.setMaxAnisotropy(
+      Math.min(8, this.renderer.capabilities.getMaxAnisotropy()),
+    );
 
     this.disposeSky = atmosphere(this.scene);
 

@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
 import { interior, readingCamera } from "@/features/library/atmosphere";
+import { LibraryBookRenderer } from "@/features/library/bookRenderer";
+import { buildLibraryCatalogLayout } from "@/features/library/layout";
 import { validateRoomManifest } from "@/features/library/manifest";
 import { direction, RoomWalk, seatPose } from "@/features/library/navigation";
 import { RoomControls } from "@/features/library/roomControls";
@@ -177,4 +179,74 @@ it("always picks an unoccupied windsor desk chair for first-person reading even 
     controls.dispose();
     host.remove();
   }
+});
+
+it("swings hovered 3D books out toward the viewer with lit PBR covers and typographic fallback", () => {
+  const layout = buildLibraryCatalogLayout(
+    [
+      {
+        id: "b1",
+        title: "Invisible Cities",
+        author: "Italo Calvino",
+        cover: null,
+        version: "1",
+        readers: [],
+      },
+    ],
+    manifest,
+  );
+  const placement = layout.placements[0];
+  expect(placement).toBeDefined();
+
+  const renderer = new LibraryBookRenderer();
+  renderer.setMaxAnisotropy(8);
+  renderer.setPlacements([placement!], null);
+
+  const beforeMatrix = new THREE.Matrix4();
+  renderer.pickTarget.getMatrixAt(0, beforeMatrix);
+  const beforePos = new THREE.Vector3();
+  const beforeQuat = new THREE.Quaternion();
+  const beforeScale = new THREE.Vector3();
+  beforeMatrix.decompose(beforePos, beforeQuat, beforeScale);
+
+  renderer.setHighlightState({
+    hoveredBookId: "b1",
+    focusedBookId: null,
+    focusedBayId: placement!.address.bayId,
+  });
+  renderer.animate(0.5, true);
+
+  const afterMatrix = new THREE.Matrix4();
+  renderer.pickTarget.getMatrixAt(0, afterMatrix);
+  const afterPos = new THREE.Vector3();
+  const afterQuat = new THREE.Quaternion();
+  const afterScale = new THREE.Vector3();
+  afterMatrix.decompose(afterPos, afterQuat, afterScale);
+
+  // Pulled forward clear of neighbors and rotated smoothly toward the camera
+  expect(afterPos.distanceTo(beforePos)).toBeGreaterThan(placement!.depth * 0.65);
+  expect(beforeQuat.angleTo(afterQuat)).toBeGreaterThan(THREE.MathUtils.degToRad(35));
+
+  // Front cover uses lit PBR MeshStandardMaterial with typographic fallback & high anisotropy
+  const coverMesh = renderer.group.children.find(
+    (child): child is THREE.Mesh => child instanceof THREE.Mesh && child.geometry instanceof THREE.PlaneGeometry && !child.name.startsWith("SpineLabel_"),
+  );
+  expect(coverMesh).toBeDefined();
+  expect(coverMesh!.visible).toBe(true);
+  expect(coverMesh!.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+  const coverMat = coverMesh!.material as THREE.MeshStandardMaterial;
+  expect(coverMat.toneMapped).toBe(true);
+  expect(coverMat.map).not.toBeNull();
+  expect(coverMat.map!.anisotropy).toBe(8);
+  expect(coverMat.map!.minFilter).toBe(THREE.LinearMipmapLinearFilter);
+
+  // Spine overlay also uses lit PBR MeshStandardMaterial
+  const spineMesh = renderer.group.children.find(
+    (child): child is THREE.Mesh => child instanceof THREE.Mesh && child.name === "SpineLabel_b1",
+  );
+  expect(spineMesh).toBeDefined();
+  expect(spineMesh!.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+  expect((spineMesh!.material as THREE.MeshStandardMaterial).toneMapped).toBe(true);
+
+  renderer.dispose();
 });
