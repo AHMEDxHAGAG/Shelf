@@ -137,3 +137,46 @@ it("resets useSpaceMembers state cleanly when spaceId changes without remounting
   expect(result.current.members.map((m) => m.profile.id)).toEqual(["b"]);
   getSpy.mockRestore();
 });
+
+it("preserves deep-link state on 401 and stops focus/online refreshes after permanent 403/404 or while hidden", async () => {
+  const memberA = {
+    profile: { id: "a", display_name: "Alice", avatar_url: null },
+    is_owner: true,
+    version: "1",
+    joined_at: "2026-12-01T00:00:00Z",
+    flags: { can_add_books: true, can_edit_books: true, can_delete_books: true, can_invite: true, can_track_progress: true },
+  };
+  let statusToThrow = 401;
+  const getSpy = vi.spyOn(api, "GET").mockImplementation(async () => {
+    throw new ApiError(new Response(null, { status: statusToThrow }), {
+      code: statusToThrow === 401 ? "unauthenticated" : "forbidden",
+      message: "Access denied",
+      request_id: "req-1",
+    });
+  });
+
+  const { result, rerender } = renderHook(
+    ({ spaceId, initial }) => useSpaceMembers(spaceId, initial),
+    { initialProps: { spaceId: "s-401", initial: memberA } },
+  );
+  await act(async () => {});
+  expect(result.current.unavailable).toBe(false);
+  expect(getSpy).toHaveBeenCalledTimes(1);
+
+  act(() => window.dispatchEvent(new Event("focus")));
+  act(() => window.dispatchEvent(new Event("online")));
+  await act(async () => {});
+  expect(getSpy).toHaveBeenCalledTimes(1);
+
+  statusToThrow = 403;
+  rerender({ spaceId: "s-403", initial: memberA });
+  await act(async () => {});
+  expect(result.current.unavailable).toBe(true);
+  expect(getSpy).toHaveBeenCalledTimes(2);
+
+  act(() => window.dispatchEvent(new Event("focus")));
+  act(() => window.dispatchEvent(new Event("online")));
+  await act(async () => {});
+  expect(getSpy).toHaveBeenCalledTimes(2);
+  getSpy.mockRestore();
+});

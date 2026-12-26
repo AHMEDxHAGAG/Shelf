@@ -2,7 +2,6 @@ import {
   createContext,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -335,9 +334,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
         throw new Error("Profile sync returned an empty response");
       }
 
-      if (syncedProfile.id !== expectedSubject) {
-        confirmSession(syncedProfile.id, generation, retryOnSubjectMismatch);
-      }
+      confirmSession(syncedProfile.id, generation, retryOnSubjectMismatch);
       setSessionGeneration(generation);
       setProfile(syncedProfile);
       setAccountInfo({
@@ -393,10 +390,6 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       activeAbortRef.current?.abort();
     };
   }, [hydrateSession]);
-
-  useLayoutEffect(() => {
-    if (status === "authenticated" && profile) confirmSession(profile.id, sessionGeneration);
-  }, [status, profile, sessionGeneration]);
 
   useEffect(() => {
     const restore = (event: PageTransitionEvent) => {

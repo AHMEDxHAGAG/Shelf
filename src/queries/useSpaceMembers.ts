@@ -18,12 +18,14 @@ export function useSpaceMembers(spaceId: string, initialMember: Member) {
   }));
   const current = useRef<AbortController>(null);
   const initialMemberRef = useRef(initialMember);
+  const disposedRef = useRef(false);
 
   useEffect(() => {
     initialMemberRef.current = initialMember;
   }, [initialMember]);
 
   useEffect(() => {
+    disposedRef.current = false;
     setState((prev) => prev.spaceId === spaceId ? prev : {
       spaceId,
       members: [initialMemberRef.current],
@@ -33,6 +35,7 @@ export function useSpaceMembers(spaceId: string, initialMember: Member) {
   }, [spaceId]);
 
   const refresh = useCallback(async () => {
+    if (disposedRef.current) return;
     current.current?.abort();
     const controller = new AbortController();
     current.current = controller;
@@ -47,7 +50,12 @@ export function useSpaceMembers(spaceId: string, initialMember: Member) {
       }
     } catch (cause) {
       if (controller.signal.aborted) return;
-      if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        disposedRef.current = true;
+        return;
+      }
+      if (cause instanceof ApiError && (cause.status === 403 || cause.status === 404)) {
+        disposedRef.current = true;
         setState({
           spaceId,
           members: [],
@@ -64,13 +72,18 @@ export function useSpaceMembers(spaceId: string, initialMember: Member) {
   }, [spaceId]);
 
   useEffect(() => {
+    disposedRef.current = false;
     void refresh();
-    window.addEventListener("focus", refresh);
-    window.addEventListener("online", refresh);
+    const onActiveRefresh = () => {
+      if (disposedRef.current || document.visibilityState === "hidden") return;
+      void refresh();
+    };
+    window.addEventListener("focus", onActiveRefresh);
+    window.addEventListener("online", onActiveRefresh);
     return () => {
       current.current?.abort();
-      window.removeEventListener("focus", refresh);
-      window.removeEventListener("online", refresh);
+      window.removeEventListener("focus", onActiveRefresh);
+      window.removeEventListener("online", onActiveRefresh);
     };
   }, [refresh]);
 
