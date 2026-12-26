@@ -11,6 +11,13 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return false;
 }
 
+export function hasKeyboardOverlay(includeSheets = true): boolean {
+  return Boolean(document.querySelector(
+    'dialog[open], [aria-modal="true"], [role="listbox"], [role="menu"]' +
+      (includeSheets ? ', .library-sheet, .library-chat' : ''),
+  ));
+}
+
 export interface GlobalShortcutHandlers {
   enabled: boolean;
   browsing: boolean;
@@ -35,14 +42,13 @@ export function useGlobalShortcuts({
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.repeat) return;
-      if (isEditableTarget(event.target)) return;
+      if (!browsing || isEditableTarget(event.target) || hasKeyboardOverlay()) return;
 
       const key = event.key;
       const lower = key.toLowerCase();
 
       // Cmd/Ctrl+K to focus search while browsing
       if ((event.metaKey || event.ctrlKey) && !event.altKey && lower === "k") {
-        if (!browsing) return;
         event.preventDefault();
         onFocusSearch();
         return;
@@ -56,8 +62,6 @@ export function useGlobalShortcuts({
         onToggleHelp();
         return;
       }
-
-      if (!browsing) return;
 
       if (key === "/" && !event.shiftKey) {
         event.preventDefault();

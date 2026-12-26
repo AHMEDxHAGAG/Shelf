@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { isEditableTarget } from "@/features/shortcuts/useGlobalShortcuts";
+import { hasKeyboardOverlay, isEditableTarget } from "@/features/shortcuts/useGlobalShortcuts";
 import { RoomWalk, movementKeys, type RoomPose } from "./navigation";
 import type { RoomManifest, SeatAnchor } from "./manifest";
 import type { LibraryReaderManager } from "./readerManager";
@@ -41,7 +41,7 @@ export class RoomControls {
     this.prompt.hidden = true;
     this.prompt.onclick = () => this.toggleSeat();
     host.append(this.prompt);
-    window.addEventListener("keydown", this.down, true);
+    window.addEventListener("keydown", this.down);
     window.addEventListener("keyup", this.up);
     window.addEventListener("blur", this.clear);
     document.addEventListener("focusin", this.focus);
@@ -69,7 +69,7 @@ export class RoomControls {
       e.ctrlKey ||
       e.isComposing ||
       isEditableTarget(e.target) ||
-      document.querySelector('dialog[open], [aria-modal="true"]')
+      hasKeyboardOverlay()
     )
       return;
     if (movementKeys.has(e.code)) {
@@ -242,7 +242,7 @@ export class RoomControls {
   dispose() {
     this.prompt.remove();
     for (const el of this.bubbles.values()) el.remove();
-    window.removeEventListener("keydown", this.down, true);
+    window.removeEventListener("keydown", this.down);
     window.removeEventListener("keyup", this.up);
     window.removeEventListener("blur", this.clear);
     document.removeEventListener("focusin", this.focus);

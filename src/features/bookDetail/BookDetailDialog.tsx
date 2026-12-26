@@ -1630,6 +1630,30 @@ export function BookDetailDialog({
     }
   }
 
+  useEffect(() => {
+    if (!open || inLibrary) return;
+    function onEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented || event.repeat ||
+          document.querySelector('[role="listbox"], dialog[open], [aria-modal="true"]')) return;
+      event.preventDefault();
+      if (manageMenuOpen) {
+        setManageMenuOpen(false);
+        manageSummaryRef.current?.focus();
+      } else if (bookmarkMenuOpen) {
+        setBookmarkMenuOpen(false);
+        bookmarkMenuButtonRef.current?.focus();
+      } else if (pendingBackwardJump) {
+        setPendingBackwardJump(null);
+      } else if (previewedReaderId) {
+        setPreviewedReaderId(null);
+      } else {
+        onClose();
+      }
+    }
+    document.addEventListener("keydown", onEscape);
+    return () => document.removeEventListener("keydown", onEscape);
+  }, [open, inLibrary, manageMenuOpen, bookmarkMenuOpen, pendingBackwardJump, previewedReaderId, onClose]);
+
   if (!open) return null;
 
   const trimmedDescription = book?.description?.trim() ?? "";
@@ -1834,39 +1858,6 @@ export function BookDetailDialog({
         tabIndex={-1}
         aria-labelledby={titleId}
         aria-describedby={book ? authorId : undefined}
-        onKeyDown={(event) => {
-          if (event.key !== "Escape" || event.defaultPrevented) return;
-          if (manageMenuOpen) {
-            event.preventDefault();
-            event.stopPropagation();
-            setManageMenuOpen(false);
-            manageSummaryRef.current?.focus();
-            return;
-          }
-          if (bookmarkMenuOpen) {
-            event.preventDefault();
-            event.stopPropagation();
-            setBookmarkMenuOpen(false);
-            bookmarkMenuButtonRef.current?.focus();
-            return;
-          }
-          if (pendingBackwardJump) {
-            event.preventDefault();
-            event.stopPropagation();
-            setPendingBackwardJump(null);
-            return;
-          }
-          if (previewedReaderId) {
-            event.preventDefault();
-            event.stopPropagation();
-            setPreviewedReaderId(null);
-            return;
-          }
-          if (!addEditionOpen && !editEditionOpen && !deleteEditionOpen && !deleteOpen && !stopTrackingOpen) {
-            event.stopPropagation();
-            onClose();
-          }
-        }}
         className="reading-page reading-desk-viewport w-full pb-8 focus:outline-none focus-visible:outline-none lg:flex lg:flex-col lg:pb-0"
       >
         {/* Top Utility Strip */}

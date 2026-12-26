@@ -1,3 +1,4 @@
+import { hasKeyboardOverlay, isEditableTarget } from "@/features/shortcuts/useGlobalShortcuts";
 import {
   Suspense,
   lazy,
@@ -251,7 +252,10 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     if (!readingBookId) return;
     presence.startManualReading();
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector('[aria-modal="true"], dialog[open]')) leaveDesk();
+      if (event.key !== "Escape" || event.defaultPrevented || event.repeat ||
+          isEditableTarget(event.target) || hasKeyboardOverlay()) return;
+      event.preventDefault();
+      leaveDesk();
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -332,7 +336,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   useEffect(() => {
     if (!browsing || !activeSheet) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented && !e.repeat && !hasKeyboardOverlay(false)) {
+        e.preventDefault();
         e.stopPropagation();
         setActiveSheet(null);
         setSelectedReaderId(null);
@@ -769,7 +774,6 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               size="sm"
               variant="primary"
               aria-label="Add Book"
-              aria-keyshortcuts="a"
               onClick={onOpenAdd}
               className="library-desktop-only min-h-[2.35rem] rounded-[0.65rem] px-3 text-xs font-semibold shadow-md"
             >

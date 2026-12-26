@@ -285,7 +285,7 @@ describe("document.title formatting", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Open" }));
     await waitFor(() => expect(document.title).toBe("Dune · Reading Group — Shelf"));
 
-    fireEvent.keyDown(screen.getByRole("region", { name: "Dune" }), { key: "Escape" });
+    fireEvent.keyDown(document.body, { key: "Escape" });
     await waitFor(() => expect(document.title).toBe("Reading Group — Shelf"));
 
     fireEvent.click(screen.getByRole("button", { name: "More library tools" }));
@@ -427,6 +427,15 @@ describe("Global keyboard shortcuts", () => {
 
     fireEvent.keyDown(document.body, { key: "?", shiftKey: true });
     expect(onToggleHelp).toHaveBeenCalledTimes(1);
+
+    for (const props of [{ role: "listbox" }, { "aria-modal": "true" }, { class: "library-sheet" }]) {
+      const overlay = document.createElement("div");
+      for (const [name, value] of Object.entries(props)) overlay.setAttribute(name, value);
+      document.body.appendChild(overlay);
+      fireEvent.keyDown(document.body, { key: "?" });
+      fireEvent.keyDown(document.body, { key: "v" });
+      overlay.remove();
+    }
 
     // Ignored when typing in input, textarea, select, or contenteditable
     for (const el of [

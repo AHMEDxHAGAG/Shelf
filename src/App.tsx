@@ -1042,8 +1042,8 @@ function SpaceWorkspace({
 
   useGlobalShortcuts({
     enabled: !lostAccess && !roomBook,
-    browsing: browsing && !shortcutsOpen,
-    canAddBooks: flags.can_add_books,
+    browsing: browsing && !shortcutsOpen && !settings,
+    canAddBooks: indexView && flags.can_add_books,
     onFocusSearch: () => {
       if (!indexView) {
         setFindOpenSignal((n) => n + 1);
@@ -1073,7 +1073,9 @@ function SpaceWorkspace({
       }
     }
     function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || document.querySelector('[aria-modal="true"], dialog[open], [role="listbox"]')) return;
       if (event.key === "Escape") {
+        event.preventDefault();
         setSettings(false);
         manageButtonRef.current?.focus();
         return;
