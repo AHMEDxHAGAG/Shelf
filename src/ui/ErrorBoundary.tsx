@@ -1,3 +1,4 @@
+import { StandaloneHeader } from "@/ui/StandaloneHeader";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { Button } from "./Button";
@@ -46,6 +47,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
         role="alert"
         className="flex min-h-dvh flex-col items-center justify-center bg-canvas px-6 py-16 text-center text-ink"
       >
+        <StandaloneHeader />
         <div className="w-full max-w-md space-y-5 rounded-2xl border border-line bg-surface p-8 shadow-[var(--shelf-shadow-md)] sm:p-10">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full border border-danger-border bg-danger-soft text-danger">
             <AlertTriangle className="h-6 w-6" aria-hidden="true" />

@@ -16,12 +16,15 @@ function chromeExecutable() {
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function renderBrowser({ url, html, width = 760, height = 500, screenshot }) {
+export async function renderBrowser(options) {
+  const [dom] = await renderBrowsers([options]);
+  return dom;
+}
+
+export async function renderBrowsers(fixtures) {
   const directory = mkdtempSync(join(tmpdir(), "shelf-browser-test-"));
   let child, socket;
   try {
-    if (html !== undefined) { const file = join(directory, "fixture.html"); writeFileSync(file, html); url = pathToFileURL(file).href; }
-    if (screenshot) mkdirSync(dirname(screenshot), { recursive: true });
     let stderr = "";
     const profile = join(directory, "profile");
     child = spawn(chromeExecutable(), [
@@ -38,6 +41,11 @@ export async function renderBrowser({ url, html, width = 760, height = 500, scre
     for (let attempt = 0; attempt < 300; attempt += 1) {
       if (spawnError) throw spawnError;
       if (child.exitCode !== null) throw new Error(`Chromium did not start: ${stderr}`);
+      const listening = stderr.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)(\/devtools\/browser\/[\w-]+)/);
+      if (listening) {
+        [, port, endpoint] = listening;
+        break;
+      }
       try {
         const lines = readFileSync(portFile, "utf8").trim().split(/\r?\n/);
         if (/^\d+$/.test(lines[0]) && lines[1]?.startsWith("/devtools/browser/")) { [port, endpoint] = lines; break; }
@@ -55,6 +63,15 @@ export async function renderBrowser({ url, html, width = 760, height = 500, scre
     let serial = 0;
     const pending = new Map();
     const diagnostics = [];
+    const disconnected = () => {
+      for (const call of pending.values()) {
+        clearTimeout(call.timer);
+        call.reject(new Error(`Chromium disconnected: ${stderr}`));
+      }
+      pending.clear();
+    };
+    socket.addEventListener("close", disconnected);
+    socket.addEventListener("error", disconnected);
     socket.addEventListener("message", (event) => {
       const message = JSON.parse(String(event.data));
       if (message.method === "Runtime.exceptionThrown") diagnostics.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text);
@@ -65,29 +82,41 @@ export async function renderBrowser({ url, html, width = 760, height = 500, scre
       if (message.error) call.reject(new Error(message.error.message)); else call.resolve(message.result);
     });
     const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+      if (socket.readyState !== WebSocket.OPEN) return reject(new Error(`Chromium unavailable: ${stderr}`));
       const id = ++serial;
-      const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Chromium timed out: ${method}\n${diagnostics.slice(-6).join("\n")}\n${stderr}`)); }, 10_000);
+      const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Chromium timed out: ${method}\n${diagnostics.slice(-6).join("\n")}\n${stderr}`)); }, 30_000);
       pending.set(id, { resolve, reject, timer }); socket.send(JSON.stringify({ id, method, params, sessionId }));
     });
-    const { targetId } = await send("Target.createTarget", { url: "about:blank" });
-    const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
-    await send("Runtime.enable", {}, sessionId);
-    await send("Network.enable", {}, sessionId);
-    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
-    await send("Page.navigate", { url }, sessionId);
-    let finished = false;
-    for (let attempt = 0; attempt < 150; attempt += 1) {
-      const result = await send("Runtime.evaluate", { expression: "Boolean(document.getElementById('browser-result'))", returnByValue: true, timeout: 5000 }, sessionId);
-      if (result.result.value) { finished = true; break; }
-      await pause(200);
+    const results = [];
+    for (let { url, html, width = 760, height = 500, screenshot } of fixtures) {
+      if (html !== undefined) {
+        const file = join(directory, "fixture.html");
+        writeFileSync(file, html);
+        url = pathToFileURL(file).href;
+      }
+      if (screenshot) mkdirSync(dirname(screenshot), { recursive: true });
+      const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+      const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+      await send("Runtime.enable", {}, sessionId);
+      await send("Network.enable", {}, sessionId);
+      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
+      await send("Page.navigate", { url }, sessionId);
+      let finished = false;
+      for (let attempt = 0; attempt < 150; attempt += 1) {
+        const result = await send("Runtime.evaluate", { expression: "Boolean(document.getElementById('browser-result'))", returnByValue: true, timeout: 5000 }, sessionId);
+        if (result.result.value) { finished = true; break; }
+        await pause(200);
+      }
+      const dom = await send("Runtime.evaluate", { expression: "document.documentElement.outerHTML", returnByValue: true }, sessionId);
+      if (!finished) throw new Error(`Browser fixture did not finish: ${dom.result.value.slice(-2000)}\n${stderr}`);
+      if (screenshot) {
+        const capture = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false }, sessionId);
+        writeFileSync(screenshot, Buffer.from(capture.data, "base64"));
+      }
+      results.push(dom.result.value);
+      await send("Target.closeTarget", { targetId });
     }
-    const dom = await send("Runtime.evaluate", { expression: "document.documentElement.outerHTML", returnByValue: true }, sessionId);
-    if (!finished) throw new Error(`Browser fixture did not finish: ${dom.result.value.slice(-2000)}\n${stderr}`);
-    if (screenshot) {
-      const capture = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false }, sessionId);
-      writeFileSync(screenshot, Buffer.from(capture.data, "base64"));
-    }
-    return dom.result.value;
+    return results;
   } finally {
     if (socket?.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ id: 1_000_000, method: "Browser.close" }));
@@ -115,15 +144,15 @@ export function browserResult(dom) {
   return JSON.parse(match[1].replaceAll("&amp;", "&").replaceAll("&gt;", ">").replaceAll("&lt;", "<"));
 }
 
-export async function startVite(port) {
-  const server = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", String(port), "--strictPort"], { stdio: "ignore", windowsHide: true });
-  const url = `http://127.0.0.1:${port}`;
+export async function startVite() {
+  const { createServer } = await import("vite");
+  const server = await createServer({ server: { host: "127.0.0.1", port: 0, open: false } });
   try {
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      if (server.exitCode !== null) throw new Error("Vite exited before the browser fixture started");
-      try { if ((await fetch(url)).ok) return { url, stop: () => server.kill() }; } catch {}
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
-    throw new Error("Timed out starting Vite for browser tests");
-  } catch (error) { server.kill(); throw error; }
+    await server.listen();
+    const { port } = server.httpServer.address();
+    return { url: `http://127.0.0.1:${port}`, stop: () => server.close() };
+  } catch (error) {
+    await server.close();
+    throw error;
+  }
 }

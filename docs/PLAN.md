@@ -36,7 +36,7 @@ New projects only — do **not** touch existing projects in either account.
 
 ## 2. Reference Codebase Reuse Plan
 
-All four reference directories live untracked in `/home/ahmed/Projects/Shelf`. Keep them **strictly untouched** and root-anchored in `.gitignore` and `.vercelignore`, excluded from Vite, tests, formatting, Go discovery, and deployment packaging. Never stage them.
+All four reference directories live untracked at the project root. Keep them **strictly untouched** and root-anchored in `.gitignore` and `.vercelignore`, excluded from Vite, tests, formatting, Go discovery, and deployment packaging. Never stage them.
 
 | Directory (Exact Disk Name) | Classification | License | What to Adapt / Use |
 | --- | --- | --- | --- |

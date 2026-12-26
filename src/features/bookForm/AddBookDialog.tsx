@@ -1,3 +1,4 @@
+import { Textarea } from "@/ui/Fields";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
 import { ApiError, api } from "@/api/client";
@@ -734,7 +735,7 @@ export function AddBookDialog({
               <label htmlFor={descriptionId} className="block text-sm font-medium text-ink">
                 Description <span className="font-normal text-muted">(optional)</span>
               </label>
-              <textarea
+              <Textarea
                 id={descriptionId}
                 rows={2}
                 value={description}
@@ -743,7 +744,7 @@ export function AddBookDialog({
                   if (error) setError(null);
                 }}
                 placeholder="Short synopsis or reading note"
-                className="mt-1.5 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-base text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                className="mt-1.5 w-full bg-canvas/50"
               />
             </div>
 

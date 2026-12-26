@@ -1,5 +1,6 @@
 import "./setup-jest-dom";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useCollections } from "@/features/collections/useCollections";
+import { cleanup, fireEvent, renderHook, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken, confirmSession, setAccessToken } from "@/api/client";
 import type { components } from "@/api/generated/schema";
@@ -141,6 +142,9 @@ describe("CollectionsDialogContent", () => {
     expect(onCollectionsChange.mock.calls[0]![0]).toHaveLength(2);
 
     fireEvent.click(screen.getByRole("button", { name: "Delete 2026 Book Club" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete 2026 Book Club" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
     await waitFor(() => expect(onCollectionsChange).toHaveBeenCalledTimes(2));
     expect(onCollectionsChange.mock.calls[1]![0]).toEqual([]);
   });
@@ -195,4 +199,21 @@ describe("BookOrganizationSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onBookUpdated).toHaveBeenCalled());
   });
+});
+
+it("keeps collections through failed revision refreshes and clears them on a space change", async () => {
+  const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse([sampleCollection]))
+    .mockRejectedValue(new Error("offline"));
+  vi.stubGlobal("fetch", fetchMock);
+  const { result, rerender } = renderHook(
+    ({ id, rev }) => useCollections(id, rev), { initialProps: { id: spaceId, rev: "1" } },
+  );
+  await waitFor(() => expect(result.current.collections).toEqual([sampleCollection]));
+  rerender({ id: spaceId, rev: "2" });
+  expect(result.current.collections).toEqual([sampleCollection]);
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  expect(result.current.collections).toEqual([sampleCollection]);
+  rerender({ id: "other", rev: "1" });
+  expect(result.current.collections).toEqual([]);
+  await waitFor(() => expect(result.current.loading).toBe(false));
 });

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { CarriedBook } from "@/features/library/carriedBook";
 import { roomLoader } from "@/features/library/roomLoader";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -81,7 +82,7 @@ it("uses the same visibility and depth checks for book hover and reader/book cli
     callbacks, bookRenderer: books, readerManager: manager, roomRoot: room,
     activeCamera: camera, raycaster: new THREE.Raycaster(), pointerNdc: new THREE.Vector2(),
     focusedBayId: p.address.bayId, hoveredBookId: null, focusedBookId: null, activePointerId: null,
-    pickVolumesGroup: new THREE.Group(),
+    fingers: new Map(), pickVolumesGroup: new THREE.Group(),
   });
   controller["getBookScreenRect"] = () => null;
   const event = { clientX: 50, clientY: 50, pointerType: "mouse" } as PointerEvent;
@@ -202,4 +203,58 @@ it("places a full room of readers at distinct seats and stands across both floor
   } finally {
     manager.dispose();
   }
+});
+
+it("anchors pinch zoom on the touched book, recovers from a third finger and never taps on release", () => {
+  const controller = Object.create(LibrarySceneController.prototype) as LibrarySceneController;
+  const camera = new THREE.PerspectiveCamera(45, .5);
+  const handleTap = vi.fn();
+  Object.assign(controller, {
+    renderer: { domElement: { getBoundingClientRect: () => ({ left: 10, top: 50, width: 400, height: 800 }) } },
+    container: { clientWidth: 400, clientHeight: 800 },
+    focusedBayId: "bay", bottomInsetPx: 200, rightInsetPx: 0, currentFov: 45,
+    activeCamera: camera, carryCamera: new THREE.PerspectiveCamera(), handleTap,
+    fingers: new Map(), zoomOffset: new THREE.Vector2(),
+  });
+  controller["updateCameraProjection"]();
+  const finger = (pointerId: number, clientX: number) =>
+    ({ pointerType: "touch", button: 0, pointerId, clientX, clientY: 310 } as PointerEvent);
+  const target = new THREE.Vector3(-.5, .35, 0).unproject(camera);
+  controller["handlePointerDown"](finger(1, 80));
+  controller["handlePointerDown"](finger(2, 140));
+  controller["handlePointerDown"](finger(3, 170));
+  controller["handlePointerCancel"](finger(3, 170));
+  controller["handlePointerMove"](finger(1, 50));
+  controller["handlePointerMove"](finger(2, 170));
+  expect(camera.zoom).toBeCloseTo(2);
+  expect(target.clone().project(camera).x).toBeCloseTo(-.5);
+  expect(target.clone().project(camera).y).toBeCloseTo(.35);
+  controller["handlePointerMove"](finger(2, 350));
+  expect(camera.zoom).toBe(2.5);
+  controller["handlePointerMove"](finger(2, 60));
+  expect(camera.zoom).toBe(1);
+  expect(target.project(camera).x).toBeCloseTo(-.5);
+  controller["handlePointerUp"](finger(2, 60));
+  controller["handlePointerUp"](finger(1, 50));
+  expect(handleTap).not.toHaveBeenCalled();
+  controller["handlePointerDown"](finger(4, 90));
+  controller["handlePointerUp"](finger(4, 90));
+  expect(handleTap).toHaveBeenCalledOnce();
+});
+
+it("uses the last held cover position when sitting hides the walking camera", () => {
+  const camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.05, 4);
+  const viewport = { left: 0, top: 48, width: 1280, height: 720 } as DOMRect;
+  const held = new CarriedBook(true);
+  held.setCover(buildLibraryCatalogLayout([card], manifest).placements[0]!, () => {});
+  expect(held.coverRect(camera, viewport)).toBeNull();
+  held.placeInView(camera.aspect, -0.21);
+  const walking = held.coverRect(camera, viewport);
+  expect(walking?.width).toBeGreaterThan(0);
+  expect(walking?.left).toBeGreaterThan(viewport.width / 2);
+  held.visible = false;
+  expect(held.coverRect(camera, viewport)).toEqual(walking);
+  held.setCover(undefined, () => {});
+  expect(held.coverRect(camera, viewport)).toBeNull();
+  held.dispose();
 });

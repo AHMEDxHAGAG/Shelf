@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Plus, Tag, X } from "lucide-react";
+import { Check, Plus, Tag, X } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import type { Collection } from "./useCollections";
@@ -219,7 +219,7 @@ export function BookOrganizationSection({
                         : "inline-flex items-center gap-1 rounded-full border border-dashed border-line px-2.5 py-0.5 text-[11px] font-medium text-muted hover:text-ink"
                     }
                   >
-                    <span>{active ? "✓" : "+"}</span>
+                    {active ? <Check size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
                     <span>{collection.name}</span>
                   </button>
                 ) : (
@@ -244,7 +244,7 @@ export function BookOrganizationSection({
               maxLength={200}
               value={seriesName}
               onChange={(event) => setSeriesName(event.target.value)}
-              className="h-8 rounded-lg border border-line bg-canvas px-2.5 text-xs text-ink focus:border-accent focus:outline-none"
+              className="h-8 rounded-lg border border-line bg-canvas px-2.5 text-xs text-ink focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             />
             <input
               type="number"
@@ -255,7 +255,7 @@ export function BookOrganizationSection({
               step="any"
               value={seriesNumber}
               onChange={(event) => setSeriesNumber(event.target.value)}
-              className="h-8 rounded-lg border border-line bg-canvas px-2.5 text-xs text-ink focus:border-accent focus:outline-none"
+              className="h-8 rounded-lg border border-line bg-canvas px-2.5 text-xs text-ink focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             />
           </div>
 
@@ -273,7 +273,7 @@ export function BookOrganizationSection({
                     addTagFromDraft();
                   }
                 }}
-                className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-canvas px-2.5 text-xs text-ink focus:border-accent focus:outline-none"
+                className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-canvas px-2.5 text-xs text-ink focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               />
               <Button type="button" size="sm" variant="secondary" onClick={addTagFromDraft} className="h-8 px-2.5 text-xs">
                 <Plus size={12} aria-hidden="true" /> Add

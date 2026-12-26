@@ -35,8 +35,12 @@ export function useCollections(spaceId: string | undefined, revision: string | u
   );
 
   useEffect(() => {
-    const controller = new AbortController();
     setCollections([]);
+    setLoading(false);
+  }, [spaceId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
     void refresh(controller.signal);
     return () => controller.abort();
   }, [refresh, revision]);

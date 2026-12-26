@@ -7,6 +7,7 @@ export type Reader = components["schemas"]["Reader"];
 export type { SpinePalette };
 
 export interface BookLaunchOrigin {
+  fromHands?: boolean;
   book: Card;
   rect: { left: number; top: number; width: number; height: number };
   cloth: string;

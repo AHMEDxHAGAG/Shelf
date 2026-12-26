@@ -318,6 +318,9 @@ func (r routes) deleteComment(w http.ResponseWriter, req *http.Request) {
 		if err != nil {
 			return err
 		}
+		if err := ensureActiveBook(ctx, tx, spaceID, bookID); err != nil {
+			return err
+		}
 		var authorID string
 		err = tx.QueryRow(ctx, `SELECT user_id FROM shelf.chapter_comments WHERE space_id = $1 AND book_id = $2 AND id = $3`,
 			spaceID, bookID, commentID).Scan(&authorID)
@@ -364,6 +367,9 @@ func (r routes) toggleReaction(w http.ResponseWriter, req *http.Request) {
 	var summary []ReactionSummary
 	err = r.database.WithSpaceLock(req.Context(), spaceID, func(ctx context.Context, tx pgx.Tx, _ int64) error {
 		if _, err := policy.RequireRoute(ctx, tx, spaceID, sub, req); err != nil {
+			return err
+		}
+		if err := ensureActiveBook(ctx, tx, spaceID, bookID); err != nil {
 			return err
 		}
 		var ok int
@@ -456,6 +462,16 @@ func (r routes) createNote(w http.ResponseWriter, req *http.Request) {
 		if err := ensureActiveBook(ctx, tx, spaceID, bookID); err != nil {
 			return err
 		}
+		if input.EditionID != nil {
+			var ok int
+			if err := tx.QueryRow(ctx, `SELECT 1 FROM shelf.editions e
+				WHERE e.space_id=$1 AND e.book_id=$2 AND e.id=$3 AND e.book_active
+				AND ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM shelf.chapters c
+					WHERE c.edition_id=e.id AND c.id=$4 AND c.retired_at IS NULL))`,
+				spaceID, bookID, input.EditionID, input.ChapterID).Scan(&ok); err != nil {
+				return err
+			}
+		}
 		err := tx.QueryRow(ctx, `
 			INSERT INTO shelf.reading_notes (space_id, book_id, edition_id, chapter_id, user_id, kind, body, quote, page_number, is_shared)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -514,6 +530,9 @@ func (r routes) updateNote(w http.ResponseWriter, req *http.Request) {
 		if _, err := policy.RequireRoute(ctx, tx, spaceID, sub, req); err != nil {
 			return err
 		}
+		if err := ensureActiveBook(ctx, tx, spaceID, bookID); err != nil {
+			return err
+		}
 		var authorID, curBody string
 		var curShared bool
 		if err := tx.QueryRow(ctx, `SELECT user_id, body, is_shared FROM shelf.reading_notes WHERE space_id = $1 AND book_id = $2 AND id = $3 FOR UPDATE`,
@@ -568,6 +587,9 @@ func (r routes) deleteNote(w http.ResponseWriter, req *http.Request) {
 	sub := auth.Subject(req.Context())
 	err = r.database.WithSpaceLock(req.Context(), spaceID, func(ctx context.Context, tx pgx.Tx, _ int64) error {
 		if _, err := policy.RequireRoute(ctx, tx, spaceID, sub, req); err != nil {
+			return err
+		}
+		if err := ensureActiveBook(ctx, tx, spaceID, bookID); err != nil {
 			return err
 		}
 		var authorID string

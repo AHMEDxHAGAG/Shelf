@@ -1,3 +1,4 @@
+import { Textarea } from "@/ui/Fields";
 import { handleTabKeys } from "@/ui/tabKeys";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
@@ -1026,14 +1027,14 @@ export function ChapterEditor({
             <label htmlFor={pasteId} className="block text-sm font-medium text-ink">
               Paste table of contents
             </label>
-            <textarea
+            <Textarea
               id={pasteId}
               rows={5}
               disabled={disabled}
               value={pasteText}
               onChange={(event) => setPasteText(event.target.value)}
               placeholder={"Chapter 1 ... 1\nChapter 2 … 17\n00:10:24 Introduction"}
-              className="mt-1.5 w-full rounded-lg border border-line bg-surface px-3.5 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+              className="mt-1.5 w-full bg-surface"
             />
           </div>
 
@@ -1386,13 +1387,16 @@ export function EditChaptersDialog({
   onClose,
   spaceId,
   bookId,
-  edition,
+  edition: initial,
   bookTitle,
   bookAuthor,
   olWorkId,
   olEntries,
   onSaved,
 }: EditChaptersDialogProps) {
+  const [edition, setBaseline] = useState(initial);
+  const [conflict, setConflict] = useState(false);
+  const [backup, setBackup] = useState<{ rows: ChapterEditorRow[]; source: TocSource }>();
   const [rows, setRows] = useState<ChapterEditorRow[]>(() =>
     chaptersToRows([...edition.chapters].sort((a, b) => a.position - b.position)),
   );
@@ -1410,16 +1414,40 @@ export function EditChaptersDialog({
       initializedEditionIdRef.current = null;
       return;
     }
-    if (!wasOpenRef.current || initializedEditionIdRef.current !== edition.id) {
+    if (!wasOpenRef.current || initializedEditionIdRef.current !== initial.id) {
       wasOpenRef.current = true;
-      initializedEditionIdRef.current = edition.id;
-      setRows(chaptersToRows([...edition.chapters].sort((a, b) => a.position - b.position)));
-      setTocSource(edition.toc_source);
+      setBaseline(initial);
+      setConflict(false);
+      setBackup(undefined);
+      initializedEditionIdRef.current = initial.id;
+      setRows(chaptersToRows([...initial.chapters].sort((a, b) => a.position - b.position)));
+      setTocSource(initial.toc_source);
       setSaving(false);
       setError(null);
       setConfirmState(null);
     }
-  }, [open, edition]);
+  }, [open, initial]);
+
+  async function reloadLatest() {
+    setSaving(true);
+    try {
+      const { data } = await api.GET("/spaces/{spaceId}/books/{bookId}/editions/{editionId}", {
+        params: { path: { spaceId, bookId, editionId: edition.id } }, cache: "no-store",
+      });
+      if (!data) throw new Error();
+      setBackup({rows, source: tocSource});
+      setRows(chaptersToRows([...data.chapters].sort((a, b) => a.position - b.position)));
+      setTocSource(data.toc_source);
+      setConfirmState(null);
+      setBaseline(data);
+      setConflict(false);
+      setError(null);
+    } catch {
+      setError("Could not load the latest version. Your draft is still here.");
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function submitChapters(confirmRemovalDigest?: string) {
     const pageError = validateChapterPageRanges(rows, edition.pages);
@@ -1463,7 +1491,8 @@ export function EditChaptersDialog({
         const details = cause.payload.details;
         setConfirmState({ affectedCount: details.affected_count, digest: details.digest });
       } else if (cause instanceof ApiError && cause.code === "stale_version") {
-        setError("This edition changed elsewhere. Close and reopen to reload the latest chapters.");
+        setConflict(true);
+        setError("This edition changed elsewhere. Reload the latest version to review changes before saving.");
       } else {
         setError(cause instanceof ApiError ? cause.message : "Could not save chapters.");
       }
@@ -1482,6 +1511,27 @@ export function EditChaptersDialog({
       dismissible={!saving}
     >
       <div className="space-y-5">
+        {conflict && (
+          <Button type="button" variant="secondary" size="sm" disabled={saving} onClick={() => void reloadLatest()}>
+            Reload latest and keep a draft copy
+          </Button>
+        )}
+        {backup && (
+          <aside className="rounded-lg border border-line p-3 text-sm">
+            The latest list is shown. Restoring your draft replaces this list in the editor.
+            <details className="my-2">
+              <summary>Review my previous draft</summary>
+              <ol>{backup.rows.map(row => <li key={row.key}>{row.title} {row.startPage} {row.endPage}</li>)}</ol>
+            </details>
+            <Button size="sm" variant="secondary" disabled={saving} onClick={() => {
+              const active = new Set(edition.chapters.map(ch => ch.id));
+              setRows(backup.rows.map(row => row.id && !active.has(row.id) ? { ...row, id: undefined } : row));
+              setTocSource(backup.source);
+              setBackup(undefined);
+              setConfirmState(null);
+            }}>Restore draft</Button>
+          </aside>
+        )}
         {error ? <ErrorBanner message={error} onDismiss={() => setError(null)} /> : null}
 
         {confirmState ? (

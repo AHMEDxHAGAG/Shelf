@@ -9,12 +9,12 @@
     "P"
   ],
   "seed": 4317,
-  "layout_path": "/home/ahmed/orca/workspaces/Shelf/3d-Library/art/library/scene.json",
+  "layout_path": "art/library/scene.json",
   "build_seconds": 3.45,
-  "blend_path": "/home/ahmed/orca/workspaces/Shelf/3d-Library/art/library/out/final/library.blend",
+  "blend_path": "art/library/out/final/library.blend",
   "references": {
     "W": {
-      "path": "/home/ahmed/orca/workspaces/Shelf/3d-Library/3d Library Inspiration/mike-wood-finaliso-01.jpg",
+      "path": "3d Library Inspiration/mike-wood-finaliso-01.jpg",
       "size": [
         1920,
         1494
@@ -23,7 +23,7 @@
       "ok": true
     },
     "D": {
-      "path": "/home/ahmed/orca/workspaces/Shelf/3d-Library/3d Library Inspiration/Isometric_view_from_final_camera.jpg",
+      "path": "3d Library Inspiration/Isometric_view_from_final_camera.jpg",
       "size": [
         1852,
         1441
@@ -32,7 +32,7 @@
       "ok": true
     },
     "P": {
-      "path": "/home/ahmed/orca/workspaces/Shelf/3d-Library/3d Library Inspiration/Perspective_view.jpg",
+      "path": "3d Library Inspiration/Perspective_view.jpg",
       "size": [
         1852,
         1441

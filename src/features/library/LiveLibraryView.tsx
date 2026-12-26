@@ -5,7 +5,8 @@ import { LibraryGuide } from "./LibraryGuide";
 import { RoomChat } from "./RoomChat";
 import type { useRoomAudio } from "./roomAudio";
 import { RoomMic, RoomSoundPanel, RadioDial } from "./AudioControls";
-import { Eye, Mic, MicOff, Radio } from "lucide-react";
+import { EmptyState, LoadingState } from "@/ui/Feedback";
+import { ScanEye, Mic, MicOff, Radio } from "lucide-react";
 import { DeskControls, DeskReadyContext } from "./deskTransition";
 import { hasKeyboardOverlay, isEditableTarget } from "@/features/shortcuts/useGlobalShortcuts";
 import {
@@ -248,7 +249,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const { readingBookId, onReadHere, onStandUp, panelResetTick, onRoomUnavailableChange } = props;
   const [heldBook, setHeldBook] = useState<{ id: string; resume: { bookId: string; chapterId: string | null } | null }>();
   const { audio, canJoinVoice } = props;
-  const [looking,setLooking] = useState(false);
+  const [looking, setLooking] = useState(false);
   const [study,setStudy] = useState("");
   const [draftStudy,setDraftStudy] = useState("");
   const guideKey = "shelf.guide.v2." + currentUserId;
@@ -325,6 +326,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
   const [manifest, setManifest] = useState<RoomManifest | null>(null);
   const [manifestError, setManifestError] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState(false);
   const [sceneReady, setSceneReady] = useState(false);
   const [sceneError, setSceneError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
@@ -579,7 +581,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
         return;
       }
       const placement = layout?.byBookId.get(bookId);
-      const launchRect = !roomAvailable ? (rect ?? canvasRef.current?.getBookScreenRect(bookId) ?? null) : null;
+      const launchRect = rect ?? canvasRef.current?.getBookScreenRect(bookId) ?? null;
       const origin: BookLaunchOrigin | undefined =
         !reducedMotion && launchRect && placement
           ? {
@@ -619,8 +621,15 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     if (!heldBook || readingBookId || !browsing || openedAtSeat.current === localSeat) return;
     openedAtSeat.current = localSeat;
     if (onReadHere && !heldBook.resume) onReadHere(heldBook.id);
-    else onSelectBook(heldBook.id, undefined, false, heldBook.resume);
-  }, [browsing, heldBook, localSeat, onReadHere, onSelectBook, readingBookId]);
+    else {
+      const placement = layout?.byBookId.get(heldBook.id);
+      const rect = !reducedMotion && canvasRef.current?.getHeldBookRect();
+      const origin = rect && placement ? {
+        fromHands: true, book: placement.card, rect, cloth: placement.cloth, ink: placement.ink, foil: placement.foil,
+      } : undefined;
+      onSelectBook(heldBook.id, origin, false, heldBook.resume);
+    }
+  }, [browsing, heldBook, layout, localSeat, onReadHere, onSelectBook, readingBookId, reducedMotion]);
 
   const handleFocusBay = useCallback((bayId: string, openSheet = true, rowId?: string) => {
     setWalking(false);
@@ -814,6 +823,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const handleRetryLibrary = useCallback(() => {
     setSceneError(null);
     setManifestError(null);
+    setRestoring(false);
     setSceneReady(false);
     setRetryKey((k) => k + 1);
   }, []);
@@ -824,6 +834,25 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   }, [onRoomUnavailableChange, roomFailed]);
   const sectionRange = layout?.sectionRange(section);
   const totalBooksCount = allBooks?.length ?? 0;
+
+  const returnLabel = readingBookId ? "Show book info" : study ? "Edit status" : "Show study options";
+  const lookControl = (
+    <button type="button" className="library-pill-btn library-look" onClick={() => setLooking(true)}
+      title="Hide the panel and drag to look around" aria-label="Look around">
+      <ScanEye size={16} aria-hidden="true" /> Look around
+    </button>
+  );
+  useEffect(() => {
+    if (!looking || presence.pdfReading) return;
+    const restore = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || isEditableTarget(event.target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setLooking(false);
+    };
+    window.addEventListener("keydown", restore, true);
+    return () => window.removeEventListener("keydown", restore, true);
+  }, [looking, presence.pdfReading]);
 
   const roomTools = (
     <div
@@ -1011,9 +1040,12 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
         alt=""
         aria-hidden="true"
         className="library-poster-layer"
-        data-hidden={sceneReady && !roomFailed ? "true" : "false"}
+        data-hidden={sceneReady && !restoring && !roomFailed ? "true" : "false"}
       />
 
+      {restoring && !roomFailed && (
+        <div className="library-plaque library-restore" role="status">Restoring 3D graphics…</div>
+      )}
       {/* Lazy-loaded Three.js WebGL room canvas */}
       {!roomFailed && manifest && layout && (
         <Suspense fallback={null}>
@@ -1088,9 +1120,10 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             }}
             onSelectReader={(userId) => handleLocateReader(userId)}
             onInteractiveAction={handleInteractiveAction}
-            onReady={() => setSceneReady(true)}
+            onReady={() => { setRestoring(false); setSceneReady(true); }}
             onError={(msg) => setSceneError(msg)}
             onContextLost={(permanent) => {
+              setRestoring(!permanent);
               if (permanent) {
                 setSceneError("WebGL graphics context was lost. You can retry or browse the catalog.");
               }
@@ -1109,10 +1142,10 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           data-pdf-reading={presence.pdfReading ? "true" : "false"}
         >
           <DeskReadyContext.Provider value={deskReady}>
-            <DeskControls.Provider value={<button className="library-icon shrink-0" title="Look around" aria-label="Look around" onClick={()=>setLooking(true)}><Eye size={17}/></button>}>
+            <DeskControls.Provider value={lookControl}>
             {props.readingPanel ?? (
               <div className="library-glass-bar">
-                <button className="library-icon" aria-label="Look around" onClick={()=>setLooking(true)}><Eye size={17}/></button>
+                {lookControl}
                 <Button size="sm" variant="secondary" onClick={leaveDesk}>
                   <ArrowLeft size={14} aria-hidden="true" /> Stand up
                 </Button>
@@ -1125,7 +1158,11 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
       {looking && (readingBookId || seatedWithoutBook) && !presence.pdfReading &&
         <div className="library-plaque seat-return">
-          <button onClick={()=>setLooking(false)} className="library-pill-btn"><Eye size={15}/>{readingBookId?"Show book info":study || "Show study options"}</button>
+          <span className="seat-look-tip" role="status">Drag to look around</span>
+          <button type="button" aria-label={returnLabel} onClick={() => setLooking(false)} className="library-pill-btn">
+            <ArrowLeft size={15} aria-hidden="true" />{returnLabel}
+            <kbd aria-hidden="true" className="library-desktop-only text-[10px]">Esc</kbd>
+          </button>
           <button className="library-pill-btn" onClick={readingBookId?leaveDesk:handleStandUpFromSeat}>Stand up</button>
         </div>}
       {audio.near && audio.dial && !activeSheet && !readingBookId && <RadioDial audio={audio}/>}
@@ -1160,15 +1197,15 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   className="mt-1 block w-full rounded-lg border border-line bg-black/20 p-2.5 text-sm"
                   placeholder="Coding, watching an ML lecture…"/>
               </label>
-              <div className="mt-2 flex items-center gap-1">
+              <div className="mt-2 flex flex-wrap items-center gap-1">
                 <Button type="submit" size="sm" variant="primary" disabled={!draftStudy.trim()}>{study?"Update status":"Share status"}</Button>
                 {study && <button type="button" className="library-pill-btn" onClick={()=>{setStudy("");setDraftStudy("");}}>Clear</button>}
-                <button type="button" className="library-pill-btn ml-auto" onClick={()=>setLooking(true)}><Eye size={14}/> Look around</button>
+                {lookControl}
               </div>
             </form>
             <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2 border-t border-line pt-3">
               <Button size="sm" variant="secondary" onClick={handleStandUpFromSeat}>
-                Stand up <kbd className="ml-1 rounded border border-line/80 bg-canvas/70 px-1 text-[10px] font-sans text-muted">{actionKey}</kbd>
+                Stand up <kbd className="library-desktop-only ml-1 rounded border border-line/80 bg-canvas/70 px-1 text-[10px] font-sans text-muted">{actionKey}</kbd>
               </Button>
               {(totalBooksCount > 0 || canAddBooks) && (
                 <Button size="sm" variant="primary" onClick={handleSelectBookFromSeat}>
@@ -1304,13 +1341,13 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             )}
             {walking && !activeSheet && (
               <div className="library-walk-help">
-                <button className="library-icon" aria-label={upstairs ? "Walk downstairs" : "Walk upstairs"} title={upstairs ? "Walk downstairs" : "Walk upstairs"} onClick={() => canvasRef.current?.goToStairs()}><ArrowUpDown size={15}/></button>
-                {!upstairs && localSeat==null && <button className="library-icon" aria-label="Find globe radio" title="Find globe radio" onClick={()=>canvasRef.current?.goRadio()}><Radio size={15}/></button>}
-                <span className="library-desktop-only">WASD / arrows · Drag to look</span>
+                <button className="library-icon" aria-label={upstairs ? "Walk downstairs" : "Walk upstairs"} title={upstairs ? "Walk downstairs" : "Walk upstairs"} onClick={() => canvasRef.current?.goToStairs()}><ArrowUpDown size={15}/>{upstairs ? "Downstairs" : "Upstairs"}</button>
+                {!upstairs && localSeat==null && <button className="library-icon" aria-label="Find globe radio" title="Find globe radio" onClick={()=>canvasRef.current?.goRadio()}><Radio size={15}/>Radio</button>}
+                <span className="library-desktop-only whitespace-nowrap">WASD / arrows · Drag to look</span>
                 <span className="library-touch-tip">Tap the floor to walk · Drag to look</span>
               </div>
             )}
-            <button type="button" className="library-icon" aria-label="Open library guide" title="Library guide" onClick={() => { startPosition.current = null; setMoved(false); setGuide(true); }}><CircleHelp size={16}/></button>
+            <button type="button" className="library-icon" aria-label="Open library guide" title="Library guide" onClick={() => { startPosition.current = null; setMoved(false); setGuide(true); }}><CircleHelp size={16}/>Guide</button>
             {import.meta.env.DEV && (
               <button type="button" className="library-pill-btn" aria-pressed={debugVisible}
                 onClick={() => setDebugVisible(value => !value)}>Debug</button>
@@ -1490,7 +1527,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                             aria-current={book.id === focusedBookId || undefined}
                             onFocus={() => setFocusedBookId(book.id)}
                             title={`Pick up ${book.title}`}
-                            onClick={() => openBookFromRoom(book.id)}
+                            onClick={(event) => openBookFromRoom(book.id, event.currentTarget.querySelector("img")?.getBoundingClientRect())}
                             className={`flex w-full items-center gap-3 rounded-lg p-2 text-left transition-colors hover:bg-canvas focus-visible:outline-2 focus-visible:outline-accent ${
                               dimmed ? "opacity-45" : ""
                             }`}
@@ -1531,7 +1568,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             {/* FIND & FILTER SHEET */}
             {activeSheet === "find" && (
               <>
-                <label className="shelf-search flex h-10 w-full items-center gap-2 rounded-lg border border-line bg-canvas px-2.5 text-muted">
+                <label className="flex h-10 w-full items-center gap-2 rounded-lg border border-line bg-canvas px-2.5 text-muted">
                   <Search size={15} className="shrink-0" aria-hidden="true" />
                   <input
                     ref={searchInputRef}
@@ -1540,7 +1577,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                     placeholder="Search title, author, tag, or series…"
                     value={query}
                     onChange={(e) => onQueryChange(e.target.value)}
-                    className="h-full min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-muted/80 focus:outline-none"
+                    className="h-full min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-muted/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                   />
                 </label>
 
@@ -1575,6 +1612,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   })}
                 </div>
 
+                <p className="text-xs text-muted">Sorting changes this list only. Books stay in their shelf positions.</p>
                 <div className="grid grid-cols-2 gap-2">
                   <SelectMenu
                     aria-label="Filter by reading status"
@@ -1667,13 +1705,10 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                 </div>
 
                 {!filteredBooks ? (
-                  <p className="py-6 text-center text-xs text-muted">Loading catalog…</p>
+                  <LoadingState compact label="Loading catalog…" />
                 ) : filteredBooks.length === 0 ? (
-                  <div className="rounded-xl border border-line bg-canvas/60 p-4 text-center space-y-2">
-                    <p className="font-serif text-sm text-ink">
-                      {totalBooksCount === 0 ? "No books yet" : "No matches"}
-                    </p>
-                    {hasFilters ? (
+                  <EmptyState className="p-4" title={totalBooksCount === 0 ? "No books yet" : "No matches"}
+                    action={hasFilters ? (
                       <Button size="sm" variant="secondary" onClick={onClearAllFilters}>
                         Clear filters
                       </Button>
@@ -1683,8 +1718,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                           <Plus size={14} aria-hidden="true" /> Add book
                         </Button>
                       )
-                    )}
-                  </div>
+                    )} />
                 ) : (
                   <ul className="space-y-1.5" aria-label="Matching books">
                     {filteredBooks.map((book) => {
@@ -1728,7 +1762,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                             <Button
                               size="sm"
                               variant="secondary"
-                              onClick={() => openBookFromRoom(book.id)}
+                              onClick={(event) => openBookFromRoom(book.id, event.currentTarget.querySelector("img")?.getBoundingClientRect())}
                               className="px-2.5 text-xs"
                             >
                               Open
@@ -2025,17 +2059,16 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   </Button>
                 )}
                 <h3>Controls &amp; help</h3>
-                <label className="flex items-center gap-2 px-3 py-1 text-sm">
+                <div className="flex items-center gap-2 px-3 py-1 text-sm">
                   <Keyboard size={16}/> Interact key
-                  <select className="ml-auto rounded-md border border-line bg-canvas px-3 py-1" value={actionKey}
-                    onChange={event => {
-                      const key = event.currentTarget.value as ActionKey;
+                  <SelectMenu className="ml-auto" size="sm" align="right" aria-label="Interact key" value={actionKey}
+                    options={["E","F","R"].map(key => ({label:key, value:key}))}
+                    onChange={value => {
+                      const key = value as ActionKey;
                       setActionKey(key);
                       try { localStorage.setItem("shelf.interact", key); } catch { /* session only */ }
-                    }}>
-                    {["E","F","R"].map(key => <option key={key}>{key}</option>)}
-                  </select>
-                </label>
+                    }} />
+                </div>
                 <Button size="sm" variant="ghost" onClick={() => { setActiveSheet(null); startPosition.current = null; setMoved(false); setGuide(true); }}>
                   <CircleHelp size={16} /> Library guide
                 </Button>
@@ -2071,6 +2104,10 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   <Keyboard size={15} className="text-muted" aria-hidden="true" />
                   <span>Keyboard shortcuts</span>
                 </Button>
+                <a href="/licenses.txt" target="_blank" rel="noreferrer"
+                  className="block rounded px-3 py-2 text-sm text-muted hover:text-ink focus-visible:underline">
+                  Source code and licenses
+                </a>
                 {isOwner && (
                   <details>
                     <summary>Space settings</summary>

@@ -50,7 +50,7 @@ export function LibraryGuide(props: GuideProps) {
       name: "Walk",
       icon: Footprints,
       title: "Look around the room",
-      hint: "Drag to turn. Tap a clear patch of floor or use WASD or the arrows to move. Walk a few steps to find the chairs.",
+      hint: "Drag to turn. Pinch with two fingers to zoom. Tap the floor or use WASD or the arrows to move. Walk a few steps to find the chairs.",
       label: !walking && !seated ? "Start walking" : "",
       action: props.walk,
     },
@@ -64,7 +64,7 @@ export function LibraryGuide(props: GuideProps) {
       name: "Read",
       icon: BookOpen,
       title: "Settle in with a book",
-      hint: "The eye hides book info so you can drag to look around. Show book info brings it back. In a PDF, drag a corner to turn, pinch to zoom, or use the pen. Your pages and ink stay private.",
+      hint: "Choose Look around to hide the panel. Drag to turn, then choose Show book info or press Esc. In a PDF, drag a corner to turn, pinch to zoom, or use the pen. Your mic stays connected while reading.",
     },
     {
       name: "Study",

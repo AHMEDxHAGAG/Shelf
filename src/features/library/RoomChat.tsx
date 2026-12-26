@@ -1,3 +1,4 @@
+import { Input } from "@/ui/Fields";
 import { useEffect, useRef, useState } from "react";
 import { MessageCircle, Minus, Send } from "lucide-react";
 import { Avatar, Button } from "@/ui";
@@ -135,7 +136,7 @@ export function RoomChat({
             }
           }}>
             <div className="flex items-center gap-2">
-              <input autoFocus dir="auto" maxLength={160} value={draft} readOnly={sending} placeholder="Message the room"
+              <Input autoFocus dir="auto" maxLength={160} value={draft} readOnly={sending} placeholder="Message the room"
                 aria-label="Message the room" onChange={event => { setDraft(event.target.value); setError(false); }} />
               <Button type="submit" variant="primary" size="sm" aria-label="Send" className="min-h-10 px-3"
                 disabled={!connected || !draft.trim() || cooldown || sending}><Send size={16} aria-hidden="true" /></Button>

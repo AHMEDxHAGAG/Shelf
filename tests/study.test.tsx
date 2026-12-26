@@ -178,6 +178,7 @@ describe("StudyTimerPanel", () => {
 
     // Delete completed entry from history
     fireEvent.click(screen.getByRole("button", { name: /delete study session accidental timer/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
     await waitFor(() => expect(onDelete).toHaveBeenCalledWith(completed.id));
   });
 });

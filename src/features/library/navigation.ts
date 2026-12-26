@@ -101,11 +101,11 @@ export class RoomWalk {
         if (seat.facing_dir[0] > 0) this.obstacles.push([x + 0.47, z, 0.84, 1.56]);
       }
     }
-    const stand = room.stands.find((s) => s.slot === slot)!;
+    const stand = room.stands.find((s) => s.slot === slot) ?? room.stands[0];
     // All members initially enter on the ground floor.
-    this.origin = { x: stand.position[0], z: stand.level === "upper" ? 1.1 : stand.position[2] };
+    this.origin = stand ? { x: stand.position[0], z: stand.level === "upper" ? 1.1 : stand.position[2] } : { x: 2, z: 1.1 };
     if (!this.free(this.origin)) this.origin = { x: 2, z: 1.1 };
-    this.pose = { ...this.origin, zone: "stacks", yaw: stand.facing_yaw };
+    this.pose = { ...this.origin, zone: "stacks", yaw: stand?.facing_yaw ?? 0 };
   }
 
   free({ x, z }: Point) {
@@ -196,37 +196,46 @@ export class RoomWalk {
     });
   }
 
-  // Flood a small grid only on taps, then cut straight, collision-free segments.
-  // A chair tap resolves to the closest reachable approach point.
+  // A furniture tap targets an approach, since its center is never walkable.
+  // Prefer cells close to the goal and cap work even for disconnected areas.
   walkTo(goal: Point) {
     this.stand();
     this.path = [];
     this.selectedSeat = this.room.seats.find((seat) => (seat.floor_y > 2) === this.upper && distance(goal, seatPose(seat)) < 0.4);
-    if (this.clear(this.pose, goal)) {
+    const blocked = !this.free(goal);
+    if (!blocked && this.clear(this.pose, goal)) {
       this.path.push(goal);
       return;
     }
     const queue: Point[] = [this.pose];
+    const frontier = [0];
     const prev = [-1];
     const visited = new Set<number>();
+    const score = [distance(this.pose, goal)];
     let best = 0;
-    for (let i = 0; i < queue.length; i++) {
+    for (let n = 0; n < 1800 && frontier.length; n++) {
+      const i = frontier.pop()!;
       const p = queue[i]!;
-      if (distance(p, goal) < distance(queue[best]!, goal)) best = i;
-      if (distance(p, goal) < 0.11) break;
-      for (const [dx, dz] of [
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ] as const) {
+      const remaining = distance(p, goal);
+      if (remaining < distance(queue[best]!, goal)) best = i;
+      if (remaining < (blocked ? 0.7 : 0.11)) break;
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
         const q = { x: p.x + dx * 0.15, z: p.z + dz * 0.15 };
         const id = Math.round(q.x * 100) * 2000 + Math.round(q.z * 100);
         if (visited.has(id)) continue;
         visited.add(id);
         if (!this.free(q)) continue;
-        queue.push(q);
+        const index = queue.push(q) - 1;
         prev.push(i);
+        const priority = distance(q, goal);
+        score.push(priority);
+        let lo = 0, hi = frontier.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1;
+          if (score[frontier[mid]!]! > priority) lo = mid + 1;
+          else hi = mid;
+        }
+        frontier.splice(lo, 0, index);
       }
     }
     const route: Point[] = [];

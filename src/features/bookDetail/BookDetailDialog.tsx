@@ -1825,7 +1825,7 @@ export function BookDetailDialog({
         aria-labelledby={titleId}
         aria-describedby={book ? authorId : undefined}
         className={cx(
-          "reading-page w-full focus:outline-none focus-visible:outline-none",
+          "reading-page w-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
           inLibrary
             ? "library-desk-sheet flex h-full min-h-0 flex-col"
             : "reading-desk-viewport pb-8 lg:flex lg:flex-col lg:pb-0",

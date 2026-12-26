@@ -118,7 +118,7 @@ export function CreateSpaceDialog({
             aria-hidden="true"
             className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-accent/15 bg-accent/10 text-accent"
           >
-            <Library className="h-5 w-5" strokeWidth={1.7} />
+            <Library className="h-5 w-5" strokeWidth={1.75} />
           </span>
           <div>
             <h2 id={titleId} className="font-serif text-2xl leading-tight tracking-tight text-ink">
@@ -152,7 +152,7 @@ export function CreateSpaceDialog({
             dir="auto"
             maxLength={SPACE_NAME_MAX_LENGTH}
             placeholder="e.g. Weekend Book Club"
-            className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2.5 text-sm text-ink shadow-[var(--shelf-shadow-sm)] transition-colors placeholder:text-muted/70 focus:border-accent focus:bg-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/25"
+            className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2.5 text-sm text-ink shadow-[var(--shelf-shadow-sm)] transition-colors placeholder:text-muted/70 focus:border-accent focus:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent focus-visible:ring-2 focus-visible:ring-accent/25"
           />
 
           <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Name ideas">

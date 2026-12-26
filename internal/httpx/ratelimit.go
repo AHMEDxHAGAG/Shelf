@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,12 +28,12 @@ type tokenBucket struct {
 
 // RateLimiter is an in-memory per-IP token-bucket rate limiter.
 type RateLimiter struct {
-	mu          sync.Mutex
-	buckets     map[string]*tokenBucket
-	maxBuckets  int
-	lastSweep   time.Time
-	sweepEvery  time.Duration
-	now         func() time.Time
+	mu         sync.Mutex
+	buckets    map[string]*tokenBucket
+	maxBuckets int
+	lastSweep  time.Time
+	sweepEvery time.Duration
+	now        func() time.Time
 }
 
 // NewRateLimiter returns a bounded in-memory RateLimiter.
@@ -130,15 +131,14 @@ func WriteRateLimited(w http.ResponseWriter, r *http.Request, retryAfter int) {
 
 // ClientIP extracts a normalized client IP address from proxy headers or RemoteAddr.
 func ClientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		first, _, _ := strings.Cut(xff, ",")
-		if addr, err := netip.ParseAddr(strings.TrimSpace(first)); err == nil {
-			return addr.Unmap().String()
-		}
-	}
-	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
-		if addr, err := netip.ParseAddr(xri); err == nil {
-			return addr.Unmap().String()
+	// Only the Vercel runtime supplies a trusted proxy boundary. Direct
+	// servers use the socket address and ignore client-provided headers.
+	if os.Getenv("VERCEL") == "1" {
+		for _, header := range []string{"X-Vercel-Forwarded-For", "X-Real-IP", "X-Forwarded-For"} {
+			value := r.Header.Get(header)
+			if addr, err := netip.ParseAddr(strings.TrimSpace(value[strings.LastIndexByte(value, ',')+1:])); err == nil {
+				return addr.Unmap().String()
+			}
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)

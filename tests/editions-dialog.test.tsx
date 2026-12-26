@@ -227,6 +227,12 @@ describe("Edit edition dialog", () => {
         if (req.method === "GET" && pathname.endsWith("/discussions")) {
           return Response.json({ comment_counts: {}, comments: [], notes: [] });
         }
+        if (req.method === "GET" && pathname.endsWith("/editions/e1")) {
+          return Response.json({ ...ed1, version: "4", pages: 715 });
+        }
+        if (attempt === 1) {
+          expect(await req.json()).toEqual({ version: "4", label: "Updated" });
+        }
         attempt += 1;
         if (attempt === 1) {
           return Response.json(
@@ -267,6 +273,9 @@ describe("Edit edition dialog", () => {
 
     fireEvent.click(within(modal).getByRole("button", { name: /save changes/i }));
     await within(modal).findByText(/changed elsewhere/i);
+    fireEvent.click(within(modal).getByRole("button", {name: /reload latest/i}));
+    await within(modal).findByDisplayValue("715");
+    expect(within(modal).getByLabelText(/edition label/i)).toHaveValue("Updated");
 
     fireEvent.click(within(modal).getByRole("button", { name: /save changes/i }));
     await within(modal).findByText(/already uses that isbn or edition id/i);

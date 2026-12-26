@@ -44,10 +44,23 @@ func TestRateLimiterTokenRefillAndEviction(t *testing.T) {
 }
 
 func TestClientIPNormalization(t *testing.T) {
+	t.Setenv("VERCEL", "")
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "192.0.2.7:5000"
+	req.Header.Set("X-Vercel-Forwarded-For", "203.0.113.7")
+	req.Header.Set("X-Forwarded-For", "203.0.113.10")
+	if ClientIP(req) != "192.0.2.7" {
+		t.Fatal("direct server must use socket address")
+	}
+	t.Setenv("VERCEL", "1")
+	if ClientIP(req) != "203.0.113.7" {
+		t.Fatal("expected platform header")
+	}
 	for _, tc := range []struct {
 		xff, xri, remote, want string
 	}{
-		{"203.0.113.5, 10.0.0.1", "198.51.100.1", "127.0.0.1:1234", "203.0.113.5"},
+		{"203.0.113.5, 10.0.0.1", "198.51.100.1", "127.0.0.1:1234", "198.51.100.1"},
+		{"203.0.113.5, 10.0.0.1", "", "127.0.0.1:1234", "10.0.0.1"},
 		{"invalid", "198.51.100.1", "127.0.0.1:1234", "198.51.100.1"},
 		{"", "", "[::ffff:203.0.113.9]:443", "203.0.113.9"},
 		{"", "", "192.0.2.7:5555", "192.0.2.7"},

@@ -182,6 +182,11 @@ func (r routes) updateEdition(w http.ResponseWriter, req *http.Request) {
 				return err
 			}
 			if draft.Pages.value != nil && (prev.Pages.value == nil || *draft.Pages.value < *prev.Pages.value) {
+				if _, err := tx.Exec(ctx, `UPDATE shelf.chapters SET start_page = NULL, end_page = NULL
+					WHERE edition_id = $1 AND retired_at IS NULL AND (start_page > $2 OR end_page > $2)`,
+					editionID, *draft.Pages.value); err != nil {
+					return err
+				}
 				if _, err := tx.Exec(ctx, `UPDATE shelf.tracking
 					SET page_chapter_id = NULL, current_page = NULL, version = version + 1, updated_at = now()
 					WHERE space_id = $1 AND book_id = $2 AND edition_id = $3 AND current_page > $4`,
@@ -319,6 +324,10 @@ func (r routes) deleteEdition(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM shelf.chapter_checks
+			WHERE space_id=$1 AND book_id=$2 AND edition_id=$3`, spaceID, bookID, editionID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE shelf.reading_notes SET edition_id = NULL, chapter_id = NULL
 			WHERE space_id=$1 AND book_id=$2 AND edition_id=$3`, spaceID, bookID, editionID); err != nil {
 			return err
 		}

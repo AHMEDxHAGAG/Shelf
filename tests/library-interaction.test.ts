@@ -545,3 +545,11 @@ it("attenuates nearby sound continuously across floors and cuts off far voices",
   expect(walk.pose.zone).toBe("lounge");
   expect(distance(walk.pose,radioPoint)).toBeLessThan(1);
 });
+
+it("spawns on a clear floor when a presence slot has no matching stand", () => {
+  for (const stands of [manifest.stands, []]) {
+    const walk = new RoomWalk({ ...manifest, stands }, -1);
+    expect(walk.free(walk.pose)).toBe(true);
+    expect(Number.isFinite(walk.pose.yaw)).toBe(true);
+  }
+});
