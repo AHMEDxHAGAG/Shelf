@@ -170,5 +170,5 @@
 ## ADR-014: Private PDF Reader Foundation
 
 - **Status:** Accepted for the initial implementation of issue #54; delivery remains pending.
-- **Decision:** Build the reader using the permissively licensed Three.js, PDF.js and pdf-lib libraries directly. Do not copy Folio code or assets without a separate license grant. Store PDFs in dedicated private object storage using the AWS SDK for signing. Bind uploads to a size and SHA-256, prohibit overwrites, and pin reads to the verified object ETag. Retain a durable cleanup ledger beyond attachment deletion.
+- **Decision:** The original plan for a standalone reader was superseded by the [GPLv3 Folio integration](../THIRD_PARTY_NOTICES.md). The reader also uses Three.js, PDF.js and pdf-lib. Store PDFs in dedicated private object storage using the AWS SDK for signing. Bind uploads to a size and SHA-256, prohibit overwrites, and pin reads to the verified object ETag. Retain a durable cleanup ledger beyond attachment deletion.
 - **Consequences:** The first slice supplies validation, storage operations and migration `0007_edition_pdfs` without exposing any HTTP routes. Bucket setup, policy/quota enforcement, cleanup execution and reader UI follow as described in [the implementation tracker](./PDF-READER.md). Immediate revocation requires a delivery design beyond issuing signed URLs alone.

@@ -18,3 +18,7 @@ __pycache__/
 !/art/library/out/final/
 /master-animated-shorts/
 test-results/
+
+# Private visual references and comparison sheets
+/3d Library Inspiration/
+/art/library/out/final/compare/

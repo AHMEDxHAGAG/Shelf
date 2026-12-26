@@ -19,18 +19,34 @@ concurrency:
   group: shelf-deploy-production
   cancel-in-progress: false
 
-env:
-  VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
-  VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
-  VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-
 jobs:
   deploy:
     name: Deploy to Production (Vercel)
     runs-on: ubuntu-latest
     environment: production
     steps:
+      - name: Checkout release history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require a production version
+        run: |
+          git merge-base --is-ancestor HEAD origin/production
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            expected="v$(node -p 'require("./package.json").version')"
+            [[ "$GITHUB_REF_NAME" == "$expected" ]] || { echo "::error::Expected $expected"; exit 1; }
+          elif [[ "$GITHUB_REF" != refs/heads/production ]]; then
+            echo "::error::Select production or a release tag"
+            exit 1
+          fi
+
       - name: Check Vercel settings are configured
+        env:
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
           missing=0
           if [ -z "$VERCEL_TOKEN" ]; then
@@ -47,11 +63,8 @@ jobs:
           fi
           exit "$missing"
 
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -61,6 +74,10 @@ jobs:
 
       - name: Deploy to Vercel production
         id: deploy
+        env:
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
           url="$(vercel deploy --prod --yes)"
           echo "url=$url" >> "$GITHUB_OUTPUT"
