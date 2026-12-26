@@ -52,6 +52,20 @@ export function createRoomEnclosure() {
     for (const y of [0, -.61, -1.22]) bar(0, y, 1.4, y ? .038 : .08);
     bar(0, -1.84, 1.62, .1, .28);
   }
+  // A pair of smaller fanlights above the gallery reading row.
+  for (const x of [14.9, 17.36]) {
+    const panel = (s: Surface, y: number, w: number, h: number, z: number) =>
+      block(s, [x, y, z], [w, h, .055]);
+    panel("glass", 3.23, 1.24, 1.04, -6.27);
+    pieces.honey.push(new THREE.CircleGeometry(.62, 28, 0, Math.PI).translate(x, 3.75, -6.23));
+    pieces.trim.push(new THREE.RingGeometry(.61,.69,28,1,0,Math.PI).translate(x,3.75,-6.20));
+    for (const dx of [-.64, 0, .64]) block("trim",[x+dx,3.23,-6.21],[.065,1.1,.08]);
+    for (const y of [2.7,3.23,3.75]) panel("trim", y, 1.35, .064, -6.2);
+    for (let i = 1; i < 5; i++) {
+      pieces.trim.push(new THREE.BoxGeometry(.62, .029, .05).translate(.31,0,0)
+        .rotateZ(i * Math.PI / 5).translate(x,3.75,-6.19));
+    }
+  }
   for (const x of [3.52, 5.87, 12.92, 15.27]) windowBay([x, 3.27, 13.1], 0);
   for (const z of [2.88, 5.17, 9.75]) windowBay([18.7, 3.27, z], Math.PI / 2);
 

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { hasKeyboardOverlay, isEditableTarget } from "@/features/shortcuts/useGlobalShortcuts";
-import { RoomWalk, movementKeys, type Point, type RoomPose } from "./navigation";
+import { RoomWalk, landing, stairAxes, movementKeys, type Point, type RoomPose } from "./navigation";
 import type { RoomManifest, SeatAnchor } from "./manifest";
 import type { LibraryReaderManager } from "./readerManager";
 import type { PresenceEntry } from "./useRoomPresence";
@@ -20,6 +20,8 @@ interface Actions {
   sync: () => void;
   bayFocused?: () => boolean;
   walkView: () => void;
+  climb?: (x: number, upper: boolean) => void;
+  footstep?: (soft: boolean) => void;
   readView: (seat: SeatAnchor | null) => void;
   stand: () => void;
 }
@@ -30,8 +32,11 @@ export class RoomControls {
   private keys = new Set<string>();
   private blocked = false;
   private bubbles = new Map<string, HTMLDivElement>();
+  otherPoses: RoomPose[] = [];
   private busy = new Set<number>();
-  private pendingSpawn?: { point: Point; yaw: number };
+  private pendingSpawn?: { point: Point; yaw: number; upper: boolean };
+  private stairTarget?: number;
+  private stride = 0;
 
   constructor(
     private host: HTMLElement,
@@ -48,6 +53,7 @@ export class RoomControls {
 
   private clear = () => {
     this.keys.clear();
+    this.stairTarget = undefined;
     this.walk?.cancel();
   };
   private focus = (e: FocusEvent) => {
@@ -87,7 +93,11 @@ export class RoomControls {
       !e.repeat &&
       (e.code === "KeyE" || (e.key === "Escape" && this.walk.pose.seat !== undefined))
     ) {
-      if (this.useSeat()) e.preventDefault();
+      const stairs = this.nearStairs;
+      if (stairs !== undefined && e.code === "KeyE") {
+        this.takeStairs(stairs);
+        e.preventDefault();
+      } else if (this.useSeat()) e.preventDefault();
     }
   };
 
@@ -100,12 +110,12 @@ export class RoomControls {
     const current = currentSeat !== undefined
       ? this.room.seats.find((s) => s.slot === currentSeat)
       : undefined;
-    if (current && current.kind === "windsor" && !this.busy.has(current.slot)) {
+    if (current && !this.busy.has(current.slot)) {
       return current;
     }
     return (
       this.room.seats.find((s) => s.kind === "windsor" && !this.busy.has(s.slot)) ??
-      this.room.seats.find((s) => s.kind === "windsor") ??
+      this.room.seats.find((s) => !this.busy.has(s.slot)) ??
       this.room.seats[0]!
     );
   }
@@ -117,7 +127,7 @@ export class RoomControls {
     else if (prev?.id !== player.id || prev.slot !== player.slot) {
       this.walk = new RoomWalk(this.room, player.slot);
       if (this.pendingSpawn) {
-        this.walk.spawnNear(this.pendingSpawn.point, this.pendingSpawn.yaw);
+        this.walk.spawnNear(this.pendingSpawn.point, this.pendingSpawn.yaw, this.pendingSpawn.upper);
         this.pendingSpawn = undefined;
       }
       this.publishPose();
@@ -126,8 +136,10 @@ export class RoomControls {
     const prevSeat = walk?.pose.seat;
     if (prev && prev.carrying !== player.carrying && walk) this.publishPose();
     this.busy.clear();
+    this.otherPoses = [];
     for (const entry of roster) {
       if (entry.user_id === player.id) continue;
+      if (entry.pose) this.otherPoses.push(entry.pose);
       const slot = entry.pose?.seat ?? (entry.state === "reading" ? entry.slot : null);
       if (slot != null) this.busy.add(slot);
     }
@@ -136,7 +148,7 @@ export class RoomControls {
       : undefined;
     const needDeskSeat =
       player.firstPerson &&
-      (!currentSeatObj || currentSeatObj.kind !== "windsor");
+      !currentSeatObj;
     if (walk && (needDeskSeat || (player.reading && walk.pose.seat === undefined))) {
       this.clear();
       const seat = player.firstPerson
@@ -225,22 +237,49 @@ export class RoomControls {
 
   get deskBearing() {
     const walk = this.walk;
-    const seat = walk?.nearest(this.busy, true, Infinity);
+    const seat = walk?.nearest(this.busy, false, Infinity);
     if (!walk || !seat) return undefined;
     return Math.atan2(seat.position[0] - walk.pose.x, seat.position[2] - walk.pose.z);
   }
 
   get canSit() {
-    return this.walk?.pose.seat === undefined && Boolean(this.walk?.nearest(this.busy, this.player?.carrying));
+    return this.walk?.pose.seat === undefined && Boolean(this.walk?.nearest(this.busy));
   }
 
-  spawnAtShelf(point: Point, yaw: number) {
+  get availableSeats() {
+    return this.room.seats.filter(s => !this.busy.has(s.slot) && (s.floor_y > 2) === this.walk?.upstairs);
+  }
+
+  get nearStairs() {
+    const walk = this.walk;
+    if (!walk || walk.pose.seat !== undefined) return;
+    return stairAxes.find(x => Math.hypot(x - walk.pose.x, landing(x, walk.upstairs).z - walk.pose.z) < 1);
+  }
+
+  takeStairs(x: number) {
+    const walk = this.walk;
+    if (!walk || this.blocked || this.player?.firstPerson || !stairAxes.includes(x)) return;
+    this.clear();
+    walk.stand();
+    this.actions.walkView();
+    if (this.nearStairs !== x) {
+      this.stairTarget = x;
+      walk.walkTo(landing(x, walk.upstairs));
+      return;
+    }
+    const upper = !walk.upstairs;
+    this.spawnAtShelf(landing(x, upper), upper ? Math.PI / 2 : 0, upper);
+    this.actions.climb?.(x, upper);
+    this.actions.sync();
+  }
+
+  spawnAtShelf(point: Point, yaw: number, upper = false) {
     if (!this.walk) {
-      this.pendingSpawn = { point, yaw };
+      this.pendingSpawn = { point, yaw, upper };
       return;
     }
     this.clear();
-    this.walk.spawnNear(point, yaw);
+    this.walk.spawnNear(point, yaw, upper);
     this.readers.move(this.player!.id, this.publishedPose(this.walk.pose));
     this.publishPose();
   }
@@ -256,7 +295,7 @@ export class RoomControls {
   useSeat() {
     const walk = this.walk;
     if (!walk || this.blocked || this.player?.firstPerson) return false;
-    const near = walk.nearest(this.busy, this.player?.carrying);
+    const near = walk.nearest(this.busy);
     if (walk.pose.seat !== undefined) {
       walk.stand();
       if (this.player?.reading) this.actions.stand();
@@ -285,14 +324,31 @@ export class RoomControls {
   tap(point: THREE.Vector3) {
     if (!this.walk || this.player?.firstPerson || this.blocked) return;
     if (this.walk.pose.seat !== undefined) this.useSeat();
+    this.stairTarget = undefined;
     this.walk.walkTo(point);
     this.actions.walkView();
   }
 
   step(camera: THREE.Camera, dt: number) {
     if (!this.walk || !this.player || this.blocked || this.player.firstPerson) return;
+    if (this.keys.size) this.stairTarget = undefined;
+    if (this.stairTarget !== undefined && !this.walk.moving) {
+      const target = this.stairTarget;
+      this.stairTarget = undefined;
+      if (this.nearStairs === target) this.takeStairs(target);
+      return;
+    }
+    const before = this.walk.pose;
     const forward = camera.getWorldDirection(new THREE.Vector3());
     if (!this.walk.advance(this.keys, Math.atan2(-forward.x, -forward.z), dt)) return;
+    const { x, z, zone } = this.walk.pose;
+    this.stride += Math.hypot(x - before.x, z - before.z);
+    if (this.stride >= .72) {
+      this.stride %= .72;
+      this.actions.footstep?.(zone !== "gallery" && ((z < 1.14 && x < 12) ||
+        (z > 1.76 && z < 6.1 && x > 2.8 && x < 13) || (z > 8.8 && x > 4.8 && x < 10.5) ||
+        Math.hypot(x - 16.42, z - 4.3) < 2.08));
+    }
     // A tap route can curve around furniture without rotating the camera.
     this.walk.pose.yaw = Math.atan2(forward.x, forward.z);
     this.readers.move(this.player.id, this.publishedPose(this.walk.pose));

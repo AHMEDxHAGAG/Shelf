@@ -123,7 +123,7 @@ it("lays the open book on the desk, withdraws both arms and restores the reading
   expect(book.position.y).toBeGreaterThan(0.742);
   // A dropped frame can take the camera straight to the end of the move.
   manager.update(0.016, 1);
-  expect(book.visible).toBe(true);
+  expect(book.visible).toBe(false);
   expect(book.position.y).toBeCloseTo(0.742);
   expect(book.quaternion.angleTo(new THREE.Quaternion())).toBeCloseTo(0);
   expect(arms.visible).toBe(false);
@@ -132,6 +132,7 @@ it("lays the open book on the desk, withdraws both arms and restores the reading
   manager.setView(camera);
   for (let i = 0; i < 5; i++) manager.update(0.1);
   expect(arms.visible).toBe(true);
+  expect(book.visible).toBe(true);
   expect(book.position.distanceTo(held)).toBeCloseTo(0);
   manager.dispose();
 });

@@ -167,7 +167,7 @@ export async function loadRoomManifest(signal?: AbortSignal): Promise<RoomManife
         if (!res.ok) {
           throw new Error(`Could not load room manifest (HTTP ${res.status}).`);
         }
-        const parsed = validateRoomManifest(await res.json());
+        const parsed = withGallery(validateRoomManifest(await res.json()));
         cachedManifest = parsed;
         return parsed;
       })
@@ -192,4 +192,27 @@ export async function loadRoomManifest(signal?: AbortSignal): Promise<RoomManife
 export function clearCachedManifestForTests() {
   cachedManifest = null;
   inflightManifest = null;
+}
+
+
+// The exported anchors also assign the 20 member slots. Extra physical seats
+// use their own identifiers and share the existing Windsor mesh and materials.
+export const GALLERY_Y = 2.228;
+export function withGallery(room: RoomManifest): RoomManifest {
+  const source = room.seats.find(seat => seat.node_name === "R1.chair_L");
+  if (!source || room.seats.some(s => s.slot >= 20)) return room;
+  const seats = [14.85, 15.85, 16.95, 17.95].map((x, i): SeatAnchor => {
+    const z = -3.35;
+    const yaw = (1.5 - i) * 0.18;
+    const dx = Math.sin(yaw), dz = Math.cos(yaw);
+    const rest: Vec3 = [x, GALLERY_Y, z];
+    return {
+      ...source, id: 'Gallery' + i, node_name: 'GalleryChair' + i, slot: 20 + i,
+      desk_id: null, floor_y: GALLERY_Y, rest_position: rest, occupied_chair_position: rest,
+      position: [x + .02 * dx, GALLERY_Y, z + .02 * dz], facing_yaw: yaw, facing_dir: [dx, 0, dz],
+      seat_surface_y: GALLERY_Y + .43, book_hold_point: [x + .37 * dx, GALLERY_Y + .8, z + .37 * dz],
+      conflicting_props: [], pull_back_m: 0,
+    };
+  });
+  return { ...room, seats: [...room.seats, ...seats] };
 }

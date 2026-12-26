@@ -5013,10 +5013,10 @@ components:
       required: [x, z, yaw, zone]
       properties:
         x: { type: number, minimum: 0, maximum: 18.8 }
-        z: { type: number, minimum: 0, maximum: 13.2 }
+        z: { type: number, minimum: -6.38, maximum: 13.2 }
         yaw: { type: number, minimum: -3.142, maximum: 3.142 }
-        zone: { type: string, enum: [stacks, desks, lounge] }
-        seat: { type: integer, minimum: 0, maximum: 19, description: Occupied seat in the room manifest. }
+        zone: { type: string, enum: [stacks, desks, lounge, gallery] }
+        seat: { type: integer, minimum: 0, maximum: 23, description: Occupied chair including four gallery seats. }
         carrying: { type: boolean, description: Reader is holding a book. No title or identifier is shared. }
     PutPresenceRequest:
       type: object

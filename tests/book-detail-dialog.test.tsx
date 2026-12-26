@@ -1540,7 +1540,7 @@ describe("BookDetailDialog", () => {
 
     // Complete book detail controls are exposed directly (no barebones <select> fallback)
     expect(screen.getByRole("button", { name: "Stand up" })).toBeInTheDocument();
-    expect(screen.getByText("Seated at the reading desk")).toBeInTheDocument();
+    expect(screen.getByText("Seated in the library")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Reading Circle" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Mark chapter 2 complete: The Shadow" })).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Edition" })).toBeInTheDocument();

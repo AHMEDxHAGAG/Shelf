@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { deskBookCamera, interior, readingCamera } from "@/features/library/atmosphere";
 import { getRowEndBookIds, LibraryBookRenderer } from "@/features/library/bookRenderer";
 import { buildLibraryCatalogLayout } from "@/features/library/layout";
-import { validateRoomManifest } from "@/features/library/manifest";
+import { validateRoomManifest, withGallery } from "@/features/library/manifest";
 import { direction, RoomWalk, seatPose } from "@/features/library/navigation";
 import { RoomControls } from "@/features/library/roomControls";
 import type { LibraryReaderManager } from "@/features/library/readerManager";
@@ -156,7 +156,7 @@ it("projects E and plain text bubbles, stands on movement, and ignores typing", 
   }
 });
 
-it("always picks an unoccupied windsor desk chair for first-person reading even from a lounge chair or null slot", () => {
+it("uses a free fallback desk but preserves an explicitly chosen lounge chair", () => {
   const host = document.createElement("div");
   document.body.append(host);
   const actions = { publish: vi.fn(), sync: vi.fn(), walkView: vi.fn(), readView: vi.fn(), stand: vi.fn() };
@@ -180,7 +180,7 @@ it("always picks an unoccupied windsor desk chair for first-person reading even 
     expect(chosenNullSlot?.kind).toBe("windsor");
     expect(chosenNullSlot?.slot).not.toBe(firstWindsor.slot);
 
-    // Case 2: seated in a wingback lounge chair -> opening a book moves to an unoccupied windsor desk chair
+    // Case 2: opening a book in the lounge keeps the reader in their own chair
     controls.sync(
       { id: "me", slot: 2, reading: false, firstPerson: false, serverTime: new Date(0).toISOString() },
       [otherReaderAtDesk0],
@@ -193,8 +193,7 @@ it("always picks an unoccupied windsor desk chair for first-person reading even 
       [otherReaderAtDesk0],
     );
     const chosenFromLounge = actions.readView.mock.lastCall?.[0];
-    expect(chosenFromLounge?.kind).toBe("windsor");
-    expect(chosenFromLounge?.slot).not.toBe(loungeSeat.slot);
+    expect(chosenFromLounge).toBe(loungeSeat);
     expect(chosenFromLounge?.slot).not.toBe(firstWindsor.slot);
   } finally {
     controls.dispose();
@@ -226,6 +225,12 @@ it("swings hovered 3D books out toward the viewer with lit PBR covers and typogr
   expect(getRowEndBookIds(layout.placements)).toEqual(new Set(["last"]));
   const rowCover = renderer.group.getObjectByName("RowEndCover_last");
   expect(rowCover?.visible).toBe(true);
+  const last = layout.placements[1]!;
+  const matrix = new THREE.Matrix4();
+  renderer.pickTarget.getMatrixAt(1, matrix);
+  expect(new THREE.Vector3().setFromMatrixPosition(matrix).distanceTo(new THREE.Vector3(...last.center))).toBeLessThan(.00001);
+  expect(new THREE.Vector3(0,0,1).transformDirection(matrix).dot(new THREE.Vector3(...last.frontNormal))).toBeCloseTo(1);
+  expect(rowCover!.position.x - last.center[0]).toBeCloseTo(last.thickness / 2 + .0008);
 
   const beforeMatrix = new THREE.Matrix4();
   renderer.pickTarget.getMatrixAt(0, beforeMatrix);
@@ -333,5 +338,38 @@ it("faces a free desk from the opening shelf and stays seated when W repeats", (
     expect(controls.deskBearing).not.toBeCloseTo(yaw);
   } finally {
     controls.dispose();
+  }
+});
+
+it("walks to both stairs with a book, reaches each gallery chair and descends", () => {
+  const room = withGallery(manifest);
+  expect(room.seats.length).toBe(24);
+  for (const seat of room.seats.slice(20)) {
+    const actions = {publish: vi.fn(), sync: vi.fn(), walkView: vi.fn(), readView: vi.fn(), stand: vi.fn(), footstep: vi.fn()};
+    const controls = new RoomControls(document.createElement("div"), room, {move:vi.fn()} as unknown as LibraryReaderManager, actions);
+    const camera = new THREE.PerspectiveCamera();
+    const player = {id:"me",slot:0,reading:false,firstPerson:false,carrying:true,serverTime:null};
+    const advance = () => { for(let i=0; i<350; i++) controls.step(camera,.08); };
+    try {
+      controls.sync(player, []);
+      controls.spawnAtShelf({x:2.16,z:1.33}, .76);
+      const x = seat.slot % 2 ? 15.42 : 13.34;
+      controls.takeStairs(x);
+      advance();
+      expect(actions.footstep).toHaveBeenCalled();
+      expect(controls.pose?.zone).toBe("gallery");
+      expect(actions.publish.mock.lastCall?.[0].carrying).toBe(true);
+      controls.tap(new THREE.Vector3(...seat.position));
+      advance();
+      expect(controls.useSeat()).toBe(true);
+      expect(controls.pose?.seat).toBe(seat.slot);
+      controls.sync({...player,reading:true,firstPerson:true},[]);
+      expect(actions.readView).toHaveBeenLastCalledWith(seat);
+      controls.sync(player,[]);
+      controls.takeStairs(x);
+      advance();
+      expect(controls.pose?.zone).not.toBe("gallery");
+      expect(controls.pose?.z).toBeCloseTo(1.96);
+    } finally { controls.dispose(); }
   }
 });

@@ -1,5 +1,5 @@
 import type { components } from "@/api/generated/schema";
-import type { RoomManifest, SeatAnchor } from "./manifest";
+import { GALLERY_Y, type RoomManifest, type SeatAnchor } from "./manifest";
 
 export type RoomPose = components["schemas"]["RoomPose"];
 export type Point = Pick<RoomPose, "x" | "z">;
@@ -30,9 +30,15 @@ export function zoneAt({ x, z }: Point): RoomPose["zone"] {
   return z > 7 || x > 14 ? "lounge" : z < 1.75 || x < 2.5 ? "stacks" : "desks";
 }
 
+export const floorY = (pose: RoomPose) => pose.zone === "gallery" ? GALLERY_Y : .012;
+export const stairAxes = [13.34, 15.42];
+export function landing(x: number, upper: boolean) {
+  return { x, z: upper ? -1.32 : 1.96 };
+}
+
 export function seatPose(seat: SeatAnchor): RoomPose {
   const [x, , z] = seat.position;
-  return { x, z, yaw: seat.facing_yaw, seat: seat.slot, zone: seat.kind === "windsor" ? "desks" : "lounge" };
+  return { x, z, yaw: seat.facing_yaw, seat: seat.slot, zone: seat.floor_y > 2 ? "gallery" : seat.kind === "windsor" ? "desks" : "lounge" };
 }
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -40,7 +46,7 @@ const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
 // Ground floor in glTF metres. Fixed pieces follow art/library/scene.json.
 // Desk/chair envelopes include both resting and pulled-back chair positions.
 export class RoomWalk {
-  private readonly obstacles: Footprint[] = [
+  private readonly lower: Footprint[] = [
     [7.86, 8.15, 2.32, 1.15],
     [2.96, 1.82, 0.76, 0.76],
     [10.21, 7.57, 0.76, 0.76],
@@ -51,7 +57,16 @@ export class RoomWalk {
     [13.435, 8.76, 0.87, 1.54],
     [8, 0.41, 0.38, 0.47],
     [13.34, 0.45, 2.16, 2.16],
+    [15.42, .48, 2.16, 2.16],
   ];
+  private upper = false;
+  private readonly gallery: Footprint[] = [
+    [6.0, -3.62, 11.9, 5.98], // back stacks
+    [13.34, .45, 1.78, 2.16],
+  ];
+  get upstairs() { return this.upper; }
+  get moving() { return this.path.length > 0; }
+  private get obstacles() { return this.upper ? this.gallery : this.lower; }
   private path: Point[] = [];
   private selectedSeat?: SeatAnchor;
   private origin: Point;
@@ -63,14 +78,15 @@ export class RoomWalk {
   ) {
     for (const seat of room.seats) {
       const [x, , z] = seat.rest_position;
-      if (seat.kind === "wingback") this.obstacles.push([x, z, 0.88, 0.88]);
+      if (seat.floor_y > 2) this.gallery.push([x,z,.56,.56]);
+      else if (seat.kind === "wingback") this.obstacles.push([x, z, 0.88, 0.88]);
       else {
         this.obstacles.push([x - 0.09 * seat.facing_dir[0], z, 0.66, 0.52]);
         if (seat.facing_dir[0] > 0) this.obstacles.push([x + 0.47, z, 0.84, 1.56]);
       }
     }
     const stand = room.stands.find((s) => s.slot === slot)!;
-    // Upper gallery anchors are display-only. Spawn walkers in the aisle below.
+    // All members initially enter on the ground floor.
     this.origin = { x: stand.position[0], z: stand.level === "upper" ? 1.1 : stand.position[2] };
     if (!this.free(this.origin)) this.origin = { x: 2, z: 1.1 };
     this.pose = { ...this.origin, zone: "stacks", yaw: stand.facing_yaw };
@@ -78,17 +94,16 @@ export class RoomWalk {
 
   free({ x, z }: Point) {
     return (
-      x >= 0.8 &&
-      x <= 18.45 &&
-      z >= 0.52 &&
-      z <= 12.87 &&
+      x >= 0.8 && x <= 18.45 &&
+      (this.upper ? z >= -6.02 && z <= -0.07 : z >= 0.52 && z <= 12.87) &&
       !this.obstacles.some(
         ([cx, cz, w, d]) => Math.abs(x - cx) < w / 2 + 0.22 && Math.abs(z - cz) < d / 2 + 0.22,
       )
     );
   }
 
-  spawnNear(point: Point, yaw: number) {
+  spawnNear(point: Point, yaw: number, upper = false) {
+    this.upper = upper;
     let spawn = point;
     if (!this.free(spawn)) {
       let closest = Infinity;
@@ -102,10 +117,10 @@ export class RoomWalk {
           }
         }
       }
-      if (!Number.isFinite(closest)) spawn = this.pose.seat === undefined ? this.pose : this.origin;
+      if (!Number.isFinite(closest)) spawn = landing(13.34, upper);
     }
     this.cancel();
-    this.pose = { x: spawn.x, z: spawn.z, yaw, zone: zoneAt(spawn) };
+    this.pose = { x: spawn.x, z: spawn.z, yaw, zone: upper ? "gallery" : zoneAt(spawn) };
   }
 
   nearest(occupied: ReadonlySet<number>, desksOnly = false, range = 1.18) {
@@ -119,6 +134,7 @@ export class RoomWalk {
     }
     let best: SeatAnchor | undefined;
     for (const seat of this.room.seats) {
+      if ((seat.floor_y > 2) !== this.upper) continue;
       if (desksOnly && seat.kind !== "windsor") continue;
       const d = distance(this.pose, seatPose(seat));
       if (!occupied.has(seat.slot) && d < range) {
@@ -132,12 +148,14 @@ export class RoomWalk {
   sit(seat: SeatAnchor) {
     this.path = [];
     if (this.pose.seat === undefined) this.origin = this.pose;
+    this.upper = seat.floor_y > 2;
     this.pose = seatPose(seat);
   }
 
   stand() {
-    if (this.pose.seat !== undefined)
-      this.pose = { ...this.origin, yaw: this.pose.yaw, zone: zoneAt(this.origin), seat: undefined };
+    if (this.pose.seat === undefined) return;
+    this.upper = this.origin.z < 0;
+    this.pose = { ...this.origin, yaw: this.pose.yaw, zone: this.upper ? "gallery" : zoneAt(this.origin), seat: undefined };
   }
 
   cancel() {
@@ -167,7 +185,7 @@ export class RoomWalk {
   walkTo(goal: Point) {
     this.stand();
     this.path = [];
-    this.selectedSeat = this.room.seats.find((seat) => distance(goal, seatPose(seat)) < 0.4);
+    this.selectedSeat = this.room.seats.find((seat) => (seat.floor_y > 2) === this.upper && distance(goal, seatPose(seat)) < 0.4);
     if (this.clear(this.pose, goal)) {
       this.path.push(goal);
       return;
@@ -230,7 +248,7 @@ export class RoomWalk {
       else return false;
     }
     if (distance(next, p) < 0.00001) return false;
-    this.pose = { ...next, yaw: Math.atan2(next.x - p.x, next.z - p.z), zone: zoneAt(next) };
+    this.pose = { ...next, yaw: Math.atan2(next.x - p.x, next.z - p.z), zone: this.upper ? "gallery" : zoneAt(next) };
     return true;
   }
 }

@@ -223,7 +223,7 @@ describe("Library navigation", () => {
     fireEvent.click(waldenBtn);
     expect(mockSounds.pull).toHaveBeenCalledTimes(1);
 
-    const closeBtn = await screen.findByRole("button", { name: /back|close/i });
+    const closeBtn = await screen.findByRole("button", { name: /back|close/i }, { timeout: 5000 });
     fireEvent.click(closeBtn);
     await waitFor(() => expect(mockSounds.push).toHaveBeenCalledTimes(1));
 

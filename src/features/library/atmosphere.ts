@@ -31,6 +31,7 @@ export function atmosphere(scene: THREE.Scene) {
 export function interior(lens: THREE.Vector3) {
   lens.x = THREE.MathUtils.clamp(lens.x, 0.72, 18.42);
   lens.y = THREE.MathUtils.clamp(lens.y, 0.38, 5.1);
+  if (lens.y > 2.22 && lens.z < .2) return lens;
   lens.z = THREE.MathUtils.clamp(lens.z, 0.68, 12.84);
   if (lens.z < 1.7 && Math.abs(lens.x - 13.34) < 1.26) lens.z = 1.7;
   return lens;
@@ -43,8 +44,8 @@ export function readingCamera(seat: SeatAnchor): CameraSpec {
     id: "reading",
     type: "persp",
     label: "Reading seat",
-    position: [x, 1.29, z],
-    target: [x + dx * 0.69, 0.93, z + dz * 0.69],
+    position: [x, seat.floor_y + 1.278, z],
+    target: [x + dx * 0.69, seat.floor_y + (seat.desk_id ? .918 : .76), z + dz * 0.69],
     fov: 58,
   };
 }
@@ -52,13 +53,16 @@ export function readingCamera(seat: SeatAnchor): CameraSpec {
 export function deskBookCamera(seat: SeatAnchor, aspect: number): CameraSpec {
   const [x, , z] = seat.position;
   const [dx, , dz] = seat.facing_dir;
+  const lap = !seat.desk_id;
+  const center = lap ? .29 : .495;
+  const surface = seat.floor_y + (lap ? .655 : .768);
   return {
     id: "desk-book",
     type: "persp",
     label: "Reading book",
     // Fit the 42 cm spread with room for the binding on narrow screens.
-    position: [x + dx * 0.43, 0.78 + Math.max(0.41, 0.55 / aspect), z + dz * 0.43],
-    target: [x + dx * 0.495, 0.78, z + dz * 0.495],
+    position: [x + dx * (center - .065), surface + Math.min(1.35, Math.max(0.55, 0.62 / aspect)), z + dz * (center - .065)],
+    target: [x + dx * center, surface, z + dz * center],
     fov: 48,
   };
 }

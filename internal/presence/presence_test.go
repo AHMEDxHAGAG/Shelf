@@ -21,6 +21,15 @@ func TestPoseAndMessageBounds(t *testing.T) {
 	if pose.valid() {
 		t.Fatal("nonexistent seat accepted")
 	}
+	seat, z, pose.Zone = 23, -3.3, "gallery"
+	if !pose.valid() {
+		t.Fatal("gallery seat rejected")
+	}
+	seat = 24
+	if pose.valid() {
+		t.Fatal("outside gallery seat accepted")
+	}
+	pose.Zone = "desks"
 	pose.Seat = nil
 	z = -1
 	if pose.valid() {

@@ -22,8 +22,8 @@ export function ShortcutsDialog({
 
   const rows: ShortcutRow[] = [
     { keys: ["/", isMac ? "⌘K" : "Ctrl+K"], description: "Focus shelf search" },
-    { keys: ["WASD"], description: "Walk in the Library" },
-    { keys: ["E"], description: "Sit or stand in the Library" },
+    { keys: ["WASD", "Arrows"], description: "Walk in the library" },
+    { keys: ["E"], description: "Sit, stand or use nearby stairs" },
     { keys: ["?"], description: "Show keyboard shortcuts" },
     { keys: ["Shift", "Click"], description: "Check or uncheck a range of chapters" },
     { keys: ["Esc"], description: "Close open panel or dialog" },

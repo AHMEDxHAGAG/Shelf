@@ -38,10 +38,11 @@ type Pose struct {
 }
 
 func (p *Pose) valid() bool {
-	return p == nil || (p.X != nil && *p.X >= 0 && *p.X <= 18.8 && p.Z != nil && *p.Z >= 0 && *p.Z <= 13.2 &&
+	return p == nil || (p.X != nil && *p.X >= 0 && *p.X <= 18.8 && p.Z != nil &&
+		((p.Zone == "gallery" && *p.Z >= -6.38 && *p.Z <= 0.2) || (p.Zone != "gallery" && *p.Z >= 0 && *p.Z <= 13.2)) &&
 		p.Yaw != nil && *p.Yaw >= -3.142 && *p.Yaw <= 3.142 &&
-		(p.Zone == "stacks" || p.Zone == "lounge" || p.Zone == "desks") &&
-		(p.Seat == nil || *p.Seat >= 0 && *p.Seat < 20))
+		(p.Zone == "stacks" || p.Zone == "lounge" || p.Zone == "desks" || p.Zone == "gallery") &&
+		(p.Seat == nil || *p.Seat >= 0 && *p.Seat < 24 && (*p.Seat >= 20) == (p.Zone == "gallery")))
 }
 
 func validMessage(s string, state string) bool {

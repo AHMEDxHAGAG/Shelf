@@ -104,11 +104,11 @@ Implemented in `internal/presence/presence.go` and `src/features/library/useRoom
 
 ### Exploring and reading
 
-Use WASD, arrows outside a focused bay, or a floor click to walk on the ground floor. The gallery remains a camera destination. The floor plan in `navigation.ts` follows the dimensions in `art/library/scene.json`. A chair click routes to a clear approach. Use the nearby E button or key to sit, and E, Escape or movement to stand. Sitting by itself leaves chat enabled.
+Use WASD, arrows outside a focused bay, or a floor click to walk. Choose a stair marker, the stair control or E near a landing to travel between floors. Both staircases connect the lower reading room and the gallery. Four extra Windsor seats use the original chair mesh at runtime. Their seat IDs 20–23 are separate from the 20 member slots. A gallery pose has a negative z coordinate and uses the gallery zone. The floor plan in `navigation.ts` follows the dimensions in `art/library/scene.json`. A chair click routes to a clear approach. Click Sit or press E to sit, and E, Escape or movement to stand. Sitting by itself leaves chat enabled.
 
 In a focused bay, Left and Right select books. Up and Down move between rows, including empty ones. Enter or Space opens the selected volume. Add volume uses the focused bay and any selected row. Layout version 2 distributes books across rows in eye-level order. Apply migration `0021_book_placement` before deploying the API.
 
-Selecting a book in a ready 3D room opens the desk view. Its progress controls and PDF reader share the existing SelectedBook state and permissions. Stand up returns to the library. Book details is the explicit route to the full page. The no-WebGL catalog still opens that page directly.
+Selecting a book in a ready 3D room puts it in your hands. Sit at any desk, wingback or gallery chair to open the book. The private reader borrows the local WebGL renderer and draws over a single frame from your seat. Other clients render only the shared avatar and generic book. The library guide opens on first visit for each account in browser storage. Replay it from More, where book and walking sounds have separate controls. Its progress controls and PDF reader share the existing SelectedBook state and permissions. Stand up returns to the library. Book details is the explicit route to the full page. The no-WebGL catalog still opens that page directly.
 
 The GLBs contain embedded images. Three.js uses fetch on blob URLs to decode those images. Preserve `blob:` in the deployed `connect-src` directive as well as `img-src`.
 
@@ -117,7 +117,7 @@ The GLBs contain embedded images. Three.js uses fetch on blob URLs to decode tho
 - **Zero Fake Books**: Every spine in the 3D room is built from the authorized `getShelfSnapshot` catalog via `buildLibraryCatalogLayout` (`src/features/library/layout.ts`). Empty spaces show empty shelves and a clear `"Add first book"` prompt.
 - Catalogs above 1,780 volumes use numbered room sections. Find searches every section.
 - Each space opens in the 3D library. If WebGL or room assets fail, the room poster stays visible. Choose **Retry library** to reload the scene or **Browse catalog** to open Find and access books without WebGL.
-- **Keyboard & Screen Readers**: Includes a `"Skip 3D room to catalog search"` link, semantic `<h1>` space heading, accessible Find/Bay/People/More sheets, and full preservation of existing shortcuts (`/` search, `v` view toggle, `Escape` close).
+- **Keyboard & Screen Readers**: Includes a `"Skip 3D room to catalog search"` link, semantic `<h1>` space heading, accessible Find/Bay/People/More sheets, and full preservation of existing shortcuts (`/` search, `?` shortcuts, `Escape` close).
 
 ---
 

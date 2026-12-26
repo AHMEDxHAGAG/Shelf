@@ -892,3 +892,69 @@
 @media (min-width: 768px) and (max-width: 939px) {
   .shelf-toolbar .library-hud-top:has([aria-label^="Study timer"]) .library-location-btn span { display: none; }
 }
+
+.library-carry-hud { pointer-events: auto; }
+.library-walk-help { display: flex; align-items: center; gap: .35rem; padding: .16rem .4rem; }
+.library-marker {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.library-marker[hidden] { display: none; }
+.library-marker svg {
+  width: 25px;
+  height: 25px;
+  padding: 4px;
+  fill: none;
+  stroke: #fff3ce;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  border: 1px solid #fbe3ad99;
+  background: #251912d9;
+  border-radius: 50%;
+  box-shadow: 0 2px 6px #180c0666;
+}
+.library-marker:hover svg, .library-marker:focus-visible svg {
+  background: #fff3ce;
+  stroke: #26160c;
+}
+.library-sheet:is([data-sheet="people"],[data-sheet="more"]) {
+  align-self: start;
+  width: min(22rem, 100%);
+}
+.library-sheet[data-sheet="people"] .library-sheet-body { display: grid; gap: 1rem; }
+.library-tools-list :is(button,summary) {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+  gap: .8rem;
+  align-items: center;
+  min-height: 2.45rem;
+  padding-inline: .55rem;
+  font-size: .875rem;
+  cursor: pointer;
+}
+.library-tools-list h3 {
+  margin: .6rem 0 .2rem;
+  padding: .7rem .55rem 0;
+  border-top: 1px solid var(--shelf-line);
+  color: var(--shelf-muted);
+  text-transform: uppercase;
+  letter-spacing: .09em;
+  font-size: .66rem;
+  font-weight: 600;
+}
+.library-tools-list h3:first-child { border: 0; margin-top: 0; padding-top: 0; }
+.library-tools-list details { border-top: 1px solid var(--shelf-line); margin-top: .4rem; }
+.library-tools-list summary::after { content: "+"; margin-left: auto; }
+.library-tools-list details[open] summary::after { content: "−"; }
+@media (max-width: 767px) {
+  .library-sheet:is([data-sheet="people"],[data-sheet="more"]) { width: 100%; }
+  .library-walk-controls { position: absolute; top: .5rem; left: .5rem; }
+  .library-walk-controls .library-touch-tip { display: none; }
+}

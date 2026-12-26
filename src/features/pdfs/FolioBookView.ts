@@ -81,6 +81,7 @@ export interface FolioBookmarkEntry {
 }
 
 export interface FolioBookOptions {
+  deskSurface?: import("../library/deskTransition").DeskSurface;
   container: HTMLElement;
   bookId: string;
   bookTitle: string;
@@ -310,6 +311,7 @@ export class FolioBookView {
   // Shelf integration state
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
+  private deskSurface?: FolioBookOptions["deskSurface"];
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private lamps: LampShow;
@@ -454,12 +456,14 @@ export class FolioBookView {
     };
     this.pitch = this.pitchTarget = tiltDegToPitchRad(this.look.tiltDeg);
 
-    const renderer = new THREE.WebGLRenderer({
+    this.deskSurface = opts.deskSurface;
+    const renderer = opts.deskSurface?.renderer ?? new THREE.WebGLRenderer({
       antialias: true,
       alpha: true,
       powerPreference: "high-performance",
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    if (!opts.deskSurface) renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    else renderer.toneMapping = THREE.NoToneMapping;
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer = renderer;
@@ -476,6 +480,7 @@ export class FolioBookView {
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(18, width / height, 0.5, 450);
     camera.position.set(0, 0, 120);
+    if (opts.deskSurface) scene.background = opts.deskSurface.backdrop;
     this.scene = scene;
     this.camera = camera;
 
@@ -874,6 +879,7 @@ export class FolioBookView {
     if (!tableMat) return;
     const u = tableMat.uniforms;
     this.app.palette.under(u);
+    if (u.inRoom) u.inRoom.value = this.deskSurface ? 1 : 0;
     const here = smoothstep(0.6, 1, this.app.lighting.at);
     const dish = u.dish?.value as THREE.Vector4[] | undefined;
     if (!dish) return;
@@ -2267,7 +2273,8 @@ export class FolioBookView {
         for (const m of mats) m?.dispose();
       }
     });
-    this.renderer.dispose();
+    if (this.deskSurface) this.deskSurface.restore();
+    else this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);
     }
@@ -2280,6 +2287,7 @@ export function createFolioBookView(opts: FolioBookOptions): FolioBookView | nul
   try {
     return new FolioBookView(opts);
   } catch {
+    opts.deskSurface?.restore();
     opts.onWebGLUnavailable?.();
     return null;
   }

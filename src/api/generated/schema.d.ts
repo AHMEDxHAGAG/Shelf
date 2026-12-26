@@ -1870,8 +1870,8 @@ export interface components {
             z: number;
             yaw: number;
             /** @enum {string} */
-            zone: "stacks" | "desks" | "lounge";
-            /** @description Occupied seat in the room manifest. */
+            zone: "stacks" | "desks" | "lounge" | "gallery";
+            /** @description Occupied chair including four gallery seats. */
             seat?: number;
             /** @description Reader is holding a book. No title or identifier is shared. */
             carrying?: boolean;

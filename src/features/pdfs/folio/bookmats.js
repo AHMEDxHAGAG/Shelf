@@ -870,6 +870,7 @@ export function makeTableMaterial() {
     ...lit(
       /* glsl */ `
 uniform float strength;
+uniform float inRoom;
 uniform vec4 flameP0;
 uniform vec3 paint;
 uniform vec3 under;
@@ -924,6 +925,13 @@ void main() {
   float soft = shadeOf(vP.xy, -keyDir.xy / keyDir.z * up, 5.5);
   // (the window's light is a little warm, the room's a little cool: together the wall's own colour)
   vec3 day = (vec3(0.48, 0.5, 0.526) * gets.x * domeK * (1.0 - 0.16 * soft) + vec3(0.52, 0.5, 0.474) * gets.w * s.x * nearer(vP * 1.5) * keyK * (1.0 - 0.42 * soft)) * ring;
+  if (inRoom > 0.5) {
+    // Composite just the binding contact and moving leaf shadows over the
+    // seat-specific library frame, leaving its lights and wood grain intact.
+    float shadow = clamp(0.42 * soft + 0.46 * (1.0 - gets.x * s.x), 0.0, 0.78);
+    gl_FragColor = vec4(0.0, 0.0, 0.0, shadow * strength);
+    return;
+  }
   // Warm antique olive-walnut desk surface matching the 3D library reading table (mat_desk_top)
   float isWood = smoothstep(0.04, 0.16, paint.r - paint.b) * (1.0 - black);
   float warp = folioNoise(vP.xy * 0.12) * 2.1 + folioNoise(vP.xy * 0.29) * 0.8;
@@ -948,6 +956,7 @@ void main() {
 }`,
       {
         strength: { value: 1 },
+        inRoom: { value: 0 },
         paint: { value: new THREE.Vector3(1, 1, 1) },
         under: { value: new THREE.Vector3(1, 1, 1) },
         black: { value: 0 },

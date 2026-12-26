@@ -230,6 +230,7 @@ export interface BookSounds {
   push: () => void;
   /** Subtle spine hover/tap sound. */
   tap: () => void;
+  footstep: (soft: boolean) => void;
   /** Enable or disable procedural sounds at runtime. */
   setEnabled: (enabled: boolean) => void;
   /** Returns whether sounds are currently opted in. */
@@ -256,6 +257,20 @@ export function createBookSounds(options: BookSoundsOptions = {}): BookSounds {
   return {
     prepare() {
       live();
+    },
+    footstep(soft) {
+      const out = live();
+      if (!out) return;
+      try {
+        const { ctx } = out;
+        const at = ctx.currentTime;
+        const pitch = .94 + Math.random() * .12;
+        body(ctx, out, at, { frequency: 104 * pitch, decay: .115, gain: soft ? .13 : .23 });
+        burst(ctx, out, out.white, at, { type: "lowpass", frequency: (soft ? 520 : 1480) * pitch,
+          to: 195, attack: .004, decay: .079, gain: .57 });
+        burst(ctx, out, out.friction, at + .055, { type: "bandpass", frequency: soft ? 540 : 900,
+          to: 310, attack: .016, decay: .09, gain: .17 });
+      } catch { /* Movement must work without an audio device. */ }
     },
     pull() {
       const out = live();

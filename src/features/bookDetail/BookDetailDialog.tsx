@@ -1882,7 +1882,7 @@ export function BookDetailDialog({
                     aria-hidden="true"
                     className="h-1.5 w-1.5 rounded-full bg-accent"
                   />
-                  <span>Seated at the reading desk</span>
+                  <span>Seated in the library</span>
                 </span>
               </>
             ) : null}

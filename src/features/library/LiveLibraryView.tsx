@@ -1,4 +1,5 @@
 import { createPortal } from "react-dom";
+import { LibraryGuide } from "./LibraryGuide";
 import { RoomChat } from "./RoomChat";
 import { DeskReadyContext } from "./deskTransition";
 import { hasKeyboardOverlay, isEditableTarget } from "@/features/shortcuts/useGlobalShortcuts";
@@ -22,6 +23,8 @@ import {
   ChevronRight,
   FolderOpen,
   Footprints,
+  CircleHelp,
+  ArrowUpDown,
   Minus,
   Keyboard,
   Library,
@@ -235,6 +238,14 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
   const { readingBookId, onReadHere, onStandUp, panelResetTick, onRoomUnavailableChange } = props;
   const [heldBook, setHeldBook] = useState<{ id: string; resume: { bookId: string; chapterId: string | null } | null }>();
+  const guideKey = "shelf.guide.v1." + currentUserId;
+  const [guide, setGuide] = useState(() => {
+    try { return !localStorage.getItem(guideKey); } catch { return true; }
+  });
+  const [footsteps, setFootsteps] = useState(() => {
+    try { return localStorage.getItem("shelf.steps") !== "off"; } catch { return true; }
+  });
+  const [upstairs, setUpstairs] = useState(false);
   const [canSit, setCanSit] = useState(false);
   const [walking, setWalking] = useState(false);
   const mySlot = membersById[currentUserId]?.room_slot ?? space.my_membership?.room_slot ?? null;
@@ -309,14 +320,14 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const [activeSheet, setActiveSheet] = useState<LibrarySheet>(null);
   const [selectedReaderId, setSelectedReaderId] = useState<string | null>(null);
   const [localSeat, setLocalSeat] = useState<number | undefined>(undefined);
-  const [deskReady, setDeskReady] = useState(false);
+  const [deskReady, setDeskReady] = useState<boolean | import("./deskTransition").DeskSurface>(false);
   useEffect(() => {
     if (!presence.pdfReading) {
       setDeskReady(false);
       return;
     }
     // A lost WebGL context must never prevent access to the PDF.
-    const fallback = window.setTimeout(() => setDeskReady(true), 3000);
+    const fallback = window.setTimeout(() => setDeskReady(current => current || true), 3000);
     return () => window.clearTimeout(fallback);
   }, [presence.pdfReading]);
   const [debugVisible, setDebugVisible] = useState(() => {
@@ -914,6 +925,12 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       data-reading={Boolean(readingBookId)}
       data-scene-ready={sceneReady ? "true" : "false"}
     >
+      {guide && sceneReady && browsing && !readingBookId && (
+        <LibraryGuide close={() => {
+          try { localStorage.setItem(guideKey, "seen"); } catch { /* session only */ }
+          setGuide(false);
+        }}/>
+      )}
       {/* Accessible skip link past 3D canvas */}
       <a
         href="#library-accessible-catalog"
@@ -948,10 +965,12 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             matchingBookIds={matchingBookIds}
             scopeKey={`${currentUserId}:${space.id}`}
             player={player}
+            footsteps={footsteps}
             carriedBookId={heldBook?.id}
             onWalk={handleWalk}
             onSeatAvailable={setCanSit}
             onPose={(pose) => {
+              setUpstairs(pose.zone === "gallery");
               setLocalSeat(pose.seat);
               presence.updatePose?.(pose);
             }}
@@ -963,8 +982,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             membersById={membersById}
             hoveredBookId={hoveredBookId}
             focusedBookId={focusedBookId}
-            paused={(!browsing && !readingBookId) || (presence.pdfReading && deskReady)}
-            onDeskReady={() => setDeskReady(true)}
+            paused={(!browsing && !readingBookId) || (presence.pdfReading && !!deskReady)}
+            onDeskReady={setDeskReady}
             reducedMotion={reducedMotion}
             debugVisible={debugVisible}
             bottomInsetPx={sheetHeightPx}
@@ -1011,7 +1030,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           data-testid="library-desk-overlay"
           data-pdf-reading={presence.pdfReading ? "true" : "false"}
         >
-          <DeskReadyContext.Provider value={deskReady || reducedMotion}>
+          <DeskReadyContext.Provider value={deskReady}>
             {props.readingPanel ?? (
               <div className="library-glass-bar">
                 <Button size="sm" variant="secondary" onClick={leaveDesk}>
@@ -1178,7 +1197,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
         )}
 
         {sceneReady && !roomFailed && (
-          <div className={`library-plaque library-walk-controls ${!walking || heldBook || canSit ? "library-desktop-only" : ""}`} aria-label="Room controls">
+          <div className={`library-plaque library-walk-controls ${!walking || activeSheet ? "library-desktop-only" : ""}`} aria-label="Room controls">
             {!walking && (
               <button type="button" className="library-pill-btn" onClick={() => canvasRef.current?.walkAround(true)}>
                 <Footprints size={15} aria-hidden="true" /> Walk
@@ -1186,10 +1205,12 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             )}
             {walking && !activeSheet && (
               <div className="library-walk-help">
-                <span className="library-desktop-only">WASD or arrows · Drag to look</span>
+                <button className="library-icon" aria-label={upstairs ? "Walk downstairs" : "Walk upstairs"} title={upstairs ? "Walk downstairs" : "Walk upstairs"} onClick={() => canvasRef.current?.goToStairs()}><ArrowUpDown size={15}/></button>
+                <span className="library-desktop-only">WASD / arrows · Drag to look</span>
                 <span className="library-touch-tip">Tap the floor to walk · Drag to look</span>
               </div>
             )}
+            <button type="button" className="library-icon" aria-label="Open library guide" title="Library guide" onClick={() => setGuide(true)}><CircleHelp size={16}/></button>
             {import.meta.env.DEV && (
               <button type="button" className="library-pill-btn" aria-pressed={debugVisible}
                 onClick={() => setDebugVisible(value => !value)}>Debug</button>
@@ -1250,8 +1271,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               <BookOpen size={18} aria-hidden="true" className="shrink-0 text-accent" />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-semibold text-ink" dir="auto">{cardsById.get(heldBook.id)?.title}</p>
-                <p className="text-xs text-muted">{canSit ? "Desk available" : <>
-                  <span className="library-desktop-only">Take this book to a desk</span>
+                <p className="text-xs text-muted">{canSit ? "Chair available" : <>
+                  <span className="library-desktop-only">Choose a chair marker</span>
                   <span className="library-touch-tip">Tap the floor to walk · Drag to look</span>
                 </>}</p>
               </div>
@@ -1280,6 +1301,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   ? "People in this library"
                   : "Library tools"
           }
+          data-sheet={activeSheet}
           data-library-bay={activeSheet === "bay" ? "" : undefined}
           className="library-plaque library-sheet"
         >
@@ -1622,41 +1644,20 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             {/* PEOPLE & PRESENCE SHEET */}
             {activeSheet === "people" && (
               <>
-                <div className="rounded-xl border border-line bg-canvas/75 p-3 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <p className="text-xs font-semibold text-ink">
-                        Your status: {presence.myState === "reading" ? "Reading" : "Browsing"}
-                      </p>
-                      <p className="text-[11px] text-muted">
-                        {presence.pdfReading
-                          ? "Seated while your private PDF reader is open."
-                          : presence.manualReading
-                            ? "Seated for a manual reading session."
-                            : "Walk with WASD, arrows or a floor click. Press E near a chair."}
-                      </p>
-                    </div>
-                    {presence.manualReading ? (
-                      <Button size="sm" variant="secondary" onClick={presence.stopManualReading}>
-                        End reading
-                      </Button>
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        onClick={() => {
-                          canvasRef.current?.walkAround();
-                          setActiveSheet(null);
-                        }}
-                        disabled={presence.pdfReading}
-                      >
-                        Walk in room
-                      </Button>
-                    )}
+                <div className="flex items-center justify-between gap-3 border-b border-line pb-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">{presence.myState === "reading" ? "Reading" : walking ? "Exploring" : "Browsing"}</p>
+                    <p className="truncate text-xs text-muted">{space.name}</p>
                   </div>
-                  <p className="text-[11px] leading-snug text-muted">
-                    Visible only to active members of {space.name}. Shares room position, activity and messages you send. Your PDF, page and notes stay private.
-                  </p>
+                  {presence.manualReading ? (
+                    <Button size="sm" variant="secondary" onClick={presence.stopManualReading}>End reading</Button>
+                  ) : (
+                    <Button size="sm" variant="secondary" className="shrink-0 whitespace-nowrap"
+                      onClick={() => { canvasRef.current?.walkAround(true); setActiveSheet(null); }}
+                      disabled={!sceneReady || presence.pdfReading}>
+                      <Footprints size={14}/> Walk in room
+                    </Button>
+                  )}
                 </div>
 
                 {isSpaceFull && (
@@ -1709,7 +1710,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                               </p>
                             </div>
                             <div className="flex shrink-0 items-center gap-1">
-                              {pEntry?.slot !== null && pEntry?.slot !== undefined && !roomFailed && (
+                              {!isSelf && pEntry?.slot !== null && pEntry?.slot !== undefined && !roomFailed && (
                                 <Button
                                   size="sm"
                                   variant="ghost"
@@ -1756,7 +1757,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                           <span dir="auto" className="min-w-0 flex-1 truncate text-xs font-medium text-ink/80">
                             {member.profile.display_name}
                           </span>
-                          <span className="text-[11px]">Offline</span>
+
                         </li>
                       ))}
                     </ul>
@@ -1787,12 +1788,14 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                     </Button>
                   )}
                 </div>
+                <p className="text-xs leading-relaxed text-muted">Members see your position, activity and chat. Your PDF, page and notes stay private.</p>
               </>
             )}
 
-            {/* MORE TOOLS SHEET (preserves every existing Shelf feature!) */}
+            {/* Library tools */}
             {activeSheet === "more" && (
-              <div className="space-y-1.5">
+              <div className="library-tools-list">
+                <h3>Study</h3>
                 <Button
                   size="sm"
                   variant="ghost"
@@ -1834,6 +1837,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   <FolderOpen size={15} className="text-muted" aria-hidden="true" />
                   <span>Collections</span>
                 </Button>
+                <h3>Manage library</h3>
                 <Button
                   size="sm"
                   variant="ghost"
@@ -1907,7 +1911,18 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                     )}
                   </Button>
                 )}
-                <div className="my-2 border-t border-line" />
+                <h3>Controls &amp; help</h3>
+                <Button size="sm" variant="ghost" onClick={() => { setActiveSheet(null); setGuide(true); }}>
+                  <CircleHelp size={16} /> Library guide
+                </Button>
+                {!reducedMotion && (
+                  <Button size="sm" variant="ghost" aria-pressed={footsteps} onClick={() => {
+                    setFootsteps(!footsteps);
+                    try { localStorage.setItem("shelf.steps", footsteps ? "off" : "on"); } catch { /* session only */ }
+                  }}>
+                    <Footprints size={16} /> Footsteps <span className="ml-auto text-xs text-muted">{footsteps ? "On" : "Off"}</span>
+                  </Button>
+                )}
                 {!reducedMotion && (
                   <Button
                     size="sm"
@@ -1917,7 +1932,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                     onClick={onToggleSound}
                   >
                     {sound ? <Volume2 size={15} className="text-muted" aria-hidden="true" /> : <VolumeX size={15} className="text-muted" aria-hidden="true" />}
-                    <span>Book sounds: {sound ? "On" : "Off"}</span>
+                    <span>Book sounds</span><span className="ml-auto text-xs text-muted">{sound ? "On" : "Off"}</span>
                   </Button>
                 )}
                 <Button
@@ -1933,8 +1948,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   <span>Keyboard shortcuts</span>
                 </Button>
                 {isOwner && (
-                  <>
-                    <div className="my-2 border-t border-line" />
+                  <details>
+                    <summary>Space settings</summary>
                     <Button
                       size="sm"
                       variant="ghost"
@@ -1959,7 +1974,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                       <Trash2 size={15} aria-hidden="true" />
                       <span>Delete space</span>
                     </Button>
-                  </>
+                  </details>
                 )}
               </div>
             )}

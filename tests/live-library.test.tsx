@@ -378,7 +378,13 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
         />
       </>;
     }
+    localStorage.removeItem("shelf.guide.v1.u1");
     const view = render(<Workspace catalog={books} />);
+    fireEvent.click(await screen.findByText("Skip guide"));
+    expect(localStorage.getItem("shelf.guide.v1.u1")).toBe("seen");
+    fireEvent.click(screen.getByRole("button", {name: "Open library guide"}));
+    fireEvent.click(screen.getByRole("button", {name: "Together"}));
+    fireEvent.click(screen.getByRole("button", {name: "Enter the library"}));
     await screen.findByRole("button", { name: /Focus North Stacks.*Bay 1/i }, { timeout: 5000 });
     fireEvent.click(await screen.findByRole("button", { name: "Chat in this library" }));
     const message = screen.getByRole("textbox", { name: "Message the room" });

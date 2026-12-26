@@ -6,7 +6,7 @@ import type { BookPlacement } from "./layout";
 const MAX_INSTANCES = 2048;
 const SWING_HOVER_TARGET = 0.92;
 const SWING_FOCUS_TARGET = 1.0;
-const DISPLAY_YAW_RAD = THREE.MathUtils.degToRad(78);
+
 const ROW_COVER_HEIGHT = 320;
 const SWING_YAW_RAD = THREE.MathUtils.degToRad(66);
 const SWING_TILT_X_RAD = THREE.MathUtils.degToRad(3.2);
@@ -354,39 +354,6 @@ export function getRowEndBookIds(placements: readonly BookPlacement[]) {
   return new Set([...rowEndsByKey(placements).values()].map(p => p.bookId));
 }
 
-function displayWidth(p: BookPlacement) {
-  return p.depth * Math.sin(DISPLAY_YAW_RAD) + p.thickness * Math.cos(DISPLAY_YAW_RAD);
-}
-
-// On a packed shelf, narrow the spines just enough to fit a display copy.
-// Keep the catalog addresses unchanged and use the same geometry for picking.
-function fitDisplayCopies(placements: BookPlacement[]) {
-  const ends = rowEndsByKey(placements);
-  const spacing = new Map<string, { origin: number; ratio: number }>();
-  for (const p of placements) {
-    if (p.address.slotIndex !== 0 || p.remainingWidth === undefined) continue;
-    const key = rowKey(p);
-    const last = ends.get(key)!;
-    if (last.remainingWidth === undefined || !last.address.slotIndex) continue;
-    const span = p.remainingWidth - last.remainingWidth;
-    const usable = p.remainingWidth - displayWidth(last) - 0.008;
-    if (span > usable && usable > 0) spacing.set(key, { origin: p.remainingWidth, ratio: usable / span });
-  }
-  if (!spacing.size) return placements;
-  return placements.map(p => {
-    const fit = spacing.get(rowKey(p));
-    if (!fit || p.remainingWidth === undefined) return p;
-    const inset = (fit.origin - p.remainingWidth) * (1 - fit.ratio);
-    const [x, y, z] = p.center;
-    const [dx, , dz] = p.runDir;
-    return {
-      ...p,
-      center: [x - dx * inset, y, z - dz * inset] as BookPlacement["center"],
-      thickness: p.thickness * fit.ratio,
-    };
-  });
-}
-
 type CoverMesh = THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
 
 /** Renders instanced spines and separate artwork for row ends and book previews. */
@@ -537,7 +504,7 @@ export class LibraryBookRenderer {
   }
 
   setPlacements(placements: BookPlacement[], matchingIds: ReadonlySet<string> | null) {
-    this.placements = fitDisplayCopies(placements.slice(0, MAX_INSTANCES));
+    this.placements = placements.slice(0, MAX_INSTANCES);
     this.matchingIds = matchingIds;
     this.indexByBookId.clear();
     for (let i = 0; i < this.placements.length; i += 1) {
@@ -616,17 +583,9 @@ export class LibraryBookRenderer {
     const swingFrac = THREE.MathUtils.smoothstep(clamped, 0.22, 1);
     const [cx, cy, cz] = p.center;
     const [nx, ny, nz] = p.frontNormal;
-    let forward = (p.depth * 0.96 + 0.055) * pullFrac;
-    let shift = (p.address.slotIndex === 0 ? 0.068 : p.address.slotIndex === 1 ? 0.036 : 0.018) * swingFrac;
-    let yaw = SWING_YAW_RAD * swingFrac;
-    if (this.rowEnds.has(p.bookId)) {
-      // Rest the display copy on the board with its spine next to the last
-      // upright book. Only pull it into the aisle when it is being inspected.
-      const halfDepth = (p.depth * Math.cos(DISPLAY_YAW_RAD) + p.thickness * Math.sin(DISPLAY_YAW_RAD)) / 2;
-      shift = Math.max(0, (displayWidth(p) - p.thickness) / 2 + 0.005);
-      forward = THREE.MathUtils.lerp(p.depth / 2 - halfDepth, p.depth + 0.065, pullFrac);
-      yaw = DISPLAY_YAW_RAD + 0.12 * swingFrac;
-    }
+    const forward = (p.depth * 0.96 + 0.055) * pullFrac;
+    const shift = (p.address.slotIndex === 0 ? 0.068 : p.address.slotIndex === 1 ? 0.036 : 0.018) * swingFrac;
+    const yaw = SWING_YAW_RAD * swingFrac;
     const px = cx + nx * forward + nz * shift;
     const py = cy + ny * forward + SWING_LIFT_M * pullFrac;
     const pz = cz + nz * forward - nx * shift;
@@ -721,7 +680,7 @@ export class LibraryBookRenderer {
     const t = this.getSwingProgress(p.bookId);
     const { px, py, pz, quat } = this.computeBookTransform(p, t);
 
-    this.highlightBox.visible = t < 0.2 && !this.rowEnds.has(activeId);
+    this.highlightBox.visible = t < 0.2;
     this.tempOffset.set(0, p.height * 0.49, p.depth * 0.5 + 0.004).applyQuaternion(quat);
     this.highlightBox.position.set(
       px + this.tempOffset.x,

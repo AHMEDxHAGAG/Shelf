@@ -393,7 +393,7 @@ describe("App shelf sorting, multi-reader filtering, diacritic search, and aria-
 
     const liveRegion = screen.getByRole("status");
     expect(liveRegion).toHaveAttribute("aria-live", "polite");
-    expect(liveRegion).toHaveTextContent("5 books");
+    await waitFor(() => expect(liveRegion).toHaveTextContent("5 books"));
 
     // Diacritic-insensitive search: "cafe" matches "Café de Flore"
     const searchInput = screen.getByRole("searchbox", { name: "Search shelf" });

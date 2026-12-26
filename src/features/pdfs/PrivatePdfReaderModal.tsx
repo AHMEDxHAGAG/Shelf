@@ -275,7 +275,8 @@ export default function PrivatePdfReaderModal({
   const [syncError, setSyncError] = useState<string | null>(null);
   const [sceneReady, setSceneReady] = useState(0);
   const deskReady = useContext(DeskReadyContext);
-  const entranceRevealed = !cinematicEntrance || deskReady;
+  const entranceRevealed = !cinematicEntrance || !!deskReady;
+  const deskSurface = cinematicEntrance && typeof deskReady === "object" ? deskReady : undefined;
 
   const onReaderActiveChangeRef = useRef(onReaderActiveChange);
   onReaderActiveChangeRef.current = onReaderActiveChange;
@@ -779,7 +780,7 @@ export default function PrivatePdfReaderModal({
     folioSyncedZoomRef.current = null;
 
     const view = createFolioBookView({
-      container,
+      container, deskSurface,
       bookId,
       bookTitle,
       pageCount: Math.max(1, numPages),
@@ -834,7 +835,7 @@ export default function PrivatePdfReaderModal({
       folioViewRef.current = null;
       view.dispose();
     };
-  }, [entranceRevealed, error, webglUnavailable, webglRetryTick, bookId, bookTitle]);
+  }, [deskSurface, entranceRevealed, error, webglUnavailable, webglRetryTick, bookId, bookTitle]);
 
   // Attach Shelf's authenticated Range PDFDocumentProxy once loaded, sampling median aspect across interior pages.
   useEffect(() => {
@@ -1206,6 +1207,7 @@ export default function PrivatePdfReaderModal({
       aria-modal="true"
       aria-label={`Private PDF reader: ${bookTitle}`}
       onKeyDown={handleDialogKeyDown}
+      data-library-folio={deskSurface ? "" : undefined}
       className={`fixed inset-0 z-[var(--z-reader)] flex h-dvh w-screen flex-col overflow-hidden transition-[opacity,background-color] duration-300 ease-out motion-reduce:transition-none ${
         entranceRevealed ? "opacity-100" : "opacity-0 pointer-events-none"
       } ${chrome.shell}`}
@@ -1489,12 +1491,12 @@ export default function PrivatePdfReaderModal({
             disabled={closingFlush}
             onClick={() => requestClose()}
             aria-label="Close reader"
-            title="Return to reading desk"
+            title="Return to your seat"
             className={`inline-flex items-center gap-1.5 rounded-lg border border-[rgba(245,222,184,0.16)] bg-amber-100/8 px-2 py-1 text-xs font-medium transition disabled:opacity-40 ${chrome.btnText}`}
           >
             <X className="h-3.5 w-3.5 sm:hidden" aria-hidden="true" />
             <ChevronLeft className="hidden h-3.5 w-3.5 sm:block" aria-hidden="true" />
-            <span className="hidden sm:inline">Desk</span>
+            <span className="hidden sm:inline">Seat</span>
           </button>
         </div>
       </header>

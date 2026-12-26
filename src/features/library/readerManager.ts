@@ -2,6 +2,7 @@ import { CarriedBook } from "./carriedBook";
 import type { RoomPose } from "./navigation";
 import { bindReach, reachTarget, standYaw } from "./readerReach";
 import type { BookPlacement } from "./layout";
+import { floorY } from "./navigation";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { components } from "@/api/generated/schema";
@@ -569,7 +570,7 @@ export class LibraryReaderManager {
         reader.root.rotation.set(0, standYaw(stand), 0);
       }
       if (reader.pose) {
-        reader.root.position.set(reader.pose.x, .012, reader.pose.z);
+        reader.root.position.set(reader.pose.x, floorY(reader.pose), reader.pose.z);
         reader.root.rotation.y = reader.pose.yaw;
       }
       reader.root.visible = !this.blocksFocusedBay(reader);
@@ -610,7 +611,7 @@ export class LibraryReaderManager {
       if (member.slot == null) continue;
       const entry: PresenceEntry = { ...member, slot, state: seated ? "reading" : "browsing" };
       // Legacy overflow members with slot === null stay in accessible people list without double seating.
-      if (entry.slot === null || entry.slot === undefined || entry.slot < 0 || entry.slot >= 20) {
+      if (entry.slot === null || entry.slot === undefined || entry.slot < 0 || entry.slot >= (seated ? this.manifest.seats.length : this.manifest.stands.length)) {
         continue;
       }
       presentIds.add(entry.user_id);
@@ -625,7 +626,7 @@ export class LibraryReaderManager {
           this.readers.set(entry.user_id, created);
           if (!seated && member.pose) {
             created.pose = member.pose;
-            created.root.position.set(member.pose.x, .012, member.pose.z);
+            created.root.position.set(member.pose.x, floorY(member.pose), member.pose.z);
             created.root.rotation.y = member.pose.yaw;
           }
         }
@@ -682,6 +683,9 @@ export class LibraryReaderManager {
     const reader = this.readers.get(userId);
     if (!reader) return;
     reader.pose = pose;
+    if (userId === this.localBrowsingViewer && pose.seat === undefined) {
+      reader.root.rotation.y = pose.yaw;
+    }
     reader.root.visible = !this.blocksFocusedBay(reader);
   }
 
@@ -703,11 +707,13 @@ export class LibraryReaderManager {
       }
     }
     if (reader.openBookNode) {
+      reader.openBookNode.visible = e < .999;
+      const lap = !this.seatBySlot.get(reader.slot)?.desk_id;
       if (e > 0.001) {
         reader.openBookNode.position.set(
           reader.openBookRestPos.x,
-          THREE.MathUtils.lerp(reader.openBookRestPos.y, 0.742, e),
-          THREE.MathUtils.lerp(reader.openBookRestPos.z, 0.495, e),
+          THREE.MathUtils.lerp(reader.openBookRestPos.y, lap ? .66 : 0.742, e),
+          THREE.MathUtils.lerp(reader.openBookRestPos.z, lap ? .29 : 0.495, e),
         );
         reader.openBookNode.quaternion.copy(reader.openBookRestQuat).slerp(IDENTITY_QUAT, e);
         const flatScale = THREE.MathUtils.lerp(1, 1.18, e);
@@ -752,13 +758,13 @@ export class LibraryReaderManager {
   }
 
   /** Home/wide views use merged rest poses; close portraits keep the authored animation. */
-  setView(camera: THREE.Camera): boolean {
+  setView(camera: THREE.Camera, showLegs = false): boolean {
     let changed = false;
     const worldPosition = new THREE.Vector3();
     for (const reader of this.readers.values()) {
       reader.root.getWorldPosition(worldPosition);
       const firstPerson = this.firstPerson === reader.userId;
-      if (reader.headNode) reader.headNode.visible = !firstPerson;
+      if (reader.headNode) reader.headNode.visible = !firstPerson && reader.userId !== this.localBrowsingViewer;
       const ownAvatarHidden = reader.userId === this.localBrowsingViewer && !firstPerson;
       const carrying = Boolean(reader.pose?.carrying && reader.state === "browsing" && !ownAvatarHidden);
       if (carrying && reader.grip) {
@@ -793,7 +799,16 @@ export class LibraryReaderManager {
       }
       if (reader.distant !== distant) changed = true;
       reader.distant = distant;
-      reader.model.visible = !distant && !ownAvatarHidden;
+      // Keep the authored walk cycle and shoes. Hide the head, arms and book
+      // that would obstruct the first-person lens and duplicate the hands.
+      const legsOnly = showLegs && ownAvatarHidden && reader.state === "browsing";
+      if (Boolean(reader.model.userData.legsOnly) !== legsOnly) {
+        reader.model.userData.legsOnly = legsOnly;
+        for (const node of (reader.model.getObjectByName("ShelfReader") ?? reader.model).children) {
+          node.visible = !legsOnly || /^(Coat|Shoe|Thigh|Shin|Knee)/.test(node.name);
+        }
+      }
+      reader.model.visible = !distant && (!ownAvatarHidden || legsOnly);
       if (reader.distantPose) {
         reader.distantPose.visible = distant && !ownAvatarHidden;
         reader.distantPose.position.copy(reader.model.position);
@@ -823,7 +838,7 @@ export class LibraryReaderManager {
           const sitting = transition.phase === "sit";
           const t = THREE.MathUtils.smoothstep(transition.elapsed, 0, .42);
           const destination = sitting && seat ? new THREE.Vector3(...seat.position)
-            : reader.pose ? new THREE.Vector3(reader.pose.x,.012,reader.pose.z) : transition.from!;
+            : reader.pose ? new THREE.Vector3(reader.pose.x,floorY(reader.pose),reader.pose.z) : transition.from!;
           const yaw = (sitting ? seat?.facing_yaw : reader.pose?.yaw) ?? transition.yaw!;
           const angle = yaw - transition.yaw!;
           reader.root.position.lerpVectors(transition.from!,destination,t);
@@ -867,7 +882,7 @@ export class LibraryReaderManager {
       if (reader.pose && reader.state === "browsing") {
         const { x, z, yaw } = reader.pose;
         const root = reader.root;
-        const target = new THREE.Vector3(x, 0.012, z);
+        const target = new THREE.Vector3(x, floorY(reader.pose), z);
         const d = root.position.distanceTo(target);
         const angle = Math.atan2(Math.sin(yaw - root.rotation.y), Math.cos(yaw - root.rotation.y));
         const moving = d > 0.001;

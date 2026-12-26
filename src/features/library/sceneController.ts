@@ -5,7 +5,9 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { components } from "@/api/generated/schema";
 import { atmosphere, deskBookCamera, interior, readingCamera } from "./atmosphere";
 import { RoomControls, type Player } from "./roomControls";
-import type { RoomPose } from "./navigation";
+import { RoomHints } from "./roomHints";
+import { createBookSounds } from "@/lib/audio";
+import { floorY, stairAxes, type RoomPose } from "./navigation";
 import { LibraryBookRenderer } from "./bookRenderer";
 import type { BookPlacement, LibraryCatalogLayout } from "./layout";
 import type { CameraSpec, InteractiveVolume, RoomManifest, SeatAnchor } from "./manifest";
@@ -32,7 +34,7 @@ export interface SceneCallbacks {
   onSelectReader: (userId: string) => void;
   onInteractiveAction: (action: InteractiveVolume["action"], volumeId: string) => void;
   onContextLost: (permanent: boolean) => void;
-  onDeskReady?: () => void;
+  onDeskReady?: (surface: import("./deskTransition").DeskSurface) => void;
   onReady: () => void;
   onError: (message: string) => void;
 }
@@ -119,6 +121,18 @@ export class LibrarySceneController {
   private readonly debugGroup = new THREE.Group();
   private readonly bookRenderer = new LibraryBookRenderer();
   private controls?: RoomControls;
+  private readonly footsteps = createBookSounds();
+  private unlockAudio = () => this.footsteps.prepare();
+  private readonly hints: RoomHints;
+  private climbStarted = 0;
+
+  setFootsteps(enabled: boolean) { this.footsteps.setEnabled(enabled); }
+
+  goToStairs() {
+    this.walkAround();
+    const x = this.controls?.pose?.x ?? 0;
+    this.controls?.takeStairs(x < 14.38 ? 13.34 : 15.42);
+  }
   private player?: Player;
   private readonly disposeSky: () => void;
   private readonly fog = new THREE.Fog(0x1f1914, 15, 48);
@@ -137,6 +151,7 @@ export class LibrarySceneController {
   private activeViewId = "shelf";
   private activeSeat: SeatAnchor | null = null;
   private wasPdfReading = false;
+  private backdrop?: THREE.WebGLRenderTarget;
   private deskStartedAt: number | null = null;
   private focusedBayId: string | null = null;
   private focusedRowId?: string;
@@ -177,6 +192,7 @@ export class LibrarySceneController {
   constructor(container: HTMLElement, manifest: RoomManifest, callbacks: SceneCallbacks) {
     this.bookRenderer.onChange = () => { this.needsRender = true; };
     this.container = container;
+    this.hints = new RoomHints(container);
     this.manifest = manifest;
     this.callbacks = callbacks;
 
@@ -195,6 +211,8 @@ export class LibrarySceneController {
     this.renderer.domElement.className = "library-webgl-canvas";
     this.renderer.domElement.setAttribute("aria-hidden", "true");
     this.container.appendChild(this.renderer.domElement);
+    container.addEventListener("pointerdown", this.unlockAudio);
+    window.addEventListener("keydown", this.unlockAudio);
     this.bookRenderer.setMaxAnisotropy(
       Math.min(8, this.renderer.capabilities.getMaxAnisotropy()),
     );
@@ -300,6 +318,23 @@ export class LibrarySceneController {
       if (this.disposed) return;
 
       this.roomRoot.add(room);
+      // Reuse the woven lounge rug under the upstairs reading row.
+      const rug = room.getObjectByName("Static_mat_rug_C")?.clone();
+      if (rug) {
+        rug.scale.set(.8, .55, .66);
+        rug.position.set(16.38 - 7.65 * .8, 2.221, -3.08 - 10.8 * .66);
+        this.roomRoot.add(rug);
+      }
+      room.traverse(node => {
+        if ((node.userData.name ?? node.name) !== "R1.chair_L") return;
+        for (const seat of this.manifest.seats.filter(s => s.floor_y > 2)) {
+          const chair = node.clone();
+          chair.name = chair.userData.name = seat.node_name;
+          chair.position.fromArray(seat.rest_position);
+          chair.rotation.set(0, seat.facing_yaw, 0);
+          this.roomRoot.add(chair);
+        }
+      });
       this.railMeshes = [];
       room.traverse((obj) => {
         if (obj.name.startsWith("GalleryRail_") || (obj.userData.name ?? obj.name) === "Shell.rail_cap_main") {
@@ -332,6 +367,18 @@ export class LibrarySceneController {
         sync: () => this.syncReaders(),
         bayFocused: () => this.focusedBayId !== null,
         walkView: () => this.walkAround(),
+        footstep: soft => this.footsteps.footstep(soft),
+        climb: (x, upper) => {
+          this.walkYaw = upper ? Math.atan2(x - 16.4, 2.03) : -Math.PI;
+          this.walkPitch = -.22;
+          const pos = this.controls!.pose!;
+          const y = floorY(pos) + 1.638;
+          this.climbStarted = this.reducedMotion ? 0 : performance.now();
+          this.transitionToCamera({
+            id: "walking", label: "Stairs", type: "persp", fov: 62,
+            position: [x, y, pos.z], target: [x - Math.sin(this.walkYaw) * .976, y - .218, pos.z - Math.cos(this.walkYaw) * .976],
+          }, 1.15);
+        },
         readView: seat => {
           this.activeSeat = seat;
           if (!seat) { this.walkAround(); return; }
@@ -495,6 +542,10 @@ export class LibrarySceneController {
     if (this.activeViewId === "walking" && !player?.firstPerson) this.placeWalkingCamera();
     const nextPdfReading = Boolean(player?.pdfReading);
     if (this.wasPdfReading !== nextPdfReading) {
+      if (!nextPdfReading) {
+        this.backdrop?.dispose();
+        this.backdrop = undefined;
+      }
       this.wasPdfReading = nextPdfReading;
       this.deskStartedAt = nextPdfReading ? performance.now() : null;
       this.readerManager.pdfReading = nextPdfReading;
@@ -598,10 +649,18 @@ export class LibrarySceneController {
   }
 
   private placeWalkingCamera() {
+    if (this.climbStarted && this.cameraGoal) return;
     const pose = this.controls?.pose ?? this.standPose;
     if (!pose) return;
     const camera = this.activeCamera;
-    camera.position.set(pose.x, pose.seat === undefined ? 1.65 : 1.29, pose.z);
+    camera.position.set(pose.x, floorY(pose) + (pose.seat === undefined ? 1.638 : 1.278), pose.z);
+    // Lean over the feet when looking down. Keep the eye inside the
+    // collision envelope so leaning cannot see through a wall.
+    if (pose.seat === undefined) {
+      const lean = .21 * THREE.MathUtils.smoothstep(-this.walkPitch, .76, 1.42);
+      camera.position.x -= Math.sin(this.walkYaw) * lean;
+      camera.position.z -= Math.cos(this.walkYaw) * lean;
+    }
     const flat = Math.cos(this.walkPitch);
     this.currentTarget.copy(camera.position).add(
       new THREE.Vector3(-Math.sin(this.walkYaw) * flat, Math.sin(this.walkPitch), -Math.cos(this.walkYaw) * flat),
@@ -618,7 +677,8 @@ export class LibrarySceneController {
     const target = this.cameraGoal?.endTarget ?? this.currentTarget;
     const yaw = Math.atan2(target.x - point.x, target.z - point.z);
     this.standPose = { x: point.x, z: point.z, yaw, zone: "stacks" };
-    this.controls?.spawnAtShelf(point, yaw);
+    const upper = this.manifest.bays.find(b => b.id === this.focusedBayId)?.level === "upper";
+    this.controls?.spawnAtShelf(upper ? { x: point.x, z: -.24 } : point, yaw, upper);
     this.reportSeatAvailability();
   }
 
@@ -627,6 +687,7 @@ export class LibrarySceneController {
     if (!bay) return;
     const entering = this.focusedBayId !== bay.id;
     this.emitHoverHint(null);
+    this.climbStarted = 0;
     this.activeViewId = `bay:${bay.id}`;
     this.focusedBayId = bay.id;
     this.focusedRowId = rowId;
@@ -744,6 +805,7 @@ export class LibrarySceneController {
   private finishCameraGoal() {
     if (!this.cameraGoal) return;
     const g = this.cameraGoal;
+    this.climbStarted = 0;
     this.activeCamera.position.copy(g.endPos);
     this.currentTarget.copy(g.endTarget);
     this.currentFov = g.endFov;
@@ -775,6 +837,7 @@ export class LibrarySceneController {
   }
 
   private handleResize() {
+    if (this.renderer.domElement.parentNode !== this.container) return;
     const width = this.container.clientWidth;
     const height = this.container.clientHeight;
     if (width <= 0 || height <= 0) return;
@@ -810,6 +873,7 @@ export class LibrarySceneController {
       const totalDy = e.clientY - this.pointerDownPos.y;
       if (!this.pointerMoved && Math.hypot(totalDx, totalDy) > DRAG_THRESHOLD_PX) {
         this.pointerMoved = true;
+        this.climbStarted = 0;
         // User drag immediately cancels any older camera move.
         this.cameraGoal = null;
       }
@@ -818,7 +882,7 @@ export class LibrarySceneController {
         const dy = e.clientY - this.pointerLastPos.y;
         this.walkAround();
         this.walkYaw -= dx * 0.004;
-        this.walkPitch = THREE.MathUtils.clamp(this.walkPitch - dy * 0.004, -1.32, 1.18);
+        this.walkPitch = THREE.MathUtils.clamp(this.walkPitch - dy * 0.004, -1.41, 1.18);
         this.placeWalkingCamera();
         this.controls?.turn(Math.atan2(-Math.sin(this.walkYaw), -Math.cos(this.walkYaw)));
         this.pointerLastPos = { x: e.clientX, y: e.clientY };
@@ -1030,8 +1094,15 @@ export class LibrarySceneController {
     }
     if (Number.isFinite(roomDistance)) {
       const point = this.raycaster.ray.at(roomDistance, new THREE.Vector3());
+      const upper = this.controls?.pose?.zone === "gallery";
+      const stairs = stairAxes.find(x => Math.hypot(point.x - x, point.z - .45) < 1.14);
+      if (stairs && point.y < 3.1) {
+        this.controls?.takeStairs(stairs);
+        return;
+      }
       // Low furniture is a destination too. Route to its nearest clear edge.
-      if (point.y < 1.12 && point.x >= 0 && point.x <= 18.8 && point.z >= 0 && point.z <= 13.2) {
+      if (upper ? point.y >= 2.19 && point.y < 3.35 && point.z <= 0 :
+          point.y < 1.12 && point.x >= 0 && point.x <= 18.8 && point.z >= 0 && point.z <= 13.2) {
         this.controls?.tap(point);
       }
     }
@@ -1049,12 +1120,42 @@ export class LibrarySceneController {
     this.callbacks.onReady();
   }
 
+  // Preserve the actual desk/lap once on the GPU. During a private session
+  // Folio renders on the same canvas while the room simulation is suspended.
+  private shareDesk() {
+    if (!this.callbacks.onDeskReady) return;
+    const renderer = this.renderer;
+    const canvas = renderer.domElement;
+    const style = canvas.style.cssText;
+    const ratio = renderer.getPixelRatio();
+    const tone = renderer.toneMapping;
+    this.backdrop?.dispose();
+    const frame = new THREE.WebGLRenderTarget(canvas.width, canvas.height, {
+      colorSpace: THREE.SRGBColorSpace, samples: 0,
+    });
+    renderer.setRenderTarget(frame);
+    renderer.render(this.scene, this.activeCamera);
+    renderer.setRenderTarget(null);
+    this.backdrop = frame;
+    this.callbacks.onDeskReady({
+      renderer, backdrop: frame.texture,
+      restore: () => {
+        if (this.disposed) return;
+        this.container.prepend(canvas);
+        renderer.toneMapping = tone;
+        renderer.setPixelRatio(ratio);
+        canvas.style.cssText = style;
+        this.handleResize();
+      },
+    });
+  }
+
   private startLoop() {
     const tick = (now: number) => {
       if (this.disposed) return;
       this.rafId = requestAnimationFrame(tick);
 
-      if (this.paused || document.visibilityState === "hidden") {
+      if (this.paused || this.renderer.domElement.parentNode !== this.container || document.visibilityState === "hidden") {
         this.lastFrameTs = now;
         return;
       }
@@ -1069,9 +1170,20 @@ export class LibrarySceneController {
           : Math.max(0, (now - this.deskStartedAt) / 1000);
         const rawT = Math.min(1, this.cameraGoal.elapsed / this.cameraGoal.duration);
         // Smooth cubic ease-out, zero overshoot
-        const t = 1 - (1 - rawT) ** 3;
+        const t = this.climbStarted ? THREE.MathUtils.smoothstep(rawT,0,1) : 1 - (1 - rawT) ** 3;
         this.activeCamera.position.lerpVectors(this.cameraGoal.startPos, this.cameraGoal.endPos, t);
         this.currentTarget.lerpVectors(this.cameraGoal.startTarget, this.cameraGoal.endTarget, t);
+        if (this.climbStarted) {
+          // Curve around the central post and clear the rail at the landing.
+          // Offset the target too so the player keeps looking forward.
+          const axis = this.cameraGoal.endPos.x;
+          const arc = Math.sin(Math.PI * t);
+          const side = (axis < 14.38 ? -.68 : .68) * arc;
+          this.activeCamera.position.x += side;
+          this.currentTarget.x += side;
+          this.activeCamera.position.y += .35 * arc;
+          this.currentTarget.y += .35 * arc;
+        }
         this.currentFov = THREE.MathUtils.lerp(this.cameraGoal.startFov, this.cameraGoal.endFov, t);
         this.activeCamera.lookAt(this.currentTarget);
         this.updateCameraProjection();
@@ -1079,7 +1191,7 @@ export class LibrarySceneController {
         if (rawT >= 1) this.finishCameraGoal();
       }
 
-      const moved = this.controls?.step(this.activeCamera, dt);
+      const moved = !this.climbStarted && this.controls?.step(this.activeCamera, dt);
       if (moved && this.activeViewId === "walking") {
         this.placeWalkingCamera();
         this.reportSeatAvailability();
@@ -1092,7 +1204,7 @@ export class LibrarySceneController {
         this.carriedBook.placeInView(this.activeCamera.aspect, y);
       }
       if (this.bookRenderer.animate(dt, this.reducedMotion)) this.needsRender = true;
-      if (this.readerManager?.setView(this.activeCamera)) this.needsRender = true;
+      if (this.readerManager?.setView(this.activeCamera, this.activeViewId === "walking" && this.walkPitch < -.82)) this.needsRender = true;
       const deskProgress = this.deskStartedAt === null ? undefined
         : this.cameraGoal ? this.cameraGoal.elapsed / this.cameraGoal.duration : 1;
       if (this.readerManager?.update(dt, deskProgress)) {
@@ -1114,9 +1226,13 @@ export class LibrarySceneController {
         }
         if (this.deskStartedAt !== null && !this.cameraGoal) {
           this.deskStartedAt = null;
-          this.callbacks.onDeskReady?.();
+          this.shareDesk();
         }
         this.controls?.project(this.activeCamera);
+        if (this.controls) this.hints.update(this.activeCamera, this.controls, this.activeViewId === "walking",
+          this.focusedRowId && this.focusedBayId ? this.lastBooks.filter(p => p.address.rowId === this.focusedRowId) : [],
+          book => this.callbacks.onSelectBook(book.bookId, this.getBookScreenRect(book.bookId)),
+          !!this.cameraGoal || !!this.player?.firstPerson || !!this.hoveredBookId);
         const frameMs = Math.max(0.5, performance.now() - t0);
         this.frameTimes.push(frameMs);
         if (this.frameTimes.length > 30) this.frameTimes.shift();
@@ -1171,7 +1287,12 @@ export class LibrarySceneController {
       }
     });
 
+    this.container.removeEventListener("pointerdown", this.unlockAudio);
+    window.removeEventListener("keydown", this.unlockAudio);
+    this.footsteps.dispose();
+    this.hints.dispose();
     this.controls?.dispose();
+    this.backdrop?.dispose();
     this.disposeSky();
     this.renderer.dispose();
     if (dom.parentElement === this.container) {
