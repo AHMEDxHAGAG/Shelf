@@ -31,12 +31,12 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run || false }}
         run: |
           if [ -z "$DATABASE_URL_DIRECT" ]; then
-            echo "::notice::DATABASE_URL_DIRECT secret is not configured; skipping maintenance run."
+            echo "::warning::DATABASE_URL_DIRECT secret is not configured; skipping maintenance run."
             echo "enabled=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ "$DRY_RUN" != "true" ] && [ -z "$BLOB_READ_WRITE_TOKEN" ]; then
-            echo "::notice::BLOB_READ_WRITE_TOKEN secret is not configured; skipping live maintenance run."
+            echo "::warning::BLOB_READ_WRITE_TOKEN secret is not configured; skipping live maintenance run."
             echo "enabled=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -44,11 +44,14 @@ jobs:
 
       - name: Checkout repository
         if: steps.secrets.outputs.enabled == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          ref: production
+          persist-credentials: false
 
       - name: Set up Go
         if: steps.secrets.outputs.enabled == 'true'
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: "1.25"
           cache: true
@@ -59,10 +62,17 @@ jobs:
           DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
           BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
           BLOB_PUBLIC_HOST: ${{ secrets.BLOB_PUBLIC_HOST }}
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PDF_STORAGE_BUCKET: ${{ secrets.PDF_STORAGE_BUCKET }}
+          PDF_STORAGE_REGION: ${{ secrets.PDF_STORAGE_REGION }}
+          PDF_STORAGE_ENDPOINT: ${{ secrets.PDF_STORAGE_ENDPOINT }}
+          PDF_STORAGE_ACCESS_KEY_ID: ${{ secrets.PDF_STORAGE_ACCESS_KEY_ID }}
+          PDF_STORAGE_SECRET_ACCESS_KEY: ${{ secrets.PDF_STORAGE_SECRET_ACCESS_KEY }}
+          PDF_STORAGE_SESSION_TOKEN: ${{ secrets.PDF_STORAGE_SESSION_TOKEN }}
+          AWS_ENDPOINT_URL_S3: ${{ secrets.AWS_ENDPOINT_URL_S3 }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
           TRASH_RETENTION_DAYS: ${{ vars.TRASH_RETENTION_DAYS || '0' }}
           PROVIDER_CACHE_RETENTION_DAYS: ${{ vars.PROVIDER_CACHE_RETENTION_DAYS || '7' }}
           INVITE_RETENTION_DAYS: ${{ vars.INVITE_RETENTION_DAYS || '0' }}
