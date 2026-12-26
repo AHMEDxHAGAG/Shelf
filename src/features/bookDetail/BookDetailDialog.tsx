@@ -1849,7 +1849,7 @@ export function BookDetailDialog({
               <span className="hidden items-center gap-1.5 text-xs font-medium text-muted sm:inline-flex">
                 <span
                   aria-hidden="true"
-                  className="h-1.5 w-1.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.65)]"
+                  className="h-1.5 w-1.5 rounded-full bg-accent"
                 />
                 <span>Seated at the reading desk</span>
               </span>

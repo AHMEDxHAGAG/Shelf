@@ -43,11 +43,11 @@ function getInviteStatus(invite: Invite, now = Date.now()): InviteStatus {
 function statusBadgeClass(status: InviteStatus): string {
   switch (status) {
     case "Active":
-      return "border-[#3d5a4c]/40 bg-[#3d5a4c]/15 text-[#294035]";
+      return "border-[var(--shelf-reader-self-ring)]/40 bg-[var(--shelf-reader-self-soft)] text-[var(--shelf-reader-self-text)]";
     case "Expired":
       return "border-line bg-canvas/70 text-muted";
     case "Exhausted":
-      return "border-[#7c5c2f]/40 bg-[#7c5c2f]/15 text-[#573f1c]";
+      return "border-warning-border bg-warning-soft text-warning-text";
     case "Revoked":
       return "border-accent/40 bg-accent/15 text-accent";
   }

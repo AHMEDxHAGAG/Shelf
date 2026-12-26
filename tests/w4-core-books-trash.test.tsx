@@ -1126,7 +1126,7 @@ describe("Issue #26 & #29 ChapterEditor regressions", () => {
 
     expect(await screen.findByText(/repeated title/i)).toBeInTheDocument();
     expect(container.querySelector(".dark\\:text-\\[\\#deb77c\\]")).toBeNull();
-    const warningIcon = container.querySelector("svg.text-\\[\\#8a4b14\\]");
+    const warningIcon = container.querySelector("svg.text-warning-text");
     expect(warningIcon).not.toBeNull();
   });
 

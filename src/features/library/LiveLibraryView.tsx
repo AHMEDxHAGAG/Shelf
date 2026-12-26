@@ -820,9 +820,9 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               aria-hidden="true"
               className={`h-2 w-2 rounded-full ${
                 presence.status === "live"
-                  ? "bg-emerald-500"
+                  ? "bg-accent"
                   : presence.status === "connecting"
-                    ? "bg-amber-500"
+                    ? "bg-[var(--shelf-warning)]"
                     : "bg-muted/60"
               }`}
             />
@@ -1459,7 +1459,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                 </div>
 
                 {isSpaceFull && (
-                  <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-2.5 text-xs text-ink">
+                  <div className="rounded-xl border border-warning-border bg-warning-soft p-2.5 text-xs text-ink">
                     This space has all {maxMembers} members. A spot opens when someone leaves.
                   </div>
                 )}

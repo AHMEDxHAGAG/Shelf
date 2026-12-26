@@ -78,13 +78,13 @@ function badgeClass(preset: MemberPresetLabel): string {
     case "Owner":
       return "border-accent/40 bg-accent/15 text-accent";
     case "Editor":
-      return "border-[#3d5a4c]/40 bg-[#3d5a4c]/15 text-[#294035]";
+      return "border-[var(--shelf-reader-self-ring)]/40 bg-[var(--shelf-reader-self-soft)] text-[var(--shelf-reader-self-text)]";
     case "Reader":
-      return "border-[#47597a]/40 bg-[#47597a]/15 text-[#2d3b55]";
+      return "border-[var(--shelf-reader-1-ring)]/40 bg-[var(--shelf-reader-1-soft)] text-[var(--shelf-reader-1-text)]";
     case "Viewer":
       return "border-line bg-canvas/70 text-muted";
     case "Custom":
-      return "border-[#7c5c2f]/40 bg-[#7c5c2f]/15 text-[#573f1c]";
+      return "border-warning-border bg-warning-soft text-warning-text";
   }
 }
 
@@ -382,7 +382,7 @@ export function MembersPanel({
               : `${members.length} of ${maxMembers} ${members.length === 1 ? "member" : "members"} in this space.`}
           </p>
           {members.length >= maxMembers ? (
-            <p className="mt-1 text-xs font-medium text-amber-800 dark:text-amber-300" role="status">
+            <p className="mt-1 text-xs font-medium text-warning-text" role="status">
               This space has all {maxMembers} members. A spot opens when someone leaves.
             </p>
           ) : null}
@@ -442,7 +442,7 @@ export function MembersPanel({
         <div
           role="region"
           aria-label="Confirm owner demotion"
-          className="space-y-3 rounded-xl border border-[#7c5c2f]/40 bg-[#7c5c2f]/10 p-4"
+          className="space-y-3 rounded-xl border border-warning-border bg-warning-soft p-4"
         >
           <p className="text-sm font-semibold text-ink">
             Demote {pendingDemotion.member.profile.display_name} from Owner?

@@ -266,7 +266,7 @@ export function PrivatePdfPanel({
                       type="button"
                       disabled={busy || uploading}
                       onClick={() => void handleDelete()}
-                      className="inline-flex items-center gap-1 font-medium text-muted transition-colors hover:text-red-700 hover:underline disabled:opacity-40"
+                      className="inline-flex items-center gap-1 font-medium text-muted transition-colors hover:text-danger-text hover:underline disabled:opacity-40"
                     >
                       <Trash2 className="h-3 w-3" aria-hidden="true" />
                       <span>Delete</span>
@@ -365,7 +365,7 @@ export function PrivatePdfPanel({
       ) : null}
 
       {error ? (
-        <p className="mt-2 text-xs text-red-700" role="alert">
+        <p className="mt-2 text-xs text-danger-text" role="alert">
           {error}
         </p>
       ) : null}

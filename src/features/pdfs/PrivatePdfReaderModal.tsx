@@ -1963,7 +1963,7 @@ export default function PrivatePdfReaderModal({
           <span className={chrome.subtle}>Saving marks…</span>
         ) : null}
         {annPersist.status === "load_error" && annPersist.error ? (
-          <span role="alert" className="flex items-center gap-2 text-amber-500">
+          <span role="alert" className={`flex items-center gap-2 ${chrome.matchPage}`}>
             <span>{annPersist.error}</span>
             <button
               type="button"
@@ -1975,7 +1975,7 @@ export default function PrivatePdfReaderModal({
           </span>
         ) : null}
         {annPersist.status !== "load_error" && annPersist.error ? (
-          <span role="status" className="flex items-center gap-2 text-amber-500">
+          <span role="status" className={`flex items-center gap-2 ${chrome.matchPage}`}>
             <span>{annPersist.error}</span>
             {annPersist.conflict ? (
               <button
@@ -2089,7 +2089,7 @@ export default function PrivatePdfReaderModal({
           </span>
         ) : null}
         {syncError ? (
-          <span role="status" className="text-amber-500">
+          <span role="status" className={chrome.matchPage}>
             {syncError}
           </span>
         ) : null}

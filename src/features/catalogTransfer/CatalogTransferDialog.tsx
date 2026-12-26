@@ -58,13 +58,13 @@ function outcomeBadge(outcome: ImportRowResult["outcome"]) {
     case "would_add":
       return {
         label: outcome === "added" ? "Added" : "Ready",
-        className: "border-emerald-600/30 bg-emerald-600/10 text-emerald-800 dark:text-emerald-300",
+        className: "border-[var(--shelf-reader-self-ring)]/35 bg-[var(--shelf-reader-self-soft)] text-[var(--shelf-reader-self-text)]",
         Icon: CheckCircle2,
       };
     case "skipped_duplicate":
       return {
         label: "Duplicate",
-        className: "border-amber-600/30 bg-amber-600/10 text-amber-800 dark:text-amber-300",
+        className: "border-warning-border bg-warning-soft text-warning-text",
         Icon: SkipForward,
       };
     case "failed":
@@ -350,7 +350,7 @@ export function CatalogTransferDialog({
               {parsed?.exceedsBatchLimit && (
                 <div
                   role="alert"
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-600/30 bg-amber-600/10 px-4 py-3 text-sm text-ink"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning-border bg-warning-soft px-4 py-3 text-sm text-ink"
                 >
                   <p>
                     Found <strong>{parsed.totalRows}</strong> rows in {parsed.formatLabel}. The maximum
@@ -433,7 +433,7 @@ export function CatalogTransferDialog({
               </div>
 
               {parsed?.warnings.map((warning) => (
-                <p key={warning} className="rounded-lg border border-amber-600/30 bg-amber-600/10 px-3.5 py-2 text-xs text-ink">
+                <p key={warning} className="rounded-lg border border-warning-border bg-warning-soft px-3.5 py-2 text-xs text-ink">
                   {warning}
                 </p>
               ))}
@@ -552,7 +552,7 @@ export function CatalogTransferDialog({
           </div>
 
           {exportMessage && (
-            <p role="status" aria-live="polite" className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
+            <p role="status" aria-live="polite" className="text-xs font-medium text-accent">
               {exportMessage}
             </p>
           )}

@@ -221,6 +221,20 @@
     --shelf-shadow-menu: 0 16px 36px -12px rgba(0, 0, 0, 0.65);
     --shelf-shadow-popover: 0 20px 44px -14px rgba(0, 0, 0, 0.7);
     --shelf-shadow-dialog: 0 26px 68px -16px rgba(0, 0, 0, 0.76);
+    --shelf-shadow-book:
+      -1px 0 0 rgba(255, 248, 232, 0.16) inset,
+      0 1px 0 rgba(255, 248, 232, 0.2) inset,
+      0 22px 42px -12px rgba(0, 0, 0, 0.72),
+      0 8px 18px -4px rgba(0, 0, 0, 0.5);
+    --shelf-shadow-book-pages:
+      inset 2px 0 3px rgba(36, 26, 16, 0.32),
+      2px 2px 0 #1b1510,
+      4px 12px 22px -6px rgba(0, 0, 0, 0.68);
+    --shelf-shadow-bookcase:
+      inset 0 1px 0 rgba(232, 184, 128, 0.28),
+      inset 0 -1px 0 #120905,
+      0 4px 8px rgba(0, 0, 0, 0.38),
+      0 24px 52px -20px rgba(0, 0, 0, 0.78);
     --shelf-danger: #e38174;
     --shelf-danger-ink: #24100d;
     --shelf-danger-hover: #ec968b;
@@ -260,46 +274,6 @@
     --shelf-reader-4-text: #97d5cd;
   }
 }
-
-/* Dark-mode contrast overrides for shared panels owned by other branches */
-:root[data-theme="dark"] .text-\[\#294035\] {
-  color: #a5d3b9;
-}
-:root[data-theme="dark"] .text-\[\#2d3b55\] {
-  color: #aec4e6;
-}
-:root[data-theme="dark"] .text-\[\#573f1c\] {
-  color: #e2be88;
-}
-:root[data-theme="dark"] .text-\[\#8a4b14\] {
-  color: var(--shelf-warning-text);
-}
-:root[data-theme="dark"] .border-\[\#3d5a4c\]\/40 {
-  border-color: rgba(130, 196, 160, 0.42);
-}
-:root[data-theme="dark"] .bg-\[\#3d5a4c\]\/15 {
-  background-color: rgba(130, 196, 160, 0.16);
-}
-:root[data-theme="dark"] .border-\[\#47597a\]\/40 {
-  border-color: rgba(141, 174, 217, 0.42);
-}
-:root[data-theme="dark"] .bg-\[\#47597a\]\/15 {
-  background-color: rgba(141, 174, 217, 0.16);
-}
-:root[data-theme="dark"] .border-\[\#7c5c2f\]\/40 {
-  border-color: var(--shelf-warning-border);
-}
-:root[data-theme="dark"] .bg-\[\#7c5c2f\]\/15,
-:root[data-theme="dark"] .bg-\[\#7c5c2f\]\/10 {
-  background-color: var(--shelf-warning-soft);
-}
-:root[data-theme="dark"] .border-\[\#8a4b14\]\/40 {
-  border-color: var(--shelf-warning-border);
-}
-:root[data-theme="dark"] .bg-\[\#8a4b14\]\/10 {
-  background-color: var(--shelf-warning-soft);
-}
-
 
 @media (hover: hover) {
   .shelf3d-slot:not(:hover, :focus-within) .shelf3d-readers {

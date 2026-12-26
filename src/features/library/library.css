@@ -362,18 +362,18 @@
 .library-seat, .library-speech {
   position: absolute;
   transform: translate(-50%, -110%);
-  background: #fff6dd;
+  background: var(--shelf-surface);
   border: 1px solid var(--shelf-gold-border);
   box-shadow: var(--shelf-shadow-popover);
   border-radius: var(--library-radius-control);
   padding: .5rem .85rem;
-  color: #342520;
+  color: var(--shelf-ink);
   font-size: .875rem;
   line-height: 1.35;
   z-index: 3;
 }
 .library-seat { cursor: pointer; font-weight: 600; }
-.library-seat:hover { background: #f4dcab; }
+.library-seat:hover { background: color-mix(in srgb, var(--shelf-gold) 14%, var(--shelf-surface)); }
 .library-speech {
   margin-top: -2.4rem;
   max-width: min(16rem, 65vw);
@@ -388,7 +388,7 @@
   top: 100%;
   left: calc(50% - .4rem);
   border: .4rem solid transparent;
-  border-top-color: #fff6dd;
+  border-top-color: var(--shelf-surface);
 }
 @keyframes library-bubble {
   0%, 85% { opacity: 1; }

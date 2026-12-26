@@ -896,7 +896,7 @@ export function ChapterEditor({
                     className={cx(
                       "rounded px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
                       selected
-                        ? "bg-accent text-white"
+                        ? "bg-accent text-surface"
                         : "text-muted hover:text-ink",
                     )}
                   >
@@ -920,7 +920,7 @@ export function ChapterEditor({
           className={cx(
             "rounded-lg border px-3 py-2 text-xs",
             fetchStatus.isWarning
-              ? "border-[#8a4b14]/40 bg-[#8a4b14]/10 text-[#8a4b14]"
+              ? "border-warning-border bg-warning-soft text-warning-text"
               : "border-line bg-canvas/70 text-muted",
           )}
         >
@@ -946,7 +946,7 @@ export function ChapterEditor({
             <p className="text-xs text-muted">{pendingReplace.statusMessage}</p>
           ) : null}
           {pendingReplace.truncatedCount > 0 ? (
-            <p className="text-xs font-medium text-[#8a4b14]">
+            <p className="text-xs font-medium text-warning-text">
               Only the first {MAX_CHAPTERS.toLocaleString()} chapters were kept (
               {pendingReplace.truncatedCount.toLocaleString()} over the limit omitted).
             </p>
@@ -1049,10 +1049,10 @@ export function ChapterEditor({
           </div>
 
           {parsedPaste.warnings.length > 0 ? (
-            <ul className="space-y-1.5 rounded-lg border border-[#7c5c2f]/40 bg-[#7c5c2f]/10 px-3 py-2.5 text-xs text-ink">
+            <ul className="space-y-1.5 rounded-lg border border-warning-border bg-warning-soft px-3 py-2.5 text-xs text-ink">
               {parsedPaste.warnings.map((warning) => (
                 <li key={warning} className="flex items-start gap-2">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8a4b14]" aria-hidden="true" />
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-text" aria-hidden="true" />
                   <span>{warning}</span>
                 </li>
               ))}
