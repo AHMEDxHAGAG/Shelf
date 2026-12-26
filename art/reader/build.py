@@ -10,12 +10,54 @@ out = Path(__file__).resolve().parent
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 scene.render.fps = 30
-scene.frame_start, scene.frame_end = 0, 105
+scene.frame_start, scene.frame_end = 0, 144
 bpy.context.preferences.filepaths.save_version = 0
 keys = [(0,0,0,0),(10,0,0,0),(17,.12,0,0),(24,1,0,0),(34,1,0,0),
         (45,0,0,0),(60,0,1,0),(74,0,1,0),(84,0,1,1),(91,0,1,1),(105,0,1,0)]
-for f,name in [(0,'Browse'), (24,'Reach'), (45,'End browse'), (60,'Read'), (84,'Look down'), (105,'End read')]:
+WALK_START, WALK_LEN = 120, 24
+WALK_END = WALK_START + WALK_LEN
+for f,name in [(0,'Browse'), (24,'Reach'), (45,'End browse'), (60,'Read'), (84,'Look down'), (105,'End read'), (WALK_START,'Walk'), (WALK_END,'End walk')]:
     scene.timeline_markers.new(name, frame=f)
+
+def walk_weights(frame):
+    u = (frame - WALK_START) / (WALK_LEN / 4)
+    q = int(u) % 4
+    frac = u - int(u)
+    s = .5 - .5 * cos(pi * frac)
+    w = [0., 0., 0., 0.]
+    w[q] = 1. - s
+    w[(q + 1) % 4] = s
+    return w
+
+def blend_vec(poses, w):
+    return tuple(sum(w[i] * poses[i][c] for i in range(4)) for c in range(3))
+
+# 4 cardinal walk poses (q=0: L heel-strike / R push-off, q=1: L mid-stance / R swing-pass,
+# q=2: R heel-strike / L push-off, q=3: R mid-stance / L swing-pass).
+COAT_WALK_POS = [(0.008,-0.006,0.594), (-0.014,0.0,0.628), (-0.008,-0.006,0.594), (0.014,0.0,0.628)]
+COAT_WALK_ROT = [(0.045,-0.022,-0.085), (0.028,0.026,0.0), (0.045,0.022,0.085), (0.028,-0.026,0.0)]
+HEAD_WALK_POS = [(0.0,-0.018,0.675)] * 4
+HEAD_WALK_ROT = [(-0.025,0.022,0.085), (-0.010,-0.020,0.0), (-0.025,-0.022,-0.085), (-0.010,0.020,0.0)]
+
+def leg_walk_phase(side, phase):
+    # phase: 0=heel-strike, 1=mid-stance, 2=push-off, 3=swing-pass
+    if phase == 0:
+        return ((0.086*side,-0.048,0.515), (0.084*side,-0.098,0.358), (0.085*side,-0.135,0.225), (0.093*side,-0.175,0.092), (-0.24,0.0,side*0.08))
+    if phase == 1:
+        return ((0.088*side,-0.005,0.525), (0.084*side,-0.020,0.362), (0.084*side,-0.018,0.222), (0.093*side,-0.017,0.080), (0.0,0.0,side*0.10))
+    if phase == 2:
+        return ((0.086*side,0.032,0.505), (0.084*side,0.048,0.342), (0.084*side,0.096,0.228), (0.093*side,0.145,0.114), (0.34,0.0,side*0.10))
+    return ((0.088*side,-0.055,0.535), (0.084*side,-0.125,0.398), (0.084*side,-0.050,0.285), (0.093*side,0.022,0.172), (0.16,0.0,side*0.08))
+
+def arm_walk_phase(side, phase):
+    # contralateral to leg: 0=swung forward, 1=passing back, 2=swung back, 3=passing forward
+    if phase == 0:
+        return ((0.101*side,-0.035,0.942), (0.214*side,-0.052,0.880), (0.248*side,-0.095,0.742), (0.205*side,-0.275,0.652))
+    if phase == 1:
+        return ((0.101*side,-0.019,0.964), (0.224*side,-0.012,0.940), (0.259*side,-0.008,0.748), (0.214*side,-0.140,0.596))
+    if phase == 2:
+        return ((0.101*side,0.004,0.942), (0.222*side,0.055,0.892), (0.256*side,0.118,0.752), (0.222*side,0.068,0.608))
+    return ((0.101*side,-0.019,0.964), (0.222*side,-0.014,0.940), (0.256*side,-0.012,0.748), (0.210*side,-0.148,0.598))
 
 def color(code):
     return tuple(((int(code[i:i+2],16)/255+.055)/1.055)**2.4 for i in (0,2,4))+(1.,)
@@ -126,19 +168,27 @@ def lathe(name,parent,m,rows,p=.8,n=32):
     v=[(x*signed(cos(t*2*pi/n),p),y*signed(sin(t*2*pi/n),p),z) for z,x,y in rows for t in range(n)]
     return mesh(name,parent,m,v,rings(n,len(rows))+[tuple(reversed(range(n))),tuple(range(len(v)-n,len(v)))])
 
-def animate(o,fn):
+def animate(o,fn,walk_pos=None,walk_rot=None):
     for frame,reach,sit,nod in keys:
         pos,rot=fn(reach,sit,nod)
         o.location=pos
         o.rotation_euler=rot
         for path in ('location','rotation_euler'): o.keyframe_insert(data_path=path,frame=frame)
+    if walk_pos is not None:
+        rots = walk_rot if walk_rot is not None else [(0.,0.,0.)]*4
+        for frame in range(WALK_START, WALK_END + 1):
+            w = walk_weights(frame)
+            o.location = blend_vec(walk_pos, w)
+            o.rotation_euler = blend_vec(rots, w)
+            for path in ('location','rotation_euler'): o.keyframe_insert(data_path=path,frame=frame)
 
 root=obj('ShelfReader')
 root['fps']=30
 root['browseFrames']=[0,45]
 root['readFrames']=[60,105]
+root['walkFrames']=[WALK_START,WALK_END]
 body=obj('Coat',root)
-animate(body,lambda r,s,d: ((0,-.014*r,.61-.18*s),(.045*r+.06*s,0,0)))
+animate(body,lambda r,s,d: ((0,-.014*r,.61-.18*s),(.045*r+.06*s,0,0)), COAT_WALK_POS, COAT_WALK_ROT)
 lathe('Cardigan',body,pine,[(0,.138,.092),(.025,.169,.106),(.31,.153,.106),(.38,.141,.10),(.414,.087,.073)])
 lathe('Hem',body,dark,[(.008,.164,.106),(.015,.172,.111),(.044,.171,.112),(.049,.165,.108)])
 lathe('Collar',body,rust,[(.346,.144,.11),(.369,.162,.12),(.412,.153,.117),(.43,.103,.083)])
@@ -148,7 +198,7 @@ for i in range(3):
 solid('Pocket',body,dark,(-.089,-.097,.148),(.043,.01,.047),.01)
 solid('Bookmark',body,rust,(-.09,-.109,.183),(.014,.004,.025),.003)
 head=obj('Head',body)
-animate(head,lambda r,s,d: ((0,-.018,.675),(.02+.18*s+.074*d-.061*r,.047-.095*r,.10+.33*r)))
+animate(head,lambda r,s,d: ((0,-.018,.675),(.02+.18*s+.074*d-.061*r,.047-.095*r,.10+.33*r)), HEAD_WALK_POS, HEAD_WALK_ROT)
 # Rounded shell with a flat inset portrait window, facing local -Y.
 def panel(name,m,profiles,uv=False):
     n=48
@@ -188,7 +238,7 @@ def tube(points,radius,n=10):
             verts.append(center+(u*cos(phi)+v*sin(phi))*rad)
     return verts
 
-def limb(name,m,fn,radius):
+def limb(name,m,fn,radius,walk_curves):
     def coords(r,s):
         return tube(fn(r,s),radius)
     o=mesh(name,root,m,coords(0,0),rings(10,13))
@@ -198,6 +248,22 @@ def limb(name,m,fn,radius):
         for pt,co in zip(k.data,coords(r,s)): pt.co=co
         for f,reach,sit,_ in keys:
             k.value=[reach,sit][i]
+            k.keyframe_insert(data_path='value',frame=f)
+        for f in range(WALK_START, WALK_END + 1):
+            k.value=0.
+            k.keyframe_insert(data_path='value',frame=f)
+    walk_keys=[]
+    for qi,pts in enumerate(walk_curves):
+        k=o.shape_key_add(name=f'Walk{qi}')
+        for pt,co in zip(k.data,tube(pts,radius)): pt.co=co
+        for f,_,_,_ in keys:
+            k.value=0.
+            k.keyframe_insert(data_path='value',frame=f)
+        walk_keys.append(k)
+    for f in range(WALK_START, WALK_END + 1):
+        w = walk_weights(f)
+        for qi,k in enumerate(walk_keys):
+            k.value = w[qi]
             k.keyframe_insert(data_path='value',frame=f)
 
 for side in [-1,1]:
@@ -211,15 +277,28 @@ for side in [-1,1]:
         return (.084*side,-.005-.26*s,.35+.119*s)
     def foot(r,s):
         return (.093*side,-.017-.273*s,.08)
-    limb('Sleeve',pine,lambda r,s: [(.101*side,-.019,.951-.18*s),(.224*side,-.012-.112*r*(side==-1),.929-.201*s),elbow(r,s)],(.066,.045))
-    limb('Forearm',dark,lambda r,s: [elbow(r,s),Vector(elbow(r,s)).lerp(Vector(hand(r,s)),.5)+Vector((.018*side,0,-.045)),hand(r,s)],(.046,.034))
-    limb('Thigh',denim,lambda r,s: [(.075*side,.003,.66-.157*s),(.091*side,.01-.132*s,.525),leg(r,s)],(.061,.044))
-    limb('Shin',denim,lambda r,s: [leg(r,s),(.08*side,.01-.285*s,.22),foot(r,s)],(.045,.032))
-    for label,m,sz,fn in [('Elbow',dark,(.046,)*3,elbow),('Knee',denim,(.045,)*3,leg),('Mitten',ink,(.059,.056,.063),hand)]:
+    leg_offset = 0 if side == -1 else 2
+    arm_offset = 2 if side == -1 else 0
+    leg_walk = [leg_walk_phase(side, (q + leg_offset) % 4) for q in range(4)]
+    arm_walk = [arm_walk_phase(side, (q + arm_offset) % 4) for q in range(4)]
+    hip_walk = [(0.075*side + COAT_WALK_POS[q][0], 0.003 + COAT_WALK_POS[q][1], 0.66 + (COAT_WALK_POS[q][2] - 0.61)) for q in range(4)]
+    sleeve_walk = [[arm_walk[q][0], arm_walk[q][1], arm_walk[q][2]] for q in range(4)]
+    forearm_walk = [[arm_walk[q][2], Vector(arm_walk[q][2]).lerp(Vector(arm_walk[q][3]),.5)+Vector((.018*side,0,-.04)), arm_walk[q][3]] for q in range(4)]
+    thigh_walk = [[hip_walk[q], leg_walk[q][0], leg_walk[q][1]] for q in range(4)]
+    shin_walk = [[leg_walk[q][1], leg_walk[q][2], leg_walk[q][3]] for q in range(4)]
+    limb('Sleeve',pine,lambda r,s: [(.101*side,-.019,.951-.18*s),(.224*side,-.012-.112*r*(side==-1),.929-.201*s),elbow(r,s)],(.066,.045),sleeve_walk)
+    limb('Forearm',dark,lambda r,s: [elbow(r,s),Vector(elbow(r,s)).lerp(Vector(hand(r,s)),.5)+Vector((.018*side,0,-.045)),hand(r,s)],(.046,.034),forearm_walk)
+    limb('Thigh',denim,lambda r,s: [(.075*side,.003,.66-.157*s),(.091*side,.01-.132*s,.525),leg(r,s)],(.061,.044),thigh_walk)
+    limb('Shin',denim,lambda r,s: [leg(r,s),(.08*side,.01-.285*s,.22),foot(r,s)],(.045,.032),shin_walk)
+    for label,m,sz,fn,wp in [
+        ('Elbow',dark,(.046,)*3,elbow,[arm_walk[q][2] for q in range(4)]),
+        ('Knee',denim,(.045,)*3,leg,[leg_walk[q][1] for q in range(4)]),
+        ('Mitten',ink,(.059,.056,.063),hand,[arm_walk[q][3] for q in range(4)]),
+    ]:
         joint=solid(label,root,m,(0,0,0),sz)
-        animate(joint,lambda r,s,d: (fn(r,s),(0,0,0)))
+        animate(joint,lambda r,s,d: (fn(r,s),(0,0,0)),wp)
     shoe=obj('Shoe',root)
-    animate(shoe,lambda r,s,d: (foot(r,s),(0,0,side*.10)))
+    animate(shoe,lambda r,s,d: (foot(r,s),(0,0,side*.10)),[leg_walk[q][3] for q in range(4)],[leg_walk[q][4] for q in range(4)])
     solid('Oxford',shoe,leather,(0,-.026,-.018),(.058,.099,.055))
     solid('Sole',shoe,ink,(0,-.03,-.063),(.06,.098,.017),.016)
     solid('Buckle',shoe,gold,(0,-.068,.025),(.032,.01,.005),.004)
@@ -229,6 +308,9 @@ book.location=(0,-.353,.8)
 book.rotation_euler.x=radians(-34)
 for frame,_,s,_ in keys:
     book.scale=(max(s,.0001),)*3
+    book.keyframe_insert(data_path='scale',frame=frame)
+for frame in (WALK_START, WALK_END):
+    book.scale=(.0001,)*3
     book.keyframe_insert(data_path='scale',frame=frame)
 for side in [-1,1]:
     hinge=obj('Leaf',book)

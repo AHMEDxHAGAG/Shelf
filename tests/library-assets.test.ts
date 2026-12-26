@@ -105,3 +105,87 @@ it("hides the placeholder OpenBook on the local first-person desk when PDF readi
   expect(activeReader.openBookNode?.visible).toBe(true);
   manager.dispose();
 });
+
+it("blends the authored Blender walk cycle on velocity, overrides distant LOD while walking, and blends back to rest (#202)", async () => {
+  const [{ scene: roomScene }, { scene: readerScene, animations }] = await Promise.all([load("room"), load("reader")]);
+  // Verify reader.glb exports the full 0..144 timeline including the 120..144 walk cycle.
+  expect(animations[0]!.duration).toBeGreaterThanOrEqual(143.5 / 30);
+
+  vi.stubGlobal("document", { createElement: () => ({ getContext: () => null }) });
+  const manager = new LibraryReaderManager({
+    manifest,
+    roomRoot: roomScene.clone(true),
+    onNeedsRender: vi.fn(),
+  });
+  (manager as unknown as { template: { scene: THREE.Group; clip: THREE.AnimationClip | null } }).template = {
+    scene: readerScene,
+    clip: animations[0] ?? null,
+  };
+  manager.syncPresence({
+    scopeKey: "s1",
+    roster: [{ user_id: "walker", state: "browsing", slot: 0, pose: { x: 4.0, z: 5.0, yaw: 0, zone: "stacks" } }],
+    membersById: {},
+  });
+
+  // Wide isometric overview camera (width > 8) normally swaps idle readers to static distantPose.
+  const overviewCamera = new THREE.OrthographicCamera(-9, 9, 5, -5, 0.1, 100);
+  overviewCamera.position.set(19, 17, 21);
+  overviewCamera.lookAt(5, 0, 2);
+  overviewCamera.updateMatrixWorld();
+
+  type InspectReader = {
+    model: THREE.Group;
+    distant: boolean;
+    walkWeight: number;
+    walkAction: THREE.AnimationAction | null;
+  };
+  const reader = (manager as unknown as { readers: Map<string, InspectReader> }).readers.get("walker")!;
+  expect(reader.walkAction).not.toBeNull();
+
+  // At rest in overview: uses static distantPose.
+  manager.setView(overviewCamera);
+  expect(reader.distant).toBe(true);
+  expect(reader.model.visible).toBe(false);
+
+  const leftShoe = reader.model.getObjectByName("Shoe")!;
+  const rightShoe = reader.model.getObjectByName("Shoe001") ?? reader.model.getObjectByName("Shoe.001")!;
+  expect(leftShoe).toBeTruthy();
+  expect(rightShoe).toBeTruthy();
+  const restSepZ = Math.abs(leftShoe.position.z - rightShoe.position.z);
+
+  // Move target across the floor -> must immediately override LOD to articulated model and articulate stride.
+  manager.move("walker", { x: 6.8, z: 5.0, yaw: Math.PI / 2, zone: "stacks" });
+  manager.setView(overviewCamera);
+  expect(reader.distant).toBe(false);
+  expect(reader.model.visible).toBe(true);
+
+  let maxStrideSep = 0;
+  for (let i = 0; i < 18; i += 1) {
+    manager.setView(overviewCamera);
+    manager.update(0.05);
+    const sep = Math.abs(leftShoe.position.z - rightShoe.position.z);
+    if (sep > maxStrideSep) maxStrideSep = sep;
+  }
+  expect(reader.walkWeight).toBeGreaterThan(0.7);
+  expect(maxStrideSep).toBeGreaterThan(restSepZ + 0.12);
+  expect(reader.model.position.y).toBe(0);
+
+  // Let reader arrive and settle -> walkWeight blends smoothly back to 0 and returns to distantPose.
+  for (let i = 0; i < 40; i += 1) {
+    manager.setView(overviewCamera);
+    manager.update(0.05);
+  }
+  expect(reader.walkWeight).toBe(0);
+  manager.setView(overviewCamera);
+  expect(reader.distant).toBe(true);
+
+  // Reduced motion keeps limbs at rest and never engages walk blending.
+  manager.setReducedMotion(true);
+  manager.move("walker", { x: 8.5, z: 5.0, yaw: Math.PI / 2, zone: "stacks" });
+  manager.setView(overviewCamera);
+  manager.update(0.05);
+  expect(reader.walkWeight).toBe(0);
+  expect(reader.distant).toBe(true);
+
+  manager.dispose();
+});

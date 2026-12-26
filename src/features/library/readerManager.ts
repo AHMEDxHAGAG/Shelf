@@ -16,21 +16,55 @@ const FPS = 30;
 // Authored animation ranges from art/reader/build.py:
 // 0..45: standing rest (0) -> reach (24) -> standing rest (45)
 // 60..105: seated with OpenBook (60) -> gentle look down (84) -> seated rest (105)
+// 120..144: looping 2-step walk cycle (frame 144 === frame 120)
 const BROWSE_REST_S = 0;
 const BROWSE_END_S = 45 / FPS; // 1.5s
 const READ_REST_S = 60 / FPS; // 2.0s
 const READ_END_S = 104.5 / FPS; // clamped strictly below 105 so it never wraps to frame 0!
+const WALK_START_FRAME = 120;
+const WALK_END_FRAME = 144;
+const WALK_DURATION_S = (WALK_END_FRAME - WALK_START_FRAME) / FPS; // 0.8s
+const WALK_SPEED_MPS = 2.65;
+const STRIDE_LENGTH_M = 1.45;
 
 const TRANSITION_HALF_S = 0.22;
 
 interface ReaderTemplate {
   scene: THREE.Group;
   clip: THREE.AnimationClip | null;
+  baseClip?: THREE.AnimationClip | null;
+  walkClip?: THREE.AnimationClip | null;
+}
+
+function resolveTemplateClips(template: ReaderTemplate): {
+  baseClip: THREE.AnimationClip | null;
+  walkClip: THREE.AnimationClip | null;
+} {
+  if (template.baseClip !== undefined) {
+    return { baseClip: template.baseClip, walkClip: template.walkClip ?? null };
+  }
+  const clip = template.clip;
+  if (!clip) {
+    template.baseClip = null;
+    template.walkClip = null;
+    return { baseClip: null, walkClip: null };
+  }
+  if (clip.duration >= (WALK_END_FRAME - 0.5) / FPS) {
+    template.baseClip = THREE.AnimationUtils.subclip(clip, "base", 0, 105, FPS);
+    template.walkClip = THREE.AnimationUtils.subclip(clip, "walk", WALK_START_FRAME, WALK_END_FRAME, FPS);
+  } else {
+    template.baseClip = clip;
+    template.walkClip = null;
+  }
+  return { baseClip: template.baseClip, walkClip: template.walkClip };
 }
 
 interface ActiveReader {
   pose?: RoomPose;
   stride: number;
+  walkPhase: number;
+  walkWeight: number;
+  baseTime: number;
   poseArm: ReturnType<typeof bindReach>;
   userId: string;
   slot: number;
@@ -42,6 +76,7 @@ interface ActiveReader {
   openBookNode: THREE.Object3D | null;
   mixer: THREE.AnimationMixer | null;
   action: THREE.AnimationAction | null;
+  walkAction: THREE.AnimationAction | null;
   faceMaterial: THREE.MeshStandardMaterial | null;
   faceRelease: (() => void) | null;
   faceKey: string | null;
@@ -235,6 +270,15 @@ export class LibraryReaderManager {
 
   setReducedMotion(reduced: boolean) {
     this.reducedMotion = reduced;
+    if (reduced) {
+      for (const reader of this.readers.values()) {
+        if (reader.walkWeight > 0) {
+          reader.walkWeight = 0;
+          this.setPoseTime(reader, reader.state === "reading" ? READ_REST_S : BROWSE_REST_S);
+        }
+      }
+      this.onNeedsRender();
+    }
   }
 
   setBooks(books: readonly BookPlacement[]) {
@@ -392,20 +436,33 @@ export class LibraryReaderManager {
     root.add(model);
 
     const poseArm = bindReach(model);
+    const { baseClip, walkClip } = resolveTemplateClips(this.template);
     let mixer: THREE.AnimationMixer | null = null;
     let action: THREE.AnimationAction | null = null;
-    if (this.template.clip) {
+    let walkAction: THREE.AnimationAction | null = null;
+    if (baseClip) {
       mixer = new THREE.AnimationMixer(model);
-      action = mixer.clipAction(this.template.clip);
+      action = mixer.clipAction(baseClip);
       action.setLoop(THREE.LoopOnce, 1);
       action.clampWhenFinished = true;
       action.play();
       action.paused = true;
+      if (walkClip) {
+        walkAction = mixer.clipAction(walkClip);
+        walkAction.setLoop(THREE.LoopRepeat, Infinity);
+        walkAction.play();
+        walkAction.paused = true;
+        walkAction.setEffectiveWeight(0);
+        walkAction.enabled = false;
+      }
     }
 
     const seed = stableHash(userId);
     const active: ActiveReader = {
       stride: 0,
+      walkPhase: 0,
+      walkWeight: 0,
+      baseTime: entry.state === "reading" ? READ_REST_S : BROWSE_REST_S,
       poseArm,
       userId,
       slot,
@@ -417,6 +474,7 @@ export class LibraryReaderManager {
       openBookNode,
       mixer,
       action,
+      walkAction,
       faceMaterial,
       faceRelease: null,
       faceKey: null,
@@ -462,12 +520,36 @@ export class LibraryReaderManager {
     reader.faceMaterial.needsUpdate = true;
   }
 
-  private setPoseTime(reader: ActiveReader, timeSeconds: number) {
+  private isReaderWalking(reader: ActiveReader): boolean {
+    if (this.reducedMotion || reader.state !== "browsing") return false;
+    if (reader.walkWeight > 0.005) return true;
+    if (!reader.pose) return false;
+    const dx = reader.pose.x - reader.root.position.x;
+    const dz = reader.pose.z - reader.root.position.z;
+    return Math.hypot(dx, dz) > 0.002;
+  }
+
+  private applyPose(reader: ActiveReader, baseTime: number, walkWeight = 0) {
+    reader.baseTime = baseTime;
     if (!reader.mixer || !reader.action) return;
-    reader.action.paused = false;
-    reader.action.time = timeSeconds;
-    reader.mixer.setTime(timeSeconds);
+    const w = reader.walkAction && !this.reducedMotion ? THREE.MathUtils.clamp(walkWeight, 0, 1) : 0;
+    reader.action.enabled = true;
     reader.action.paused = true;
+    reader.action.time = baseTime;
+    reader.action.setEffectiveWeight(1 - w);
+    if (reader.walkAction) {
+      const wrapped = ((reader.walkPhase % WALK_DURATION_S) + WALK_DURATION_S) % WALK_DURATION_S;
+      reader.walkAction.enabled = w > 0;
+      reader.walkAction.paused = true;
+      reader.walkAction.time = wrapped;
+      reader.walkAction.setEffectiveWeight(w);
+    }
+    reader.mixer.update(0);
+  }
+
+  private setPoseTime(reader: ActiveReader, timeSeconds: number) {
+    reader.walkWeight = 0;
+    this.applyPose(reader, timeSeconds, 0);
   }
 
   private placeReaderImmediate(reader: ActiveReader, state: PresenceState, slot: number) {
@@ -658,7 +740,8 @@ export class LibraryReaderManager {
       const firstPerson = this.firstPerson === reader.userId;
       if (reader.headNode) reader.headNode.visible = !firstPerson;
       if (reader.openBookNode) reader.openBookNode.visible = !(firstPerson && this.pdfReading);
-      const distant = !firstPerson && !reader.transition && (camera instanceof THREE.OrthographicCamera
+      const walking = this.isReaderWalking(reader);
+      const distant = !firstPerson && !reader.transition && !walking && (camera instanceof THREE.OrthographicCamera
         ? (camera.right - camera.left) / camera.zoom > 8
         : camera.position.distanceToSquared(worldPosition) > (reader.distant ? 2.7 ** 2 : 3.3 ** 2));
       if (distant && (!reader.distantPose || reader.distantState !== reader.state)) {
@@ -710,7 +793,13 @@ export class LibraryReaderManager {
           reader.root.position.lerpVectors(transition.from!,destination,t);
           reader.root.rotation.y = transition.yaw! + Math.atan2(Math.sin(angle),Math.cos(angle))*t;
           // The authored clip bridges standing rest (45) and seated rest (60).
-          this.setPoseTime(reader, THREE.MathUtils.lerp(BROWSE_END_S,READ_REST_S,sitting ? t : 1-t));
+          if (sitting && reader.walkWeight > 0) {
+            reader.walkWeight *= Math.exp(-18 * dt);
+            if (reader.walkWeight < 0.005) reader.walkWeight = 0;
+          } else {
+            reader.walkWeight = 0;
+          }
+          this.applyPose(reader, THREE.MathUtils.lerp(BROWSE_END_S, READ_REST_S, sitting ? t : 1 - t), reader.walkWeight);
           if (t === 1) {
             this.placeReaderImmediate(reader,transition.targetState,transition.targetSlot);
             reader.transition = null;
@@ -740,19 +829,42 @@ export class LibraryReaderManager {
       }
 
       if (reader.pose && reader.state === "browsing") {
-        const { x,z,yaw } = reader.pose;
+        const { x, z, yaw } = reader.pose;
         const root = reader.root;
-        const target = new THREE.Vector3(x,.012,z);
+        const target = new THREE.Vector3(x, 0.012, z);
         const d = root.position.distanceTo(target);
-        const angle = Math.atan2(Math.sin(yaw-root.rotation.y), Math.cos(yaw-root.rotation.y));
-        if (d > .0001 || Math.abs(angle) > .001 || reader.model.position.y !== 0) {
-          const step = Math.min(d,dt*2.65);
-          if (d > 4 || d <= step || this.reducedMotion) root.position.copy(target);
-          else root.position.lerp(target,step/d);
-          root.rotation.y += angle * (this.reducedMotion ? 1 : 1-Math.exp(-15*dt));
-          reader.stride += step*8;
-          reader.model.position.y = d > .001 && !this.reducedMotion ? Math.abs(Math.sin(reader.stride))*.038 : 0;
-          if (reader.distantPose) reader.distantPose.position.y = reader.model.position.y;
+        const angle = Math.atan2(Math.sin(yaw - root.rotation.y), Math.cos(yaw - root.rotation.y));
+        const moving = d > 0.001;
+        if (moving || Math.abs(angle) > 0.001 || reader.walkWeight > 0.001 || reader.model.position.y !== 0) {
+          let step = 0;
+          if (d > 0.0001) {
+            step = Math.min(d, dt * WALK_SPEED_MPS);
+            if (d > 4 || d <= step || this.reducedMotion) root.position.copy(target);
+            else root.position.lerp(target, step / d);
+          }
+          root.rotation.y += angle * (this.reducedMotion ? 1 : 1 - Math.exp(-15 * dt));
+
+          if (this.reducedMotion) {
+            reader.walkWeight = 0;
+            reader.model.position.y = 0;
+            if (reader.distantPose) reader.distantPose.position.y = 0;
+            this.applyPose(reader, BROWSE_REST_S, 0);
+          } else {
+            const velocity = dt > 0 ? step / dt : 0;
+            const targetWeight = moving ? THREE.MathUtils.clamp(velocity / (WALK_SPEED_MPS * 0.72), 0.35, 1) : 0;
+            const blendRate = targetWeight > reader.walkWeight ? 14 : 11;
+            reader.walkWeight += (targetWeight - reader.walkWeight) * (1 - Math.exp(-blendRate * dt));
+            if (!moving && reader.walkWeight < 0.004) reader.walkWeight = 0;
+
+            if (step > 0 && d <= 4) {
+              reader.stride += step * 8;
+              reader.walkPhase = (reader.walkPhase + (step / STRIDE_LENGTH_M) * WALK_DURATION_S) % WALK_DURATION_S;
+            }
+            reader.model.position.y = 0;
+            if (reader.distantPose) reader.distantPose.position.y = 0;
+            reader.poseArm(undefined, 0);
+            this.applyPose(reader, BROWSE_REST_S, reader.walkWeight);
+          }
           dirty = true;
         }
         continue;
