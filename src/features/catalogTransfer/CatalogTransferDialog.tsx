@@ -382,7 +382,7 @@ export function CatalogTransferDialog({
                     setParsed(undefined);
                   }}
                   placeholder={`Title,Author,ISBN13,Number of Pages,Exclusive Shelf\nDune,Frank Herbert,="9780441172719",688,read`}
-                  className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 font-mono text-xs text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+                  className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 font-mono text-xs text-ink placeholder:text-muted/70 focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 />
               </div>
 

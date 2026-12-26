@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent, SyntheticEvent } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { getInitials } from "@/ui/Avatar";
 import {
   bookAppearance,
@@ -191,10 +192,9 @@ const crownHeight = 14;
 function computeRowsPerPage(
   viewportHeight: number,
   isCompact: boolean,
-  topOffset = 0,
 ): number {
   const rowHeight = isCompact ? compactRowHeight : desktopRowHeight;
-  const effectiveTop = topOffset > 0 ? topOffset : isCompact ? 132 : 148;
+  const effectiveTop = isCompact ? 132 : 148;
   const available = viewportHeight - effectiveTop - footerReserveHeight - crownHeight;
   if (isCompact) {
     return Math.max(1, Math.min(3, Math.floor(available / rowHeight)));
@@ -283,7 +283,7 @@ function arrangeBooks(
       "--shelf-book-size": `${spine}px`,
       "--shelf-book-depth": `${cover}px`,
       "--shelf-book-scale": uniformBookScale,
-      "--arrival-delay": `${Math.min(index, 12) * 32}ms`,
+      "--arrival-delay": `${Math.min(row.length, 12) * 32}ms`,
       "--shelf-book-lean": "0deg",
       "--shelf-pull-x": `${pullX}px`,
     };
@@ -331,7 +331,6 @@ export function Shelf3D({
     outerWidth: 0,
     innerWidth: 0,
     viewportHeight: defaultViewportHeight,
-    topOffset: 0,
   });
   const [page, setPage] = useState(0);
   const [coverRatios, setCoverRatios] = useState<Record<string, number>>({});
@@ -391,7 +390,7 @@ export function Shelf3D({
     () => arrangeBooks(books, effectiveWidth, isCompact, coverRatios, palettes),
     [books, effectiveWidth, isCompact, coverRatios, palettes],
   );
-  const rowsPerPage = computeRowsPerPage(size.viewportHeight, isCompact, size.topOffset);
+  const rowsPerPage = computeRowsPerPage(size.viewportHeight, isCompact);
   const pageCount = Math.max(1, Math.ceil(allRows.length / rowsPerPage));
   const clampedPage = Math.max(0, Math.min(page, pageCount - 1));
   const startRow = clampedPage * rowsPerPage;
@@ -490,12 +489,11 @@ export function Shelf3D({
       lastOuterWidth = outerWidth;
       lastInnerWidth = innerWidth;
       lastViewportHeight = viewportHeight;
-      const topOffset = Math.max(0, Math.round(element.getBoundingClientRect().top));
       if (element.contains(document.activeElement)) {
         restoreFocus.current =
           (document.activeElement as HTMLElement).dataset.bookTrigger ?? null;
       }
-      setSize({ outerWidth, innerWidth, viewportHeight, topOffset });
+      setSize({ outerWidth, innerWidth, viewportHeight });
     };
 
     measureLayout();
@@ -835,7 +833,7 @@ export function Shelf3D({
               disabled={clampedPage === 0}
               onClick={() => goToPage(clampedPage - 1)}
             >
-              ← Prev
+              <ChevronLeft className="inline" size={14} aria-hidden="true" /> Prev
             </button>
             <span className="shelf3d-pager-sep" aria-hidden="true">
               |
@@ -868,7 +866,7 @@ export function Shelf3D({
               disabled={clampedPage >= pageCount - 1}
               onClick={() => goToPage(clampedPage + 1)}
             >
-              Next →
+              Next <ChevronRight className="inline" size={14} aria-hidden="true" />
             </button>
           </nav>
         </div>

@@ -1,3 +1,4 @@
+import { ConfirmDelete } from "@/ui/ConfirmDelete";
 import { lazy, Suspense, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { BookOpen, FileUp, Lock, Trash2 } from "lucide-react";
@@ -215,7 +216,9 @@ export function PrivatePdfPanel({
   }
 
   if (loading) {
-    return null;
+    return <div role="status" className="mt-4 h-20 rounded-lg bg-ink/5 motion-safe:animate-pulse">
+      <span className="sr-only">Checking for a private PDF…</span>
+    </div>;
   }
 
   if (!pdf && !canUpload) {
@@ -264,15 +267,16 @@ export function PrivatePdfPanel({
                     </button>
                   ) : null}
                   {canDelete ? (
-                    <button
+                    <ConfirmDelete
                       type="button"
                       disabled={busy || uploading}
-                      onClick={() => void handleDelete()}
+                      question="Delete the PDF for everyone in this space?"
+                      onConfirm={() => void handleDelete()}
                       className="inline-flex items-center gap-1 font-medium text-muted transition-colors hover:text-danger-text hover:underline disabled:opacity-40"
                     >
                       <Trash2 className="h-3 w-3" aria-hidden="true" />
                       <span>Delete</span>
-                    </button>
+                    </ConfirmDelete>
                   ) : null}
                 </div>
               ) : null}

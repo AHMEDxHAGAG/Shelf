@@ -1,3 +1,4 @@
+import { SelectMenu } from "@/ui/SelectMenu";
 import { DeskReadyContext, ReaderVoiceControl } from "../library/deskTransition";
 import { pageOf, pagesAt, spreadOf } from "./folio/leaves.js";
 import {
@@ -19,6 +20,7 @@ import {
   Eraser,
   Highlighter,
   ListTree,
+  MoreHorizontal,
   Pen,
   Pencil,
   Redo2,
@@ -1187,7 +1189,7 @@ export default function PrivatePdfReaderModal({
     loadingOverlay: "bg-[#241e14]/82 text-[#eee4d2]/82",
     sidePanel: "border-[rgba(245,228,192,0.15)] bg-[#231d14]/92 text-[#f5efe6] backdrop-blur-xl",
     sideHeading: "text-[#faf4ea]",
-    input: "border-[rgba(245,228,192,0.18)] bg-black/25 text-white placeholder:text-white/45 focus:border-amber-200/60 focus:outline-none",
+    input: "border-[rgba(245,228,192,0.18)] bg-black/25 text-white placeholder:text-white/45 focus:border-amber-200/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
     listItemIdle: "bg-black/20 text-[#eee4d2]/80 hover:bg-amber-100/10",
     listItemActive: "bg-amber-100/15 text-white",
     matchPage: "text-amber-200",
@@ -1236,7 +1238,7 @@ export default function PrivatePdfReaderModal({
           >
             <Search className="h-4 w-4" aria-hidden="true" />
           </button>
-          <button ref={moreTrigger} type="button" aria-label="More reader controls" aria-controls="reader-more-controls" aria-expanded={moreOpen} onClick={() => { setMoreOpen((open) => !open); setBookMenuOpen(false); }} className={`rounded-lg px-2 lg:hidden ${chrome.btnIdle}`}>⋯</button>
+          <button ref={moreTrigger} type="button" aria-label="More reader controls" aria-controls="reader-more-controls" aria-expanded={moreOpen} onClick={() => { setMoreOpen((open) => !open); setBookMenuOpen(false); }} className={`rounded-lg px-2 lg:hidden ${chrome.btnIdle}`}><MoreHorizontal size={18} aria-hidden="true" /></button>
           <div id="reader-more-controls" aria-label="Additional reader controls" className={`${moreOpen ? "flex" : "hidden"} absolute inset-x-2 top-full z-30 max-h-[75dvh] flex-wrap items-center gap-1 overflow-y-auto rounded-xl border p-2 shadow-xl lg:static lg:flex lg:max-h-none lg:flex-nowrap lg:overflow-visible lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none ${chrome.bar}`}>
           <button
             type="button"
@@ -1367,20 +1369,15 @@ export default function PrivatePdfReaderModal({
                   aria-label="Book preferences"
                   className={`absolute right-0 top-full z-40 mt-2 max-h-[65dvh] w-64 space-y-3 overflow-y-auto max-lg:fixed max-lg:inset-x-3 max-lg:top-16 max-lg:w-auto rounded-xl border p-3 text-xs backdrop-blur-md ${chrome.popover}`}
                 >
-                  <label className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2">
                     <span>Reading direction</span>
-                    <select
-                      aria-label="Reading direction"
+                    <SelectMenu size="sm" align="right" aria-label="Reading direction"
                       value={appearance.readingDirection}
-                      onChange={(event) => setAppearance((prev) => ({
-                        ...prev, readingDirection: event.target.value === "rtl" ? "rtl" : "ltr",
-                      }))}
-                      className={`rounded-md border px-2 py-1 ${chrome.popover}`}
-                    >
-                      <option value="ltr">LTR</option>
-                      <option value="rtl">RTL</option>
-                    </select>
-                  </label>
+                      options={[{ value: "ltr", label: "LTR" }, { value: "rtl", label: "RTL" }]}
+                      onChange={value => setAppearance(prev => ({
+                        ...prev, readingDirection: value === "rtl" ? "rtl" : "ltr",
+                      }))} />
+                  </div>
                   <div className="space-y-1.5">
                     <div className={`flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.12em] ${chrome.popoverLabel}`}>
                       <span>View angle</span>
@@ -1778,13 +1775,12 @@ export default function PrivatePdfReaderModal({
                         {importError}
                       </div>
                     ) : null}
-                    <label className="flex items-center gap-2">
+                    <div className="flex items-center gap-2">
                       Outline depth
-                      <select aria-label="Outline depth" value={importDepth} onChange={(event) => { setImportDepth(event.target.value as "chapters" | "all"); setImportConfirm(null); }} className={`rounded border p-1 ${chrome.input}`}>
-                        <option value="chapters">Parts &amp; Chapters</option>
-                        <option value="all">All entries</option>
-                      </select>
-                    </label>
+                      <SelectMenu size="sm" aria-label="Outline depth" value={importDepth}
+                        onChange={value => { setImportDepth(value === "all" ? "all" : "chapters"); setImportConfirm(null); }}
+                        options={[{ value: "chapters", label: "Parts & Chapters" }, { value: "all", label: "All entries" }]} />
+                    </div>
                     <div className="flex flex-wrap gap-2">
                       {(["Select all", "Top-level only", "Clear all"] as const).map((label) => (
                         <button key={label} type="button" className={`rounded px-2 py-1 ${chrome.btnIdle}`} onClick={() => {

@@ -57,6 +57,22 @@ export class CarriedBook extends THREE.Group {
     this.position.set(THREE.MathUtils.clamp(aspect * 0.44 - 0.19, 0, 0.34), y, -0.73 - 0.33 * portrait);
   }
 
+  coverRect(camera: THREE.Camera, viewport: DOMRect) {
+    if (!this.visible || !this.artwork.visible || !viewport.width || !viewport.height) return null;
+    this.artwork.updateWorldMatrix(true, false);
+    const bounds = new THREE.Box2();
+    for (const x of [-.5, .5]) for (const y of [-.5, .5]) {
+      const point = new THREE.Vector3(x * .229, y * .325, 0)
+        .applyMatrix4(this.artwork.matrixWorld).project(camera);
+      bounds.expandByPoint(new THREE.Vector2(
+        viewport.left + (point.x + 1) * viewport.width / 2,
+        viewport.top + (1 - point.y) * viewport.height / 2,
+      ));
+    }
+    const { min, max } = bounds;
+    return { left: min.x, top: min.y, width: max.x - min.x, height: max.y - min.y };
+  }
+
   private addHands() {
     const glove = new THREE.MeshStandardMaterial({ color: "#976343", roughness: 0.78 });
     const cuff = new THREE.MeshStandardMaterial({ color: "#bb8649", roughness: 0.9 });

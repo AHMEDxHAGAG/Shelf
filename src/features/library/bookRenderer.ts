@@ -367,9 +367,7 @@ export class LibraryBookRenderer {
   private readonly pulls = new Map<string, number>();
   private readonly coverMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    emissive: 0x261d14,
-    emissiveIntensity: 0.16,
-    roughness: 0.42,
+    roughness: 0.62,
     metalness: 0.03,
     toneMapped: true,
     polygonOffset: true,
@@ -582,8 +580,10 @@ export class LibraryBookRenderer {
 
   private computeBookTransform(p: BookPlacement, t: number) {
     const clamped = THREE.MathUtils.clamp(t, 0, 1);
-    const pullFrac = THREE.MathUtils.smoothstep(Math.min(1, clamped * 1.5), 0, 1);
-    const swingFrac = THREE.MathUtils.smoothstep(clamped, 0.22, 1);
+    // Keep the board parallel to its neighbours until its rear edge clears
+    // the shelf. On return, finish rotating before sliding back into the slot.
+    const pullFrac = THREE.MathUtils.smoothstep(clamped, 0, 0.5);
+    const swingFrac = THREE.MathUtils.smoothstep(clamped, 0.5, 1);
     const [cx, cy, cz] = p.center;
     const [nx, ny, nz] = p.frontNormal;
     const forward = (p.depth * 0.96 + 0.055) * pullFrac;
@@ -808,7 +808,7 @@ export class LibraryBookRenderer {
         const texture = createSpineLabelTexture(p, this.maxAnisotropy);
         const material = new THREE.MeshStandardMaterial({
           map: texture,
-          roughness: 0.56,
+          roughness: 0.62,
           metalness: 0.06,
           toneMapped: true,
           polygonOffset: true,
@@ -834,7 +834,11 @@ export class LibraryBookRenderer {
       overlay.mesh.quaternion.copy(quat);
       overlay.mesh.scale.set(p.thickness * 0.96, p.height * 0.97, 1);
       overlay.material.opacity = this.matchingIds !== null && !this.matchingIds.has(bookId) ? 0.35 : 1;
-      overlay.material.transparent = overlay.material.opacity < 1;
+      const transparent = overlay.material.opacity < 1;
+      if (overlay.material.transparent !== transparent) {
+        overlay.material.transparent = transparent;
+        overlay.material.needsUpdate = true;
+      }
     }
   }
 

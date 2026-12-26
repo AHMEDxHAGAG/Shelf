@@ -1,3 +1,5 @@
+import { Input } from "@/ui/Fields";
+import { StandaloneHeader } from "@/ui/StandaloneHeader";
 import {
   Suspense,
   lazy,
@@ -115,8 +117,6 @@ type Space = components["schemas"]["Space"];
 type Profile = components["schemas"]["Profile"];
 type Invite = components["schemas"]["Invite"];
 type Card = components["schemas"]["Card"];
-type ModalPanel = "rename" | "delete-space" | "transfer" | "activity" | "collections" | "study-timer" | "study-leaderboard";
-type Panel = RoutePanel | ModalPanel;
 type Navigation = ReturnType<typeof useShelfRoute>["navigate"];
 type PanelNavigation = ReturnType<typeof useShelfRoute>["navigateToPanel"];
 
@@ -225,7 +225,8 @@ export default function App() {
       >
         <OfflineBanner />
         <main className="flex min-h-dvh flex-col items-center justify-center bg-canvas px-6 py-16 text-center text-ink">
-          <div className="w-full max-w-md space-y-5 rounded-2xl border border-line bg-surface p-8 shadow-sm sm:p-10">
+          <StandaloneHeader />
+          <div className="w-full max-w-md space-y-5 rounded-2xl border border-line bg-surface p-8 shadow-[var(--shelf-shadow-md)] sm:p-10">
             <p className="text-xs font-semibold tracking-[0.2em] text-muted uppercase">
               404
             </p>
@@ -267,6 +268,7 @@ export default function App() {
         <Suspense fallback={<main className={workspaceLayout}><LoadingState label="Loading reading portfolio..." /></main>}>
           <LazyPortfolioPage
             mode="public"
+            backLabel={portfolioFromProfile ? "Back to profile" : "Back to my shelf"}
             handle={route.portfolioHandle}
             isAuthenticated={status === "authenticated" && Boolean(profile)}
             onBack={authReady ? () => {
@@ -726,7 +728,6 @@ function SpaceWorkspace({
   const [statusFilter, setStatusFilter] = useState<ReadingStatusFilter>("all");
   const [readerFilter, setReaderFilter] = useState<ReaderFilter>("all");
   const [noChaptersOnly, setNoChaptersOnly] = useState(false);
-  const [modalPanel, setModalPanel] = useState<ModalPanel>();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [loadedBookTitle, setLoadedBookTitle] = useState<{ bookId: string; title: string } | null>(null);
   const [restoreCandidate, setRestoreCandidate] = useState<Card>();
@@ -772,7 +773,7 @@ function SpaceWorkspace({
 
   const inLibraryDesk = Boolean(selectedBookId && !roomUnavailable);
 
-  const addOpen = !selectedBookId && !modalPanel && routePanel === "add" && flags.can_add_books;
+  const addOpen = !selectedBookId && routePanel === "add" && flags.can_add_books;
   useEffect(() => {
     if (!addOpen) setShelfTarget(undefined);
   }, [addOpen, space.id]);
@@ -784,7 +785,7 @@ function SpaceWorkspace({
     (routePanel !== "trash" || flags.can_delete_books)
       ? routePanel
       : undefined;
-  const panel: Panel | undefined = modalPanel ?? urlPanel;
+  const panel = urlPanel;
 
   const snapshotBookTitle = selectedBookId
     ? snapshot?.books.find((item) => item.id === selectedBookId)?.title
@@ -808,7 +809,6 @@ function SpaceWorkspace({
 
   useEffect(() => {
     if (panelResetTick === 0) return;
-    setModalPanel(undefined);
     setRestoreCandidate(undefined);
     setShortcutsOpen(false);
     setLastClosedBookId(null);
@@ -863,16 +863,12 @@ function SpaceWorkspace({
     if (
       (routePanel === "add" && !flags.can_add_books) ||
       (routePanel === "invites" && !canSeeInvites) ||
-      (routePanel === "trash" && !flags.can_delete_books)
+      (routePanel === "trash" && !flags.can_delete_books) ||
+      (routePanel === "transfer" && !canTransferCatalog) ||
+      ((routePanel === "rename" || routePanel === "delete-space") && !membership.is_owner)
     ) {
       openedPanelFromShelfRef.current = false;
       onSelectPanel(null, false, true);
-    }
-    if ((modalPanel === "rename" || modalPanel === "delete-space") && !membership.is_owner) {
-      setModalPanel(undefined);
-    }
-    if (modalPanel === "transfer" && !canTransferCatalog) {
-      setModalPanel(undefined);
     }
   }, [
     canSeeInvites,
@@ -880,7 +876,6 @@ function SpaceWorkspace({
     flags.can_add_books,
     flags.can_delete_books,
     membership.is_owner,
-    modalPanel,
     onSelectPanel,
     routePanel,
     selectedBookId,
@@ -908,7 +903,6 @@ function SpaceWorkspace({
 
   const openRoutePanel = useCallback(
     (nextPanel: RoutePanel, replace = false) => {
-      setModalPanel(undefined);
       if (!replace) openedPanelFromShelfRef.current = true;
       onSelectPanel(nextPanel, !replace, replace);
     },
@@ -917,10 +911,6 @@ function SpaceWorkspace({
 
   function closePanel(replace = false) {
     setRestoreCandidate(undefined);
-    if (modalPanel) {
-      setModalPanel(undefined);
-      return;
-    }
     if (!routePanel) return;
     const fromShelf =
       !replace &&
@@ -946,7 +936,6 @@ function SpaceWorkspace({
       shelfTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       openedFromShelfRef.current = true;
     }
-    setModalPanel(undefined);
     setLaunchOrigin(origin ?? null);
     setResumeTarget(nextResumeTarget);
     onSelectBook(id, fromShelf, replace);
@@ -970,7 +959,6 @@ function SpaceWorkspace({
   function afterBookMutation(bookId?: string) {
     setQuery("");
     setRestoreCandidate(undefined);
-    setModalPanel(undefined);
     openedPanelFromShelfRef.current = false;
     invalidate();
     void trashCount.refresh();
@@ -1156,7 +1144,7 @@ function SpaceWorkspace({
         </Suspense>
       )}
       {fullPageBookDetail && (
-        <BookDetailEntrance key={selectedBookId} reducedMotion={reducedMotion}>
+        <BookDetailEntrance key={selectedBookId} reducedMotion={reducedMotion || !!launchOrigin}>
           {selectedBookNode}
         </BookDetailEntrance>
       )}
@@ -1192,8 +1180,7 @@ function SpaceWorkspace({
               spaceId={space.id}
               onSeen={(latestId) => activityUnread.markSeen(latestId)}
               onSelectBook={(bookId) => {
-                closePanel();
-                selectBook(bookId);
+                selectBook(bookId, undefined, true);
               }}
             />
           </Suspense>
@@ -1418,13 +1405,13 @@ function SpaceWorkspace({
           onOpenTrash={() => openRoutePanel("trash")}
           onOpenActivity={() => {
             activityUnread.markSeen();
-            setModalPanel("activity");
+            openRoutePanel("activity");
           }}
-          onOpenStudy={() => setModalPanel("study-timer")}
-          onOpenCollections={() => setModalPanel("collections")}
-          onOpenTransfer={() => setModalPanel("transfer")}
-          onOpenRename={() => setModalPanel("rename")}
-          onOpenDeleteSpace={() => setModalPanel("delete-space")}
+          onOpenStudy={() => openRoutePanel("study-timer")}
+          onOpenCollections={() => openRoutePanel("collections")}
+          onOpenTransfer={() => openRoutePanel("transfer")}
+          onOpenRename={() => openRoutePanel("rename")}
+          onOpenDeleteSpace={() => openRoutePanel("delete-space")}
           onOpenShortcuts={() => setShortcutsOpen(true)}
           onOpenSpaceSwitcher={onOpenSpaceSwitcher}
           onOpenPortfolio={onOpenPortfolio}
@@ -1448,9 +1435,11 @@ function BookDetailEntrance({
 }) {
   const ref = useRef<HTMLDivElement>(null);
 
+  // Finishing a cover flight must not start a second entrance.
+  const skipEntrance = useRef(reducedMotion).current;
   useLayoutEffect(() => {
     const node = ref.current;
-    if (!node || reducedMotion) return;
+    if (!node || skipEntrance || reducedMotion) return;
     let cancelled = false;
     const controls = animate(
       node,
@@ -1471,7 +1460,7 @@ function BookDetailEntrance({
       node.style.opacity = "";
       node.style.transform = "";
     };
-  }, [reducedMotion]);
+  }, [reducedMotion, skipEntrance]);
 
   return <div ref={ref}>{children}</div>;
 }
@@ -1620,7 +1609,7 @@ function RenameSpaceDialog({ space, latestRevision, returnFocusRef, onClose, onS
         {error && <ErrorBanner message={error} />}
         <label className="block space-y-1.5">
           <span>Space name</span>
-          <input ref={input} value={name} required dir="auto" maxLength={SPACE_NAME_MAX_LENGTH} readOnly={saving}
+          <Input ref={input} value={name} required dir="auto" maxLength={SPACE_NAME_MAX_LENGTH} readOnly={saving}
             onChange={(event) => {
               setName(event.target.value);
               if (error) setError(undefined);

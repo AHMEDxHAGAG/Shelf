@@ -940,3 +940,16 @@
   white-space: nowrap;
   clip-path: inset(50%);
 }
+
+@keyframes settle-book {
+  from { opacity: 0; translate: 0 -14px; rotate: -3deg; }
+  72% { translate: 0 1px; rotate: .4deg; }
+}
+
+
+@media (prefers-reduced-motion: no-preference) {
+  .shelf3d-bay[data-first-row] .shelf3d-slot {
+    animation: settle-book 420ms var(--arrival-delay) ease-out backwards;
+    transform-origin: bottom;
+  }
+}

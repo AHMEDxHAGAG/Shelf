@@ -158,6 +158,7 @@ describe("BookReviewsSection", () => {
 
     // Delete own review.
     fireEvent.click(screen.getByRole("button", { name: "Remove my rating and review" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
     await waitFor(() => expect(screen.getByText("Rating removed.")).toBeInTheDocument());
     expect(screen.getByText("1 review")).toBeInTheDocument();
   });

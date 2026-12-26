@@ -1,3 +1,4 @@
+import { Input, Textarea } from "@/ui/Fields";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
@@ -36,10 +37,12 @@ export function EditBookDialog({
   open,
   onClose,
   spaceId,
-  book,
+  book: initial,
   onSaved,
   renderCoverPicker,
 }: EditBookDialogProps) {
+  const [book, setBaseline] = useState(initial);
+  const [conflict, setConflict] = useState(false);
   const [title, setTitle] = useState(book.title);
   const [author, setAuthor] = useState(book.author);
   const [description, setDescription] = useState(book.description ?? "");
@@ -71,20 +74,44 @@ export function EditBookDialog({
       initializedBookIdRef.current = null;
       return;
     }
-    if (!wasOpenRef.current || initializedBookIdRef.current !== book.id) {
+    if (!wasOpenRef.current || initializedBookIdRef.current !== initial.id) {
       wasOpenRef.current = true;
-      initializedBookIdRef.current = book.id;
-      setTitle(book.title);
-      setAuthor(book.author);
-      setDescription(book.description ?? "");
-      setOlWorkId(book.ol_work_id ?? "");
-      setCover(book.cover);
+      setBaseline(initial);
+      setConflict(false);
+      initializedBookIdRef.current = initial.id;
+      setTitle(initial.title);
+      setAuthor(initial.author);
+      setDescription(initial.description ?? "");
+      setOlWorkId(initial.ol_work_id ?? "");
+      setCover(initial.cover);
       setSaving(false);
       setError(null);
       setPossibleDuplicate(null);
       setDeletedMatch(null);
     }
-  }, [open, book]);
+  }, [open, initial]);
+
+  async function reloadLatest() {
+    setSaving(true);
+    try {
+      const { data } = await api.GET("/spaces/{spaceId}/books/{bookId}", {
+        params: { path: { spaceId, bookId: book.id } }, cache: "no-store",
+      });
+      if (!data) throw new Error();
+      if (title === book.title) setTitle(data.title);
+      if (author === book.author) setAuthor(data.author);
+      if (description === (book.description ?? "")) setDescription(data.description ?? "");
+      if (olWorkId === (book.ol_work_id ?? "")) setOlWorkId(data.ol_work_id ?? "");
+      if (cover?.id === book.cover?.id) setCover(data.cover);
+      setBaseline(data);
+      setConflict(false);
+      setError(null);
+    } catch {
+      setError("Could not load the latest version. Your draft is still here.");
+    } finally {
+      setSaving(false);
+    }
+  }
 
   function clearIdentityConflicts() {
     if (error) setError(null);
@@ -153,7 +180,8 @@ export function EditBookDialog({
       onSaved(data);
     } catch (cause) {
       if (cause instanceof ApiError && cause.code === "stale_version") {
-        setError("This book was updated elsewhere. Close and reopen to load the latest version.");
+        setConflict(true);
+        setError("This book changed elsewhere. Reload the latest version to review changes before saving.");
       } else if (
         cause instanceof ApiError &&
         cause.payload.code === "possible_duplicate"
@@ -198,6 +226,11 @@ export function EditBookDialog({
       dismissible={!saving}
     >
       <form onSubmit={handleSubmit} noValidate className="space-y-5">
+        {conflict && (
+          <Button type="button" variant="secondary" size="sm" disabled={saving} onClick={() => void reloadLatest()}>
+            Reload latest and keep my edits
+          </Button>
+        )}
         {error ? <ErrorBanner message={error} onDismiss={() => setError(null)} /> : null}
 
         {possibleDuplicate ? (
@@ -293,7 +326,7 @@ export function EditBookDialog({
             <label htmlFor={titleId} className="block text-sm font-medium text-ink">
               Title <span className="text-accent">*</span>
             </label>
-            <input
+            <Input
               id={titleId}
               type="text"
               required
@@ -303,7 +336,7 @@ export function EditBookDialog({
                 setTitle(event.target.value);
                 clearIdentityConflicts();
               }}
-              className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-base text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+              className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
             />
           </div>
 
@@ -311,7 +344,7 @@ export function EditBookDialog({
             <label htmlFor={authorId} className="block text-sm font-medium text-ink">
               Author <span className="text-accent">*</span>
             </label>
-            <input
+            <Input
               id={authorId}
               type="text"
               required
@@ -321,7 +354,7 @@ export function EditBookDialog({
                 setAuthor(event.target.value);
                 clearIdentityConflicts();
               }}
-              className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-base text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+              className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
             />
           </div>
         </div>
@@ -330,7 +363,7 @@ export function EditBookDialog({
           <label htmlFor={descriptionId} className="block text-sm font-medium text-ink">
             Description <span className="font-normal text-muted">(optional)</span>
           </label>
-          <textarea
+          <Textarea
             id={descriptionId}
             rows={3}
             value={description}
@@ -339,7 +372,7 @@ export function EditBookDialog({
               setDescription(event.target.value);
               if (error) setError(null);
             }}
-            className="mt-1.5 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-base text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+            className="mt-1.5 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
           />
         </div>
 
@@ -354,7 +387,7 @@ export function EditBookDialog({
             <label htmlFor={workIdId} className="block text-sm font-medium text-ink">
               Open Library work ID <span className="font-normal text-muted">(optional)</span>
             </label>
-            <input
+            <Input
               id={workIdId}
               type="text"
               value={olWorkId}

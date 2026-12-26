@@ -1,3 +1,5 @@
+import { Input } from "@/ui/Fields";
+import { ConfirmDelete } from "@/ui/ConfirmDelete";
 import { useState, type FormEvent } from "react";
 import { FolderPlus, Pencil, Trash2 } from "lucide-react";
 import { ApiError, api } from "@/api/client";
@@ -130,7 +132,7 @@ export function CollectionsDialogContent({
       {canEditBooks ? (
         <form onSubmit={(event) => void handleCreate(event)} className="space-y-2.5 rounded-xl border border-line/85 bg-canvas/60 p-3.5">
           <div className="flex flex-wrap items-center gap-2">
-            <input
+            <Input
               type="text"
               aria-label="Collection name"
               placeholder='New collection (e.g. "2026 Book Club")'
@@ -138,7 +140,7 @@ export function CollectionsDialogContent({
               value={name}
               disabled={busy}
               onChange={(event) => setName(event.target.value)}
-              className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+              className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             />
             <Button
               type="submit"
@@ -151,7 +153,7 @@ export function CollectionsDialogContent({
               <span>Create</span>
             </Button>
           </div>
-          <input
+          <Input
             type="text"
             aria-label="Collection description"
             placeholder="Optional description..."
@@ -159,7 +161,7 @@ export function CollectionsDialogContent({
             value={description}
             disabled={busy}
             onChange={(event) => setDescription(event.target.value)}
-            className="h-8 w-full rounded-lg border border-line bg-surface px-3 text-xs text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+            className="h-8 w-full rounded-lg border border-line bg-surface px-3 text-sm text-ink placeholder:text-muted/70 focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           />
         </form>
       ) : null}
@@ -182,21 +184,21 @@ export function CollectionsDialogContent({
               <li key={collection.id} className="py-3 first:pt-0 last:pb-0">
                 {isEditing ? (
                   <div className="space-y-2">
-                    <input
+                    <Input
                       type="text"
                       aria-label="Edit collection name"
                       maxLength={120}
                       value={editingName}
                       onChange={(event) => setEditingName(event.target.value)}
-                      className="h-9 w-full rounded-lg border border-line bg-canvas px-3 text-sm text-ink focus:border-accent focus:outline-none"
+                      className="h-9 w-full rounded-lg border border-line bg-canvas px-3 text-sm text-ink focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                     />
-                    <input
+                    <Input
                       type="text"
                       aria-label="Edit collection description"
                       maxLength={1000}
                       value={editingDesc}
                       onChange={(event) => setEditingDesc(event.target.value)}
-                      className="h-8 w-full rounded-lg border border-line bg-canvas px-3 text-xs text-ink focus:border-accent focus:outline-none"
+                      className="h-8 w-full rounded-lg border border-line bg-canvas px-3 text-sm text-ink focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                     />
                     <div className="flex justify-end gap-2">
                       <Button size="sm" variant="ghost" onClick={() => setEditingId(null)}>
@@ -247,16 +249,15 @@ export function CollectionsDialogContent({
                         >
                           <Pencil size={14} aria-hidden="true" />
                         </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
+                        <ConfirmDelete
                           aria-label={`Delete ${collection.name}`}
                           disabled={busy}
-                          onClick={() => void handleDelete(collection)}
+                          question="Delete this collection and remove all its assignments?"
+                          onConfirm={() => void handleDelete(collection)}
                           className="min-h-8 px-2 text-muted hover:bg-danger-soft hover:text-danger-text"
                         >
                           <Trash2 size={14} aria-hidden="true" />
-                        </Button>
+                        </ConfirmDelete>
                       </div>
                     ) : null}
                   </div>

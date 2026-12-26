@@ -38,9 +38,11 @@ export function EditEditionModal({
   onClose,
   spaceId,
   bookId,
-  edition,
+  edition: initial,
   onUpdated,
 }: EditEditionModalProps) {
+  const [edition, setBaseline] = useState(initial);
+  const [conflict, setConflict] = useState(false);
   const [label, setLabel] = useState(edition.label);
   const [isbn13, setIsbn13] = useState(edition.isbn13 ?? "");
   const [olEditionId, setOlEditionId] = useState(edition.ol_edition_id ?? "");
@@ -61,17 +63,40 @@ export function EditEditionModal({
       initializedEditionIdRef.current = null;
       return;
     }
-    if (!wasOpenRef.current || initializedEditionIdRef.current !== edition.id) {
+    if (!wasOpenRef.current || initializedEditionIdRef.current !== initial.id) {
       wasOpenRef.current = true;
-      initializedEditionIdRef.current = edition.id;
-      setLabel(edition.label);
-      setIsbn13(edition.isbn13 ?? "");
-      setOlEditionId(edition.ol_edition_id ?? "");
-      setPages(edition.pages === null ? "" : String(edition.pages));
+      setBaseline(initial);
+      setConflict(false);
+      initializedEditionIdRef.current = initial.id;
+      setLabel(initial.label);
+      setIsbn13(initial.isbn13 ?? "");
+      setOlEditionId(initial.ol_edition_id ?? "");
+      setPages(initial.pages === null ? "" : String(initial.pages));
       setSaving(false);
       setError(null);
     }
-  }, [open, edition]);
+  }, [open, initial]);
+
+  async function reloadLatest() {
+    setSaving(true);
+    try {
+      const { data } = await api.GET("/spaces/{spaceId}/books/{bookId}/editions/{editionId}", {
+        params: { path: { spaceId, bookId, editionId: edition.id } }, cache: "no-store",
+      });
+      if (!data) throw new Error();
+      if (label === edition.label) setLabel(data.label);
+      if (isbn13 === (edition.isbn13 ?? "")) setIsbn13(data.isbn13 ?? "");
+      if (olEditionId === (edition.ol_edition_id ?? "")) setOlEditionId(data.ol_edition_id ?? "");
+      if (pages === String(edition.pages ?? "")) setPages(String(data.pages ?? ""));
+      setBaseline(data);
+      setConflict(false);
+      setError(null);
+    } catch {
+      setError("Could not load the latest version. Your draft is still here.");
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -153,7 +178,8 @@ export function EditEditionModal({
       onUpdated(data);
     } catch (cause) {
       if (cause instanceof ApiError && cause.code === "stale_version") {
-        setError("This edition changed elsewhere. Close and reopen to load the latest version.");
+        setConflict(true);
+        setError("This edition changed elsewhere. Reload the latest version to review changes before saving.");
       } else if (cause instanceof ApiError && cause.code === "duplicate_book") {
         setError("Another book or edition on this shelf already uses that ISBN or edition ID.");
       } else if (cause instanceof ApiError && cause.code === "identity_conflict") {
@@ -179,6 +205,11 @@ export function EditEditionModal({
       dismissible={!saving}
     >
       <form onSubmit={(event) => void handleSubmit(event)} noValidate className="space-y-4">
+        {conflict && (
+          <Button type="button" variant="secondary" size="sm" disabled={saving} onClick={() => void reloadLatest()}>
+            Reload latest and keep my edits
+          </Button>
+        )}
         {error ? <ErrorBanner message={error} onDismiss={() => setError(null)} /> : null}
 
         <div className="grid gap-4 sm:grid-cols-[1fr_9rem]">

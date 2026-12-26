@@ -133,7 +133,7 @@ export function ReadingGoalsCard({ summary, onSummaryChange }: ReadingGoalsCardP
             max={1000}
             value={targetInput}
             onChange={(event) => setTargetInput(event.target.value)}
-            className="h-8 w-24 rounded-lg border border-line bg-canvas px-2.5 text-xs text-ink tabular-nums focus:border-accent focus:outline-none"
+            className="h-8 w-24 rounded-lg border border-line bg-canvas px-2.5 text-xs text-ink tabular-nums focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           />
           <Button type="submit" size="sm" variant="primary" disabled={busy} className="h-8 px-3 text-xs">
             Save

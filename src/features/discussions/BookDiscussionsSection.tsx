@@ -1,3 +1,5 @@
+import { Input, Textarea } from "@/ui/Fields";
+import { ConfirmDelete } from "@/ui/ConfirmDelete";
 import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
@@ -449,14 +451,15 @@ export function BookDiscussionsSection({
                                 <span className="truncate text-xs font-medium text-ink">{comment.display_name}</span>
                               </div>
                               {canDelete ? (
-                                <button
+                                <ConfirmDelete
                                   type="button"
                                   aria-label="Delete comment"
-                                  onClick={() => void handleDeleteComment(comment)}
+                                  question="Delete this comment?"
+                                  onConfirm={() => void handleDeleteComment(comment)}
                                   className="text-muted hover:text-danger-text"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                </button>
+                                </ConfirmDelete>
                               ) : null}
                             </div>
                             <p dir="auto" className="mt-1.5 pl-9 text-xs leading-relaxed whitespace-pre-line text-ink/85">
@@ -494,7 +497,7 @@ export function BookDiscussionsSection({
               )}
 
               <form onSubmit={(event) => void handlePostComment(event)} className="flex gap-2">
-                <input
+                <Input
                   type="text"
                   aria-label="Chapter comment"
                   placeholder="Share a spoiler-free thought for this chapter..."
@@ -502,7 +505,7 @@ export function BookDiscussionsSection({
                   value={commentBody}
                   disabled={commentBusy}
                   onChange={(event) => setCommentBody(event.target.value)}
-                  className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-canvas px-3 text-xs text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+                  className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-canvas px-3 text-xs text-ink placeholder:text-muted/70 focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 />
                 <Button type="submit" size="sm" variant="primary" disabled={commentBusy || !commentBody.trim()} className="h-9 shrink-0 px-3 text-xs">
                   Post
@@ -525,7 +528,7 @@ export function BookDiscussionsSection({
                   { value: "highlight", label: "Saved quote / highlight" },
                 ]}
               />
-              <input
+              <Input
                 type="number"
                 aria-label="Page number"
                 placeholder="Page #"
@@ -533,7 +536,7 @@ export function BookDiscussionsSection({
                 max={100000}
                 value={notePage}
                 onChange={(event) => setNotePage(event.target.value)}
-                className="h-8 w-20 rounded-lg border border-line bg-canvas px-2 text-xs text-ink focus:border-accent focus:outline-none"
+                className="h-8 w-20 rounded-lg border border-line bg-canvas px-2 text-xs text-ink focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               />
               <label className="ml-auto inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted select-none hover:text-ink">
                 <input
@@ -546,24 +549,24 @@ export function BookDiscussionsSection({
               </label>
             </div>
             {noteKind === "highlight" ? (
-              <textarea
+              <Textarea
                 aria-label="Quote text"
                 rows={2}
                 maxLength={2000}
                 placeholder="Paste a favorite passage or quote..."
                 value={noteQuote}
                 onChange={(event) => setNoteQuote(event.target.value)}
-                className="w-full resize-y rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-xs italic text-ink placeholder:not-italic placeholder:text-muted/70 focus:border-accent focus:outline-none"
+                className="w-full resize-y rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-xs italic text-ink placeholder:not-italic placeholder:text-muted/70 focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               />
             ) : null}
-            <textarea
+            <Textarea
               aria-label="Note body"
               rows={2}
               maxLength={4000}
               placeholder={noteKind === "highlight" ? "Why did this quote stand out?" : "Jot a thought or takeaway..."}
               value={noteBody}
               onChange={(event) => setNoteBody(event.target.value)}
-              className="w-full resize-y rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-xs text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
+              className="w-full resize-y rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-xs text-ink placeholder:text-muted/70 focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             />
             <div className="flex justify-end">
               <Button type="submit" size="sm" variant="primary" disabled={noteBusy || !noteBody.trim()} className="min-h-8 px-3 text-xs">
@@ -598,14 +601,15 @@ export function BookDiscussionsSection({
                           >
                             {note.is_shared ? "Make private" : "Share"}
                           </button>
-                          <button
+                          <ConfirmDelete
                             type="button"
                             aria-label="Delete note"
-                            onClick={() => void handleDeleteNote(note.id)}
+                            question="Delete this note?"
+                            onConfirm={() => void handleDeleteNote(note.id)}
                             className="hover:text-danger-text"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                          </ConfirmDelete>
                         </div>
                       ) : null}
                     </div>

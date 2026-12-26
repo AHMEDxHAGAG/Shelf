@@ -450,7 +450,7 @@ it("avoids duplicate history entries on book close, preserves active space acros
   const viewPublic = await screen.findByRole("button", { name: "Preview" });
   fireEvent.click(viewPublic);
   await waitFor(() => expect(window.location.pathname).toBe("/u/ada"));
-  fireEvent.click(await screen.findByRole("button", { name: /back to my shelf/i }));
+  fireEvent.click(await screen.findByRole("button", { name: /back to profile/i }));
   await waitFor(() => expect(window.location.pathname).toBe("/profile"));
   expect(screen.getByRole("combobox", { name: /your spaces/i })).toHaveTextContent("Second Space");
   const [backToShelf] = await screen.findAllByRole("button", { name: /back to shelf/i });

@@ -37,6 +37,7 @@ vi.mock("@/features/library/sceneController", () => ({
     updateCatalog() {}
     walkAround() { this.callbacks.onWalk?.(); }
     setCarriedBook() {}
+    getHeldBookRect() { return { left: 320, top: 260, width: 150, height: 210 }; }
     focusBook() {}
     focusBay() {}
     dispose() {}
@@ -268,6 +269,7 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     const startManualReading = vi.fn();
     const stopManualReading = vi.fn();
     const onSelectBook = vi.fn();
+    const onLaunch = vi.fn();
     const openAdd = vi.fn();
     const books = [makeCard("b1", "The Left Hand of Darkness", "Ursula K. Le Guin"), makeCard("b2", "Ficciones", "Jorge Luis Borges")];
 
@@ -346,7 +348,7 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
           studyRunning={false}
           hasActiveStudySession={false}
           sound={false}
-          reducedMotion
+          reducedMotion={false}
           continueReading={{
             book: books[0]!,
             reader: {
@@ -361,6 +363,7 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
           }}
           onToggleSound={vi.fn()}
           onSelectBook={(id, _origin, _replace, resumeTarget) => {
+            onLaunch(_origin);
             onSelectBook(id, resumeTarget);
             setReading(id);
           }}
@@ -467,6 +470,9 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     const seatPose = { x: 4.3, z: 2.8, yaw: 0, zone: "desks" as const, seat: 0 };
     act(() => latestSceneCallbacks?.onPose?.(seatPose));
     expect(onSelectBook).toHaveBeenCalledWith("b1", null);
+    expect(onLaunch).toHaveBeenCalledWith(expect.objectContaining({
+      fromHands: true, rect: { left: 320, top: 260, width: 150, height: 210 },
+    }));
     expect(screen.getByTestId("library-desk-overlay")).toBeInTheDocument();
     expect(screen.getByText("Chapter controls for b1")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Book details/i })).toBeNull();
@@ -496,11 +502,15 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     });
     expect(screen.getByTestId("library-seated-prompt")).toBeInTheDocument();
     expect(screen.getByText("Select a book to start reading")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", {name: "Look around"}));
+    expect(screen.getByText("Drag to look around")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(standUpSpy).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText(/Study status/), { target: { value: "Building a compiler" } });
     fireEvent.click(screen.getByRole("button", { name: "Share status" }));
     expect(screen.queryByTestId("library-seated-prompt")).toBeNull();
     expect(standUpSpy).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Building a compiler" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit status" }));
     expect(screen.getByLabelText(/Study status/)).toHaveValue("Building a compiler");
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(screen.getByLabelText(/Study status/)).toHaveValue("");

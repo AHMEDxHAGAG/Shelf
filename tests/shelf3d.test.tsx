@@ -157,6 +157,20 @@ describe("Shelf3D viewport-fitted pagination and fluid layout", () => {
     expect(screen.getByRole("button", { name: "Next page" })).toBeEnabled();
   });
 
+  it("keeps the same rows when a portfolio shelf moves relative to the viewport", () => {
+    const { container } = render(<Shelf3D books={makeBooks(60)} onSelectBook={vi.fn()} />);
+    const shelf = container.querySelector<HTMLElement>(".shelf3d")!;
+    setShelfClientWidth(shelf, 720);
+    const bounds = vi.spyOn(shelf, "getBoundingClientRect");
+    for (const [top, height] of [[850, 800], [50, 801], [600, 802]] as const) {
+      bounds.mockReturnValue(new DOMRect(0, top, 720, 600));
+      window.innerHeight = height;
+      fireEvent.resize(window);
+      expect(container.querySelectorAll(".shelf3d-bay")).toHaveLength(2);
+      expect(screen.getByText("Books 1–24 of 60")).toBeInTheDocument();
+    }
+  });
+
   it("switches pages via Next, Prev, and direct page buttons and disables bounds", () => {
     const books = makeBooks(137);
     render(<Shelf3D books={books} onSelectBook={vi.fn()} />);
@@ -676,9 +690,8 @@ describe("Shelf3D hover, touch badges, emblem clearance, and compact tooltip (#1
     );
 
     const globalCss = readFileSync(resolve("src/styles.css"), "utf8");
-    expect(globalCss).toMatch(
-      /@media\s*\(hover:\s*none\)\s*\{[^}]*\.shelf3d-slot\s+\.shelf3d-readers\s*\{[^}]*visibility:\s*visible;/s,
-    );
+    expect(globalCss).not.toContain(".shelf3d-readers");
+    expect(shelfCss).not.toMatch(/\.shelf3d-readers\s*\{[^}]*visibility:\s*hidden/);
     expect(globalCss).toMatch(
       /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*\.book-stage-volume/,
     );
@@ -732,6 +745,39 @@ describe("BookLaunchOverlay FLIP target waiting and responsive fallbacks (#18)",
       expect(flyer!.style.width).toBe("146px");
       expect(flyer!.style.height).toBe("208px");
       target.remove();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not reuse a previous destination during a rapid second selection", () => {
+    const target = document.createElement("div");
+    target.setAttribute("data-book-stage-target", "");
+    target.getBoundingClientRect = () => new DOMRect(300, 200, 80, 116);
+    document.body.appendChild(target);
+    const first = makeOrigin();
+    const { container, rerender } = render(
+      <BookLaunchOverlay origin={first} reducedMotion={false} onDone={vi.fn()} />,
+    );
+    target.remove();
+    expect(container.firstElementChild).not.toBeNull();
+    rerender(
+      <BookLaunchOverlay origin={{ ...first, book: makeBook(2) }} reducedMotion={false} onDone={vi.fn()} />,
+    );
+    expect(container.firstElementChild).toBeNull();
+    expect(document.documentElement).not.toHaveAttribute("data-book-launching");
+  });
+
+  it("skips a hand-to-desk flight if the actual desk is still loading", () => {
+    vi.useFakeTimers();
+    try {
+      const done = vi.fn();
+      const { container } = render(
+        <BookLaunchOverlay origin={{ ...makeOrigin(), fromHands: true }} reducedMotion={false} onDone={done} />,
+      );
+      act(() => vi.advanceTimersByTime(250));
+      expect(done).toHaveBeenCalledOnce();
+      expect(container.firstElementChild).toBeNull();
     } finally {
       vi.useRealTimers();
     }

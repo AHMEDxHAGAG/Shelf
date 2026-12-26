@@ -1,3 +1,4 @@
+import { StandaloneHeader } from "@/ui/StandaloneHeader";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
@@ -207,14 +208,13 @@ export function JoinSpacePage({ onJoined, onCancel }: JoinSpacePageProps) {
 
   return (
     <main className="relative flex min-h-dvh flex-col items-center justify-center bg-canvas px-6 py-16 text-ink sm:px-10">
-      <div className="fixed top-4 right-5 sm:right-8">
-      </div>
-      <div className="w-full max-w-md space-y-6 rounded-2xl border border-line bg-surface p-8 shadow-[var(--shelf-shadow-sm)] sm:p-10">
+      <StandaloneHeader />
+      <div className="w-full max-w-md space-y-6 rounded-2xl border border-line bg-surface p-8 shadow-[var(--shelf-shadow-md)] sm:p-10">
         <div>
           <p className="text-xs font-medium tracking-[0.2em] text-muted uppercase">
             Space Invite
           </p>
-          <h1 dir="auto" className="mt-2 font-serif text-3xl font-semibold tracking-tight text-ink wrap-anywhere">
+          <h1 dir="auto" className="mt-2 font-serif text-3xl font-normal tracking-tight text-ink wrap-anywhere">
             {preview ? preview.space_name : "Join a shared shelf"}
           </h1>
           {preview ? (

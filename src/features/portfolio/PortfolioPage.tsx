@@ -1,3 +1,6 @@
+import { Input, Textarea } from "@/ui/Fields";
+import { Switch } from "@/ui/Switch";
+import { EmptyState } from "@/ui/Feedback";
 import { Dialog } from "@/ui/Dialog";
 import {
   useCallback,
@@ -14,6 +17,7 @@ import {
   BookMarked,
   BookOpen,
   Check,
+  Diamond,
   CheckCircle2,
   Download,
   ExternalLink,
@@ -66,6 +70,7 @@ export interface PortfolioPageProps {
   isAuthenticated?: boolean;
   /** Called to return to the user's shelf */
   onBack?: () => void;
+  backLabel?: string;
   /** Called when owner clicks "View public page" to navigate to /u/{handle} */
   onOpenPublicPortfolio?: (handle: string) => void;
   /** Called when signed-out visitor clicks "Start your own shelf" */
@@ -294,41 +299,6 @@ function buildShareUrl(handle: string): string {
   const origin = getShareOrigin();
   const path = `/u/${encodeURIComponent(handle)}`;
   return origin ? `${origin}${path}` : path;
-}
-
-function PortfolioSwitch({
-  checked,
-  disabled,
-  ariaLabel,
-  onToggle,
-}: {
-  checked: boolean;
-  disabled?: boolean;
-  ariaLabel: string;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={ariaLabel}
-      disabled={disabled}
-      onClick={onToggle}
-      className={cx(
-        "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors duration-150 reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-55",
-        checked ? "border-accent bg-accent" : "border-ink/20 bg-line",
-      )}
-    >
-      <span
-        aria-hidden="true"
-        className={cx(
-          "block h-3.5 w-3.5 rounded-full bg-surface shadow-[var(--shelf-shadow-sm)] transition-transform duration-150 reduce-motion",
-          checked ? "translate-x-[17px]" : "translate-x-[2px]",
-        )}
-      />
-    </button>
-  );
 }
 
 interface EditProfileDialogProps {
@@ -655,7 +625,7 @@ function EditProfileDialog({
             </div>
             <div>
               <label htmlFor={nameInputId} className="block text-sm font-medium text-ink">Display name</label>
-              <input
+              <Input
                 ref={nameInputRef}
                 id={nameInputId}
                 value={draftName}
@@ -664,7 +634,7 @@ function EditProfileDialog({
                 maxLength={120}
                 autoComplete="name"
                 dir="auto"
-                className="mt-1 min-h-11 w-full rounded-lg border border-line bg-canvas/55 px-3 text-base text-ink"
+                className="mt-1 min-h-11 w-full rounded-lg border border-line bg-canvas/55 px-3 text-sm text-ink"
               />
             </div>
             {canResetToGoogle ? (
@@ -704,7 +674,7 @@ function EditProfileDialog({
               >
                 shelf / u /
               </span>
-              <input
+              <Input
                 ref={handleInputRef}
                 id={handleInputId}
                 type="text"
@@ -722,7 +692,7 @@ function EditProfileDialog({
                 placeholder="your-handle"
                 aria-invalid={handleError ? "true" : undefined}
                 aria-describedby={handleError ? `${handleErrorId} ${handleHintId}` : handleHintId}
-                className="min-h-11 min-w-0 flex-1 bg-transparent px-3 py-2 font-mono text-sm text-ink placeholder:text-muted/60 focus:outline-none"
+                className="min-h-11 min-w-0 flex-1 bg-transparent px-3 py-2 font-mono text-sm text-ink placeholder:text-muted/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               />
             </div>
 
@@ -760,7 +730,7 @@ function EditProfileDialog({
                 {bioCount} / {MAX_BIO_LENGTH}
               </span>
             </div>
-            <textarea
+            <Textarea
               ref={bioInputRef}
               id={bioInputId}
               rows={3}
@@ -773,7 +743,7 @@ function EditProfileDialog({
               maxLength={MAX_BIO_LENGTH}
               dir="auto"
               placeholder="History, literary fiction, and late-night sci-fi..."
-              className="w-full resize-none rounded-lg border border-line bg-canvas/55 px-3.5 py-2.5 text-sm leading-relaxed text-ink placeholder:text-muted/65 transition-colors focus:border-accent focus:bg-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/20"
+              className="w-full resize-none rounded-lg border border-line bg-canvas/55 px-3.5 py-2.5 text-sm leading-relaxed text-ink placeholder:text-muted/65 transition-colors focus:border-accent focus:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent focus-visible:ring-2 focus-visible:ring-accent/20"
             />
           </div>
 
@@ -785,7 +755,7 @@ function EditProfileDialog({
                   Anyone with your link can view your finished library.
                 </p>
               </div>
-              <PortfolioSwitch
+              <Switch
                 checked={draftPublic}
                 disabled={busy}
                 ariaLabel="Public portfolio"
@@ -1042,6 +1012,7 @@ export function PortfolioPage({
   handle,
   isAuthenticated = false,
   onBack,
+  backLabel = "Back to my shelf",
   onOpenPublicPortfolio,
   onStartOwnShelf,
   onIdentitySaved,
@@ -1186,22 +1157,7 @@ export function PortfolioPage({
           const data = (await response.json()) as Portfolio;
           if (controller.signal.aborted) return;
           setPortfolio(data);
-          void api
-            .GET("/me/reading-goals", { signal: req.signal })
-            .then(({ data: g, response }) => {
-              if (
-                !controller.signal.aborted &&
-                response.status === 200 &&
-                g &&
-                Array.isArray(g.monthly_counts) &&
-                Array.isArray(g.runs)
-              ) {
-                setGoalsSummary(g);
-              }
-            })
-            .catch(() => {
-              // Quiet fallback when offline or unmocked.
-            });
+          setGoalsSummary(null);
         }
       } catch (cause: unknown) {
         if (controller.signal.aborted) return;
@@ -1475,7 +1431,7 @@ export function PortfolioPage({
                   {isAuthenticated ? (
                     <>
                       <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Back to my shelf</span>
+                      <span>{backLabel}</span>
                     </>
                   ) : (
                     <>
@@ -1512,7 +1468,7 @@ export function PortfolioPage({
                 <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:gap-2.5">
                   <div className="inline-flex min-h-9 items-center gap-2.5 rounded-lg border border-line/85 bg-surface/75 px-3 py-1">
                     <span className="text-xs font-medium text-ink">Public link</span>
-                    <PortfolioSwitch
+                    <Switch
                       checked={portfolio.portfolio_public}
                       disabled={isMutating}
                       ariaLabel="Public link"
@@ -1683,7 +1639,7 @@ export function PortfolioPage({
                           Show active books on your public portfolio.
                         </p>
                       </div>
-                      <PortfolioSwitch
+                      <Switch
                         checked={portfolio.show_currently_reading ?? false}
                         disabled={isMutating}
                         ariaLabel="Show currently reading publicly"
@@ -1699,7 +1655,7 @@ export function PortfolioPage({
                           Show books finished, pages, and chapters read.
                         </p>
                       </div>
-                      <PortfolioSwitch
+                      <Switch
                         checked={portfolio.show_stats ?? true}
                         disabled={isMutating}
                         ariaLabel="Show reading stats publicly"
@@ -1715,7 +1671,7 @@ export function PortfolioPage({
                           Show finished months, years, and last-read dates.
                         </p>
                       </div>
-                      <PortfolioSwitch
+                      <Switch
                         checked={portfolio.show_dates ?? true}
                         disabled={isMutating}
                         ariaLabel="Show completion dates publicly"
@@ -1754,7 +1710,7 @@ export function PortfolioPage({
                             <span dir="auto" className="min-w-0 truncate text-sm font-medium text-ink">
                               {space.name}
                             </span>
-                            <PortfolioSwitch
+                            <Switch
                               checked={isVisible}
                               disabled={isMutating}
                               ariaLabel={`Include ${space.name} on public portfolio`}
@@ -1804,7 +1760,7 @@ export function PortfolioPage({
               aria-hidden="true"
               className="mb-5 flex h-12 w-12 items-center justify-center rounded-lg border border-[var(--shelf-gold-border)] bg-[var(--shelf-plinth)] text-gold"
             >
-              <BookOpen className="h-5 w-5" strokeWidth={1.6} />
+              <BookOpen className="h-5 w-5" strokeWidth={1.75} />
             </div>
             <p className="text-[11px] font-semibold tracking-[0.18em] text-gold-text uppercase">
               Ex Libris
@@ -1817,7 +1773,7 @@ export function PortfolioPage({
             </p>
             {publicCta ? (
               <Button variant="primary" size="md" onClick={publicCta} className="mt-7">
-                {isAuthenticated ? "Back to my shelf" : "Start your own shelf"}
+                {isAuthenticated ? backLabel : "Start your own shelf"}
               </Button>
             ) : null}
           </section>
@@ -1863,7 +1819,7 @@ export function PortfolioPage({
                           className="inline-flex items-center gap-1.5 border border-[var(--shelf-gold-border)] bg-[var(--shelf-gold-soft)] px-2.5 py-0.5 text-[11px] font-medium tracking-[0.06em] text-gold-text uppercase"
                         >
                           <span aria-hidden="true" className="text-[9px] text-gold">
-                            ◆
+                            <Diamond size={10} fill="currentColor" />
                           </span>
                           {milestone}
                         </span>
@@ -2087,29 +2043,12 @@ export function PortfolioPage({
               </div>
 
               {finishedBooks.length === 0 ? (
-                <div className="mx-auto flex max-w-lg flex-col items-center py-12 text-center sm:py-16">
-                  <div
-                    aria-hidden="true"
-                    className="mb-5 flex h-12 w-12 items-center justify-center rounded-lg border border-[var(--shelf-gold-border)] bg-[var(--shelf-plinth)] text-gold"
-                  >
-                    <BookMarked className="h-5 w-5" strokeWidth={1.6} />
-                  </div>
-                  <h3 className="font-serif text-2xl leading-snug tracking-[-0.025em] text-ink sm:text-[1.75rem]">
-                    {mode === "self"
-                      ? "Your finished library begins with one final chapter."
-                      : "No finished books displayed yet."}
-                  </h3>
-                  <p className="mt-2.5 max-w-md text-sm leading-relaxed text-muted">
-                    {mode === "self"
-                      ? "Check off the final chapter of any book on your shelf and it will take its place here — bound, dated, and ready to share."
-                      : `Completed books from ${portfolio.display_name} will appear here as they finish reading.`}
-                  </p>
-                  {mode === "self" && onBack ? (
-                    <Button variant="primary" size="sm" onClick={onBack} className="mt-6 px-4">
-                      Back to shelf
-                    </Button>
-                  ) : null}
-                </div>
+                <EmptyState className="mx-auto max-w-lg" icon={<BookMarked size={22} />}
+                  title={mode === "self" ? "Your finished library begins with one final chapter." : "No finished books displayed yet."}
+                  description={mode === "self"
+                    ? "Finish a book on your shelf to display it here."
+                    : `Completed books from ${portfolio.display_name} will appear here as they finish reading.`}
+                  action={mode === "self" && onBack && <Button size="sm" onClick={onBack}>Back to shelf</Button>} />
               ) : view === "covers" ? (
                 <div className="space-y-10 sm:space-y-12">
                   {bookGroups.map((group) => (
@@ -2203,7 +2142,7 @@ export function PortfolioPage({
                                   <p className="flex items-center gap-1.5 pt-0.5 text-[11px] font-medium text-muted tabular-nums">
                                     <CheckCircle2
                                       className="h-3 w-3 shrink-0 text-accent"
-                                      strokeWidth={2}
+                                      strokeWidth={1.75}
                                       aria-hidden="true"
                                     />
                                     <span className="truncate">{formatCompletionLine(book)}</span>
