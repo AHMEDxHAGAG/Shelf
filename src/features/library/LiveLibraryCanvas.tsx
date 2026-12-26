@@ -3,6 +3,8 @@ import type { components } from "@/api/generated/schema";
 import type { BookPlacement, LibraryCatalogLayout } from "./layout";
 import type { InteractiveVolume, RoomManifest } from "./manifest";
 import { LibrarySceneController, type SceneMetrics } from "./sceneController";
+import type { Player } from "./roomControls";
+import type { RoomPose } from "./navigation";
 import type { PresenceEntry } from "./useRoomPresence";
 
 type Member = components["schemas"]["Member"];
@@ -24,12 +26,16 @@ export interface LiveLibraryCanvasProps {
   matchingBookIds: ReadonlySet<string> | null;
   scopeKey: string;
   roster: PresenceEntry[];
+  player: Player;
+  onPose?: (pose: RoomPose) => void;
+  onStand: () => void;
   membersById: Readonly<Record<string, Member>>;
   focusedBookId: string | null;
   paused: boolean;
   reducedMotion: boolean;
   debugVisible: boolean;
   bottomInsetPx: number;
+  rightInsetPx: number;
   onSelectBay: (bayId: string | null) => void;
   onHoverBook: (bookId: string | null) => void;
   onSelectBook: (bookId: string, rect: { left: number; top: number; width: number; height: number } | null) => void;
@@ -54,26 +60,8 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
     const containerRef = useRef<HTMLDivElement>(null);
     const controllerRef = useRef<LibrarySceneController | null>(null);
 
-    const callbacksRef = useRef({
-      onSelectBay: props.onSelectBay,
-      onHoverBook: props.onHoverBook,
-      onSelectBook: props.onSelectBook,
-      onSelectReader: props.onSelectReader,
-      onInteractiveAction: props.onInteractiveAction,
-      onReady: props.onReady,
-      onError: props.onError,
-      onContextLost: props.onContextLost,
-    });
-    callbacksRef.current = {
-      onSelectBay: props.onSelectBay,
-      onHoverBook: props.onHoverBook,
-      onSelectBook: props.onSelectBook,
-      onSelectReader: props.onSelectReader,
-      onInteractiveAction: props.onInteractiveAction,
-      onReady: props.onReady,
-      onError: props.onError,
-      onContextLost: props.onContextLost,
-    };
+    const callbacksRef = useRef(props);
+    callbacksRef.current = props;
 
     useImperativeHandle(
       ref,
@@ -100,6 +88,8 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
       let controller: LibrarySceneController;
       try {
         controller = new LibrarySceneController(container, props.manifest, {
+          onPose: pose => callbacksRef.current.onPose?.(pose),
+          onStand: () => callbacksRef.current.onStand(),
           onSelectBay: (bayId) => callbacksRef.current.onSelectBay(bayId),
           onHoverBook: (bookId) => callbacksRef.current.onHoverBook(bookId),
           onSelectBook: (bookId, rect) => callbacksRef.current.onSelectBook(bookId, rect),
@@ -130,8 +120,8 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
     }, [props.layout, props.matchingBookIds, props.section]);
 
     useEffect(() => {
-      controllerRef.current?.updatePresence(props.scopeKey, props.roster, props.membersById);
-    }, [props.membersById, props.roster, props.scopeKey]);
+      controllerRef.current?.updatePresence(props.scopeKey, props.roster, props.membersById, props.player);
+    }, [props.membersById, props.roster, props.scopeKey, props.player]);
 
     useEffect(() => {
       controllerRef.current?.setFocusedBook(props.focusedBookId);
@@ -150,8 +140,8 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
     }, [props.debugVisible]);
 
     useEffect(() => {
-      controllerRef.current?.setBottomInset(props.bottomInsetPx);
-    }, [props.bottomInsetPx]);
+      controllerRef.current?.setBottomInset(props.bottomInsetPx, props.rightInsetPx);
+    }, [props.bottomInsetPx, props.rightInsetPx]);
 
     return (
       <div

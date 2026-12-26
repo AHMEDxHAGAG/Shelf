@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
   type RefObject,
 } from "react";
 import {
@@ -22,6 +23,8 @@ import {
   Library,
   List,
   Mail,
+  MessageCircle,
+  Send,
   MapPin,
   MoreHorizontal,
   Pencil,
@@ -72,6 +75,9 @@ type Collection = components["schemas"]["Collection"];
 export type LibrarySheet = null | "bay" | "find" | "people" | "more";
 
 export interface LiveLibraryViewProps {
+  readingBookId?: string | null;
+  readingPanel?: ReactNode;
+  onReadHere?: (id: string | null) => void;
   space: Space;
   currentUserId: string;
   allBooks: Card[] | undefined;
@@ -219,6 +225,38 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     onRestoreHandled,
   } = props;
 
+  const { readingBookId, onReadHere } = props;
+  const [chatOpen, setChatOpen] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [chatError, setChatError] = useState(false);
+  const mySlot = membersById[currentUserId]?.room_slot ?? space.my_membership?.room_slot ?? null;
+  const player = useMemo(() => ({
+    id: currentUserId,
+    slot: mySlot,
+    reading: Boolean(readingBookId) || presence.myState === "reading",
+    firstPerson: Boolean(readingBookId),
+    serverTime: presence.serverTime,
+  }), [currentUserId, mySlot, presence.myState, presence.serverTime, readingBookId]);
+
+  const leaveDesk = useCallback(() => {
+    onReadHere?.(null);
+    presence.stopManualReading();
+    setActivePreset("home");
+    setFocusedBayId(null);
+    setFocusedBookId(null);
+  }, [onReadHere, presence.stopManualReading]);
+
+  useEffect(() => {
+    if (!readingBookId) return;
+    presence.startManualReading();
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector('[aria-modal="true"], dialog[open]')) leaveDesk();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [readingBookId, leaveDesk, presence.startManualReading]);
+
   const canvasRef = useRef<LiveLibraryCanvasHandle>(null);
   const sheetRef = useRef<HTMLElement>(null);
 
@@ -239,6 +277,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     if (!import.meta.env.DEV || typeof window === "undefined") return false;
     return new URLSearchParams(window.location.search).get("debug3d") === "1";
   });
+  const [sheetWidthPx, setSheetWidthPx] = useState(0);
   const [sheetHeightPx, setSheetHeightPx] = useState(0);
 
   // Load manifest once on mount (or retry)
@@ -269,14 +308,21 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
   // Measure mobile bottom sheet height so the 3D camera reframes the active bay above the sheet
   useEffect(() => {
-    if (!activeSheet || typeof window === "undefined" || window.innerWidth >= 768) {
+    if (!activeSheet || typeof window === "undefined") {
+      setSheetWidthPx(0);
       setSheetHeightPx(0);
       return;
     }
     const el = sheetRef.current;
     if (!el) return;
-    const update = () => setSheetHeightPx(el.getBoundingClientRect().height);
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      const bottom = rect.width >= window.innerWidth * .9;
+      setSheetWidthPx(bottom ? 0 : rect.width);
+      setSheetHeightPx(bottom ? rect.height : 0);
+    };
     update();
+    if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
@@ -382,6 +428,13 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       if (!card) return;
       onBookOpenSound();
       setFocusedBookId(bookId);
+      if (onReadHere && sceneReady && !sceneError) {
+        setActiveSheet(null);
+        setChatOpen(false);
+        setHoveredBookId(null);
+        onReadHere(bookId);
+        return;
+      }
       const placement = layout?.byBookId.get(bookId);
       const launchRect = rect ?? canvasRef.current?.getBookScreenRect(bookId) ?? null;
       const origin: BookLaunchOrigin | undefined =
@@ -396,7 +449,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           : undefined;
       onSelectBook(bookId, origin, false, null);
     },
-    [cardsById, layout, onBookOpenSound, onSelectBook, reducedMotion],
+    [cardsById, layout, onBookOpenSound, onReadHere, onSelectBook, reducedMotion, sceneReady, sceneError],
   );
 
   const handleGoHome = useCallback(() => {
@@ -484,6 +537,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     <section
       className="library-workspace-shell"
       aria-label={`${space.name} 3D library`}
+      data-reading={Boolean(readingBookId)}
       data-scene-ready={sceneReady ? "true" : "false"}
     >
       {/* Accessible skip link past 3D canvas */}
@@ -519,6 +573,9 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             section={section}
             matchingBookIds={matchingBookIds}
             scopeKey={`${currentUserId}:${space.id}`}
+            player={player}
+            onPose={presence.updatePose}
+            onStand={presence.stopManualReading}
             roster={presence.roster}
             membersById={membersById}
             focusedBookId={focusedBookId}
@@ -526,8 +583,14 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             reducedMotion={reducedMotion}
             debugVisible={debugVisible}
             bottomInsetPx={sheetHeightPx}
+            rightInsetPx={sheetWidthPx}
             onSelectBay={(bayId) => {
               setFocusedBayId(bayId);
+              if (!bayId) {
+                setActiveSheet(null);
+                setActivePreset("home");
+                setFocusedBookId(null);
+              }
               if (bayId) {
                 setActivePreset(`bay:${bayId}`);
                 setActiveSheet("bay");
@@ -546,6 +609,47 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             }}
           />
         </Suspense>
+      )}
+
+      {readingBookId && (
+        <div className="library-desk library-plaque" role="region" aria-label="Reading at the library desk">
+          <div className="flex items-center justify-between gap-2">
+            <Button size="sm" variant="secondary" onClick={leaveDesk}><ArrowLeft size={14} /> Stand up</Button>
+            <Button size="sm" variant="secondary" onClick={() => {
+              leaveDesk();
+              onSelectBook(readingBookId);
+            }}>Book details <ArrowRight size={14} /></Button>
+          </div>
+          {props.readingPanel}
+        </div>
+      )}
+
+      {sceneReady && !player.reading && !activeSheet && (
+        <div className="library-chat library-plaque">
+          {!chatOpen ? (
+            <button type="button" onClick={() => setChatOpen(true)} aria-label="Chat in this library" title="Visible to active space members for 10 seconds">
+              <MessageCircle size={16} /> Chat
+            </button>
+          ) : (
+            <form onSubmit={async event => {
+              event.preventDefault();
+              if (!draft.trim() || sending) return;
+              setSending(true);
+              const sent = await presence.sendMessage?.(draft);
+              setSending(false);
+              setChatError(!sent);
+              if (sent) { setDraft(""); setChatOpen(false); }
+            }}>
+              <input autoFocus dir="auto" maxLength={160} value={draft} disabled={sending}
+                placeholder="Message the room" aria-label="Message the room"
+                onKeyDown={event => { if (event.key === "Escape") setChatOpen(false); }}
+                onChange={event => { setChatError(false); setDraft(event.target.value); }} />
+              <button type="submit" aria-label="Send" disabled={!draft.trim() || sending}><Send size={16} /></button>
+              <button type="button" aria-label="Close chat" onClick={() => setChatOpen(false)}><X size={16} /></button>
+              {chatError && <span role="alert">Couldn’t send. Try again in a few seconds.</span>}
+            </form>
+          )}
+        </div>
       )}
 
       {/* Top HUD Bar */}
@@ -732,6 +836,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             <button
               type="button"
               onClick={() => {
+                if (onReadHere && sceneReady && !sceneError) return openBookFromRoom(continueReading.book.id);
                 onBookOpenSound();
                 onSelectBook(continueReading.book.id, undefined, false, {
                   bookId: continueReading.book.id,
@@ -1224,7 +1329,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                           ? "Seated while your private PDF reader is open."
                           : presence.manualReading
                             ? "Seated for a manual reading session."
-                            : "Standing by the stacks."}
+                            : "Walk with WASD, arrows or a floor click. Press E near a chair."}
                       </p>
                     </div>
                     {presence.manualReading ? (
@@ -1243,7 +1348,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                     )}
                   </div>
                   <p className="text-[11px] leading-snug text-muted">
-                    Visible only to active members of {space.name}. Shares only whether you are browsing or reading—never your PDF, page, or notes.
+                    Visible only to active members of {space.name}. Shares room position, activity and messages you send. Your PDF, page and notes stay private.
                   </p>
                 </div>
 
@@ -1293,7 +1398,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                                 {isSelf && <span className="ml-1 text-xs font-normal text-muted">(you)</span>}
                               </p>
                               <p className="text-[11px] font-medium text-accent">
-                                {isReading ? "Reading · seated" : "Browsing · at the stacks"}
+                                {isReading ? "Reading · seated" : pEntry?.pose?.seat != null ? "Browsing · seated" : pEntry?.pose ? `Browsing · ${pEntry.pose.zone}` : "Browsing · at the stacks"}
                               </p>
                             </div>
                             <div className="flex shrink-0 items-center gap-1">

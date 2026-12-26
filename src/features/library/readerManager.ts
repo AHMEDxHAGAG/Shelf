@@ -1,3 +1,4 @@
+import type { RoomPose } from "./navigation";
 import { bindReach, reachTarget, standYaw } from "./readerReach";
 import type { BookPlacement } from "./layout";
 import * as THREE from "three";
@@ -28,6 +29,8 @@ interface ReaderTemplate {
 }
 
 interface ActiveReader {
+  pose?: RoomPose;
+  stride: number;
   poseArm: ReturnType<typeof bindReach>;
   userId: string;
   slot: number;
@@ -49,7 +52,9 @@ interface ActiveReader {
   headGlancePhase: number;
   // Smooth fade-out / teleport / fade-in transition on mode change
   transition: null | {
-    phase: "out" | "in";
+    phase: "out" | "in" | "sit" | "stand";
+    from?: THREE.Vector3;
+    yaw?: number;
     elapsed: number;
     targetState: PresenceState;
     targetSlot: number;
@@ -133,6 +138,7 @@ function loadReaderTemplate(url: string): Promise<ReaderTemplate> {
  * conflicting desk prop suppression, and staggered hold-accent-hold acting.
  */
 export class LibraryReaderManager {
+  firstPerson: string | null = null;
   readonly group = new THREE.Group();
 
   private readonly manifest: RoomManifest;
@@ -181,21 +187,7 @@ export class LibraryReaderManager {
       opacity: 0.72,
     });
 
-    // Map slots 0..19 1-to-1 onto all 20 unique seats (16 Windsor + 4 wingbacks),
-    // prioritizing camera-facing seats (front-left desk sides & front wingbacks) for lower slots
-    // so members' real profile faces and open books are immediately recognizable from Home view.
-    const orderedSeats = [...this.manifest.seats].sort((a, b) => {
-      const aFront = a.facing_dir[0] * 0.72 + a.facing_dir[2] * 0.68 > 0.25 ? 0 : 1;
-      const bFront = b.facing_dir[0] * 0.72 + b.facing_dir[2] * 0.68 > 0.25 ? 0 : 1;
-      if (aFront !== bFront) return aFront - bFront;
-      const aKind = a.kind === "windsor" ? 0 : 1;
-      const bKind = b.kind === "windsor" ? 0 : 1;
-      if (aKind !== bKind) return aKind - bKind;
-      return a.slot - b.slot;
-    });
-    orderedSeats.forEach((seat, idx) => {
-      this.seatBySlot.set(idx, seat);
-    });
+    for (const seat of this.manifest.seats) this.seatBySlot.set(seat.slot, seat);
     for (const stand of this.manifest.stands) {
       this.standBySlot.set(stand.slot, stand);
     }
@@ -270,7 +262,7 @@ export class LibraryReaderManager {
     for (const reader of this.readers.values()) {
       const stand = this.standBySlot.get(reader.slot);
       const blocksFocusedBay = Boolean(
-        bayId && reader.state === "browsing" && stand && stand.bay_id === bayId,
+        bayId && reader.state === "browsing" && (reader.pose || stand?.bay_id === bayId),
       );
       reader.root.visible = !blocksFocusedBay;
     }
@@ -409,6 +401,7 @@ export class LibraryReaderManager {
 
     const seed = stableHash(userId);
     const active: ActiveReader = {
+      stride: 0,
       poseArm,
       userId,
       slot,
@@ -499,6 +492,11 @@ export class LibraryReaderManager {
         reader.root.rotation.set(0, standYaw(stand), 0);
         reader.root.visible = !(this.focusedBayId && stand.bay_id === this.focusedBayId);
       }
+      if (reader.pose) {
+        reader.root.position.set(reader.pose.x, .012, reader.pose.z);
+        reader.root.rotation.y = reader.pose.yaw;
+        reader.root.visible = !this.focusedBayId;
+      }
       reader.model.position.y = 0;
       this.setPoseTime(reader, BROWSE_REST_S);
     }
@@ -524,7 +522,17 @@ export class LibraryReaderManager {
     const presentIds = new Set<string>();
     const nextOccupiedSeats = new Map<number, string>();
 
-    for (const entry of this.latestRoster) {
+    // Resolve concurrent choices in stable member order on every client.
+    const ordered = [...this.latestRoster].sort((a,b) =>
+      Number(b.pose?.seat !== undefined) - Number(a.pose?.seat !== undefined) || (a.slot ?? 20) - (b.slot ?? 20));
+    for (const member of ordered) {
+      const seated = member.state === "reading" || member.pose?.seat !== undefined;
+      const desired = member.pose?.seat ?? member.slot;
+      const slot = seated && desired != null && nextOccupiedSeats.has(desired)
+        ? this.manifest.seats.find(s => !nextOccupiedSeats.has(s.slot))?.slot ?? null
+        : seated ? desired : member.slot;
+      if (member.slot == null) continue;
+      const entry: PresenceEntry = { ...member, slot, state: seated ? "reading" : "browsing" };
       // Legacy overflow members with slot === null stay in accessible people list without double seating.
       if (entry.slot === null || entry.slot === undefined || entry.slot < 0 || entry.slot >= 20) {
         continue;
@@ -539,22 +547,39 @@ export class LibraryReaderManager {
         const created = this.createReaderClone(entry, entry.slot);
         if (created) {
           this.readers.set(entry.user_id, created);
+          if (!seated && member.pose) {
+            created.pose = member.pose;
+            created.root.position.set(member.pose.x, .012, member.pose.z);
+            created.root.rotation.y = member.pose.yaw;
+          }
         }
       } else {
+        existing.pose = seated ? undefined : member.pose;
         this.applyMemberFace(existing);
         const stateChanged = existing.state !== entry.state || existing.slot !== entry.slot;
         const alreadyTransitioningToTarget =
           existing.transition !== null &&
           existing.transition.targetState === entry.state &&
           existing.transition.targetSlot === entry.slot;
+        if (!stateChanged && existing.transition && existing.transition.phase !== "in") {
+          this.placeReaderImmediate(existing, entry.state, entry.slot);
+          existing.transition = null;
+          this.applyReaderOpacity(existing, 1);
+        }
         if (stateChanged && !alreadyTransitioningToTarget) {
           if (this.reducedMotion) {
             existing.transition = null;
             this.applyReaderOpacity(existing, 1);
             this.placeReaderImmediate(existing, entry.state, entry.slot);
           } else {
+            const destination = seated ? this.seatBySlot.get(entry.slot)?.position : undefined;
+            const nearby = destination
+              ? existing.root.position.distanceTo(new THREE.Vector3(...destination)) < 1.5
+              : member.pose && Math.hypot(existing.root.position.x-member.pose.x, existing.root.position.z-member.pose.z) < 1.5;
             existing.transition = {
-              phase: "out",
+              phase: nearby && existing.state !== entry.state ? (seated ? "sit" : "stand") : "out",
+              from: existing.root.position.clone(),
+              yaw: existing.root.rotation.y,
               elapsed: 0,
               targetState: entry.state,
               targetSlot: entry.slot,
@@ -575,6 +600,17 @@ export class LibraryReaderManager {
     this.occupiedSeats = nextOccupiedSeats;
     this.syncChairPositionsAndDeskProps();
     this.onNeedsRender();
+  }
+
+  move(userId: string, pose: RoomPose) {
+    const reader = this.readers.get(userId);
+    if (reader) reader.pose = pose;
+  }
+
+  head(userId: string) {
+    const reader = this.readers.get(userId);
+    if (!reader?.root.visible) return null;
+    return reader.root.position.clone().add(new THREE.Vector3(0, reader.state === "reading" ? 1.5 : 1.84, 0));
   }
 
   private syncChairPositionsAndDeskProps() {
@@ -614,7 +650,9 @@ export class LibraryReaderManager {
     const worldPosition = new THREE.Vector3();
     for (const reader of this.readers.values()) {
       reader.root.getWorldPosition(worldPosition);
-      const distant = !reader.transition && (camera instanceof THREE.OrthographicCamera
+      const firstPerson = this.firstPerson === reader.userId;
+      if (reader.headNode) reader.headNode.visible = !firstPerson;
+      const distant = !firstPerson && !reader.transition && (camera instanceof THREE.OrthographicCamera
         ? (camera.right - camera.left) / camera.zoom > 8
         : camera.position.distanceToSquared(worldPosition) > (reader.distant ? 2.7 ** 2 : 3.3 ** 2));
       if (distant && (!reader.distantPose || reader.distantState !== reader.state)) {
@@ -654,6 +692,25 @@ export class LibraryReaderManager {
       if (reader.transition) {
         dirty = true;
         reader.transition.elapsed += dt;
+        const transition = reader.transition;
+        if (transition.phase === "sit" || transition.phase === "stand") {
+          const seat = this.seatBySlot.get(transition.targetSlot);
+          const sitting = transition.phase === "sit";
+          const t = THREE.MathUtils.smoothstep(transition.elapsed, 0, .42);
+          const destination = sitting && seat ? new THREE.Vector3(...seat.position)
+            : reader.pose ? new THREE.Vector3(reader.pose.x,.012,reader.pose.z) : transition.from!;
+          const yaw = (sitting ? seat?.facing_yaw : reader.pose?.yaw) ?? transition.yaw!;
+          const angle = yaw - transition.yaw!;
+          reader.root.position.lerpVectors(transition.from!,destination,t);
+          reader.root.rotation.y = transition.yaw! + Math.atan2(Math.sin(angle),Math.cos(angle))*t;
+          // The authored clip bridges standing rest (45) and seated rest (60).
+          this.setPoseTime(reader, THREE.MathUtils.lerp(BROWSE_END_S,READ_REST_S,sitting ? t : 1-t));
+          if (t === 1) {
+            this.placeReaderImmediate(reader,transition.targetState,transition.targetSlot);
+            reader.transition = null;
+          }
+          continue;
+        }
         const frac = Math.min(1, reader.transition.elapsed / TRANSITION_HALF_S);
         if (reader.transition.phase === "out") {
           this.applyReaderOpacity(reader, 1 - frac);
@@ -672,6 +729,25 @@ export class LibraryReaderManager {
             this.applyReaderOpacity(reader, 1);
             reader.transition = null;
           }
+        }
+        continue;
+      }
+
+      if (reader.pose && reader.state === "browsing") {
+        const { x,z,yaw } = reader.pose;
+        const root = reader.root;
+        const target = new THREE.Vector3(x,.012,z);
+        const d = root.position.distanceTo(target);
+        const angle = Math.atan2(Math.sin(yaw-root.rotation.y), Math.cos(yaw-root.rotation.y));
+        if (d > .0001 || Math.abs(angle) > .001 || reader.model.position.y !== 0) {
+          const step = Math.min(d,dt*2.65);
+          if (d > 4 || d <= step || this.reducedMotion) root.position.copy(target);
+          else root.position.lerp(target,step/d);
+          root.rotation.y += angle * (this.reducedMotion ? 1 : 1-Math.exp(-15*dt));
+          reader.stride += step*8;
+          reader.model.position.y = d > .001 && !this.reducedMotion ? Math.abs(Math.sin(reader.stride))*.038 : 0;
+          if (reader.distantPose) reader.distantPose.position.y = reader.model.position.y;
+          dirty = true;
         }
         continue;
       }

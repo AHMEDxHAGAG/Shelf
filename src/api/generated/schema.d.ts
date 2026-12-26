@@ -1865,14 +1865,30 @@ export interface components {
         };
         /** @enum {string} */
         PresenceState: "browsing" | "reading";
+        RoomPose: {
+            x: number;
+            z: number;
+            yaw: number;
+            /** @enum {string} */
+            zone: "stacks" | "desks" | "lounge";
+            /** @description Occupied seat in the room manifest. */
+            seat?: number;
+        };
         PutPresenceRequest: {
             state: components["schemas"]["PresenceState"];
             seq: number;
+            pose?: components["schemas"]["RoomPose"];
+            /** @description One plain text bubble while browsing. At most one every 3 seconds per member. */
+            message?: string;
         };
         PresenceEntry: {
             user_id: string;
             state: components["schemas"]["PresenceState"];
             slot: number | null;
+            pose?: components["schemas"]["RoomPose"];
+            message?: string;
+            /** Format: date-time */
+            message_until?: string;
         };
         PresenceSnapshot: {
             /** Format: date-time */

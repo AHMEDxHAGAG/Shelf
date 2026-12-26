@@ -1,18 +1,20 @@
 import * as THREE from "three";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { BookPlacement } from "./layout";
 
 const MAX_INSTANCES = 2048;
-const PULL_OUT_HOVER = 0.026;
-const PULL_OUT_FOCUS = 0.042;
-const SPINE_LABEL_WIDTH = 96;
-const SPINE_LABEL_HEIGHT = 384;
-const MAX_SPINE_TEXTURES = 64;
+const PULL_OUT_HOVER = .105;
+const PULL_OUT_FOCUS = .16;
+const SPINE_LABEL_WIDTH = 112;
+const SPINE_LABEL_HEIGHT = 640;
+const MAX_SPINE_TEXTURES = 96;
 
 interface SpineOverlay {
   bookId: string;
   labelKey: string;
   mesh: THREE.Mesh;
-  material: THREE.MeshStandardMaterial;
+  material: THREE.MeshBasicMaterial;
   texture: THREE.CanvasTexture;
 }
 
@@ -55,9 +57,9 @@ function createSpineLabelTexture(placement: BookPlacement): THREE.CanvasTexture 
     const maxTextWidth = SPINE_LABEL_HEIGHT - 96;
     const rawTitle = placement.card.title.trim() || "Untitled";
     let displayTitle = rawTitle;
-    ctx.font = '600 22px Georgia, "Times New Roman", serif';
+    ctx.font = '700 38px Georgia, "Times New Roman", serif';
     if (ctx.measureText(displayTitle).width > maxTextWidth) {
-      ctx.font = '600 18px Georgia, "Times New Roman", serif';
+      ctx.font = '700 32px Georgia, "Times New Roman", serif';
     }
     while (displayTitle.length > 4 && ctx.measureText(`${displayTitle}…`).width > maxTextWidth) {
       displayTitle = displayTitle.slice(0, -1);
@@ -65,18 +67,18 @@ function createSpineLabelTexture(placement: BookPlacement): THREE.CanvasTexture 
     if (displayTitle !== rawTitle) {
       displayTitle = `${displayTitle.trimEnd()}…`;
     }
-    ctx.fillText(displayTitle, 0, -6);
+    ctx.fillText(displayTitle, 0, -14);
 
     const rawAuthor = placement.card.author?.trim() ?? "";
     if (rawAuthor) {
-      ctx.font = '500 13px system-ui, -apple-system, sans-serif';
-      ctx.globalAlpha = 0.8;
+      ctx.font = '600 24px system-ui, -apple-system, sans-serif';
+      ctx.globalAlpha = 1;
       let authorLine = rawAuthor;
       while (authorLine.length > 3 && ctx.measureText(`${authorLine}…`).width > maxTextWidth) {
         authorLine = authorLine.slice(0, -1);
       }
       if (authorLine !== rawAuthor) authorLine = `${authorLine.trimEnd()}…`;
-      ctx.fillText(authorLine, 0, 17);
+      ctx.fillText(authorLine, 0, 21);
     }
     ctx.restore();
   }
@@ -96,7 +98,10 @@ function createSpineLabelTexture(placement: BookPlacement): THREE.CanvasTexture 
 export class LibraryBookRenderer {
   readonly group = new THREE.Group();
 
-  private readonly bodyGeo: THREE.BoxGeometry;
+  private readonly bodyGeo: THREE.BufferGeometry;
+  private readonly pulls = new Map<string, number>();
+  private readonly cover = new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial({ toneMapped: false }));
+  private coverUrl?: string;
   private readonly pagesGeo: THREE.BoxGeometry;
   private readonly bandGeo: THREE.BoxGeometry;
   private readonly bodyMat: THREE.MeshStandardMaterial;
@@ -122,11 +127,18 @@ export class LibraryBookRenderer {
   private readonly tempColor = new THREE.Color();
   private readonly dimColor = new THREE.Color("#2a221b");
 
+  onChange?: () => void;
+
   constructor() {
     this.group.name = "LiveCatalogBooks";
 
-    this.bodyGeo = new THREE.BoxGeometry(1, 1, 1);
-    this.pagesGeo = new THREE.BoxGeometry(0.84, 0.95, 0.94);
+    const boards = [-.455,.455].map(x => new RoundedBoxGeometry(.09,1,1,1,.022).translate(x,0,0));
+    const binding = new RoundedBoxGeometry(1,1,.08,1,.038).translate(0,0,.46);
+    this.bodyGeo = mergeGeometries([...boards,binding])!;
+    for (const part of [...boards,binding]) part.dispose();
+    this.cover.visible = false;
+    this.group.add(this.cover);
+    this.pagesGeo = new THREE.BoxGeometry(0.83, 0.95, 0.895);
     this.bandGeo = new THREE.BoxGeometry(1.03, 0.04, 0.06);
     this.spinePlaneGeo = new THREE.PlaneGeometry(1, 1);
 
@@ -225,10 +237,7 @@ export class LibraryBookRenderer {
     this.focusedBayId = params.focusedBayId;
 
     for (const id of dirtyIds) {
-      const idx = this.indexByBookId.get(id);
-      if (idx !== undefined) {
-        this.updateSingleInstance(idx);
-      }
+      if (!this.pulls.has(id)) this.pulls.set(id,0);
     }
     this.bodyMesh.instanceMatrix.needsUpdate = true;
     this.pagesMesh.instanceMatrix.needsUpdate = true;
@@ -239,10 +248,30 @@ export class LibraryBookRenderer {
     }
   }
 
-  private getPullAmount(bookId: string): number {
-    if (bookId === this.focusedBookId) return PULL_OUT_FOCUS;
-    if (bookId === this.hoveredBookId) return PULL_OUT_HOVER;
-    return 0;
+  animate(dt: number, reduced: boolean) {
+    let changed = false;
+    for (const [id, pull] of this.pulls) {
+      const idx = this.indexByBookId.get(id);
+      if (idx === undefined) { this.pulls.delete(id); continue; }
+      const target = id === this.focusedBookId ? PULL_OUT_FOCUS : id === this.hoveredBookId ? PULL_OUT_HOVER : 0;
+      if (pull === target) { if (!target) this.pulls.delete(id); continue; }
+      const value = THREE.MathUtils.damp(pull,target,15,dt);
+      this.pulls.set(id, reduced || Math.abs(value-target) < .0002 ? target : value);
+      this.updateSingleInstance(idx);
+      changed = true;
+    }
+    if (changed) {
+      this.bodyMesh.instanceMatrix.needsUpdate = true;
+      this.pagesMesh.instanceMatrix.needsUpdate = true;
+      this.bandMesh.instanceMatrix.needsUpdate = true;
+      this.bodyMesh.boundingSphere = null;
+      this.updateHighlightRim();
+    }
+    return changed;
+  }
+
+  private getPullAmount(bookId: string) {
+    return this.pulls.get(bookId) ?? 0;
   }
 
   private updateSingleInstance(idx: number) {
@@ -265,9 +294,9 @@ export class LibraryBookRenderer {
 
     // Cream page block recessed slightly inside covers
     this.dummy.position.set(
-      px - nx * (p.depth * 0.04),
-      py + 0.002,
-      pz - nz * (p.depth * 0.04),
+      px - nx * (p.depth * 0.027),
+      py,
+      pz - nz * (p.depth * 0.027),
     );
     this.dummy.scale.set(p.thickness, p.height, p.depth);
     this.dummy.updateMatrix();
@@ -279,7 +308,7 @@ export class LibraryBookRenderer {
       py + p.height * 0.28,
       pz + nz * (p.depth * 0.48),
     );
-    this.dummy.scale.set(p.thickness, p.height * 0.14, p.depth * 0.12);
+    this.dummy.scale.set(p.thickness, p.height * 0.38, p.depth * 0.88);
     this.dummy.updateMatrix();
     this.bandMesh.setMatrixAt(idx, this.dummy.matrix);
 
@@ -321,6 +350,7 @@ export class LibraryBookRenderer {
   }
 
   private updateHighlightRim() {
+    this.cover.visible = false;
     const activeId = this.hoveredBookId ?? this.focusedBookId;
     if (!activeId) {
       this.highlightBox.visible = false;
@@ -337,11 +367,31 @@ export class LibraryBookRenderer {
     this.highlightBox.visible = true;
     this.highlightBox.position.set(
       cx + nx * (pull + p.depth * 0.5 + 0.004),
-      cy,
+      cy + p.height * .49,
       cz + nz * (pull + p.depth * 0.5 + 0.004),
     );
     this.highlightBox.rotation.set(0, p.yaw, 0);
-    this.highlightBox.scale.set(p.thickness + 0.008, p.height + 0.008, 0.005);
+    this.highlightBox.scale.set(p.thickness, .004, .005);
+    // One cover at a time, on the outer board of the active volume.
+    const url = p.card.cover?.public_url;
+    if (!url) return;
+    if (url !== this.coverUrl) {
+      this.coverUrl = url;
+      this.cover.material.map?.dispose();
+      this.cover.material.map = null;
+      new THREE.TextureLoader().load(url, texture => {
+        if (url !== this.coverUrl) { texture.dispose(); return; }
+        texture.colorSpace = THREE.SRGBColorSpace;
+        this.cover.material.map = texture;
+        this.cover.material.needsUpdate = true;
+        this.updateHighlightRim();
+        this.onChange?.();
+      }, undefined, () => { /* Keep the cloth board if cover access fails. */ });
+    }
+    this.cover.visible = Boolean(this.cover.material.map);
+    this.cover.rotation.y = p.yaw + Math.PI/2;
+    this.cover.scale.set(p.depth*.96,p.height*.98,1);
+    this.cover.position.set(cx+nx*pull+nz*p.thickness*.51, cy, cz+nz*pull-nx*p.thickness*.51);
   }
 
   private syncSpineOverlays() {
@@ -384,11 +434,7 @@ export class LibraryBookRenderer {
       }
       if (!overlay) {
         const texture = createSpineLabelTexture(p);
-        const material = new THREE.MeshStandardMaterial({
-          map: texture,
-          roughness: 0.58,
-          metalness: 0.05,
-        });
+        const material = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false });
         const mesh = new THREE.Mesh(this.spinePlaneGeo, material);
         mesh.name = `SpineLabel_${bookId}`;
         mesh.scale.set(p.thickness * 0.96, p.height * 0.97, 1);
@@ -474,6 +520,13 @@ export class LibraryBookRenderer {
       overlay.texture.dispose();
     }
     this.spineOverlays.clear();
+    this.coverUrl = undefined;
+    this.cover.material.map?.dispose();
+    this.cover.material.dispose();
+    this.cover.geometry.dispose();
+    this.bodyMesh.dispose();
+    this.pagesMesh.dispose();
+    this.bandMesh.dispose();
     this.bodyGeo.dispose();
     this.pagesGeo.dispose();
     this.bandGeo.dispose();

@@ -32,6 +32,7 @@ type QueuedChapterCheck = {
 };
 
 interface SelectedBookProps {
+  inLibrary?: boolean;
   bookId: string;
   spaceId: string;
   userId: string;
@@ -123,6 +124,7 @@ function applyEdition(prev: Detail, nextEdition: Edition): Detail {
 }
 
 export function SelectedBook({
+  inLibrary,
   bookId,
   spaceId,
   userId,
@@ -900,6 +902,7 @@ export function SelectedBook({
   return (
     <>
       <BookDetailDialog
+        inLibrary={inLibrary}
         open
         onClose={() => onClose()}
         book={detail?.book ?? null}

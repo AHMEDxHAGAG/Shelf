@@ -80,6 +80,7 @@ func lifecycleDB(t *testing.T) *db.DB {
 		"0014_activity",
 		"0018_live_library_presence",
 		"0019_room_slot_reassignment",
+		"0020_room_interaction",
 	} {
 		execSQL(version + ".up.sql")
 	}
@@ -87,6 +88,7 @@ func lifecycleDB(t *testing.T) *db.DB {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		for _, version := range []string{
+			"0020_room_interaction",
 			"0019_room_slot_reassignment",
 			"0018_live_library_presence",
 			"0014_activity",

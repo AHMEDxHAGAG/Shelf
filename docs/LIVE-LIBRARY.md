@@ -71,7 +71,7 @@ Every Shelf space enforces a hard limit of **20 total current members (including
   - Current active members retrying an invite remain idempotent (`200 OK`); former members (`left_at IS NOT NULL`) cannot bypass a full space.
   - Migration `0019_room_slot_reassignment` fills vacant slots in legacy spaces, then reassigns seats on departure, removal, transfer with departure, or account deletion. Members waiting longest get priority, with user ID breaking ties. Existing seats stay fixed.
 - **Seat ordering (`src/features/library/readerManager.ts`)**:
-  - Maps `room_slot 0..19` bijectively across all 20 seats (16 Windsor + 4 wingbacks), prioritizing camera-facing front-left desk seats for lower slots so small spaces immediately showcase members' profile faces and open books in the Home overview.
+  - Explicit choices take priority. The renderer resolves simultaneous claims in member slot order and gives remaining readers a free seat. The membership slot still defines the default stand.
 
 ---
 
@@ -86,20 +86,29 @@ Implemented in `internal/presence/presence.go` and `src/features/library/useRoom
 - **Timing & Lifecycle**:
   - Lease TTL: **45 seconds** (`expires_at`).
   - Client heartbeat: every **15 seconds** while visible, plus immediate `PUT` on join and on `browsing <-> reading` state changes.
-  - Roster polling: every **4.5 seconds** (with jitter) while visible.
+  - Roster polling: every **1.65 seconds** (with jitter) while visible.
   - Hidden tab / `pagehide` / unmount: immediately pauses polling and sends best-effort `DELETE` (via `fetch(..., { keepalive: true })`) so departed members disappear promptly.
   - Each return to visibility starts a fresh session ID. The server retains an expired marker for at least two minutes after release to ignore delayed requests, even when the first heartbeat arrives after release.
   - Multi-tab aggregation: up to 8 concurrent `session_id` leases per `(space_id, user_id)`; if any live session is `"reading"`, the member's effective state is `"reading"`.
   - Monotonic `seq` prevents out-of-order network responses from reverting a newer state.
   - `membership_joined_at` binds leases to the active membership period so removed/rejoined members never inherit stale leases.
 - **Privacy & Isolation**:
-  - Responses expose only `{ user_id, state, slot, updated_at }` — never `session_id`, never PDF titles/pages/highlights/notes, never private study logs.
+  - Each response contains user ID, state, slot and optionally a room pose and the latest visible chat bubble. A pose is floor x/z, yaw, zone and an optional seat number. Movement updates coalesce over 850 ms.
+  - Chat accepts one plain-text message of up to 160 characters per member per three seconds. Bubbles are visible for ten seconds while browsing. A subsequent heartbeat clears expired text, and release clears text immediately. The API omits session IDs, book details, pages, annotations and study logs.
   - Presence writes never bump `shelf.spaces.revision` or invalidate catalog ETags.
 - **Reading Triggers**:
   - Automatic `"reading"` when the private PDF reader (`PrivatePdfReaderModal`) is loaded and active (`!loading && !error`), returning to `"browsing"` on close, error, or unmount.
   - Optional manual `"Read here"` / `"End reading"` toggle in Book Detail (`SelectedBook`) and the People sheet (`LiveLibraryView`) for physical or external books, without modifying reading progress.
 
 ---
+
+### Exploring and reading
+
+Use WASD, arrows or a floor click to walk on the ground floor. The gallery remains a camera destination. The floor plan in `navigation.ts` follows the dimensions in `art/library/scene.json`. A chair click routes to a clear approach. Use the nearby E button or key to sit, and E, Escape or movement to stand. Sitting by itself leaves chat enabled.
+
+Selecting a book in a ready 3D room opens the desk view. Its progress controls and PDF reader share the existing SelectedBook state and permissions. Stand up returns to the library. Book details is the explicit route to the full page. The no-WebGL catalog still opens that page directly.
+
+The GLBs contain embedded images. Three.js uses fetch on blob URLs to decode those images. Preserve `blob:` in the deployed `connect-src` directive as well as `img-src`.
 
 ## 5. Fallback, Accessibility, and Catalog Integrity
 
@@ -112,7 +121,7 @@ Implemented in `internal/presence/presence.go` and `src/features/library/useRoom
 
 ## 6. Migration order and rollback
 
-Apply `0018_live_library_presence` before `0019_room_slot_reassignment`. Roll back in reverse order. Reverting `0019` removes the reassignment triggers and functions and leaves assigned slots in place.
+Apply `0018_live_library_presence`, `0019_room_slot_reassignment` and `0020_room_interaction` in that order before deploying the new API. Roll back in reverse order. Reverting `0019` removes the reassignment triggers and functions and leaves assigned slots in place.
 
 The original migration files are listed below.
 - Up: `db/migrations/0018_live_library_presence.up.sql`

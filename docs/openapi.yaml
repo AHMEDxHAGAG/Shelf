@@ -5007,6 +5007,16 @@ components:
     PresenceState:
       type: string
       enum: [browsing, reading]
+    RoomPose:
+      type: object
+      additionalProperties: false
+      required: [x, z, yaw, zone]
+      properties:
+        x: { type: number, minimum: 0, maximum: 18.8 }
+        z: { type: number, minimum: 0, maximum: 13.2 }
+        yaw: { type: number, minimum: -3.142, maximum: 3.142 }
+        zone: { type: string, enum: [stacks, desks, lounge] }
+        seat: { type: integer, minimum: 0, maximum: 19, description: Occupied seat in the room manifest. }
     PutPresenceRequest:
       type: object
       additionalProperties: false
@@ -5017,6 +5027,13 @@ components:
         seq:
           type: integer
           minimum: 0
+        pose:
+          $ref: '#/components/schemas/RoomPose'
+        message:
+          type: string
+          minLength: 1
+          maxLength: 160
+          description: One plain text bubble while browsing. At most one every 3 seconds per member.
     PresenceEntry:
       type: object
       additionalProperties: false
@@ -5031,6 +5048,10 @@ components:
           type: [integer, 'null']
           minimum: 0
           maximum: 19
+        pose:
+          $ref: '#/components/schemas/RoomPose'
+        message: { type: string, maxLength: 160 }
+        message_until: { type: string, format: date-time }
     PresenceSnapshot:
       type: object
       additionalProperties: false
