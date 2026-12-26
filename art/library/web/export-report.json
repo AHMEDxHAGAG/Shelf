@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "room_glb_bytes": 14032616,
+  "room_glb_bytes": 14032620,
   "room_glb_mib": 13.383,
-  "reader_glb_bytes": 355612,
-  "poster_bytes": 97796,
+  "reader_glb_bytes": 485488,
+  "poster_bytes": 97872,
   "removed": {
     "review_markers": 23,
     "cycles_helpers": 6,

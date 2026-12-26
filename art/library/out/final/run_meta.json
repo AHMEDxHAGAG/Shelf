@@ -1,8 +1,8 @@
 {
-  "timestamp": "2026-12-26T01:00:51.445528",
+  "timestamp": "2026-12-26T09:14:38.794921",
   "blender_version": "5.3.1",
   "stage": "final",
-  "quality": "final",
+  "quality": "draft",
   "views": [
     "W",
     "D",
@@ -10,7 +10,7 @@
   ],
   "seed": 4317,
   "layout_path": "/home/ahmed/orca/workspaces/Shelf/3d-Library/art/library/scene.json",
-  "build_seconds": 2.15,
+  "build_seconds": 3.45,
   "blend_path": "/home/ahmed/orca/workspaces/Shelf/3d-Library/art/library/out/final/library.blend",
   "references": {
     "W": {
@@ -41,33 +41,5 @@
       "ok": true
     }
   },
-  "renders": {
-    "W": {
-      "seconds": 224.12,
-      "png": "/home/ahmed/orca/workspaces/Shelf/3d-Library/art/library/out/final/W.png",
-      "exr": "/home/ahmed/orca/workspaces/Shelf/3d-Library/art/library/out/final/W.exr",
-      "resolution": [
-        1920,
-        1494
-      ]
-    },
-    "D": {
-      "seconds": 202.89,
-      "png": "/home/ahmed/orca/workspaces/Shelf/3d-Library/art/library/out/final/D.png",
-      "exr": "/home/ahmed/orca/workspaces/Shelf/3d-Library/art/library/out/final/D.exr",
-      "resolution": [
-        1852,
-        1441
-      ]
-    },
-    "P": {
-      "seconds": 213.27,
-      "png": "/home/ahmed/orca/workspaces/Shelf/3d-Library/art/library/out/final/P.png",
-      "exr": "/home/ahmed/orca/workspaces/Shelf/3d-Library/art/library/out/final/P.exr",
-      "resolution": [
-        1852,
-        1441
-      ]
-    }
-  }
+  "renders": {}
 }

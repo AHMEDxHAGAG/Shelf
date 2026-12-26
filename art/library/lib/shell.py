@@ -881,14 +881,36 @@ def build_architecture(
 
     # 2. West wall with circular window opening, skirting, top cap, and dark exterior baffle
     wx0, wx1, wy0, wy1, wz0, wz1 = arch["west_wall_xyz_bounds"]
-    wall = make_bounds_box("Shell.west_wall", [wx0, wx1, wy0, wy1, wz0, wz1], c_shell, parent=shell_root, mat=wall_mat, uv_scale=0.35)
+    cap_h = 0.065
+    wall = make_bounds_box(
+        "Shell.west_wall",
+        [wx0, wx1, wy0, wy1, wz0, wz1 - cap_h],
+        c_shell,
+        parent=shell_root,
+        mat=wall_mat,
+        uv_scale=0.35,
+    )
     wcy, wcz = arch["window_center_yz"]
     r_open = arch["window_radii_outer_opening_glass"][1]
     _cut_circular_window(wall, wx0, wx1, wcy, wcz, r_open, c_rev)
-    # Skirting board
-    make_bounds_box("Shell.west_skirting", [0.0, 0.025, wy0, wy1, 0.0, 0.09], c_shell, parent=shell_root, bevel=0.004, mat=walnut_dark)
-    # Top cap moulding ending cleanly at Z=4.36
-    make_bounds_box("Shell.west_cap", [wx0 - 0.01, 0.035, wy0, wy1, wz1 - 0.065, wz1], c_shell, parent=shell_root, bevel=0.004, mat=wall_cap_mat)
+    # Skirting board (offset 2–3mm off floor, wall plane & cutaway ends to prevent z-fighting)
+    make_bounds_box(
+        "Shell.west_skirting",
+        [wx1 + 0.002, wx1 + 0.026, wy0 + 0.003, wy1 - 0.003, 0.002, 0.092],
+        c_shell,
+        parent=shell_root,
+        bevel=0.004,
+        mat=walnut_dark,
+    )
+    # Top cap moulding sitting cleanly atop Shell.west_wall ending at Z=4.36 with slight overhang
+    make_bounds_box(
+        "Shell.west_cap",
+        [wx0 - 0.012, wx1 + 0.036, wy0 - 0.004, wy1 + 0.004, wz1 - cap_h, wz1],
+        c_shell,
+        parent=shell_root,
+        bevel=0.004,
+        mat=wall_cap_mat,
+    )
     make_anchor_socket("wall.cap", shell_root, (0.0, 0.0, wz1), c_rev)
 
     # Exterior black baffle box behind the stained glass window (hidden from camera so void stays pure black)
@@ -912,23 +934,24 @@ def build_architecture(
     make_bounds_box("Shell.deck_east", [nx1, dx1, dy0, dy1, dz0, dz1], c_shell, parent=shell_root, mat=walnut_dark)
 
     # Fascia moulding strips & thin gold edging along main front (0..nx0) and east front (nx1..dx1)
+    # Offset proud of the deck slab by 2–4mm so no faces are coplanar in WebGL depth buffers.
     for tag, x_a, x_b in (("main", dx0, nx0), ("east", nx1, dx1)):
-        make_bounds_box(f"Shell.fascia_{tag}_top", [x_a, x_b, dy0 - 0.032, dy0, dz1 - 0.032, dz1], c_shell, parent=shell_root, bevel=0.004, mat=walnut_mat)
-        make_bounds_box(f"Shell.fascia_{tag}_bot", [x_a, x_b, dy0 - 0.028, dy0, dz0, dz0 + 0.032], c_shell, parent=shell_root, bevel=0.004, mat=walnut_mat)
-        make_bounds_box(f"Shell.fascia_{tag}_gold1", [x_a, x_b, dy0 - 0.035, dy0 - 0.025, dz1 - 0.044, dz1 - 0.033], c_shell, parent=shell_root, mat=gold_trim)
-        make_bounds_box(f"Shell.fascia_{tag}_gold2", [x_a, x_b, dy0 - 0.031, dy0 - 0.022, dz0 + 0.033, dz0 + 0.042], c_shell, parent=shell_root, mat=gold_trim)
+        make_bounds_box(f"Shell.fascia_{tag}_top", [x_a + 0.003, x_b - 0.003, dy0 - 0.034, dy0 - 0.002, dz1 - 0.032, dz1 + 0.004], c_shell, parent=shell_root, bevel=0.004, mat=walnut_mat)
+        make_bounds_box(f"Shell.fascia_{tag}_bot", [x_a + 0.003, x_b - 0.003, dy0 - 0.030, dy0 - 0.002, dz0 - 0.004, dz0 + 0.032], c_shell, parent=shell_root, bevel=0.004, mat=walnut_mat)
+        make_bounds_box(f"Shell.fascia_{tag}_gold1", [x_a + 0.003, x_b - 0.003, dy0 - 0.036, dy0 - 0.025, dz1 - 0.044, dz1 - 0.033], c_shell, parent=shell_root, mat=gold_trim)
+        make_bounds_box(f"Shell.fascia_{tag}_gold2", [x_a + 0.003, x_b - 0.003, dy0 - 0.032, dy0 - 0.022, dz0 + 0.033, dz0 + 0.042], c_shell, parent=shell_root, mat=gold_trim)
         # Decorative recessed fascia panels
         n_pan = max(1, int(round((x_b - x_a) / 1.02)))
         pw_pan = (x_b - x_a) / n_pan
         for k in range(n_pan):
             px0 = x_a + k * pw_pan + 0.06
             px1 = x_a + (k + 1) * pw_pan - 0.06
-            make_bounds_box(f"Shell.fpan_{tag}_{k}", [px0, px1, dy0 - 0.015, dy0, dz0 + 0.065, dz1 - 0.065], c_shell, parent=shell_root, bevel=0.003, mat=walnut_mat)
+            make_bounds_box(f"Shell.fpan_{tag}_{k}", [px0, px1, dy0 - 0.016, dy0 - 0.002, dz0 + 0.065, dz1 - 0.065], c_shell, parent=shell_root, bevel=0.003, mat=walnut_mat)
 
-    # Burgundy aisle carpet strips along upper gallery front & aisles
-    make_bounds_box("Shell.gallery_aisle_front", [0.10, nx0 - 0.05, dy0 + 0.08, 0.72, dz1, dz1 + 0.008], c_shell, parent=shell_root, mat=aisle_mat)
-    make_bounds_box("Shell.gallery_aisle_mid", [0.10, nx0 - 0.05, 1.30, 3.10, dz1, dz1 + 0.008], c_shell, parent=shell_root, mat=aisle_mat)
-    make_bounds_box("Shell.gallery_aisle_rear", [0.10, nx0 - 0.05, 3.80, 5.60, dz1, dz1 + 0.008], c_shell, parent=shell_root, mat=aisle_mat)
+    # Burgundy aisle carpet strips along upper gallery front & aisles (lifted 2mm off deck top)
+    make_bounds_box("Shell.gallery_aisle_front", [0.10, nx0 - 0.05, dy0 + 0.08, 0.72, dz1 + 0.002, dz1 + 0.010], c_shell, parent=shell_root, mat=aisle_mat)
+    make_bounds_box("Shell.gallery_aisle_mid", [0.10, nx0 - 0.05, 1.30, 3.10, dz1 + 0.002, dz1 + 0.010], c_shell, parent=shell_root, mat=aisle_mat)
+    make_bounds_box("Shell.gallery_aisle_rear", [0.10, nx0 - 0.05, 3.80, 5.60, dz1 + 0.002, dz1 + 0.010], c_shell, parent=shell_root, mat=aisle_mat)
 
     # Dark back closure behind lower rear shelves and upper far rear wall so void never bleeds through
     make_bounds_box("Shell.lower_rear_backing", [1.20, 12.26, 0.34, 0.44, 0.0, dz0], c_shell, parent=shell_root, mat=walnut_dark)
@@ -961,7 +984,7 @@ def build_architecture(
     # Notch west side return (X=12.26, Y=-0.20..0.68) & east gallery front return (X=14.45..18.8, Y=-0.20)
     ret_mesh = _build_railing_panel_mesh(0.88, rh - 0.04)
     link_instance("Shell.rail_notch_W", ret_mesh, c_shell, parent=shell_root, location=(nx0, 0.24, dz1), rotation_euler=(0, 0, math.pi * 0.5), mat=iron_mat)
-    make_bounds_box("Shell.rail_cap_notch_W", [nx0 - 0.04, nx0 + 0.04, dy0, ny1, rtop - 0.042, rtop], c_shell, parent=shell_root, bevel=0.006, mat=walnut_mat)
+    make_bounds_box("Shell.rail_cap_notch_W", [nx0 - 0.04, nx0 + 0.04, ry + 0.042, ny1, rtop - 0.042, rtop], c_shell, parent=shell_root, bevel=0.006, mat=walnut_mat)
 
     east_len = dx1 - nx1
     n_east = 4
@@ -978,8 +1001,8 @@ def build_architecture(
     risers = int(arch["spiral_risers"])
     a_start, a_end = arch["spiral_angles_deg"]
     _build_spiral_stair("Shell.stair_main", (sx, sy), sr, risers, dz1, a_start, a_end, c_shell, shell_root, mats, clay_mat)
-    # Landing bridge joining top tread to +Y landing
-    make_bounds_box("Shell.stair_bridge", [sx - 0.50, sx + 0.50, sy + sr - 0.20, ny1 + 0.08, dz1 - 0.06, dz1], c_shell, parent=shell_root, mat=walnut_mat)
+    # Landing bridge joining top tread cleanly to +Y landing without coplanar overlap with Shell.deck_north_notch
+    make_bounds_box("Shell.stair_bridge", [sx - 0.50, sx + 0.50, sy + sr - 0.20, ny1 - 0.003, dz1 - 0.06, dz1], c_shell, parent=shell_root, mat=walnut_mat)
     # Secondary adjacent sweeping spiral stair on far right (matching double-sweep arcs in W 1630..1920)
     _build_spiral_stair("Shell.stair_east_arc", (15.42, -0.48), 1.08, risers, dz1, -180.0, 180.0, c_shell, shell_root, mats, clay_mat)
 
