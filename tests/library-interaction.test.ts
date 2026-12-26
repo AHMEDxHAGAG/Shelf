@@ -4,14 +4,14 @@ import * as THREE from "three";
 import { deskBookCamera, interior, readingCamera } from "@/features/library/atmosphere";
 import { getRowEndBookIds, LibraryBookRenderer } from "@/features/library/bookRenderer";
 import { buildLibraryCatalogLayout } from "@/features/library/layout";
-import { validateRoomManifest, withGallery } from "@/features/library/manifest";
-import { direction, RoomWalk, seatPose } from "@/features/library/navigation";
+import { validateRoomManifest } from "@/features/library/manifest";
+import { landing, direction, RoomWalk, seatPose } from "@/features/library/navigation";
 import { RoomControls } from "@/features/library/roomControls";
 import type { LibraryReaderManager } from "@/features/library/readerManager";
 
 const manifest = validateRoomManifest(JSON.parse(readFileSync("public/library/manifest.json", "utf8")));
 
-describe("ground floor", () => {
+describe("walkable floors", () => {
   it("keeps WASD and arrows view-relative and normalizes diagonal speed", () => {
     expect(direction(new Set(["KeyD"]), 0)).toEqual({ x: 1, z: 0 });
     expect(direction(new Set(["ArrowUp"]), Math.PI / 2).x).toBeCloseTo(-1);
@@ -23,6 +23,7 @@ describe("ground floor", () => {
     for (const seat of manifest.seats) {
       const walk = new RoomWalk(manifest, seat.slot);
       expect(walk.free(walk.pose)).toBe(true);
+      if (seat.floor_y > 2) walk.spawnNear(landing(13.34,true),0,true);
       expect(walk.free(seatPose(seat))).toBe(false);
       walk.walkTo(seatPose(seat));
       for (let i = 0; i < 350 && walk.advance(new Set(), 0, 0.08); i++) {
@@ -36,6 +37,26 @@ describe("ground floor", () => {
       walk.stand();
       expect(walk.pose).toMatchObject({ x: before.x, z: before.z });
     }
+  });
+
+  it("reaches all eight wall bays from either landing through the furnished gallery", () => {
+    const walk = new RoomWalk(manifest,0);
+    for (const axis of [13.34, 15.42]) {
+      for (const bay of manifest.bays.filter(b => b.level === "upper")) {
+        expect(bay.bounds.max[2]).toBeLessThan(-5.6);
+        const goal = {x:bay.camera.target[0], z:bay.bounds.max[2]+1.2};
+        walk.spawnNear(landing(axis,true),Math.PI,true);
+        walk.walkTo(goal);
+        for (let i=0; i<350 && walk.advance(new Set(),0,.08); i++) {
+          expect(walk.free(walk.pose)).toBe(true);
+        }
+        expect(walk.pose.x).toBeCloseTo(goal.x);
+        expect(walk.pose.z).toBeCloseTo(goal.z);
+      }
+    }
+    expect(walk.free({x:3.45,z:-2.12})).toBe(false);
+    expect(walk.free({x:6.35,z:-1.95})).toBe(false);
+    expect(walk.free({x:16.18,z:-4.14})).toBe(false);
   });
 
   it("cannot cross room boundaries or the globe and vitrine", () => {
@@ -342,10 +363,10 @@ it("faces a free desk from the opening shelf and stays seated when W repeats", (
 });
 
 it("walks to both stairs with a book, reaches each gallery chair and descends", () => {
-  const room = withGallery(manifest);
-  expect(room.seats.length).toBe(28);
+  const room = manifest;
+  expect(room.seats.length).toBe(36);
   expect(room.stands).toHaveLength(room.seats.length);
-  for (const seat of room.seats.slice(20)) {
+  for (const seat of room.seats.filter(seat => seat.floor_y > 2)) {
     const actions = {publish: vi.fn(), sync: vi.fn(), walkView: vi.fn(), readView: vi.fn(), stand: vi.fn(), footstep: vi.fn()};
     const controls = new RoomControls(document.createElement("div"), room, {move:vi.fn()} as unknown as LibraryReaderManager, actions);
     const camera = new THREE.PerspectiveCamera();
@@ -370,13 +391,13 @@ it("walks to both stairs with a book, reaches each gallery chair and descends", 
       controls.takeStairs(x);
       advance();
       expect(controls.pose?.zone).not.toBe("gallery");
-      expect(controls.pose?.z).toBeCloseTo(1.96);
+      expect(controls.pose?.z).toBeCloseTo(landing(x,false).z);
     } finally { controls.dispose(); }
   }
 });
 
 describe("room interactions", () => {
-  const room = withGallery(manifest);
+  const room = manifest;
   function setup() {
     const actions = {publish: vi.fn(), sync: vi.fn(), walkView: vi.fn(), readView: vi.fn(), stand: vi.fn(),
       shelf: vi.fn(), actionKey: () => "F" as const, footstep: vi.fn()};
@@ -395,7 +416,7 @@ describe("room interactions", () => {
   it.each([13.34, 15.42])("walks both ways on staircase %s, pauses without footsteps and backs out", axis => {
     const {controls, actions, camera, advance} = setup();
     try {
-      controls.spawnAtShelf({x:axis, z:1.96}, Math.PI);
+      controls.spawnAtShelf(landing(axis,false), Math.PI);
       expect(controls.action).toBe("Go upstairs");
       key("KeyW");
       advance(38);
@@ -412,6 +433,7 @@ describe("room interactions", () => {
       key("KeyS", true);
       expect(controls.climbing).toBe(false);
       expect(controls.pose?.zone).not.toBe("gallery");
+      expect(controls.pose?.yaw).toBeCloseTo(Math.PI);
       key("ArrowUp");
       advance(85);
       key("ArrowUp", true);

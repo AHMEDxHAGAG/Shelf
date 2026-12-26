@@ -1,3 +1,4 @@
+import garden from "./garden.json";
 export type Vec3 = [number, number, number];
 
 export interface Bounds3 {
@@ -105,7 +106,7 @@ export interface RoomManifest {
   room_bounds: Bounds3;
   landmarks: {
     stained_glass_center: Vec3;
-    spiral_stair_axis: Vec3;
+    stair_entrances: Vec3[];
     desk_R1: Vec3;
     wingback_H4: Vec3;
     globe_center: Vec3;
@@ -147,11 +148,11 @@ export function validateRoomManifest(raw: unknown): RoomManifest {
   if (!Array.isArray(m.bays) || m.bays.length === 0) {
     throw new Error("Library manifest contains no shelf bays.");
   }
-  if (!Array.isArray(m.seats) || m.seats.length !== 20) {
-    throw new Error(`Library manifest requires exactly 20 seats, got ${Array.isArray(m.seats) ? m.seats.length : 0}.`);
+  if (!Array.isArray(m.seats) || m.seats.length !== 36) {
+    throw new Error(`Library manifest requires exactly 36 seats, got ${Array.isArray(m.seats) ? m.seats.length : 0}.`);
   }
-  if (!Array.isArray(m.stands) || m.stands.length !== 20) {
-    throw new Error(`Library manifest requires exactly 20 stands, got ${Array.isArray(m.stands) ? m.stands.length : 0}.`);
+  if (!Array.isArray(m.stands) || m.stands.length !== 36) {
+    throw new Error(`Library manifest requires exactly 36 stands, got ${Array.isArray(m.stands) ? m.stands.length : 0}.`);
   }
   if (!m.cameras?.home || !m.assets?.room_glb || !m.assets?.reader_glb) {
     throw new Error("Library manifest is missing cameras or asset URLs.");
@@ -167,7 +168,7 @@ export async function loadRoomManifest(signal?: AbortSignal): Promise<RoomManife
         if (!res.ok) {
           throw new Error(`Could not load room manifest (HTTP ${res.status}).`);
         }
-        const parsed = withGallery(validateRoomManifest(await res.json()));
+        const parsed = validateRoomManifest(await res.json());
         cachedManifest = parsed;
         return parsed;
       })
@@ -194,30 +195,4 @@ export function clearCachedManifestForTests() {
   inflightManifest = null;
 }
 
-
-// Each extra seat gets a matching member slot and a distinct standing anchor.
-export const GALLERY_Y = 2.228;
-export function withGallery(room: RoomManifest): RoomManifest {
-  const source = room.seats.find(seat => seat.node_name === "R1.chair_L");
-  if (!source || room.seats.some(s => s.slot >= 20)) return room;
-  const row = [14.85, 15.85, 16.95, 17.95];
-  const seats = [...row, ...row].map((x, i): SeatAnchor => {
-    const z = i < 4 ? -4.66 : -2.24;
-    const yaw = (i < 4 ? 0 : Math.PI) + (1.5 - i % 4) * .12;
-    const dx = Math.sin(yaw), dz = Math.cos(yaw);
-    const rest: Vec3 = [x, GALLERY_Y, z];
-    return {
-      ...source, id: 'Gallery' + i, node_name: 'GalleryChair' + i, slot: 20 + i,
-      desk_id: null, floor_y: GALLERY_Y, rest_position: rest, occupied_chair_position: rest,
-      position: [x + .02 * dx, GALLERY_Y, z + .02 * dz], facing_yaw: Math.atan2(dx, dz), facing_dir: [dx, 0, dz],
-      seat_surface_y: GALLERY_Y + .43, book_hold_point: [x + .37 * dx, GALLERY_Y + .8, z + .37 * dz],
-      conflicting_props: [], pull_back_m: 0,
-    };
-  });
-  const stands = seats.map((seat, i): StandAnchor => ({
-    ...room.stands[12 + i]!, id: "gallery_stand_" + i, slot: seat.slot, level: "upper",
-    position: [13.6 + i * .62, GALLERY_Y, -1.08], floor_y: GALLERY_Y,
-    facing_yaw: 0, facing_dir: [0, 0, 1], reach_target: [13.6 + i * .62, GALLERY_Y + 1, -.6],
-  }));
-  return { ...room, seats: [...room.seats, ...seats], stands: [...room.stands, ...stands] };
-}
+export const GALLERY_Y = garden.galleryHeight + .008;

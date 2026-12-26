@@ -1,23 +1,24 @@
 {
   "schema_version": 1,
-  "room_glb_bytes": 14032620,
-  "room_glb_mib": 13.383,
+  "room_glb_bytes": 13573760,
+  "room_glb_mib": 12.945,
   "reader_glb_bytes": 457000,
-  "poster_bytes": 10330,
+  "poster_bytes": 14604,
   "removed": {
     "review_markers": 23,
-    "cycles_helpers": 6,
-    "lights_cameras": 15
+    "preview_shell": 149,
+    "lights_cameras": 10,
+    "cycles_helpers": 5
   },
   "batching": {
-    "joined_source_meshes": 1412,
-    "exported_mesh_objects": 107,
-    "exported_triangles": 215434
+    "joined_source_meshes": 2202,
+    "exported_mesh_objects": 101,
+    "exported_triangles": 243334
   },
   "bays_exported": 20,
   "rows_exported": 100,
   "total_nominal_slots": 1780,
-  "seats_exported": 20,
-  "stands_exported": 20,
-  "rejected_spans_count": 17
+  "seats_exported": 36,
+  "stands_exported": 36,
+  "rejected_spans_count": 1
 }

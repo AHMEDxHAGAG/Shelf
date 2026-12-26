@@ -108,7 +108,7 @@ export function InvitesPanel({
   invites,
   membersById,
   memberCount,
-  maxMembers = 28,
+  maxMembers = 36,
   canInvite = true,
   hideHeading = false,
   onInviteCreated,

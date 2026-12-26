@@ -11,7 +11,7 @@ import { validateRoomManifest, type RoomManifest } from "@/features/library/mani
 import { LiveLibraryView } from "@/features/library/LiveLibraryView";
 import { useRoomPresence } from "@/features/library/useRoomPresence";
 
-let latestSceneCallbacks: { onPose?: (pose: { x: number; z: number; yaw: number; zone: "stacks" | "desks" | "lounge"; seat?: number }) => void } | null = null;
+let latestSceneCallbacks: { onSelectBook?: (id: string, rect: null) => void; onPose?: (pose: { x: number; z: number; yaw: number; zone: "stacks" | "desks" | "lounge"; seat?: number }) => void } | null = null;
 const standUpSpy = vi.fn(() => true);
 
 // Exercise the real HUD/reader boundary without needing WebGL in jsdom.
@@ -62,20 +62,20 @@ function makeCard(id: string, title: string, author = "Test Author"): Card {
 }
 
 describe("Room manifest validation", () => {
-  it("validates exported public/library/manifest.json with 20 seats, 20 stands, and 20 bays", () => {
+  it("validates exported public/library/manifest.json with 36 seats, 36 stands, and 20 bays", () => {
     expect(realManifest.schema_version).toBe(1);
     expect(realManifest.coordinate_system).toBe("gltf_y_up");
-    expect(realManifest.seats).toHaveLength(20);
-    expect(realManifest.stands).toHaveLength(20);
+    expect(realManifest.seats).toHaveLength(36);
+    expect(realManifest.stands).toHaveLength(36);
     expect(realManifest.bays).toHaveLength(20);
-    expect(realManifest.seats.filter((s) => s.kind === "windsor")).toHaveLength(16);
-    expect(realManifest.seats.filter((s) => s.kind === "wingback")).toHaveLength(4);
+    expect(realManifest.seats.filter((s) => s.kind === "windsor")).toHaveLength(24);
+    expect(realManifest.seats.filter((s) => s.kind === "wingback")).toHaveLength(12);
 
-    // Every slot 0..19 has a unique seat and a unique stand
+    // Every slot 0..35 has a unique seat and a unique stand
     const seatSlots = new Set(realManifest.seats.map((s) => s.slot));
     const standSlots = new Set(realManifest.stands.map((s) => s.slot));
-    expect(seatSlots.size).toBe(20);
-    expect(standSlots.size).toBe(20);
+    expect(seatSlots.size).toBe(36);
+    expect(standSlots.size).toBe(36);
   });
 });
 
@@ -439,7 +439,19 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     fireEvent.click(screen.getByRole("button", { name: "Walk in room" }));
     expect(startManualReading).not.toHaveBeenCalled();
 
-    // Open Find sheet and open a book directly into the seated frosted-glass desk overlay
+    // A world-space click from the aisle must browse before it picks up.
+    act(() => latestSceneCallbacks?.onSelectBook?.("b1", null));
+    expect(document.querySelector('[data-bay-book="b1"]')).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Held book" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Minimize shelf" }));
+    act(() => latestSceneCallbacks?.onSelectBook?.("b1", null));
+    expect(screen.getByRole("button", { name: "Minimize shelf" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Held book" })).toBeNull();
+    act(() => latestSceneCallbacks?.onSelectBook?.("b1", null));
+    expect(screen.getByRole("region", { name: "Held book" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", {name:"Put book back"}));
+
+    // Find remains an explicit pickup action.
     fireEvent.click(screen.getByRole("button", { name: "Find a book" }));
     expect(screen.getByText("The Left Hand of Darkness")).toBeInTheDocument();
     const openButtons = screen.getAllByRole("button", { name: "Open" });

@@ -423,7 +423,7 @@ export class RoomControls {
     const input = Number(this.keys.has("KeyW") || this.keys.has("ArrowUp")) -
       Number(this.keys.has("KeyS") || this.keys.has("ArrowDown"));
     const axis = this.nearStairs;
-    // Walk into the landing facing the flight. W follows its curve. S backs
+    // Walk into the landing facing the flight. W follows the treads. S backs
     // out along exactly the same steps, and releasing both keys stops in place.
     if (!this.flight && axis !== undefined && input > 0 &&
         Math.abs(before.z - landing(axis, this.walk.upstairs).z) < .47 &&
@@ -442,11 +442,9 @@ export class RoomControls {
       const entry = landing(f.axis, !f.ascending);
       p.x += (f.start.x - entry.x) * blend;
       p.z += (f.start.z - entry.z) * blend;
-      const ahead = stairPose(f.axis, THREE.MathUtils.clamp(f.progress + sign * .045, 0, 1));
-      p.yaw = Math.atan2(ahead.x - p.x, ahead.z - p.z);
+      p.yaw = f.ascending ? Math.PI : 0;
       if (f.progress === 0 || f.progress === 1) {
         const upper = f.progress === 1;
-        p.yaw = upper ? Math.PI : 0;
         this.flight = undefined;
         this.walk.spawnNear(landing(f.axis, upper), p.yaw, upper);
       } else this.walk.pose = p;
@@ -458,7 +456,7 @@ export class RoomControls {
       this.stride %= .72;
       this.actions.footstep?.(zone !== "gallery" && ((z < 1.14 && x < 12) ||
         (z > 1.76 && z < 6.1 && x > 2.8 && x < 13) || (z > 8.8 && x > 4.8 && x < 10.5) ||
-        Math.hypot(x - 16.42, z - 4.3) < 2.08));
+        Math.hypot(x - 16.42, z - 5.24) < 2.08));
     }
     // A tap route can curve around furniture without rotating the camera.
     if (!this.flight && before.stair === undefined) this.walk.pose.yaw = Math.atan2(forward.x, forward.z);

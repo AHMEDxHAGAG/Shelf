@@ -26,7 +26,7 @@ it("resolves every movable chair and prop after GLTFLoader sanitizes names", asy
     roomRoot: scene.clone(true),
     onNeedsRender: vi.fn(),
   });
-  expect(manager["chairNodes"].size).toBe(16);
+  expect(manager["chairNodes"].size).toBe(24);
   expect(manager["propNodes"].size).toBe(5);
   manager.dispose();
 });
@@ -63,11 +63,18 @@ it("places a mitten against a real binding in every bay, even with one book", as
     readers: [],
   }));
   const layout = buildLibraryCatalogLayout(books, manifest);
+  const reached = new Set<string>();
   for (const stand of manifest.stands) {
     const first = layout.placements.find((p) => p.address.bayId === stand.bay_id)!;
     expect(reachTarget(stand, [])).toBeNull();
     const target = reachTarget(stand, [first]);
+    if (stand.id.startsWith("stand_garden_")) {
+      // The promenade is a waiting area. Distant readers must not stretch to a shelf.
+      expect(target, stand.id).toBeNull();
+      continue;
+    }
     expect(target, stand.bay_id).not.toBeNull();
+    reached.add(stand.bay_id);
     pose(target!, 24 / 30);
     scene.position.fromArray(stand.position);
     scene.rotation.y = standYaw(stand);
@@ -82,6 +89,7 @@ it("places a mitten against a real binding in every bay, even with one book", as
     spine.y = center.y;
     expect(center.distanceTo(spine)).toBeCloseTo(0.056, 3);
   }
+  expect(reached).toEqual(new Set(manifest.bays.map(b => b.id)));
 });
 
 it("lays the open book on the desk, withdraws both arms and restores the reading pose", async () => {

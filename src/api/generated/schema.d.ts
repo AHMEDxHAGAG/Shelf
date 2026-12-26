@@ -1850,7 +1850,7 @@ export interface components {
             my_membership: components["schemas"]["Member"];
             /** @description Current active member count, including the owner and offline members. */
             member_count?: number;
-            /** @description Maximum allowed current members in the space (28). */
+            /** @description Maximum allowed current members in the space (36). */
             max_members?: number;
         };
         Member: {
@@ -1860,7 +1860,7 @@ export interface components {
             version: components["schemas"]["Version"];
             /** Format: date-time */
             joined_at: string;
-            /** @description Stable server-assigned room slot (0..27) mapping to a unique chair and standing anchor, or null for legacy overflow members. */
+            /** @description Stable server-assigned room slot (0..35) mapping to a unique chair and standing anchor, or null for legacy overflow members. */
             room_slot?: number | null;
         };
         /** @enum {string} */
@@ -1873,7 +1873,7 @@ export interface components {
             zone: "stacks" | "desks" | "lounge" | "gallery";
             /** @description Normalized height while traversing a spiral staircase. */
             stair?: number;
-            /** @description Occupied chair including eight gallery seats. */
+            /** @description Occupied chair including twelve gallery seats and four south lounge seats. */
             seat?: number;
             /** @description Reader is holding a book. No title or identifier is shared. */
             carrying?: boolean;
@@ -2767,7 +2767,7 @@ export interface components {
             message: string;
             request_id: string;
         };
-        /** @description The space already has all 28 current members. */
+        /** @description The space already has all 36 current members. */
         SpaceFullError: {
             /** @constant */
             code: "space_full";
@@ -3315,7 +3315,7 @@ export interface components {
                 };
             };
         };
-        /** @description The space already has all 28 current members. */
+        /** @description The space already has all 36 current members. */
         SpaceFull: {
             headers: {
                 [name: string]: unknown;

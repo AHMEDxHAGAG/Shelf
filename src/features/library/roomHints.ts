@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { stairAxes } from "./navigation";
+import { stairAxes, landing } from "./navigation";
 import type { RoomControls } from "./roomControls";
 import type { BookPlacement } from "./layout";
 
@@ -63,7 +63,7 @@ export class RoomHints {
         if (Math.hypot(x - pose.x, pose.z) > 8) continue;
         add(
           "stairs",
-          new THREE.Vector3(x, upper ? 3.12 : 1.22, upper ? -0.7 : 1.46),
+          new THREE.Vector3(x, upper ? 3.12 : 1.22, landing(x, upper).z),
           upper ? "Go downstairs" : "Go upstairs",
           () => controls.takeStairs(x),
         );

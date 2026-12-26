@@ -48,13 +48,13 @@ func (p *Pose) valid() bool {
 	}
 	if p.Stair != nil {
 		return p.Seat == nil && (p.Zone == "lounge" || p.Zone == "gallery") &&
-			*p.Stair >= 0 && *p.Stair <= 1 && *p.X >= 12 && *p.X <= 16.6 && *p.Z >= -1.4 && *p.Z <= 2.5
+			*p.Stair >= 0 && *p.Stair <= 1 && *p.X >= 12 && *p.X <= 16.6 && *p.Z >= -1.8 && *p.Z <= 3.6
 	}
 	if p.Zone == "gallery" {
-		return *p.Z >= -6.38 && *p.Z <= .2 && (p.Seat == nil || *p.Seat >= 20 && *p.Seat < spaces.MaxSpaceMembers)
+		return *p.Z >= -6.38 && *p.Z <= .2 && (p.Seat == nil || *p.Seat >= 20 && *p.Seat < 32)
 	}
 	return (p.Zone == "stacks" || p.Zone == "lounge" || p.Zone == "desks") &&
-		*p.Z >= 0 && *p.Z <= 13.2 && (p.Seat == nil || *p.Seat >= 0 && *p.Seat < 20)
+		*p.Z >= 0 && *p.Z <= 13.2 && (p.Seat == nil || *p.Seat >= 0 && *p.Seat < 20 || *p.Seat >= 32 && *p.Seat < spaces.MaxSpaceMembers)
 }
 
 func validMessage(s string, state string) bool {

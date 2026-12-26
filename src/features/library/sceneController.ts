@@ -9,6 +9,7 @@ import { atmosphere, deskBookCamera, interior, readingCamera } from "./atmospher
 import { RoomControls, type Player, type RoomAction } from "./roomControls";
 import { RoomHints } from "./roomHints";
 import { createBookSounds } from "@/lib/audio";
+import garden from "./garden.json";
 import { floorY, stairAxes, type RoomPose } from "./navigation";
 import { LibraryBookRenderer } from "./bookRenderer";
 import type { BookPlacement, LibraryCatalogLayout } from "./layout";
@@ -148,7 +149,7 @@ export class LibrarySceneController {
   goToStairs() {
     this.walkAround();
     const x = this.controls?.pose?.x ?? 0;
-    this.controls?.takeStairs(x < 14.38 ? 13.34 : 15.42);
+    this.controls?.takeStairs(stairAxes.reduce((a,b) => Math.abs(x-a) <= Math.abs(x-b) ? a : b));
   }
   private player?: Player;
   private readonly disposeSky: () => void;
@@ -315,7 +316,7 @@ export class LibrarySceneController {
     fill.target.position.set(6.5, 1.6, 0.5);
     this.scene.add(fill, fill.target);
 
-    // Warm stained-glass rose window interior bounce
+    // Warm stained-glass window interior bounce
     const winPos = this.manifest.landmarks.stained_glass_center;
     const winLight = new THREE.PointLight(0xffcb8c, 5.0, 11.0, 1.6);
     winLight.position.set(winPos[0] + 0.9, winPos[1], winPos[2]);
@@ -330,26 +331,6 @@ export class LibrarySceneController {
 
       this.roomRoot.add(room);
       this.renderer.shadowMap.needsUpdate = true;
-      // Reuse the woven lounge rug under the upstairs reading row.
-      const rug = room.getObjectByName("Static_mat_rug_C")?.clone();
-      if (rug) {
-        // The mesh already has a local transform for quantized positions.
-        const carpet = new THREE.Group();
-        carpet.add(rug);
-        carpet.scale.set(.8, .55, .66);
-        carpet.position.set(16.38 - 7.65 * .8, 2.221, -3.08 - 10.8 * .66);
-        this.roomRoot.add(carpet);
-      }
-      room.traverse(node => {
-        if ((node.userData.name ?? node.name) !== "R1.chair_L") return;
-        for (const seat of this.manifest.seats.filter(s => s.floor_y > 2)) {
-          const chair = node.clone();
-          chair.name = chair.userData.name = seat.node_name;
-          chair.position.fromArray(seat.rest_position);
-          chair.rotation.set(0, seat.facing_yaw, 0);
-          this.roomRoot.add(chair);
-        }
-      });
       this.railMeshes = [];
       room.traverse((obj) => {
         if (obj.name.startsWith("GalleryRail_") || (obj.userData.name ?? obj.name) === "Shell.rail_cap_main") {
@@ -711,9 +692,9 @@ export class LibrarySceneController {
     const point = this.cameraGoal?.endPos ?? this.activeCamera.position;
     const target = this.cameraGoal?.endTarget ?? this.currentTarget;
     const yaw = Math.atan2(target.x - point.x, target.z - point.z);
-    this.standPose = { x: point.x, z: point.z, yaw, zone: "stacks" };
     const upper = this.manifest.bays.find(b => b.id === this.focusedBayId)?.level === "upper";
-    this.controls?.spawnAtShelf(upper ? { x: point.x, z: -.24 } : point, yaw, upper);
+    this.standPose = { x: point.x, z: point.z, yaw, zone: upper ? "gallery" : "stacks" };
+    this.controls?.spawnAtShelf(point, yaw, upper);
     this.reportAction();
   }
 
@@ -1136,7 +1117,8 @@ export class LibrarySceneController {
     if (Number.isFinite(roomDistance)) {
       const point = this.raycaster.ray.at(roomDistance, new THREE.Vector3());
       const upper = this.controls?.pose?.zone === "gallery";
-      const stairs = stairAxes.find(x => Math.hypot(point.x - x, point.z - .45) < 1.14);
+      const stairs = stairAxes.find(x => Math.abs(point.x - x) <= garden.stairs.width / 2 &&
+        point.z >= garden.stairs.top && point.z <= garden.stairs.bottom);
       if (stairs && point.y < 3.1) {
         this.controls?.takeStairs(stairs);
         return;
@@ -1217,17 +1199,6 @@ export class LibrarySceneController {
         const t = this.climbStarted ? THREE.MathUtils.smoothstep(rawT,0,1) : 1 - (1 - rawT) ** 3;
         this.activeCamera.position.lerpVectors(this.cameraGoal.startPos, this.cameraGoal.endPos, t);
         this.currentTarget.lerpVectors(this.cameraGoal.startTarget, this.cameraGoal.endTarget, t);
-        if (this.climbStarted) {
-          // Curve around the central post and clear the rail at the landing.
-          // Offset the target too so the player keeps looking forward.
-          const axis = this.cameraGoal.endPos.x;
-          const arc = Math.sin(Math.PI * t);
-          const side = (axis < 14.38 ? -.68 : .68) * arc;
-          this.activeCamera.position.x += side;
-          this.currentTarget.x += side;
-          this.activeCamera.position.y += .35 * arc;
-          this.currentTarget.y += .35 * arc;
-        }
         this.currentFov = THREE.MathUtils.lerp(this.cameraGoal.startFov, this.cameraGoal.endFov, t);
         this.activeCamera.lookAt(this.currentTarget);
         this.updateCameraProjection();

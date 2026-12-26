@@ -133,7 +133,7 @@ func TestLegacySlotReassignmentAllDeparturePaths(t *testing.T) {
 			}
 			var slot *int
 			var version int
-			if err := p.database.QueryRow(t.Context(), `SELECT room_slot,version FROM shelf.members WHERE space_id=$1 AND user_id='legacy28'`, space.ID).Scan(&slot, &version); err != nil {
+			if err := p.database.QueryRow(t.Context(), `SELECT room_slot,version FROM shelf.members WHERE space_id=$1 AND user_id='legacy36'`, space.ID).Scan(&slot, &version); err != nil {
 				t.Fatal(err)
 			}
 			if slot == nil || *slot != freed || version != 2 {

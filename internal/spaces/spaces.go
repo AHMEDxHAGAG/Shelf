@@ -14,7 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const MaxSpaceMembers = 28
+const MaxSpaceMembers = 36
 
 type Space struct {
 	ID          uuid.UUID     `json:"id"`

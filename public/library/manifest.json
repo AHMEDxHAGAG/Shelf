@@ -26,10 +26,17 @@
       2.09,
       2.395
     ],
-    "spiral_stair_axis": [
-      13.34,
-      0.0,
-      0.45
+    "stair_entrances": [
+      [
+        13.34,
+        0.0,
+        2.48
+      ],
+      [
+        15.42,
+        0.0,
+        2.48
+      ]
     ],
     "desk_R1": [
       4.32,
@@ -37,9 +44,9 @@
       2.86
     ],
     "wingback_H4": [
-      15.78,
+      16.74,
       0.012,
-      3.29
+      4.23
     ],
     "globe_center": [
       7.56,
@@ -65,12 +72,12 @@
       "sconce_upper_left": [
         1.55,
         3.67,
-        -0.58
+        -5.58
       ],
       "sconce_upper_right": [
         11.93,
         3.67,
-        -0.58
+        -5.58
       ]
     }
   },
@@ -2522,17 +2529,17 @@
       "level": "upper",
       "axis": "X",
       "fill_order": 12,
-      "obstructed_by_rail": true,
+      "obstructed_by_rail": false,
       "bounds": {
         "min": [
           1.835,
           2.22,
-          -1.14
+          -6.14
         ],
         "max": [
           2.845,
           4.18,
-          -0.76
+          -5.76
         ]
       },
       "front_normal": [
@@ -2544,12 +2551,12 @@
         "position": [
           2.46,
           3.34,
-          1.47
+          -3.53
         ],
         "target": [
           2.34,
           3.25,
-          -0.86
+          -5.86
         ],
         "fov": 38
       },
@@ -2561,12 +2568,12 @@
           "start": [
             1.882,
             3.389,
-            -0.805
+            -5.805
           ],
           "end": [
             2.798,
             3.389,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -2591,12 +2598,12 @@
           "start": [
             1.882,
             3.021,
-            -0.805
+            -5.805
           ],
           "end": [
             2.798,
             3.021,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -2621,12 +2628,12 @@
           "start": [
             1.882,
             3.757,
-            -0.805
+            -5.805
           ],
           "end": [
             2.798,
             3.757,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -2651,12 +2658,12 @@
           "start": [
             1.882,
             2.653,
-            -0.805
+            -5.805
           ],
           "end": [
             2.798,
             2.653,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -2681,12 +2688,12 @@
           "start": [
             1.882,
             2.285,
-            -0.805
+            -5.805
           ],
           "end": [
             2.798,
             2.285,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -2714,17 +2721,17 @@
       "level": "upper",
       "axis": "X",
       "fill_order": 13,
-      "obstructed_by_rail": true,
+      "obstructed_by_rail": false,
       "bounds": {
         "min": [
           2.845,
           2.22,
-          -1.14
+          -6.14
         ],
         "max": [
           3.855,
           4.18,
-          -0.76
+          -5.76
         ]
       },
       "front_normal": [
@@ -2736,12 +2743,12 @@
         "position": [
           3.47,
           3.34,
-          1.47
+          -3.53
         ],
         "target": [
           3.35,
           3.25,
-          -0.86
+          -5.86
         ],
         "fov": 38
       },
@@ -2753,12 +2760,12 @@
           "start": [
             2.892,
             3.389,
-            -0.805
+            -5.805
           ],
           "end": [
             3.808,
             3.389,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -2783,12 +2790,12 @@
           "start": [
             2.892,
             3.021,
-            -0.805
+            -5.805
           ],
           "end": [
             3.808,
             3.021,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -2813,12 +2820,12 @@
           "start": [
             2.892,
             3.757,
-            -0.805
+            -5.805
           ],
           "end": [
             3.808,
             3.757,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -2843,12 +2850,12 @@
           "start": [
             2.892,
             2.653,
-            -0.805
+            -5.805
           ],
           "end": [
             3.808,
             2.653,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -2873,12 +2880,12 @@
           "start": [
             2.892,
             2.285,
-            -0.805
+            -5.805
           ],
           "end": [
             3.808,
             2.285,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -2906,17 +2913,17 @@
       "level": "upper",
       "axis": "X",
       "fill_order": 14,
-      "obstructed_by_rail": true,
+      "obstructed_by_rail": false,
       "bounds": {
         "min": [
           4.425,
           2.22,
-          -1.14
+          -6.14
         ],
         "max": [
           5.435,
           4.18,
-          -0.76
+          -5.76
         ]
       },
       "front_normal": [
@@ -2928,12 +2935,12 @@
         "position": [
           5.05,
           3.34,
-          1.47
+          -3.53
         ],
         "target": [
           4.93,
           3.25,
-          -0.86
+          -5.86
         ],
         "fov": 38
       },
@@ -2945,12 +2952,12 @@
           "start": [
             4.472,
             3.389,
-            -0.805
+            -5.805
           ],
           "end": [
             5.388,
             3.389,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -2975,12 +2982,12 @@
           "start": [
             4.472,
             3.021,
-            -0.805
+            -5.805
           ],
           "end": [
             5.388,
             3.021,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3005,12 +3012,12 @@
           "start": [
             4.472,
             3.757,
-            -0.805
+            -5.805
           ],
           "end": [
             5.388,
             3.757,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3035,12 +3042,12 @@
           "start": [
             4.472,
             2.653,
-            -0.805
+            -5.805
           ],
           "end": [
             5.388,
             2.653,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3065,12 +3072,12 @@
           "start": [
             4.472,
             2.285,
-            -0.805
+            -5.805
           ],
           "end": [
             5.388,
             2.285,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3098,17 +3105,17 @@
       "level": "upper",
       "axis": "X",
       "fill_order": 15,
-      "obstructed_by_rail": true,
+      "obstructed_by_rail": false,
       "bounds": {
         "min": [
           5.435,
           2.22,
-          -1.14
+          -6.14
         ],
         "max": [
           6.445,
           4.18,
-          -0.76
+          -5.76
         ]
       },
       "front_normal": [
@@ -3120,12 +3127,12 @@
         "position": [
           6.06,
           3.34,
-          1.47
+          -3.53
         ],
         "target": [
           5.94,
           3.25,
-          -0.86
+          -5.86
         ],
         "fov": 38
       },
@@ -3137,12 +3144,12 @@
           "start": [
             5.482,
             3.389,
-            -0.805
+            -5.805
           ],
           "end": [
             6.398,
             3.389,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3167,12 +3174,12 @@
           "start": [
             5.482,
             3.021,
-            -0.805
+            -5.805
           ],
           "end": [
             6.398,
             3.021,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3197,12 +3204,12 @@
           "start": [
             5.482,
             3.757,
-            -0.805
+            -5.805
           ],
           "end": [
             6.398,
             3.757,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3227,12 +3234,12 @@
           "start": [
             5.482,
             2.653,
-            -0.805
+            -5.805
           ],
           "end": [
             6.398,
             2.653,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3257,12 +3264,12 @@
           "start": [
             5.482,
             2.285,
-            -0.805
+            -5.805
           ],
           "end": [
             6.398,
             2.285,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3290,17 +3297,17 @@
       "level": "upper",
       "axis": "X",
       "fill_order": 16,
-      "obstructed_by_rail": true,
+      "obstructed_by_rail": false,
       "bounds": {
         "min": [
           7.015,
           2.22,
-          -1.14
+          -6.14
         ],
         "max": [
           8.025,
           4.18,
-          -0.76
+          -5.76
         ]
       },
       "front_normal": [
@@ -3312,12 +3319,12 @@
         "position": [
           7.64,
           3.34,
-          1.47
+          -3.53
         ],
         "target": [
           7.52,
           3.25,
-          -0.86
+          -5.86
         ],
         "fov": 38
       },
@@ -3329,12 +3336,12 @@
           "start": [
             7.062,
             3.389,
-            -0.805
+            -5.805
           ],
           "end": [
             7.978,
             3.389,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3359,12 +3366,12 @@
           "start": [
             7.062,
             3.021,
-            -0.805
+            -5.805
           ],
           "end": [
             7.978,
             3.021,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3389,12 +3396,12 @@
           "start": [
             7.062,
             3.757,
-            -0.805
+            -5.805
           ],
           "end": [
             7.978,
             3.757,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3419,12 +3426,12 @@
           "start": [
             7.062,
             2.653,
-            -0.805
+            -5.805
           ],
           "end": [
             7.978,
             2.653,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3449,12 +3456,12 @@
           "start": [
             7.062,
             2.285,
-            -0.805
+            -5.805
           ],
           "end": [
             7.978,
             2.285,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3482,17 +3489,17 @@
       "level": "upper",
       "axis": "X",
       "fill_order": 17,
-      "obstructed_by_rail": true,
+      "obstructed_by_rail": false,
       "bounds": {
         "min": [
           8.025,
           2.22,
-          -1.14
+          -6.14
         ],
         "max": [
           9.035,
           4.18,
-          -0.76
+          -5.76
         ]
       },
       "front_normal": [
@@ -3504,12 +3511,12 @@
         "position": [
           8.65,
           3.34,
-          1.47
+          -3.53
         ],
         "target": [
           8.53,
           3.25,
-          -0.86
+          -5.86
         ],
         "fov": 38
       },
@@ -3521,12 +3528,12 @@
           "start": [
             8.072,
             3.389,
-            -0.805
+            -5.805
           ],
           "end": [
             8.988,
             3.389,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3551,12 +3558,12 @@
           "start": [
             8.072,
             3.021,
-            -0.805
+            -5.805
           ],
           "end": [
             8.988,
             3.021,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3581,12 +3588,12 @@
           "start": [
             8.072,
             3.757,
-            -0.805
+            -5.805
           ],
           "end": [
             8.988,
             3.757,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3611,12 +3618,12 @@
           "start": [
             8.072,
             2.653,
-            -0.805
+            -5.805
           ],
           "end": [
             8.988,
             2.653,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3641,12 +3648,12 @@
           "start": [
             8.072,
             2.285,
-            -0.805
+            -5.805
           ],
           "end": [
             8.988,
             2.285,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3674,17 +3681,17 @@
       "level": "upper",
       "axis": "X",
       "fill_order": 18,
-      "obstructed_by_rail": true,
+      "obstructed_by_rail": false,
       "bounds": {
         "min": [
           9.605,
           2.22,
-          -1.14
+          -6.14
         ],
         "max": [
           10.615,
           4.18,
-          -0.76
+          -5.76
         ]
       },
       "front_normal": [
@@ -3696,12 +3703,12 @@
         "position": [
           10.23,
           3.34,
-          1.47
+          -3.53
         ],
         "target": [
           10.11,
           3.25,
-          -0.86
+          -5.86
         ],
         "fov": 38
       },
@@ -3713,12 +3720,12 @@
           "start": [
             9.652,
             3.389,
-            -0.805
+            -5.805
           ],
           "end": [
             10.568,
             3.389,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3743,12 +3750,12 @@
           "start": [
             9.652,
             3.021,
-            -0.805
+            -5.805
           ],
           "end": [
             10.568,
             3.021,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3773,12 +3780,12 @@
           "start": [
             9.652,
             3.757,
-            -0.805
+            -5.805
           ],
           "end": [
             10.568,
             3.757,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3803,12 +3810,12 @@
           "start": [
             9.652,
             2.653,
-            -0.805
+            -5.805
           ],
           "end": [
             10.568,
             2.653,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3833,12 +3840,12 @@
           "start": [
             9.652,
             2.285,
-            -0.805
+            -5.805
           ],
           "end": [
             10.568,
             2.285,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3866,17 +3873,17 @@
       "level": "upper",
       "axis": "X",
       "fill_order": 19,
-      "obstructed_by_rail": true,
+      "obstructed_by_rail": false,
       "bounds": {
         "min": [
           10.615,
           2.22,
-          -1.14
+          -6.14
         ],
         "max": [
           11.625,
           4.18,
-          -0.76
+          -5.76
         ]
       },
       "front_normal": [
@@ -3888,12 +3895,12 @@
         "position": [
           11.24,
           3.34,
-          1.47
+          -3.53
         ],
         "target": [
           11.12,
           3.25,
-          -0.86
+          -5.86
         ],
         "fov": 38
       },
@@ -3905,12 +3912,12 @@
           "start": [
             10.662,
             3.389,
-            -0.805
+            -5.805
           ],
           "end": [
             11.578,
             3.389,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3935,12 +3942,12 @@
           "start": [
             10.662,
             3.021,
-            -0.805
+            -5.805
           ],
           "end": [
             11.578,
             3.021,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3965,12 +3972,12 @@
           "start": [
             10.662,
             3.757,
-            -0.805
+            -5.805
           ],
           "end": [
             11.578,
             3.757,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -3995,12 +4002,12 @@
           "start": [
             10.662,
             2.653,
-            -0.805
+            -5.805
           ],
           "end": [
             11.578,
             2.653,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -4025,12 +4032,12 @@
           "start": [
             10.662,
             2.285,
-            -0.805
+            -5.805
           ],
           "end": [
             11.578,
             2.285,
-            -0.805
+            -5.805
           ],
           "front_normal": [
             0.0,
@@ -4416,19 +4423,19 @@
       "desk_id": null,
       "node_name": "H3",
       "rest_position": [
-        15.84,
+        16.8,
         0.012,
-        5.47
+        6.41
       ],
       "occupied_chair_position": [
-        15.84,
+        16.8,
         0.012,
-        5.47
+        6.41
       ],
       "position": [
-        15.8195,
+        16.7795,
         0.012,
-        5.4031
+        6.3431
       ],
       "facing_yaw": -2.84489,
       "facing_dir": [
@@ -4441,9 +4448,9 @@
       "hip_lift_y": 0.03,
       "knee_clearance": 0.45,
       "book_hold_point": [
-        15.7163,
+        16.6763,
         0.842,
-        5.0655
+        6.0055
       ],
       "pull_back_m": 0.0,
       "conflicting_props": [],
@@ -4652,19 +4659,19 @@
       "desk_id": null,
       "node_name": "H4",
       "rest_position": [
-        15.78,
+        16.74,
         0.012,
-        3.29
+        4.23
       ],
       "occupied_chair_position": [
-        15.78,
+        16.74,
         0.012,
-        3.29
+        4.23
       ],
       "position": [
-        15.7572,
+        16.7172,
         0.012,
-        3.3562
+        4.2962
       ],
       "facing_yaw": -0.33161,
       "facing_dir": [
@@ -4677,9 +4684,9 @@
       "hip_lift_y": 0.03,
       "knee_clearance": 0.45,
       "book_hold_point": [
-        15.6423,
+        16.6023,
         0.842,
-        3.69
+        4.63
       ],
       "pull_back_m": 0.0,
       "conflicting_props": [],
@@ -4848,6 +4855,630 @@
         "R8.closed_1"
       ],
       "slot": 19
+    },
+    {
+      "id": "GardenChair20",
+      "node_name": "GardenChair20",
+      "kind": "windsor",
+      "desk_id": "ReadingTable20",
+      "rest_position": [
+        2.79,
+        2.228,
+        -2.81
+      ],
+      "occupied_chair_position": [
+        2.79,
+        2.228,
+        -2.855
+      ],
+      "position": [
+        2.79,
+        2.228,
+        -2.835
+      ],
+      "facing_yaw": 0.0,
+      "facing_dir": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "floor_y": 2.228,
+      "seat_surface_y": 2.658,
+      "hip_lift_y": 0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        2.79,
+        3.028,
+        -2.482
+      ],
+      "pull_back_m": 0.045,
+      "conflicting_props": [],
+      "slot": 20
+    },
+    {
+      "id": "GardenChair21",
+      "node_name": "GardenChair21",
+      "kind": "windsor",
+      "desk_id": "ReadingTable20",
+      "rest_position": [
+        4.11,
+        2.228,
+        -2.81
+      ],
+      "occupied_chair_position": [
+        4.11,
+        2.228,
+        -2.855
+      ],
+      "position": [
+        4.11,
+        2.228,
+        -2.835
+      ],
+      "facing_yaw": 0.0,
+      "facing_dir": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "floor_y": 2.228,
+      "seat_surface_y": 2.658,
+      "hip_lift_y": 0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        4.11,
+        3.028,
+        -2.482
+      ],
+      "pull_back_m": 0.045,
+      "conflicting_props": [],
+      "slot": 21
+    },
+    {
+      "id": "GardenChair22",
+      "node_name": "GardenChair22",
+      "kind": "windsor",
+      "desk_id": "ReadingTable20",
+      "rest_position": [
+        2.79,
+        2.228,
+        -1.43
+      ],
+      "occupied_chair_position": [
+        2.79,
+        2.228,
+        -1.385
+      ],
+      "position": [
+        2.79,
+        2.228,
+        -1.405
+      ],
+      "facing_yaw": -3.14159,
+      "facing_dir": [
+        -0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "seat_surface_y": 2.658,
+      "hip_lift_y": 0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        2.79,
+        3.028,
+        -1.758
+      ],
+      "pull_back_m": 0.045,
+      "conflicting_props": [],
+      "slot": 22
+    },
+    {
+      "id": "GardenChair23",
+      "node_name": "GardenChair23",
+      "kind": "windsor",
+      "desk_id": "ReadingTable20",
+      "rest_position": [
+        4.11,
+        2.228,
+        -1.43
+      ],
+      "occupied_chair_position": [
+        4.11,
+        2.228,
+        -1.385
+      ],
+      "position": [
+        4.11,
+        2.228,
+        -1.405
+      ],
+      "facing_yaw": -3.14159,
+      "facing_dir": [
+        -0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "seat_surface_y": 2.658,
+      "hip_lift_y": 0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        4.11,
+        3.028,
+        -1.758
+      ],
+      "pull_back_m": 0.045,
+      "conflicting_props": [],
+      "slot": 23
+    },
+    {
+      "id": "GardenChair24",
+      "node_name": "GardenChair24",
+      "kind": "windsor",
+      "desk_id": "ReadingTable24",
+      "rest_position": [
+        8.59,
+        2.228,
+        -2.81
+      ],
+      "occupied_chair_position": [
+        8.59,
+        2.228,
+        -2.855
+      ],
+      "position": [
+        8.59,
+        2.228,
+        -2.835
+      ],
+      "facing_yaw": 0.0,
+      "facing_dir": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "floor_y": 2.228,
+      "seat_surface_y": 2.658,
+      "hip_lift_y": 0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        8.59,
+        3.028,
+        -2.482
+      ],
+      "pull_back_m": 0.045,
+      "conflicting_props": [],
+      "slot": 24
+    },
+    {
+      "id": "GardenChair25",
+      "node_name": "GardenChair25",
+      "kind": "windsor",
+      "desk_id": "ReadingTable24",
+      "rest_position": [
+        9.91,
+        2.228,
+        -2.81
+      ],
+      "occupied_chair_position": [
+        9.91,
+        2.228,
+        -2.855
+      ],
+      "position": [
+        9.91,
+        2.228,
+        -2.835
+      ],
+      "facing_yaw": 0.0,
+      "facing_dir": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "floor_y": 2.228,
+      "seat_surface_y": 2.658,
+      "hip_lift_y": 0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        9.91,
+        3.028,
+        -2.482
+      ],
+      "pull_back_m": 0.045,
+      "conflicting_props": [],
+      "slot": 25
+    },
+    {
+      "id": "GardenChair26",
+      "node_name": "GardenChair26",
+      "kind": "windsor",
+      "desk_id": "ReadingTable24",
+      "rest_position": [
+        8.59,
+        2.228,
+        -1.43
+      ],
+      "occupied_chair_position": [
+        8.59,
+        2.228,
+        -1.385
+      ],
+      "position": [
+        8.59,
+        2.228,
+        -1.405
+      ],
+      "facing_yaw": -3.14159,
+      "facing_dir": [
+        -0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "seat_surface_y": 2.658,
+      "hip_lift_y": 0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        8.59,
+        3.028,
+        -1.758
+      ],
+      "pull_back_m": 0.045,
+      "conflicting_props": [],
+      "slot": 26
+    },
+    {
+      "id": "GardenChair27",
+      "node_name": "GardenChair27",
+      "kind": "windsor",
+      "desk_id": "ReadingTable24",
+      "rest_position": [
+        9.91,
+        2.228,
+        -1.43
+      ],
+      "occupied_chair_position": [
+        9.91,
+        2.228,
+        -1.385
+      ],
+      "position": [
+        9.91,
+        2.228,
+        -1.405
+      ],
+      "facing_yaw": -3.14159,
+      "facing_dir": [
+        -0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "seat_surface_y": 2.658,
+      "hip_lift_y": 0,
+      "knee_clearance": 0.24,
+      "book_hold_point": [
+        9.91,
+        3.028,
+        -1.758
+      ],
+      "pull_back_m": 0.045,
+      "conflicting_props": [],
+      "slot": 27
+    },
+    {
+      "id": "Club28",
+      "kind": "wingback",
+      "desk_id": null,
+      "node_name": "Club28",
+      "rest_position": [
+        14.89,
+        2.228,
+        -4.94
+      ],
+      "occupied_chair_position": [
+        14.89,
+        2.228,
+        -4.94
+      ],
+      "position": [
+        14.9495,
+        2.228,
+        -4.9031
+      ],
+      "facing_yaw": 1.01569,
+      "facing_dir": [
+        0.84984,
+        0.0,
+        0.52703
+      ],
+      "floor_y": 2.228,
+      "seat_surface_y": 2.693,
+      "hip_lift_y": 0.03,
+      "knee_clearance": 0.45,
+      "book_hold_point": [
+        15.2495,
+        3.058,
+        -4.7171
+      ],
+      "pull_back_m": 0.0,
+      "conflicting_props": [],
+      "slot": 28
+    },
+    {
+      "id": "Club29",
+      "kind": "wingback",
+      "desk_id": null,
+      "node_name": "Club29",
+      "rest_position": [
+        17.47,
+        2.228,
+        -4.94
+      ],
+      "occupied_chair_position": [
+        17.47,
+        2.228,
+        -4.94
+      ],
+      "position": [
+        17.4105,
+        2.228,
+        -4.9031
+      ],
+      "facing_yaw": -1.01569,
+      "facing_dir": [
+        -0.84984,
+        0.0,
+        0.52703
+      ],
+      "floor_y": 2.228,
+      "seat_surface_y": 2.693,
+      "hip_lift_y": 0.03,
+      "knee_clearance": 0.45,
+      "book_hold_point": [
+        17.1105,
+        3.058,
+        -4.7171
+      ],
+      "pull_back_m": 0.0,
+      "conflicting_props": [],
+      "slot": 29
+    },
+    {
+      "id": "Club30",
+      "kind": "wingback",
+      "desk_id": null,
+      "node_name": "Club30",
+      "rest_position": [
+        14.89,
+        2.228,
+        -3.34
+      ],
+      "occupied_chair_position": [
+        14.89,
+        2.228,
+        -3.34
+      ],
+      "position": [
+        14.9495,
+        2.228,
+        -3.3769
+      ],
+      "facing_yaw": 2.1259,
+      "facing_dir": [
+        0.84984,
+        0.0,
+        -0.52703
+      ],
+      "floor_y": 2.228,
+      "seat_surface_y": 2.693,
+      "hip_lift_y": 0.03,
+      "knee_clearance": 0.45,
+      "book_hold_point": [
+        15.2495,
+        3.058,
+        -3.5629
+      ],
+      "pull_back_m": 0.0,
+      "conflicting_props": [],
+      "slot": 30
+    },
+    {
+      "id": "Club31",
+      "kind": "wingback",
+      "desk_id": null,
+      "node_name": "Club31",
+      "rest_position": [
+        17.47,
+        2.228,
+        -3.34
+      ],
+      "occupied_chair_position": [
+        17.47,
+        2.228,
+        -3.34
+      ],
+      "position": [
+        17.4105,
+        2.228,
+        -3.3769
+      ],
+      "facing_yaw": -2.1259,
+      "facing_dir": [
+        -0.84984,
+        0.0,
+        -0.52703
+      ],
+      "floor_y": 2.228,
+      "seat_surface_y": 2.693,
+      "hip_lift_y": 0.03,
+      "knee_clearance": 0.45,
+      "book_hold_point": [
+        17.1105,
+        3.058,
+        -3.5629
+      ],
+      "pull_back_m": 0.0,
+      "conflicting_props": [],
+      "slot": 31
+    },
+    {
+      "id": "Club32",
+      "kind": "wingback",
+      "desk_id": null,
+      "node_name": "Club32",
+      "rest_position": [
+        14.89,
+        0.012,
+        9.94
+      ],
+      "occupied_chair_position": [
+        14.89,
+        0.012,
+        9.94
+      ],
+      "position": [
+        14.9495,
+        0.012,
+        9.9769
+      ],
+      "facing_yaw": 1.01569,
+      "facing_dir": [
+        0.84984,
+        0.0,
+        0.52703
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.477,
+      "hip_lift_y": 0.03,
+      "knee_clearance": 0.45,
+      "book_hold_point": [
+        15.2495,
+        0.842,
+        10.1629
+      ],
+      "pull_back_m": 0.0,
+      "conflicting_props": [],
+      "slot": 32
+    },
+    {
+      "id": "Club33",
+      "kind": "wingback",
+      "desk_id": null,
+      "node_name": "Club33",
+      "rest_position": [
+        17.47,
+        0.012,
+        9.94
+      ],
+      "occupied_chair_position": [
+        17.47,
+        0.012,
+        9.94
+      ],
+      "position": [
+        17.4105,
+        0.012,
+        9.9769
+      ],
+      "facing_yaw": -1.01569,
+      "facing_dir": [
+        -0.84984,
+        0.0,
+        0.52703
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.477,
+      "hip_lift_y": 0.03,
+      "knee_clearance": 0.45,
+      "book_hold_point": [
+        17.1105,
+        0.842,
+        10.1629
+      ],
+      "pull_back_m": 0.0,
+      "conflicting_props": [],
+      "slot": 33
+    },
+    {
+      "id": "Club34",
+      "kind": "wingback",
+      "desk_id": null,
+      "node_name": "Club34",
+      "rest_position": [
+        14.89,
+        0.012,
+        11.54
+      ],
+      "occupied_chair_position": [
+        14.89,
+        0.012,
+        11.54
+      ],
+      "position": [
+        14.9495,
+        0.012,
+        11.5031
+      ],
+      "facing_yaw": 2.1259,
+      "facing_dir": [
+        0.84984,
+        0.0,
+        -0.52703
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.477,
+      "hip_lift_y": 0.03,
+      "knee_clearance": 0.45,
+      "book_hold_point": [
+        15.2495,
+        0.842,
+        11.3171
+      ],
+      "pull_back_m": 0.0,
+      "conflicting_props": [],
+      "slot": 34
+    },
+    {
+      "id": "Club35",
+      "kind": "wingback",
+      "desk_id": null,
+      "node_name": "Club35",
+      "rest_position": [
+        17.47,
+        0.012,
+        11.54
+      ],
+      "occupied_chair_position": [
+        17.47,
+        0.012,
+        11.54
+      ],
+      "position": [
+        17.4105,
+        0.012,
+        11.5031
+      ],
+      "facing_yaw": -2.1259,
+      "facing_dir": [
+        -0.84984,
+        0.0,
+        -0.52703
+      ],
+      "floor_y": 0.012,
+      "seat_surface_y": 0.477,
+      "hip_lift_y": 0.03,
+      "knee_clearance": 0.45,
+      "book_hold_point": [
+        17.1105,
+        0.842,
+        11.3171
+      ],
+      "pull_back_m": 0.0,
+      "conflicting_props": [],
+      "slot": 35
     }
   ],
   "stands": [
@@ -5135,7 +5766,7 @@
       "position": [
         2.34,
         2.228,
-        -0.24
+        -5.24
       ],
       "facing_yaw": 3.14159,
       "facing_dir": [
@@ -5147,7 +5778,7 @@
       "reach_target": [
         2.34,
         3.27,
-        -0.82
+        -5.82
       ]
     },
     {
@@ -5158,7 +5789,7 @@
       "position": [
         3.35,
         2.228,
-        -0.24
+        -5.24
       ],
       "facing_yaw": 3.14159,
       "facing_dir": [
@@ -5170,7 +5801,7 @@
       "reach_target": [
         3.35,
         3.27,
-        -0.82
+        -5.82
       ]
     },
     {
@@ -5181,7 +5812,7 @@
       "position": [
         4.93,
         2.228,
-        -0.24
+        -5.24
       ],
       "facing_yaw": 3.14159,
       "facing_dir": [
@@ -5193,7 +5824,7 @@
       "reach_target": [
         4.93,
         3.27,
-        -0.82
+        -5.82
       ]
     },
     {
@@ -5204,7 +5835,7 @@
       "position": [
         5.94,
         2.228,
-        -0.24
+        -5.24
       ],
       "facing_yaw": 3.14159,
       "facing_dir": [
@@ -5216,7 +5847,7 @@
       "reach_target": [
         5.94,
         3.27,
-        -0.82
+        -5.82
       ]
     },
     {
@@ -5227,7 +5858,7 @@
       "position": [
         7.52,
         2.228,
-        -0.24
+        -5.24
       ],
       "facing_yaw": 3.14159,
       "facing_dir": [
@@ -5239,7 +5870,7 @@
       "reach_target": [
         7.52,
         3.27,
-        -0.82
+        -5.82
       ]
     },
     {
@@ -5250,7 +5881,7 @@
       "position": [
         8.53,
         2.228,
-        -0.24
+        -5.24
       ],
       "facing_yaw": 3.14159,
       "facing_dir": [
@@ -5262,7 +5893,7 @@
       "reach_target": [
         8.53,
         3.27,
-        -0.82
+        -5.82
       ]
     },
     {
@@ -5273,7 +5904,7 @@
       "position": [
         10.11,
         2.228,
-        -0.24
+        -5.24
       ],
       "facing_yaw": 3.14159,
       "facing_dir": [
@@ -5285,7 +5916,7 @@
       "reach_target": [
         10.11,
         3.27,
-        -0.82
+        -5.82
       ]
     },
     {
@@ -5296,7 +5927,7 @@
       "position": [
         11.12,
         2.228,
-        -0.24
+        -5.24
       ],
       "facing_yaw": 3.14159,
       "facing_dir": [
@@ -5308,7 +5939,375 @@
       "reach_target": [
         11.12,
         3.27,
-        -0.82
+        -5.82
+      ]
+    },
+    {
+      "id": "stand_garden_0",
+      "slot": 20,
+      "bay_id": "upper_r1_bay_1",
+      "level": "upper",
+      "position": [
+        1.54,
+        2.228,
+        -0.55
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        2.34,
+        3.27,
+        -5.82
+      ]
+    },
+    {
+      "id": "stand_garden_1",
+      "slot": 21,
+      "bay_id": "upper_r1_bay_1",
+      "level": "upper",
+      "position": [
+        2.71,
+        2.228,
+        -0.55
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        2.34,
+        3.27,
+        -5.82
+      ]
+    },
+    {
+      "id": "stand_garden_2",
+      "slot": 22,
+      "bay_id": "upper_r1_bay_2",
+      "level": "upper",
+      "position": [
+        3.88,
+        2.228,
+        -0.55
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        3.35,
+        3.27,
+        -5.82
+      ]
+    },
+    {
+      "id": "stand_garden_3",
+      "slot": 23,
+      "bay_id": "upper_r1_bay_3",
+      "level": "upper",
+      "position": [
+        5.05,
+        2.228,
+        -0.55
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        4.93,
+        3.27,
+        -5.82
+      ]
+    },
+    {
+      "id": "stand_garden_4",
+      "slot": 24,
+      "bay_id": "upper_r1_bay_4",
+      "level": "upper",
+      "position": [
+        6.22,
+        2.228,
+        -0.55
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        5.94,
+        3.27,
+        -5.82
+      ]
+    },
+    {
+      "id": "stand_garden_5",
+      "slot": 25,
+      "bay_id": "upper_r1_bay_5",
+      "level": "upper",
+      "position": [
+        7.39,
+        2.228,
+        -0.55
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        7.52,
+        3.27,
+        -5.82
+      ]
+    },
+    {
+      "id": "stand_garden_6",
+      "slot": 26,
+      "bay_id": "upper_r1_bay_6",
+      "level": "upper",
+      "position": [
+        8.56,
+        2.228,
+        -0.55
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        8.53,
+        3.27,
+        -5.82
+      ]
+    },
+    {
+      "id": "stand_garden_7",
+      "slot": 27,
+      "bay_id": "upper_r1_bay_7",
+      "level": "upper",
+      "position": [
+        9.73,
+        2.228,
+        -0.55
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        10.11,
+        3.27,
+        -5.82
+      ]
+    },
+    {
+      "id": "stand_garden_8",
+      "slot": 28,
+      "bay_id": "upper_r1_bay_8",
+      "level": "upper",
+      "position": [
+        10.9,
+        2.228,
+        -0.55
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        11.12,
+        3.27,
+        -5.82
+      ]
+    },
+    {
+      "id": "stand_garden_9",
+      "slot": 29,
+      "bay_id": "upper_r1_bay_8",
+      "level": "upper",
+      "position": [
+        12.07,
+        2.228,
+        -0.55
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        11.12,
+        3.27,
+        -5.82
+      ]
+    },
+    {
+      "id": "stand_garden_10",
+      "slot": 30,
+      "bay_id": "upper_r1_bay_1",
+      "level": "upper",
+      "position": [
+        1.55,
+        2.228,
+        -4.19
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        2.34,
+        3.27,
+        -5.82
+      ]
+    },
+    {
+      "id": "stand_garden_11",
+      "slot": 31,
+      "bay_id": "upper_r1_bay_2",
+      "level": "upper",
+      "position": [
+        3.29,
+        2.228,
+        -4.19
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        3.35,
+        3.27,
+        -5.82
+      ]
+    },
+    {
+      "id": "stand_garden_12",
+      "slot": 32,
+      "bay_id": "upper_r1_bay_3",
+      "level": "upper",
+      "position": [
+        5.03,
+        2.228,
+        -4.19
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        4.93,
+        3.27,
+        -5.82
+      ]
+    },
+    {
+      "id": "stand_garden_13",
+      "slot": 33,
+      "bay_id": "upper_r1_bay_5",
+      "level": "upper",
+      "position": [
+        6.77,
+        2.228,
+        -4.19
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        7.52,
+        3.27,
+        -5.82
+      ]
+    },
+    {
+      "id": "stand_garden_14",
+      "slot": 34,
+      "bay_id": "upper_r1_bay_6",
+      "level": "upper",
+      "position": [
+        8.51,
+        2.228,
+        -4.19
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        8.53,
+        3.27,
+        -5.82
+      ]
+    },
+    {
+      "id": "stand_garden_15",
+      "slot": 35,
+      "bay_id": "upper_r1_bay_7",
+      "level": "upper",
+      "position": [
+        10.25,
+        2.228,
+        -4.19
+      ],
+      "facing_yaw": 3.14159,
+      "facing_dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "floor_y": 2.228,
+      "reach_target": [
+        10.11,
+        3.27,
+        -5.82
       ]
     }
   ],
@@ -5506,91 +6505,11 @@
     "rejected_spans": [
       {
         "id": "rear_east_ext",
-        "reason": "obstructed_by_spiral_stair_and_cutaway_edge",
+        "reason": "removed_for_stair_hall",
         "span_blender_x": [
           16.8,
           18.6
         ]
-      },
-      {
-        "id": "upper_r2_bay_1",
-        "reason": "occluded_deep_upper_aisle",
-        "center_y_blender": 3.46
-      },
-      {
-        "id": "upper_r2_bay_2",
-        "reason": "occluded_deep_upper_aisle",
-        "center_y_blender": 3.46
-      },
-      {
-        "id": "upper_r2_bay_3",
-        "reason": "occluded_deep_upper_aisle",
-        "center_y_blender": 3.46
-      },
-      {
-        "id": "upper_r2_bay_4",
-        "reason": "occluded_deep_upper_aisle",
-        "center_y_blender": 3.46
-      },
-      {
-        "id": "upper_r2_bay_5",
-        "reason": "occluded_deep_upper_aisle",
-        "center_y_blender": 3.46
-      },
-      {
-        "id": "upper_r2_bay_6",
-        "reason": "occluded_deep_upper_aisle",
-        "center_y_blender": 3.46
-      },
-      {
-        "id": "upper_r2_bay_7",
-        "reason": "occluded_deep_upper_aisle",
-        "center_y_blender": 3.46
-      },
-      {
-        "id": "upper_r2_bay_8",
-        "reason": "occluded_deep_upper_aisle",
-        "center_y_blender": 3.46
-      },
-      {
-        "id": "upper_r3_bay_1",
-        "reason": "occluded_deep_upper_aisle",
-        "center_y_blender": 5.96
-      },
-      {
-        "id": "upper_r3_bay_2",
-        "reason": "occluded_deep_upper_aisle",
-        "center_y_blender": 5.96
-      },
-      {
-        "id": "upper_r3_bay_3",
-        "reason": "occluded_deep_upper_aisle",
-        "center_y_blender": 5.96
-      },
-      {
-        "id": "upper_r3_bay_4",
-        "reason": "occluded_deep_upper_aisle",
-        "center_y_blender": 5.96
-      },
-      {
-        "id": "upper_r3_bay_5",
-        "reason": "occluded_deep_upper_aisle",
-        "center_y_blender": 5.96
-      },
-      {
-        "id": "upper_r3_bay_6",
-        "reason": "occluded_deep_upper_aisle",
-        "center_y_blender": 5.96
-      },
-      {
-        "id": "upper_r3_bay_7",
-        "reason": "occluded_deep_upper_aisle",
-        "center_y_blender": 5.96
-      },
-      {
-        "id": "upper_r3_bay_8",
-        "reason": "occluded_deep_upper_aisle",
-        "center_y_blender": 5.96
       }
     ]
   }

@@ -4492,7 +4492,7 @@ components:
                   - $ref: '#/components/schemas/LastOwnerError'
                   - $ref: '#/components/schemas/StaleVersionError'
     SpaceFull:
-      description: The space already has all 28 current members.
+      description: The space already has all 36 current members.
       content:
         application/json:
           schema:
@@ -4981,7 +4981,7 @@ components:
         max_members:
           type: integer
           minimum: 1
-          description: Maximum allowed current members in the space (28).
+          description: Maximum allowed current members in the space (36).
     Member:
       type: object
       additionalProperties: false
@@ -5002,8 +5002,8 @@ components:
         room_slot:
           type: [integer, 'null']
           minimum: 0
-          maximum: 27
-          description: Stable server-assigned room slot (0..27) mapping to a unique chair and standing anchor, or null for legacy overflow members.
+          maximum: 35
+          description: Stable server-assigned room slot (0..35) mapping to a unique chair and standing anchor, or null for legacy overflow members.
     PresenceState:
       type: string
       enum: [browsing, reading]
@@ -5017,7 +5017,7 @@ components:
         yaw: { type: number, minimum: -3.142, maximum: 3.142 }
         zone: { type: string, enum: [stacks, desks, lounge, gallery] }
         stair: { type: number, minimum: 0, maximum: 1, description: Normalized height while traversing a spiral staircase. }
-        seat: { type: integer, minimum: 0, maximum: 27, description: Occupied chair including eight gallery seats. }
+        seat: { type: integer, minimum: 0, maximum: 35, description: Occupied chair including twelve gallery seats and four south lounge seats. }
         carrying: { type: boolean, description: Reader is holding a book. No title or identifier is shared. }
     PutPresenceRequest:
       type: object
@@ -5049,7 +5049,7 @@ components:
         slot:
           type: [integer, 'null']
           minimum: 0
-          maximum: 27
+          maximum: 35
         pose:
           $ref: '#/components/schemas/RoomPose'
         message: { type: string, maxLength: 160 }
@@ -7203,7 +7203,7 @@ components:
           minLength: 1
     SpaceFullError:
       type: object
-      description: The space already has all 28 current members.
+      description: The space already has all 36 current members.
       additionalProperties: false
       required: [code, message, request_id]
       properties:

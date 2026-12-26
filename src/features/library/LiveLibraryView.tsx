@@ -502,7 +502,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const hoveredBook = hoveredBookId ? cardsById.get(hoveredBookId) ?? null : null;
 
   const totalMembersCount = Math.max(members.length, space.member_count ?? members.length);
-  const maxMembers = space.max_members ?? 28;
+  const maxMembers = space.max_members ?? 36;
   const isSpaceFull = totalMembersCount >= maxMembers;
 
   const presenceByUserId = useMemo(() => {
@@ -1023,7 +1023,15 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             }}
             onHoverBook={setHoveredBookId}
             onHoverHint={setHoverHint}
-            onSelectBook={(bookId, rect) => openBookFromRoom(bookId, rect)}
+            onSelectBook={(bookId, rect) => {
+              const address = layout.byBookId.get(bookId)?.address;
+              if (!address) return;
+              if (walking || activeSheet !== "bay" || focusedBayId !== address.bayId) {
+                handleFocusBay(address.bayId, true, address.rowId);
+                return;
+              }
+              openBookFromRoom(bookId, rect);
+            }}
             onSelectReader={(userId) => handleLocateReader(userId)}
             onInteractiveAction={handleInteractiveAction}
             onReady={() => setSceneReady(true)}

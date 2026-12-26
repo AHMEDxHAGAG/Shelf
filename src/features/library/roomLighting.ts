@@ -1,3 +1,4 @@
+import garden from "./garden.json";
 import * as THREE from "three";
 import type { RoomManifest } from "./manifest";
 
@@ -41,6 +42,13 @@ export class RoomLamps {
     }
     for (const [x, z] of [[4.47,2.48],[6.84,3.01],[6.81,5.17],[11.04,3.25],[11.28,5.4]] as const) {
       this.sources.push({ position: new THREE.Vector3(x, 1.08, z), power: .52, distance: 0, range: 1.75 });
+    }
+    // Match the two opal lamps on each gallery table without increasing the GPU light count.
+    for (const [x, z, width] of garden.desks) {
+      for (const side of [-1, 1]) {
+        const position = new THREE.Vector3(x! + side * (width! / 2 - .18), garden.galleryHeight + 1.12, z!);
+        this.sources.push({ position, power: .42, distance: 0, range: 1.65 });
+      }
     }
     scene.add(...this.lights);
   }

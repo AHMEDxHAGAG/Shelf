@@ -1,3 +1,4 @@
+import garden from "./garden.json";
 import type { components } from "@/api/generated/schema";
 import { GALLERY_Y, type RoomManifest, type SeatAnchor } from "./manifest";
 
@@ -32,25 +33,17 @@ export function zoneAt({ x, z }: Point): RoomPose["zone"] {
 
 export const floorY = (pose: RoomPose) => pose.stair !== undefined
   ? .012 + pose.stair * (GALLERY_Y - .012) : pose.zone === "gallery" ? GALLERY_Y : .012;
-export const stairAxes = [13.34, 15.42];
+export const stairAxes = garden.stairs.axes;
+const { bottom, top, apron, width } = garden.stairs;
 export function landing(x: number, upper: boolean) {
-  return { x, z: upper ? -1.32 : 1.96 };
+  return { x, z: upper ? top - apron : bottom + apron };
 }
 
-// Follow the authored tread angles (Blender XY becomes glTF X,-Z). The
-// two short level segments connect the rail openings to the walkable floor.
-export function stairPose(axis: number, progress: number): RoomPose {
-  const t = Math.max(0, Math.min(1, (progress - .18) / .64));
-  const main = axis === stairAxes[0];
-  const angle = Math.PI * (2 * t - (main ? 1.5 : 1));
-  const centerZ = main ? .45 : .48;
-  const onFlight = { x: axis + .7 * Math.cos(angle), z: centerZ - .7 * Math.sin(angle) };
-  const end = landing(axis, t === 1);
-  const blend = t === 0 ? 1 - progress / .18 : t === 1 ? (progress - .82) / .18 : 0;
-  const approach = t === 0 ? .84 * Math.sin(Math.PI * blend) : 0;
-  const x = onFlight.x + (end.x - onFlight.x) * blend + (main ? approach : -approach * .42);
-  const z = onFlight.z + (end.z - onFlight.z) * blend;
-  return { x, z, zone: t < .5 ? "lounge" : "gallery", stair: t, yaw: 0 };
+// The camera and published poses follow the same line as Blender's tread centres.
+export function stairPose(x: number, progress: number): RoomPose {
+  const z = bottom + apron - progress * (bottom - top + 2 * apron);
+  const stair = Math.max(0, Math.min(1, (bottom - z) / (bottom - top)));
+  return { x, z, zone: stair < .5 ? "lounge" : "gallery", stair, yaw: 0 };
 }
 
 export function seatPose(seat: SeatAnchor): RoomPose {
@@ -69,17 +62,17 @@ export class RoomWalk {
     [10.21, 7.57, 0.76, 0.76],
     [7.55, 9.72, 2.37, 1.05],
     [7.54, 11.69, 0.9, 0.84],
-    [15.48, 4.22, 0.81, 0.75],
+    [16.44, 5.16, 0.81, 0.75],
     [3.16, 9.53, 0.92, 3.14],
     [13.435, 8.76, 0.87, 1.54],
     [8, 0.41, 0.38, 0.47],
-    [13.34, 0.45, 2.16, 2.16],
-    [15.42, .48, 2.16, 2.16],
+    ...stairAxes.map((x): Footprint => [x, (bottom + top) / 2, width + .3, bottom - top]),
   ];
   private upper = false;
   private readonly gallery: Footprint[] = [
-    [6.0, -3.62, 11.9, 5.98], // back stacks
-    [13.34, .45, 1.78, 2.16],
+    [6.73, -garden.shelfCenter, 11.35, .54],
+    ...stairAxes.map((x): Footprint => [x, top / 2, width + .3, -top]),
+    ...garden.desks.map(([x,z,w,d]): Footprint => [x!,z!,w!,d!]),
   ];
   get upstairs() { return this.upper; }
   get moving() { return this.path.length > 0; }
@@ -93,10 +86,16 @@ export class RoomWalk {
     private readonly room: RoomManifest,
     slot: number,
   ) {
+    for (const [x,z,w,d] of garden.planters) {
+      (z! < 0 ? this.gallery : this.lower).push([x!,z!,w!,d!]);
+    }
+    for (const [x,z,floor] of garden.salons) {
+      (floor ? this.gallery : this.lower).push([x!,z!,1.1,1.1]);
+    }
     for (const seat of room.seats) {
       const [x, , z] = seat.rest_position;
-      if (seat.floor_y > 2) this.gallery.push([x,z,.56,.56]);
-      else if (seat.kind === "wingback") this.obstacles.push([x, z, 0.88, 0.88]);
+      if (seat.kind === "wingback") (seat.floor_y > 2 ? this.gallery : this.lower).push([x, z, .94, .94]);
+      else if (seat.floor_y > 2) this.gallery.push([x,z,.56,.56]);
       else {
         this.obstacles.push([x - 0.09 * seat.facing_dir[0], z, 0.66, 0.52]);
         if (seat.facing_dir[0] > 0) this.obstacles.push([x + 0.47, z, 0.84, 1.56]);
@@ -112,7 +111,7 @@ export class RoomWalk {
   free({ x, z }: Point) {
     return (
       x >= 0.8 && x <= 18.45 &&
-      (this.upper ? z >= -6.02 && z <= -0.07 : z >= 0.52 && z <= 12.87) &&
+      (this.upper ? z >= -6.02 && z <= -.18 : z >= 0.52 && z <= 12.87) &&
       !this.obstacles.some(
         ([cx, cz, w, d]) => Math.abs(x - cx) < w / 2 + 0.22 && Math.abs(z - cz) < d / 2 + 0.22,
       )

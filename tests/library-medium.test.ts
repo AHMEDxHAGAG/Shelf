@@ -178,3 +178,28 @@ it("invalidates cached chair shadows on sit and stand, once for each change", as
   expect(onFurnitureChange).toHaveBeenCalledTimes(2);
   manager.dispose();
 });
+
+it("places a full room of readers at distinct seats and stands across both floors", async () => {
+  const room = await roomLoader().parseAsync(Uint8Array.from(readFileSync("public/library/room.glb")).buffer, "");
+  const avatar = await new GLTFLoader().parseAsync(Uint8Array.from(readFileSync("public/library/reader.glb")).buffer, "");
+  const manager = new LibraryReaderManager({ manifest, roomRoot: room.scene, onNeedsRender: vi.fn() });
+  manager["template"] = { scene: avatar.scene, clip: avatar.animations[0]! };
+  manager.setReducedMotion(true);
+  try {
+    for (const state of ["reading", "browsing"] as const) {
+      const anchors = state === "reading" ? manifest.seats : manifest.stands;
+      const roster = anchors.map(({ slot }) => ({ user_id: `reader-${slot}`, slot, state }));
+      manager.syncPresence({ scopeKey: "full", roster, membersById: {} });
+      expect(manager["readers"].size).toBe(36);
+      const positions = new Set<string>();
+      for (const { slot, position } of anchors) {
+        const root = manager["readers"].get(`reader-${slot}`)!.root;
+        expect(root.position.toArray()).toEqual(position);
+        positions.add(root.position.toArray().join(","));
+      }
+      expect(positions.size).toBe(36);
+    }
+  } finally {
+    manager.dispose();
+  }
+});
