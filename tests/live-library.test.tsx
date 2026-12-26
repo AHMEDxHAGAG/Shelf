@@ -1,11 +1,11 @@
 import { useState } from "react";
 import "@testing-library/jest-dom/vitest";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { components } from "@/api/generated/schema";
-import { api } from "@/api/client";
+import { ApiError, api } from "@/api/client";
 import { buildLibraryCatalogLayout } from "@/features/library/layout";
 import { validateRoomManifest, type RoomManifest } from "@/features/library/manifest";
 import { LiveLibraryView } from "@/features/library/LiveLibraryView";
@@ -510,8 +510,89 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
 });
 
 describe("useRoomPresence", () => {
+  const response = { data: { members: [], server_time: "now", ttl_seconds: 45 } } as never;
+  const failure = (status: number) => new ApiError(
+    new Response(null, { status, headers: { "Retry-After": "7" } }),
+    { code: "unexpected_response", message: "Presence failed" },
+  );
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const pose = { x: 4, z: 5, yaw: 0, zone: "stacks" as const };
+
+  it.each([401, 403, 404])("stops all activity after a terminal %i poll", async status => {
+    vi.useFakeTimers();
+    const put = vi.spyOn(api, "PUT").mockResolvedValue(response);
+    const get = vi.spyOn(api, "GET").mockRejectedValue(failure(status));
+    const denied = vi.fn();
+    const { result } = renderHook(() => useRoomPresence({ spaceId: "s", enabled: true, onUnauthorizedSpace: denied }));
+    await advance(3000);
+    act(() => result.current.updatePose?.(pose));
+    fireEvent(window, new Event("online"));
+    await advance(60000);
+    expect(get).toHaveBeenCalledOnce();
+    expect(put).toHaveBeenCalledOnce();
+    expect(result.current.status).toBe("unavailable");
+    expect(denied).toHaveBeenCalledTimes(status === 401 ? 0 : 1);
+  });
+
+  it("stops heartbeats and polling after membership loss on PUT", async () => {
+    vi.useFakeTimers();
+    const put = vi.spyOn(api, "PUT").mockResolvedValueOnce(response).mockRejectedValue(failure(403));
+    const get = vi.spyOn(api, "GET").mockResolvedValue(response);
+    renderHook(() => useRoomPresence({ spaceId: "s", enabled: true }));
+    await advance(16000);
+    const count = get.mock.calls.length;
+    await advance(60000);
+    expect(get).toHaveBeenCalledTimes(count);
+    expect(put).toHaveBeenCalledTimes(2);
+  });
+
+  it("backs off pose updates and retries the latest sample without losing live status", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(api, "DELETE").mockResolvedValue(response);
+    vi.spyOn(api, "GET").mockResolvedValue(response);
+    const put = vi.spyOn(api, "PUT").mockResolvedValueOnce(response).mockRejectedValueOnce(failure(429)).mockResolvedValue(response);
+    const { result } = renderHook(() => useRoomPresence({ spaceId: "s", enabled: true }));
+    await advance(1);
+    result.current.updatePose?.(pose);
+    await advance(850);
+    result.current.updatePose?.({ ...pose, x: 7 });
+    await advance(6999);
+    expect(result.current.status).toBe("live");
+    expect(put).toHaveBeenCalledTimes(2);
+    await advance(1);
+    expect(put).toHaveBeenCalledTimes(3);
+    expect(put.mock.calls[2]?.[1]).toMatchObject({ body: { pose: { x: 7 } } });
+  });
+
+  it("aborts pre-hide movement and ignores late responses from an old session", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(api, "DELETE").mockResolvedValue(response);
+    let rejectOld!: (reason?: unknown) => void;
+    const oldPromise = new Promise<never>((_resolve, reject) => {
+      rejectOld = reject;
+    });
+    const put = vi.spyOn(api, "PUT").mockResolvedValueOnce(response).mockReturnValueOnce(oldPromise).mockResolvedValue(response);
+    const { result } = renderHook(() => useRoomPresence({ spaceId: "s", enabled: true }));
+    await advance(1);
+    result.current.updatePose?.(pose);
+    await advance(850);
+    fireEvent(window, new Event("pagehide"));
+    const secondCallInit = put.mock.calls[1]?.[1] as { signal?: AbortSignal } | undefined;
+    expect(secondCallInit?.signal?.aborted).toBe(true);
+    fireEvent(window, new Event("pageshow"));
+    await advance(1);
+    result.current.updatePose?.(pose);
+    rejectOld(failure(403));
+    await advance(100);
+    result.current.updatePose?.({ ...pose, x: 9 });
+    await advance(850);
+    expect(put).toHaveBeenCalledTimes(4);
+    expect(result.current.status).toBe("live");
+  });
+
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -587,5 +668,6 @@ describe("useRoomPresence", () => {
     expect(sessions[3]).not.toBe(sessions[0]);
     unmount();
     expect(deleteSpy).toHaveBeenCalledTimes(2);
+    expect(deleteSpy.mock.calls[0]?.[1]).toMatchObject({ keepalive: true });
   });
 });

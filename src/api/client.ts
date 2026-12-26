@@ -270,7 +270,7 @@ async function fetchShelf(request: Request): Promise<Response> {
     throw sessionChanged();
   }
   request.headers.set("Authorization", `Bearer ${token.value}`);
-  request = new Request(request, { signal });
+  request = new Request(request, { signal, keepalive: request.keepalive });
 
   // Copy the request before fetching so JSON and binary mutations can be retried.
   const retry = request.clone();

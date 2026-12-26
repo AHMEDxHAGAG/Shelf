@@ -23,6 +23,19 @@ afterEach(() => {
 });
 
 describe("Shelf API client", () => {
+  it("keeps a presence release alive through authenticated request reconstruction", async () => {
+    confirmSession("reader", setAccessToken(token("reader", 600), "reader"));
+    const fetch = vi.fn(async (request: Request) => {
+      expect(request.keepalive).toBe(true);
+      return new Response(null, { status: 204 });
+    });
+    vi.stubGlobal("fetch", fetch);
+    await api.DELETE("/spaces/{spaceId}/presence/{sessionId}", {
+      params: { path: { spaceId: "s1", sessionId: "tab" } }, keepalive: true,
+    });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   const pdfRangeParams = { spaceId: "s1", bookId: "b1", editionId: "e1", pdfId: "pdf1", start: 0, end: 3, expectedTotalSize: 4 };
   const pdfResponse = () => new Response(new Uint8Array([1, 2, 3, 4]), { status: 206, headers: { "Content-Range": "bytes 0-3/4", "X-Shelf-Pdf-Id": "pdf1" } });
 
