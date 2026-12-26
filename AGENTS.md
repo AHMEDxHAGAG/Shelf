@@ -29,8 +29,8 @@ git push origin v2026.12.25
 ```
 
 That push starts the deploy workflow, which runs
-`vercel pull --environment=production`, `vercel build --prod`, then
-`vercel deploy --prebuilt --prod`. The deployed URL is printed in the
+`vercel deploy --prod --yes` (remote Vercel build, avoiding `--prebuilt`
+Go bootstrap symlink issues). The deployed URL is printed in the
 workflow run summary. Verify afterwards:
 
 ```bash

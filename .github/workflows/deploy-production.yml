@@ -59,16 +59,10 @@ jobs:
       - name: Install Vercel CLI
         run: npm install --global vercel@latest
 
-      - name: Pull Vercel production settings
-        run: vercel pull --yes --environment=production
-
-      - name: Build project artifacts
-        run: vercel build --prod
-
-      - name: Deploy project artifacts to Vercel
+      - name: Deploy to Vercel production
         id: deploy
         run: |
-          url="$(vercel deploy --prebuilt --prod)"
+          url="$(vercel deploy --prod --yes)"
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "### Production deployed 🚀" >> "$GITHUB_STEP_SUMMARY"
           echo "$url" >> "$GITHUB_STEP_SUMMARY"
