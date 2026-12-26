@@ -7,6 +7,11 @@ export type PresenceState = components["schemas"]["PresenceState"];
 export type PresenceEntry = components["schemas"]["PresenceEntry"];
 export type PresenceSnapshot = components["schemas"]["PresenceSnapshot"];
 
+export type VoiceLink = components["schemas"]["VoiceLink"];
+export type RoomRadio = NonNullable<PresenceSnapshot["radio"]>;
+export type RoomExtras = Pick<RoomPose, "study" | "book_id" | "voice" | "mic">;
+type Command = { station?: RoomRadio["station"]; links?: Record<string,VoiceLink> };
+
 export type PresenceConnectionStatus = "connecting" | "live" | "unavailable";
 
 export interface RoomPresenceValue {
@@ -20,6 +25,9 @@ export interface RoomPresenceValue {
   startManualReading: () => void;
   stopManualReading: () => void;
   setPdfReadingActive: (active: boolean) => void;
+  radio?: RoomRadio;
+  command?: (value: Command) => Promise<boolean>;
+  share?: (value: RoomExtras) => void;
   updatePose?: (pose: RoomPose) => void;
   sendMessage?: (text: string) => Promise<boolean>;
   retry: () => void;
@@ -57,7 +65,7 @@ function isDocumentVisible(): boolean {
 /**
  * Workspace-level live room presence hook.
  * Survives book detail, PDF reader, and modal transitions while inside a space.
- * Only activity, public room pose and explicitly sent bubbles enter a lease.
+ * Public pose includes a study status or book ID. Voice descriptions are recipient-scoped.
  */
 export function useRoomPresence({
   spaceId,
@@ -78,11 +86,13 @@ export function useRoomPresence({
   const myStateRef = useRef<PresenceState>(myState);
   myStateRef.current = myState;
 
+  const [radio,setRadio] = useState<RoomRadio>();
+  const extras = useRef<RoomExtras>({});
   const pose = useRef<RoomPose | undefined>(undefined);
   // Each visible session owns its timers, request queue and cancellation
   // signal. A late completion can never alter a replacement session.
   const active = useRef<{
-    publish: (message?: string) => Promise<boolean>;
+    publish: (message?: string, command?: Command) => Promise<boolean>;
     queuePose: () => void;
     stop: (release: boolean) => void;
   } | null>(null);
@@ -98,12 +108,20 @@ export function useRoomPresence({
     setServerTime(null);
     setManualReading(false);
     setPdfReading(false);
+    setRadio(undefined);
+    extras.current = {};
     pose.current = undefined;
   }, [spaceId]);
 
   const updatePose = useCallback((next: RoomPose) => {
     pose.current = next;
     active.current?.queuePose();
+  }, []);
+
+  const command = useCallback((value: Command) => active.current?.publish(undefined, value) ?? Promise.resolve(false), []);
+  const share = useCallback((value: RoomExtras) => {
+    extras.current = value;
+    if (pose.current) void active.current?.publish();
   }, []);
 
   const sendMessage = useCallback((text: string) => {
@@ -190,6 +208,7 @@ export function useRoomPresence({
       }
 
       function accept(data: PresenceSnapshot, broadcast = false) {
+        setRadio(data.radio);
         setRoster(data.members);
         setServerTime(data.server_time);
         setStatus("live");
@@ -199,7 +218,7 @@ export function useRoomPresence({
             channel?.postMessage({
               type: "snapshot",
               sender: sessionId,
-              snapshot: data,
+              snapshot: { ...data, members: data.members.map(({link: _link,...member}) => member) },
               at: lastSnapshotAt,
             });
           } catch {
@@ -215,7 +234,7 @@ export function useRoomPresence({
         heartbeatTimer = window.setTimeout(() => void publish(), delay);
       }
 
-      function publish(message?: string): Promise<boolean> {
+      function publish(message?: string, command?: Command): Promise<boolean> {
         const run = async () => {
           if (!current() || !isDocumentVisible()) return false;
           if (Date.now() < putAfter) {
@@ -225,7 +244,11 @@ export function useRoomPresence({
           try {
             const { data } = await api.PUT("/spaces/{spaceId}/presence/{sessionId}", {
               params: { path: { spaceId, sessionId } },
-              body: { state: myStateRef.current, seq: ++seq, pose: pose.current, message },
+              body: {
+                state: myStateRef.current, seq: ++seq, message, ...command,
+                pose: pose.current && { ...pose.current, ...extras.current,
+                  study: pose.current.seat == null || extras.current.book_id ? undefined : extras.current.study },
+              },
               signal: signal(),
             });
             if (!current() || !data) return false;
@@ -270,7 +293,7 @@ export function useRoomPresence({
           const pollSeq = seq;
           try {
             const now = Date.now();
-            if (now - lastPutAt < 1000 || now - lastSnapshotAt < ROSTER_POLL_BASE_MS) return;
+            if (now - lastPutAt < 1000 || (!extras.current.voice && now - lastSnapshotAt < ROSTER_POLL_BASE_MS)) return;
             const { data } = await api.GET("/spaces/{spaceId}/presence", {
               params: { path: { spaceId } }, signal: signal(),
             });
@@ -345,6 +368,7 @@ export function useRoomPresence({
     startManualReading,
     stopManualReading,
     setPdfReadingActive,
+    command, share, radio,
     updatePose,
     sendMessage,
     retry,

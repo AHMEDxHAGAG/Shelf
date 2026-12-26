@@ -3,7 +3,10 @@ import type { RoomAction } from "./roomControls";
 import { savedActionKey, type ActionKey } from "./actionKey";
 import { LibraryGuide } from "./LibraryGuide";
 import { RoomChat } from "./RoomChat";
-import { DeskReadyContext } from "./deskTransition";
+import { useRoomAudio } from "./roomAudio";
+import { VoiceButtons, RoomSoundPanel, RadioDial } from "./AudioControls";
+import { Eye, Mic, MicOff, Radio } from "lucide-react";
+import { DeskControls, DeskReadyContext } from "./deskTransition";
 import { hasKeyboardOverlay, isEditableTarget } from "@/features/shortcuts/useGlobalShortcuts";
 import {
   Suspense,
@@ -240,6 +243,10 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
   const { readingBookId, onReadHere, onStandUp, panelResetTick, onRoomUnavailableChange } = props;
   const [heldBook, setHeldBook] = useState<{ id: string; resume: { bookId: string; chapterId: string | null } | null }>();
+  const audio = useRoomAudio(presence,currentUserId,space.id);
+  const [looking,setLooking] = useState(false);
+  const [study,setStudy] = useState("");
+  const [draftStudy,setDraftStudy] = useState("");
   const guideKey = "shelf.guide.v2." + currentUserId;
   const [guide, setGuide] = useState(() => {
     try { return !localStorage.getItem(guideKey); } catch { return true; }
@@ -259,10 +266,11 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     slot: mySlot,
     reading: Boolean(readingBookId) || presence.myState === "reading",
     firstPerson: Boolean(readingBookId),
+    looking: looking && !presence.pdfReading,
     carrying: Boolean(heldBook),
     pdfReading: presence.pdfReading,
     serverTime: presence.serverTime,
-  }), [currentUserId, mySlot, presence.myState, presence.pdfReading, presence.serverTime, readingBookId, heldBook]);
+  }), [looking,currentUserId, mySlot, presence.myState, presence.pdfReading, presence.serverTime, readingBookId, heldBook]);
 
   const leaveDesk = useCallback(() => {
     presence.stopManualReading();
@@ -326,6 +334,21 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const [activeSheet, setActiveSheet] = useState<LibrarySheet>(null);
   const [selectedReaderId, setSelectedReaderId] = useState<string | null>(null);
   const [localSeat, setLocalSeat] = useState<number | undefined>(undefined);
+  const publicBook = readingBookId || heldBook?.id;
+  useEffect(() => {
+    presence.share?.({ book_id: publicBook, study: !publicBook && localSeat!=null ? study || undefined : undefined,
+      voice: audio.voiceId, mic: audio.mic || undefined });
+  },[publicBook,localSeat,study,audio.voiceId,audio.mic,presence.share,space.id]);
+  useEffect(() => {
+    setLooking(false);
+    setStudy(""); setDraftStudy("");
+  },[localSeat,readingBookId,space.id]);
+  useEffect(() => {
+    if (!audio.dial) return;
+    const close = (e: KeyboardEvent) => { if (e.key==="Escape") audio.setDial(false); };
+    window.addEventListener("keydown",close);
+    return () => window.removeEventListener("keydown",close);
+  },[audio.dial,audio.setDial]);
   const [deskReady, setDeskReady] = useState<boolean | import("./deskTransition").DeskSurface>(false);
   useEffect(() => {
     if (!presence.pdfReading) {
@@ -412,10 +435,22 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [activeSheet, browsing]);
 
+  // Reuse the cover loads the scene already requests, including for older catalogs.
+  const [wideCovers, setWideCovers] = useState(() => new Set<string>());
+  useEffect(() => {
+    const detect = (event: Event) => {
+      const url = (event as CustomEvent<string>).detail;
+      setWideCovers(old => old.has(url) ? old : new Set(old).add(url));
+    };
+    window.addEventListener("shelf-wide-cover", detect);
+    return () => window.removeEventListener("shelf-wide-cover", detect);
+  }, []);
   const layout = useMemo(() => {
     if (!manifest) return null;
-    return buildLibraryCatalogLayout(allBooks ?? [], manifest);
-  }, [allBooks, manifest]);
+    const sized = (allBooks ?? []).map(book => !book.book_size && book.cover && wideCovers.has(book.cover.public_url)
+      ? { ...book, book_size: "landscape" as const } : book);
+    return buildLibraryCatalogLayout(sized, manifest);
+  }, [allBooks, manifest, wideCovers]);
 
   // Clamp section if catalog shrank
   useEffect(() => {
@@ -933,8 +968,12 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       data-reading={Boolean(readingBookId)}
       data-scene-ready={sceneReady ? "true" : "false"}
     >
-      {guide && sceneReady && (browsing || readingBookId) && !presence.pdfReading && (!activeSheet || activeSheet === "bay") && (
+      {guide && sceneReady && (
         <LibraryGuide moved={moved} walking={walking} carrying={!!heldBook} seated={localSeat !== undefined || !!readingBookId}
+          upstairs={upstairs} reading={!!readingBookId}
+          hidden={looking || (!browsing && !readingBookId) || presence.pdfReading || audio.dial || (!!activeSheet && activeSheet!=="bay")}
+          walk={()=>canvasRef.current?.walkAround(true)} stairs={()=>canvasRef.current?.goToStairs()}
+          people={()=>setActiveSheet("people")} goRadio={()=>canvasRef.current?.goRadio()}
           actionKey={actionKey} hasBooks={!!totalBooksCount} close={() => {
           try { localStorage.setItem(guideKey, "seen"); } catch { /* session only */ }
           setGuide(false);
@@ -980,7 +1019,9 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             onAction={setAction}
             actionKey={actionKey}
             panelOpen={!!activeSheet}
+            onRadio={() => { audio.unlock(); audio.setDial(v=>!v); }}
             onPose={(pose) => {
+              audio.locate(pose);
               if (guide && walking && !moved) {
                 const start = startPosition.current ??= pose;
                 if (Math.hypot(pose.x - start.x, pose.z - start.z) > .4) setMoved(true);
@@ -1048,24 +1089,40 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       {readingBookId && (
         <div
           className="library-desk-overlay"
+          hidden={looking}
           role="region"
           aria-label="Reading at the library desk"
           data-testid="library-desk-overlay"
           data-pdf-reading={presence.pdfReading ? "true" : "false"}
         >
           <DeskReadyContext.Provider value={deskReady}>
+            <DeskControls.Provider value={<button className="library-icon shrink-0" title="Look around" aria-label="Look around" onClick={()=>setLooking(true)}><Eye size={17}/></button>}>
             {props.readingPanel ?? (
               <div className="library-glass-bar">
+                <button className="library-icon" aria-label="Look around" onClick={()=>setLooking(true)}><Eye size={17}/></button>
                 <Button size="sm" variant="secondary" onClick={leaveDesk}>
                   <ArrowLeft size={14} aria-hidden="true" /> Stand up
                 </Button>
               </div>
             )}
+          </DeskControls.Provider>
           </DeskReadyContext.Provider>
         </div>
       )}
 
-      {seatedWithoutBook && (
+      {looking && (readingBookId || seatedWithoutBook) && !presence.pdfReading &&
+        <div className="library-plaque seat-return">
+          <button onClick={()=>setLooking(false)} className="library-pill-btn"><Eye size={15}/>{readingBookId?"Show book info":study || "Show study options"}</button>
+          <button className="library-pill-btn" onClick={readingBookId?leaveDesk:handleStandUpFromSeat}>Stand up</button>
+        </div>}
+      {audio.voiceId && activeSheet!=="people" && !presence.pdfReading && (
+        <div className="library-plaque voice-dock" aria-label="Voice controls">
+          <VoiceButtons audio={audio}/>
+          <button aria-label="Leave voice" title="Leave voice" className="library-icon" onClick={audio.leave}><X size={14}/></button>
+        </div>
+      )}
+      {audio.near && audio.dial && !activeSheet && !readingBookId && <RadioDial audio={audio}/>}
+      {seatedWithoutBook && !looking && (
         <div
           className="library-seated-prompt"
           role="region"
@@ -1086,11 +1143,23 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                 <p className="mt-0.5 text-xs leading-relaxed text-muted">
                   {totalBooksCount === 0
                     ? "Add a book to place it on North Stacks · Bay 1 and open it at your desk."
-                    : "Step over to North Stacks · Bay 1 to pick a volume from the shelves."}
+                    : "Or share what you’re working on without a book."}
                 </p>
               </div>
             </div>
-            <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2">
+            <form className="mt-3" onSubmit={e=>{e.preventDefault();setStudy(draftStudy.trim());setLooking(true);}}>
+              <label className="text-xs font-medium">Study status · visible to members
+                <input type="text" maxLength={80} value={draftStudy} onChange={e=>setDraftStudy(e.target.value)}
+                  className="mt-1 block w-full rounded-lg border border-line bg-black/20 p-2.5 text-sm"
+                  placeholder="Coding, watching an ML lecture…"/>
+              </label>
+              <div className="mt-2 flex items-center gap-1">
+                <Button type="submit" size="sm" variant="primary" disabled={!draftStudy.trim()}>{study?"Update status":"Share status"}</Button>
+                {study && <button type="button" className="library-pill-btn" onClick={()=>{setStudy("");setDraftStudy("");}}>Clear</button>}
+                <button type="button" className="library-pill-btn ml-auto" onClick={()=>setLooking(true)}><Eye size={14}/> Look around</button>
+              </div>
+            </form>
+            <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2 border-t border-line pt-3">
               <Button size="sm" variant="secondary" onClick={handleStandUpFromSeat}>
                 Stand up <kbd className="ml-1 rounded border border-line/80 bg-canvas/70 px-1 text-[10px] font-sans text-muted">{actionKey}</kbd>
               </Button>
@@ -1229,6 +1298,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             {walking && !activeSheet && (
               <div className="library-walk-help">
                 <button className="library-icon" aria-label={upstairs ? "Walk downstairs" : "Walk upstairs"} title={upstairs ? "Walk downstairs" : "Walk upstairs"} onClick={() => canvasRef.current?.goToStairs()}><ArrowUpDown size={15}/></button>
+                {!upstairs && localSeat==null && <button className="library-icon" aria-label="Find globe radio" title="Find globe radio" onClick={()=>canvasRef.current?.goRadio()}><Radio size={15}/></button>}
                 <span className="library-desktop-only">WASD / arrows · Drag to look</span>
                 <span className="library-touch-tip">Tap the floor to walk · Drag to look</span>
               </div>
@@ -1287,14 +1357,14 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       </div>
       </div>
 
-      {walking && (heldBook || action) && !activeSheet && !readingBookId && localSeat === undefined && (
+      {walking && !audio.dial && (heldBook || action) && !activeSheet && !readingBookId && localSeat === undefined && (
         <section className="library-plaque library-carry-hud" aria-label={heldBook ? "Held book" : "Nearby action"}>
           {heldBook ? <BookOpen size={18} className="shrink-0 text-accent" /> :
             action === "Open shelf" ? <Library size={16} /> : null}
           <div className="min-w-0 flex-1">
             {heldBook && <p className="truncate text-sm font-semibold text-ink" dir="auto">{cardsById.get(heldBook.id)?.title}</p>}
             <p className="text-xs text-muted" aria-live="polite">
-              {action === "Sit" ? "Chair available" : action === "Open shelf" ? "Shelves nearby" :
+              {action === "Tune radio" ? "Globe radio" : action === "Sit" ? "Chair available" : action === "Open shelf" ? "Shelves nearby" :
                 action === "Finish climb" ? "W to continue · S to reverse" :
                 action ? "Face the stairs and walk forward" : "Choose a chair marker"}
             </p>
@@ -1681,6 +1751,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   )}
                 </div>
 
+                <RoomSoundPanel audio={audio} live={presence.status==="live" && mySlot!==null}/>
                 {isSpaceFull && (
                   <div className="rounded-xl border border-warning-border bg-warning-soft p-2.5 text-xs text-ink">
                     This space has all {maxMembers} members. A spot opens when someone leaves.
@@ -1709,6 +1780,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                         const isSelf = member.profile.id === currentUserId;
                         const isSelected = selectedReaderId === member.profile.id;
                         const isReading = pEntry?.state === "reading";
+                        const title = pEntry?.pose?.book_id && cardsById.get(pEntry.pose.book_id)?.title;
                         return (
                           <li
                             key={member.profile.id}
@@ -1727,10 +1799,16 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                                 {isSelf && <span className="ml-1 text-xs font-normal text-muted">(you)</span>}
                               </p>
                               <p className="text-[11px] font-medium text-accent">
-                                {isReading ? "Reading · seated" : pEntry?.pose?.seat != null ? "Browsing · seated" : pEntry?.pose ? `Browsing · ${pEntry.pose.zone}` : "Browsing · at the stacks"}
+                                {pEntry?.pose?.voice && (pEntry.pose.mic ? <Mic className="mr-1 inline" size={12}/> : <MicOff className="mr-1 inline" size={12}/>)}
+                                <span className="break-words">{title ? (isReading ? "Reading · " : "Carrying · ") + title : pEntry?.pose?.study || (isReading ? "Reading · seated" : pEntry?.pose?.seat != null ? "Browsing · seated" : pEntry?.pose ? `Browsing · ${pEntry.pose.zone}` : "Browsing · at the stacks")}</span>
                               </p>
                             </div>
                             <div className="flex shrink-0 items-center gap-1">
+                              {!isSelf && pEntry?.pose?.voice && (
+                                <button className="library-icon" onClick={()=>audio.toggleUser(member.profile.id)}
+                                  aria-label={(audio.muted.has(member.profile.id)?"Unmute ":"Mute ")+member.profile.display_name}>
+                                  {audio.muted.has(member.profile.id)?<VolumeX size={15}/>:<Volume2 size={15}/>}
+                                </button>)}
                               {!isSelf && pEntry?.slot !== null && pEntry?.slot !== undefined && !roomFailed && (
                                 <Button
                                   size="sm"

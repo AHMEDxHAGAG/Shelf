@@ -1,3 +1,4 @@
+import {radioPoint, distance as range} from "./roomAudio";
 import * as THREE from "three";
 import { stairAxes, landing } from "./navigation";
 import type { RoomControls } from "./roomControls";
@@ -6,6 +7,7 @@ import type { BookPlacement } from "./layout";
 // A small set of projected HTML controls keeps the touch area larger than the
 // glyph, without adding a render pass or a text texture for every chair.
 const icons = {
+  radio: "M3 7H21V20H3ZM4 7L18 2M17 14A3 3 0 1 1 11 14A3 3 0 1 1 17 14M6 11H8M6 15H8",
   shelf: "M3 4H7V20H3ZM9 4H13V20H9ZM15 6L18 5L22 19L19 20ZM2 21H22",
   chair: "M5 12V5Q5 3 7 3H17Q19 3 19 5V12M4 12H20V16H4ZM6 16V21M18 16V21",
   book: "M12 6Q8 3 2 4V18Q8 17 12 20Q16 17 22 18V4Q16 3 12 6V20",
@@ -59,6 +61,9 @@ export class RoomHints {
     };
     if (!hidden && walking && pose && pose.seat === undefined && !controls.climbing) {
       const upper = pose.zone === "gallery";
+      if (!upper && range(pose,radioPoint)<6) {
+        add("radio",new THREE.Vector3(radioPoint.x,1.25,radioPoint.z),controls.action==="Tune radio"?"Open radio":"Walk to radio",()=>controls.openRadio());
+      }
       for (const x of stairAxes) {
         if (Math.hypot(x - pose.x, pose.z) > 8) continue;
         add(

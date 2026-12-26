@@ -66,6 +66,7 @@ const IDENTITY_QUAT = new THREE.Quaternion();
 interface ActiveReader {
   pose?: RoomPose;
   carriedBook?: CarriedBook;
+  coverPlacement?: BookPlacement;
   grip?: THREE.Object3D;
   stride: number;
   walkPhase: number;
@@ -295,6 +296,7 @@ export class LibraryReaderManager {
     }
   }
 
+  catalog?: ReadonlyMap<string, BookPlacement>;
   setBooks(books: readonly BookPlacement[]) {
     const previous = this.targets;
     this.targets = new Map();
@@ -781,6 +783,11 @@ export class LibraryReaderManager {
           reader.carriedBook.position.set(-0.022, -0.09, 0.06);
           reader.carriedBook.rotation.set(0.25, Math.PI * 0.5, -0.15);
           reader.carriedBook.scale.setScalar(0.83);
+        }
+        const placement = this.catalog?.get(reader.pose?.book_id ?? "");
+        if (placement !== reader.coverPlacement) {
+          reader.coverPlacement = placement;
+          reader.carriedBook.setCover(placement, this.onNeedsRender);
         }
         if (!reader.carriedBook.parent) reader.grip.add(reader.carriedBook);
       } else {

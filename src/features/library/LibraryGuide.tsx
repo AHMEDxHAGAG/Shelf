@@ -1,5 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { Armchair, BookOpen, ChevronLeft, ChevronRight, Footprints, Library, MessagesSquare } from "lucide-react";
+import {
+  Armchair,
+  BookOpen,
+  ChevronLeft,
+  ChevronRight,
+  Footprints,
+  Library,
+  MessagesSquare,
+  Headphones,
+  Radio,
+  NotebookPen,
+  ArrowUpDown,
+  Minus,
+  Plus,
+} from "lucide-react";
 import type { ActionKey } from "./actionKey";
 
 type GuideProps = {
@@ -9,80 +23,178 @@ type GuideProps = {
   moved: boolean;
   actionKey: ActionKey;
   hasBooks: boolean;
+  upstairs: boolean;
+  reading: boolean;
+  hidden: boolean;
   close: () => void;
+  walk: () => void;
+  people: () => void;
+  goRadio: () => void;
+  stairs: () => void;
 };
 
-// This is a HUD objective, so pointer input and movement stay with the game.
-export function LibraryGuide({ walking, carrying, seated, moved, actionKey, hasBooks, close }: GuideProps) {
-  const chapters = [
+export function LibraryGuide(props: GuideProps) {
+  const { walking, carrying, seated, moved, actionKey, hasBooks, close, reading, hidden, upstairs } = props;
+  const steps = [
     {
-      name: "Shelves", icon: Library, title: hasBooks ? "Pick a book from the shelf" : "Start your shelf",
-      hint: hasBooks ? "Choose a spine or the glowing book marker. Use Shelves to browse rows, or Find to search." :
-        "Use Add book to place a title on this row. You can also choose Walk to explore first.",
+      name: "Shelves",
+      icon: Library,
+      title: hasBooks ? "Pick a book or explore" : "Make the room yours",
+      hint: hasBooks
+        ? "Tap a spine or the book marker to carry a title. Use the row numbers to browse. From the aisle, the first tap opens the shelf."
+        : "Use Add book to choose a row and a format. Wide fits landscape covers. You can study here with an empty shelf, too.",
+      label: !walking && !seated ? "Walk without a book" : "",
+      action: props.walk,
     },
     {
-      name: "Walk", icon: Footprints, title: carrying ? "Carry your book to a desk" : "Explore the room",
-      hint: "Move with WASD or the arrows, or tap the floor. Drag to look around. Shelf markers reopen the stacks.",
+      name: "Walk",
+      icon: Footprints,
+      title: "Look around the room",
+      hint: "Drag to turn. Tap a clear patch of floor or use WASD or the arrows to move. Walk a few steps to find the chairs.",
+      label: !walking && !seated ? "Start walking" : "",
+      action: props.walk,
     },
     {
-      name: "Sit", icon: Armchair, title: "Choose a free chair",
-      hint: `Tap a chair marker to walk over and sit. Up close, click Sit or press ${actionKey}. Walk into a staircase with W, or use the stair arrow.`,
+      name: "Sit",
+      icon: Armchair,
+      title: "Take a seat",
+      hint: `Tap a chair marker to walk over and sit. Up close, choose Sit or press ${actionKey}. ${carrying ? "Your book opens at the chair." : "An empty chair doubles as a study spot."}`,
     },
     {
-      name: "Read", icon: BookOpen, title: "Read at your seat",
-      hint: "Open your PDF and drag a corner to turn the page. Pinch to zoom, bookmark or draw. Your pages and ink stay private. Stand up to leave.",
+      name: "Read",
+      icon: BookOpen,
+      title: "Settle in with a book",
+      hint: "The eye hides book info so you can drag to look around. Show book info brings it back. In a PDF, drag a corner to turn, pinch to zoom, or use the pen. Your pages and ink stay private.",
     },
     {
-      name: "Together", icon: MessagesSquare, title: "Study with friends",
-      hint: "Use Chat to talk and People to locate a friend. More has the timer, leaderboard, collections, invites, shortcuts and sound controls.",
+      name: "Study",
+      icon: NotebookPen,
+      title: "Study anything",
+      hint: "Put your book back with × and sit empty-handed. Type a status like “Coding” and share it. People shows it until you clear it or stand up. Open More for the study timer.",
+    },
+    {
+      name: "Stairs",
+      icon: ArrowUpDown,
+      title: "Explore both floors",
+      hint: "Face either staircase and hold W or ↑. Release to pause, back up with S, or use the stair button. Upstairs, follow the gallery tables to the wall shelves.",
+      label: seated ? "" : upstairs ? "Walk downstairs" : "Walk upstairs",
+      action: props.stairs,
+    },
+    {
+      name: "Voice",
+      icon: Headphones,
+      title: "Talk to nearby friends",
+      hint: "Open People and join voice muted. Enable your mic when ready. Voices fade with distance. Mute one person beside their name, or mute incoming voices and radio together.",
+      label: reading ? "" : "Open People",
+      action: props.people,
+    },
+    {
+      name: "Radio",
+      icon: Radio,
+      title: "Find the globe radio",
+      hint: "Downstairs, approach the wooden radio beside the globe. Tune the shared station or switch it off. Volume is yours alone. Music fades as you walk away.",
+      label: !upstairs && !seated ? "Walk to radio" : "",
+      action: props.goRadio,
+    },
+    {
+      name: "Together",
+      icon: MessagesSquare,
+      title: "Meet up and keep studying",
+      hint: "People shows friends’ books and study statuses. Use Locate to find someone or Chat to send a room message. Find searches the catalog. More has collections, invites, shortcuts and sound settings.",
     },
   ];
-  const [index, setIndex] = useState(seated ? 3 : walking ? 1 : 0);
-  const chapter = chapters[index]!;
-  const previous = useRef({ walking, carrying, seated, moved });
+  const [index, setIndex] = useState(seated ? (reading ? 3 : 4) : walking ? 1 : 0);
+  const [small, setSmall] = useState(false);
+  const step = steps[index]!;
+  const previous = useRef({ walking, carrying, seated, moved, reading });
   useEffect(() => {
     const last = previous.current;
-    if (seated && !last.seated) setIndex(3);
-    else if (last.seated && !seated) setIndex(4);
-    else if (moved && !last.moved) setIndex(2);
-    else if ((walking && !last.walking) || (carrying && !last.carrying)) setIndex(1);
-    previous.current = { walking, carrying, seated, moved };
-  }, [walking, carrying, seated, moved]);
+    if (seated && (!last.seated || (reading && !last.reading))) setIndex(reading || carrying ? 3 : 4);
+    else if (last.seated && !seated) setIndex(5);
+    else if (index === 1 && moved && !last.moved) setIndex(2);
+    else if (index < 3 && ((walking && !last.walking) || (carrying && !last.carrying))) setIndex(1);
+    previous.current = { walking, carrying, seated, moved, reading };
+  }, [walking, carrying, seated, moved, reading, index]);
   useEffect(() => {
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
-      event.preventDefault();
-      event.stopPropagation();
+    if (hidden) return;
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.target instanceof HTMLInputElement)
+        return;
+      e.preventDefault();
+      e.stopPropagation();
       close();
     };
     window.addEventListener("keydown", escape, true);
     return () => window.removeEventListener("keydown", escape, true);
-  }, [close]);
-
+  }, [close, hidden]);
+  if (hidden) return null;
   return (
-    <section className="library-guide library-plaque" aria-label="Library guide" data-step={chapter.name}>
-      <div className="flex items-center gap-2">
-        <nav className="flex items-center" aria-label="Guide chapters">
-          {chapters.map(({ icon: Icon, name }, i) => (
-            <button key={name} aria-label={name} title={name} aria-current={index === i ? "step" : undefined}
-              className="grid size-7 place-items-center rounded-md text-muted hover:text-ink aria-[current=step]:bg-accent/15 aria-[current=step]:text-accent"
-              onClick={() => setIndex(i)}><Icon size={15}/></button>
-          ))}
-        </nav>
-        <button className="ml-auto min-h-8 text-xs text-muted hover:text-ink" onClick={close}>Skip guide</button>
-      </div>
-      <div aria-live="polite">
-        <h2 className="mt-1 font-serif text-lg font-semibold leading-tight">{chapter.title}</h2>
-        <p className="mt-1 text-xs leading-relaxed text-ink">{chapter.hint}</p>
-      </div>
-      <div className="mt-2 flex items-center gap-1">
-        <span className="mr-auto text-[11px] text-muted">Replay from More → Library guide</span>
-        {index > 0 && <button aria-label="Back" className="library-icon" onClick={() => setIndex(index - 1)}><ChevronLeft size={14}/></button>}
-        <button className="flex min-h-8 items-center gap-1 text-xs font-semibold text-accent"
-          onClick={() => index === 4 ? close() : setIndex(index + 1)}>
-          {index === 4 ? "Enter the library" : "Next"} <ChevronRight size={13}/>
+    <section
+      className="library-guide library-plaque"
+      aria-label="Library guide"
+      data-step={step.name}
+      data-small={small}
+    >
+      <div className="flex items-center justify-between">
+        <button
+          className="flex min-h-8 items-center gap-2 text-xs font-semibold text-accent"
+          onClick={() => setSmall(!small)}
+          aria-expanded={!small}
+        >
+          <step.icon size={15} />
+          {small ? step.title : "Room tour"} · {index + 1}/{steps.length}
+          {small ? <Plus size={13} /> : <Minus size={13} />}
+        </button>
+        <button className="min-h-8 text-xs text-muted hover:text-ink" onClick={close}>
+          Skip guide
         </button>
       </div>
+      {!small && (
+        <>
+          <nav className="flex gap-0.5" aria-label="Guide chapters">
+            {steps.map(({ name, icon: Icon }, i) => (
+              <button
+                key={name}
+                aria-label={name}
+                title={name}
+                aria-current={index === i ? "step" : undefined}
+                className="grid min-h-7 flex-1 place-items-center rounded-md text-muted hover:bg-white/5 aria-[current=step]:bg-accent/15 aria-[current=step]:text-accent"
+                onClick={() => setIndex(i)}
+              >
+                <Icon size={14} />
+              </button>
+            ))}
+          </nav>
+          <div aria-live="polite">
+            <h2 className="mt-2 font-serif text-lg font-semibold leading-tight">{step.title}</h2>
+            <p className="mt-1 text-xs leading-relaxed text-ink">{step.hint}</p>
+          </div>
+          <div className="mt-2 flex items-center gap-1">
+            {step.label ? (
+              <button
+                className="mr-auto min-h-8 rounded-lg bg-accent/15 px-2 text-xs font-medium text-accent"
+                onClick={step.action}
+              >
+                {step.label}
+              </button>
+            ) : (
+              <span className="mr-auto text-[11px] text-muted">Replay in More → Library guide</span>
+            )}
+            {index > 0 && (
+              <button aria-label="Back" className="library-icon" onClick={() => setIndex(index - 1)}>
+                <ChevronLeft size={14} />
+              </button>
+            )}
+            <button
+              className="flex min-h-8 items-center gap-1 text-xs font-semibold text-accent"
+              onClick={() => (index === steps.length - 1 ? close() : setIndex(index + 1))}
+            >
+              {index === steps.length - 1 ? "Enter the library" : "Next"}
+              <ChevronRight size={13} />
+            </button>
+          </div>
+        </>
+      )}
     </section>
   );
 }

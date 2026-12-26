@@ -17,7 +17,7 @@ const COVER_CANVAS_HEIGHT = 1024;
 const MAX_SPINE_TEXTURES = 96;
 
 function coverCanvasDims(placement: BookPlacement, height: number): { width: number; height: number } {
-  const aspect = Math.max(0.55, Math.min(0.85, placement.depth / Math.max(0.05, placement.height)));
+  const aspect = Math.max(0.55, Math.min(1.65, placement.depth / Math.max(0.05, placement.height)));
   return {
     width: Math.round(height * aspect),
     height,
@@ -329,6 +329,9 @@ export function loadBookCover(
   image.crossOrigin = "anonymous";
   image.onload = () => {
     if (!isCurrent()) return;
+    if (!placement.card.book_size && image.naturalWidth > image.naturalHeight) {
+      window.dispatchEvent(new CustomEvent("shelf-wide-cover", { detail: url }));
+    }
     const texture = createHardcoverArtTexture(image, placement, anisotropy, height);
     if (texture) apply(texture);
   };
@@ -703,7 +706,7 @@ export class LibraryBookRenderer {
   }
 
   private artworkKey(p: BookPlacement) {
-    return JSON.stringify([p.bookId, p.card.cover?.public_url, p.card.title, p.card.author, p.cloth, p.foil, p.ink]);
+    return JSON.stringify([p.bookId, p.card.cover?.public_url, p.card.title, p.card.author, p.depth, p.height, p.cloth, p.foil, p.ink]);
   }
 
   private paintCover(mesh: CoverMesh, p: BookPlacement, height: number, isCurrent: () => boolean) {
@@ -791,7 +794,7 @@ export class LibraryBookRenderer {
     for (const bookId of desired) {
       const p = this.getPlacement(bookId);
       if (!p) continue;
-      const labelKey = JSON.stringify([p.card.title, p.card.author, p.cloth, p.foil, p.ink]);
+      const labelKey = JSON.stringify([p.card.title, p.card.author, p.depth, p.height, p.cloth, p.foil, p.ink]);
       let overlay = this.spineOverlays.get(bookId);
       if (overlay && overlay.labelKey !== labelKey) {
         const texture = createSpineLabelTexture(p, this.maxAnisotropy);

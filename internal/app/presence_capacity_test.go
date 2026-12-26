@@ -308,3 +308,27 @@ func TestPresenceLifecycleMultiTabSeqExpiryAndETagIsolation(t *testing.T) {
 		t.Fatalf("departed member stayed in presence: %+v", snap.Members)
 	}
 }
+
+func TestStudyRoomAudioAndStatus(t *testing.T) {
+	p := setupPhase4(t)
+	p.profiles("owner", "friend", "observer")
+	_, path := p.createSpace("owner")
+	p.joinReader(path, "owner", "friend")
+	p.joinReader(path, "owner", "observer")
+	endpoint := path + "/presence/session_audio_001"
+	p.expect("PUT", endpoint, "friend", 200, `{"state":"browsing","seq":1,"pose":{"x":3,"z":3,"yaw":0,"zone":"desks","seat":0,"study":"Building a compiler","voice":"friend_channel_01"}}`)
+	p.expect("PUT", endpoint, "owner", 422, `{"state":"browsing","seq":1,"station":"lofi","pose":{"x":1,"z":11,"yaw":0,"zone":"lounge"}}`)
+	p.expect("PUT", endpoint, "owner", 422, `{"state":"browsing","seq":1,"pose":{"x":1,"z":11,"yaw":0,"zone":"lounge","study":"Standing"}}`)
+	p.expect("PUT", endpoint, "owner", 200, `{"state":"browsing","seq":1,"station":"lofi","pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_channel_001","mic":true},"links":{"friend":{"from":"owner_channel_001","to":"friend_channel_01","type":"offer","id":"handshake_000001","sdp":"v=0\r\nprivate-offer"}}}`)
+	for _, user := range []string{"friend", "owner", "observer"} {
+		rec := p.expect("GET", path+"/presence", user, 200, "")
+		body := rec.Body.String()
+		if !strings.Contains(body, "Building a compiler") || !strings.Contains(body, `"station":"lofi"`) || strings.Contains(body, "private-offer") != (user == "friend") {
+			t.Fatalf("incorrect room state for %s: %s", user, body)
+		}
+	}
+	p.expect("DELETE", endpoint, "owner", 204, "")
+	if strings.Contains(p.expect("GET", path+"/presence", "friend", 200, "").Body.String(), "private-offer") {
+		t.Fatal("released voice lease remained visible")
+	}
+}

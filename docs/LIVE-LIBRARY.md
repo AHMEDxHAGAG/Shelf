@@ -105,7 +105,7 @@ Use WASD, arrows or a floor click to walk. Approach either flight facing the ste
 
 In a focused bay, Left and Right select books. Up and Down move between rows, including empty ones. Enter or Space opens the selected volume. Add volume uses the focused bay and any selected row. Layout version 2 distributes books across rows in eye-level order. Apply migration `0021_book_placement` before deploying the API.
 
-Clicking a spine from the aisle opens the matching bay and row. Selecting a book inside that open shelf puts it in your hands. Sit at any desk, wingback or gallery chair to open the book. The private reader borrows the local WebGL renderer and draws over a single frame from your seat. Other clients render only the shared avatar and generic book. The library guide opens on first visit for each account in browser storage. Replay it from More, where book and walking sounds have separate controls. Its progress controls and PDF reader share the existing SelectedBook state and permissions. Stand up returns to the library. Book details is the explicit route to the full page. The no-WebGL catalog still opens that page directly.
+Clicking a spine from the aisle opens the matching bay and row. Selecting a book inside that open shelf puts it in your hands. Sit at any desk, wingback or gallery chair to open the book. The private reader borrows the local WebGL renderer and draws over a single frame from your seat. Others can see the cover of a carried book and its title in People. Sitting empty-handed allows a public study status of up to 80 characters. The eye button hides book details while keeping your seat. The library guide opens on first visit for each account in browser storage. Replay it from More, where book and walking sounds have separate controls. Its progress controls and PDF reader share the existing SelectedBook state and permissions. Stand up returns to the library. Book details is the explicit route to the full page. The no-WebGL catalog still opens that page directly.
 
 The GLBs contain embedded images. Three.js uses fetch on blob URLs to decode those images. Preserve `blob:` in the deployed `connect-src` directive as well as `img-src`.
 
@@ -120,7 +120,7 @@ The GLBs contain embedded images. Three.js uses fetch on blob URLs to decode tho
 
 ## 6. Migration order and rollback
 
-Apply migrations through `0023_winter_garden` before deploying the new API. Roll back in reverse order. Reverting `0019` removes the reassignment triggers and functions and leaves assigned slots in place.
+Apply migrations through `0024_study_room` before deploying the new API. Roll back in reverse order. Reverting `0019` removes the reassignment triggers and functions and leaves assigned slots in place.
 
 The original migration files are listed below.
 - Up: `db/migrations/0018_live_library_presence.up.sql`
@@ -139,3 +139,11 @@ Rolling back `0018` preserves all existing spaces, members, books, reading progr
    - `stripped_decorative_books` removes all shelf placeholders,
    - all 36 seats and 36 stands pass clearance checks.
 4. Run `npm test && npm run build && go test -race -p 1 ./...` and visually inspect screenshots across Empty, Small (2 books), Full (36 online), and Mobile (`390×844`) views.
+
+### Room audio and book formats
+
+Join voice from People to listen. Microphone capture starts only on unmute. Muting stops the local track. Leaving the tab or opening a PDF disconnects voice. Individual mute and library mute change local playback. Library mute includes the radio. Voice uses direct WebRTC audio with STUN and no TURN relay, so some network configurations can prevent a connection. Peers may learn one another’s network addresses. The presence API delivers session descriptions only to the intended member for 25 seconds. It does not carry or store microphone audio.
+
+The radio is on the globe table in the lounge. Nearby members can change the shared station. Each browser follows the server tuning time and plays the original piano or lo-fi program from `public/library/radio`. Volume is local. Distance and floor height affect both voices and music.
+
+Add book offers automatic sizing plus Pocket, Standard, Large and Wide. Each edition fits one slot. Automatic sizing uses a landscape format for wide cover art.

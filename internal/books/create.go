@@ -78,6 +78,7 @@ var validShelfRow = regexp.MustCompile(`_r[0-4]$`)
 
 type bookDraft struct {
 	ShelfBayID   *string            `json:"shelf_bay_id,omitempty"`
+	BookSize     *string            `json:"book_size,omitempty"`
 	ShelfRowID   *string            `json:"shelf_row_id,omitempty"`
 	Title        string             `json:"title"`
 	Author       string             `json:"author"`
@@ -159,6 +160,13 @@ func isbn13Digit(first12 string) int {
 
 func (b *bookDraft) validateMetadata() error {
 	var fields []string
+	if b.BookSize != nil {
+		switch *b.BookSize {
+		case "pocket", "standard", "large", "landscape":
+		default:
+			fields = append(fields, "book_size")
+		}
+	}
 	if b.ShelfBayID != nil && !validShelfBay.MatchString(*b.ShelfBayID) {
 		fields = append(fields, "shelf_bay_id")
 	}
@@ -329,10 +337,10 @@ func (r routes) create(w http.ResponseWriter, req *http.Request) {
 			slot = id
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO shelf.books
-			(id, space_id, title, author, norm_title, norm_author, description, ol_work_id, cover_id, distinct_slot, created_by, shelf_bay_id, shelf_row_id)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, id, spaceID, strings.TrimSpace(draft.Title),
+			(id, space_id, title, author, norm_title, norm_author, description, ol_work_id, cover_id, distinct_slot, created_by, shelf_bay_id, shelf_row_id, book_size)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, id, spaceID, strings.TrimSpace(draft.Title),
 			strings.TrimSpace(draft.Author), draft.normTitle, draft.normAuthor, draft.Description.value,
-			draft.OLWorkID.value, draft.coverID, slot, auth.Subject(ctx), draft.ShelfBayID, draft.ShelfRowID)
+			draft.OLWorkID.value, draft.coverID, slot, auth.Subject(ctx), draft.ShelfBayID, draft.ShelfRowID, draft.BookSize)
 		if err != nil {
 			return err
 		}

@@ -14,6 +14,7 @@ export interface LiveLibraryCanvasHandle {
   walkAround: (faceAisle?: boolean) => void;
   interact: () => boolean;
   stopMoving: () => void;
+  goRadio: () => void;
   goToStairs: () => void;
   focusBay: (bayId: string, rowId?: string, immediate?: boolean) => void;
   focusBook: (placement: BookPlacement) => void;
@@ -38,6 +39,7 @@ export interface LiveLibraryCanvasProps {
   onAction: (action: RoomAction | null) => void;
   actionKey: ActionKey;
   panelOpen: boolean;
+  onRadio?: () => void;
   onPose?: (pose: RoomPose) => void;
   onStand: () => void;
   membersById: Readonly<Record<string, Member>>;
@@ -81,6 +83,7 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
       ref,
       () => ({
         walkAround: (faceAisle) => controllerRef.current?.walkAround(faceAisle),
+        goRadio: () => controllerRef.current?.goRadio(),
         goToStairs: () => controllerRef.current?.goToStairs(),
         interact: () => controllerRef.current?.interact() ?? false,
         stopMoving: () => controllerRef.current?.stopMoving(),
@@ -106,6 +109,7 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
       let controller: LibrarySceneController;
       try {
         controller = new LibrarySceneController(container, props.manifest, {
+          onRadio: () => callbacksRef.current.onRadio?.(),
           onPose: pose => callbacksRef.current.onPose?.(pose),
           onWalk: () => callbacksRef.current.onWalk(),
           onAction: action => callbacksRef.current.onAction(action),

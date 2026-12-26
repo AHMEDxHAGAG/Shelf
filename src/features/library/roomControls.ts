@@ -1,3 +1,4 @@
+import {radioPoint,distance} from "./roomAudio";
 import * as THREE from "three";
 import type { ActionKey } from "./actionKey";
 import { hasKeyboardOverlay, isEditableTarget } from "@/features/shortcuts/useGlobalShortcuts";
@@ -11,18 +12,20 @@ export interface Player {
   slot: number | null;
   reading: boolean;
   firstPerson: boolean;
+  looking?: boolean;
   pdfReading?: boolean;
   carrying?: boolean;
   serverTime: string | null;
 }
 
-export type RoomAction = "Sit" | "Open shelf" | "Go upstairs" | "Go downstairs" | "Finish climb";
+export type RoomAction = "Tune radio" | "Sit" | "Open shelf" | "Go upstairs" | "Go downstairs" | "Finish climb";
 
 
 interface Actions {
+  radio?: () => void;
   shelf?: (id: string) => void;
   actionKey?: () => ActionKey;
-  stairView?: (yaw: number, pitch: number) => void;
+  orientView?: (yaw: number, pitch: number) => void;
   publish: (pose: RoomPose) => void;
   sync: () => void;
   bayFocused?: () => boolean;
@@ -43,6 +46,7 @@ export class RoomControls {
   private busy = new Set<number>();
   private pendingSpawn?: { point: Point; yaw: number; upper: boolean };
   private stairTarget?: number;
+  private approachingRadio = false;
   private stride = 0;
   private autoSeat?: SeatAnchor;
   private flight?: { axis: number; progress: number; ascending: boolean; start: Point };
@@ -65,6 +69,7 @@ export class RoomControls {
 
   private clear = () => {
     this.keys.clear();
+    this.approachingRadio = false;
     this.stairTarget = undefined;
     this.walk?.cancel();
     this.autoSeat = undefined;
@@ -131,9 +136,19 @@ export class RoomControls {
     if (this.flight) return "Finish climb";
     if (!this.walk || this.walk.pose.seat !== undefined) return null;
     if (this.nearStairs !== undefined) return this.walk.upstairs ? "Go downstairs" : "Go upstairs";
+    if (this.walk.pose.zone === "lounge" && distance(this.walk.pose,radioPoint) <= 2.5) return "Tune radio";
     if (this.canSit) return "Sit";
     const shelf = this.nearbyShelves[0];
     return shelf && shelf.distance <= 1.68 ? "Open shelf" : null;
+  }
+
+  openRadio() {
+    if (!this.walk || this.blocked || this.flight) return;
+    if (this.action === "Tune radio") { this.clear(); this.actions.radio?.(); }
+    else {
+      this.tap(new THREE.Vector3(radioPoint.x, .01, 7.15));
+      this.approachingRadio = this.walk.moving;
+    }
   }
 
   openShelf(id: string) {
@@ -147,6 +162,8 @@ export class RoomControls {
       this.finishFlight(this.flight.axis, this.flight.ascending);
     } else if (this.nearStairs !== undefined) {
       this.takeStairs(this.nearStairs);
+    } else if (this.action === "Tune radio") {
+      this.openRadio();
     } else if (this.action === "Open shelf") {
       this.openShelf(this.nearbyShelves[0]!.bay.id);
     } else return this.useSeat();
@@ -397,6 +414,7 @@ export class RoomControls {
     this.autoSeat = undefined;
     if (this.walk.pose.seat !== undefined) this.useSeat();
     this.keys.clear();
+    this.approachingRadio = false;
     this.stairTarget = undefined;
     this.walk.walkTo(point);
     this.actions.walkView();
@@ -404,13 +422,26 @@ export class RoomControls {
 
   step(camera: THREE.Camera, dt: number) {
     if (!this.walk || !this.player || this.blocked || this.player.firstPerson) return;
+    if (this.approachingRadio && !this.walk.moving) {
+      this.approachingRadio = false;
+      if (this.action === "Tune radio" && !this.keys.size) {
+        const { x, z } = this.walk.pose;
+        this.walk.pose.yaw = Math.atan2(radioPoint.x - x, radioPoint.z - z);
+        this.actions.orientView?.(this.walk.pose.yaw, -.73);
+        this.publishPose();
+        return this.walk.pose;
+      }
+    }
     if (this.autoSeat && !this.walk.moving) {
       const seat = this.autoSeat;
       this.autoSeat = undefined;
       if (this.walk.nearest(this.busy)?.slot === seat.slot) this.useSeat();
       return;
     }
-    if (this.keys.size) this.stairTarget = undefined;
+    if (this.keys.size) {
+      this.stairTarget = undefined;
+      this.approachingRadio = false;
+    }
     if (this.stairTarget !== undefined && !this.walk.moving) {
       const target = this.stairTarget;
       this.stairTarget = undefined;
@@ -448,7 +479,7 @@ export class RoomControls {
         this.flight = undefined;
         this.walk.spawnNear(landing(f.axis, upper), p.yaw, upper);
       } else this.walk.pose = p;
-      this.actions.stairView?.(p.yaw, f.ascending ? -.15 : -.47);
+      this.actions.orientView?.(p.yaw, f.ascending ? -.15 : -.47);
     } else if (!this.walk.advance(this.keys, Math.atan2(-forward.x, -forward.z), dt)) return;
     const { x, z, zone } = this.walk.pose;
     this.stride += Math.hypot(x - before.x, z - before.z);

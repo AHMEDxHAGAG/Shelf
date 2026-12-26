@@ -17,7 +17,10 @@ export class CarriedBook extends THREE.Group {
     new THREE.PlaneGeometry(0.229, 0.325),
     new THREE.MeshStandardMaterial({ roughness: 0.65, emissive: 0x332b20, emissiveIntensity: 0.24 }),
   );
+  private outerCover?: THREE.Mesh;
   private revision = 0;
+  private readonly hands: THREE.Group[] = [];
+  private baseScale?: number;
 
   constructor(withHands = false) {
     super();
@@ -39,6 +42,13 @@ export class CarriedBook extends THREE.Group {
     this.artwork.visible = false;
     this.add(this.pages, this.artwork);
     if (withHands) this.addHands();
+    else {
+      // Readers can approach from either side. Reuse the same cover texture.
+      this.outerCover = this.artwork.clone();
+      this.outerCover.position.z = -0.025;
+      this.outerCover.rotation.y = Math.PI;
+      this.add(this.outerCover);
+    }
   }
 
   placeInView(aspect: number, y: number) {
@@ -83,6 +93,7 @@ export class CarriedBook extends THREE.Group {
       forearm.position.y = -0.22;
       arm.add(wrist, forearm);
       hand.add(arm);
+      this.hands.push(hand);
       this.add(hand);
     }
   }
@@ -94,10 +105,18 @@ export class CarriedBook extends THREE.Group {
     material.map = placement ? createTypographicCoverTexture(placement, 4, 512) : null;
     material.needsUpdate = true;
     this.artwork.visible = Boolean(placement);
+    if (this.outerCover) this.outerCover.visible = this.artwork.visible;
     if (!placement) return;
     this.binding.material.color.set(placement.cloth);
-    // Scale the boards, page block and grip together to preserve the shelf aspect.
-    this.scale.x = this.scale.y * (placement.depth / placement.height) * (0.325 / 0.229);
+    const scale = this.baseScale ??= this.scale.y;
+    const ratio = (placement.depth / placement.height) * (0.325 / 0.229);
+    const height = placement.card.book_size === "pocket" ? .83 : Math.min(1, 1.32 / ratio);
+    this.scale.set(scale * ratio * height, scale * height, scale);
+    for (const hand of this.hands) {
+      const side = Math.sign(hand.scale.x);
+      hand.scale.set(side / (ratio * height), 1 / height, 1);
+      hand.position.set(side * .12 * (1 - 1 / (ratio * height)), (side * .008 + .12) / height - .12, 0);
+    }
     loadBookCover(placement, 4, 512, () => revision === this.revision, texture => {
       material.map?.dispose();
       material.map = texture;

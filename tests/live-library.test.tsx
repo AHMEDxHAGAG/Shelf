@@ -490,6 +490,14 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     });
     expect(screen.getByTestId("library-seated-prompt")).toBeInTheDocument();
     expect(screen.getByText("Select a book to start reading")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Study status/), { target: { value: "Building a compiler" } });
+    fireEvent.click(screen.getByRole("button", { name: "Share status" }));
+    expect(screen.queryByTestId("library-seated-prompt")).toBeNull();
+    expect(standUpSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Building a compiler" }));
+    expect(screen.getByLabelText(/Study status/)).toHaveValue("Building a compiler");
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.getByLabelText(/Study status/)).toHaveValue("");
     fireEvent.click(screen.getByRole("button", { name: /Select a book/i }));
     expect(standUpSpy).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("library-seated-prompt")).toBeNull();

@@ -1,3 +1,4 @@
+import { radioModel } from "./radioModel";
 import type { ActionKey } from "./actionKey";
 import { createRoomEnclosure } from "./roomEnclosure";
 import { CarriedBook } from "./carriedBook";
@@ -26,6 +27,7 @@ export interface SceneHoverHint {
 }
 
 export interface SceneCallbacks {
+  onRadio?: () => void;
   onPose?: (pose: RoomPose) => void;
   onStand?: () => void;
   onWalk?: () => void;
@@ -146,6 +148,11 @@ export class LibrarySceneController {
 
   setFootsteps(enabled: boolean) { this.footsteps.setEnabled(enabled); }
 
+  goRadio() {
+    this.walkAround();
+    this.controls?.openRadio();
+  }
+
   goToStairs() {
     this.walkAround();
     const x = this.controls?.pose?.x ?? 0;
@@ -155,6 +162,7 @@ export class LibrarySceneController {
   private readonly disposeSky: () => void;
   private readonly fog = new THREE.Fog(0x40291c, 8, 38);
   private readerManager: LibraryReaderManager | null = null;
+  private catalog?: LibraryCatalogLayout;
   private lastBooks: BookPlacement[] = [];
   private lastPresence: {
     scopeKey: string;
@@ -254,7 +262,7 @@ export class LibrarySceneController {
     this.lamps = new RoomLamps(this.scene, manifest);
 
     this.roomRoot.name = "LibraryRoomRoot";
-    this.roomRoot.add(this.enclosure);
+    this.roomRoot.add(this.enclosure, radioModel());
     this.pickVolumesGroup.name = "LibraryPickVolumes";
     this.debugGroup.name = "LibraryDebugOverlay";
     this.debugGroup.visible = false;
@@ -360,6 +368,7 @@ export class LibrarySceneController {
           this.standPose = pose;
           this.callbacks.onPose?.(pose);
         },
+        radio: this.callbacks.onRadio,
         stand: () => this.callbacks.onStand?.(),
         sync: () => this.syncReaders(),
         bayFocused: () => this.focusedBayId !== null,
@@ -369,7 +378,7 @@ export class LibrarySceneController {
           this.focusBay(id);
           this.callbacks.onSelectBay(id);
         },
-        stairView: (yaw, pitch) => {
+        orientView: (yaw, pitch) => {
           this.walkYaw = Math.atan2(-Math.sin(yaw), -Math.cos(yaw));
           this.walkPitch = pitch;
         },
@@ -397,6 +406,7 @@ export class LibrarySceneController {
       });
       if (this.focusedBayId) this.spawnAtShelf();
       this.controls.pause(this.paused);
+      this.readerManager.catalog = this.catalog?.byBookId;
       this.readerManager.setBooks(this.lastBooks);
       if (this.lastPresence) {
         this.syncReaders();
@@ -518,6 +528,8 @@ export class LibrarySceneController {
   }
 
   updateCatalog(layout: LibraryCatalogLayout, section: number, matchingIds: ReadonlySet<string> | null) {
+    this.catalog = layout;
+    if (this.readerManager) this.readerManager.catalog = layout.byBookId;
     const placements = layout.getSectionPlacements(section);
     this.bookRenderer.setPlacements(placements, matchingIds);
     if (this.lastBooks !== placements) this.renderer.shadowMap.needsUpdate = true;
@@ -528,10 +540,20 @@ export class LibrarySceneController {
 
   updatePresence(scopeKey: string, roster: PresenceEntry[], membersById: Readonly<Record<string, Member>>, player?: Player) {
     const pickedUp = player?.carrying && !this.player?.carrying;
+    const changedLook = Boolean(player?.looking) !== Boolean(this.player?.looking);
     const leavingDesk = this.player?.firstPerson && !player?.firstPerson;
     this.player = player;
     this.lastPresence = { scopeKey, roster, membersById };
     this.syncReaders();
+    if (changedLook && player?.firstPerson && this.activeSeat && !player.pdfReading) {
+      if (player.looking) {
+        this.cameraGoal = null;
+        const direction = this.activeCamera.getWorldDirection(new THREE.Vector3());
+        this.walkYaw = Math.atan2(-direction.x,-direction.z);
+        this.walkPitch = Math.asin(direction.y);
+        this.placeWalkingCamera();
+      } else this.transitionToCamera(readingCamera(this.activeSeat), .35);
+    }
     if ((pickedUp || leavingDesk) && !player?.firstPerson && this.controls?.pose?.seat === undefined) {
       this.walkAround(Boolean(pickedUp));
     }
@@ -570,7 +592,7 @@ export class LibrarySceneController {
   }
 
   setCarriedBook(placement: BookPlacement | undefined) {
-    const key = placement ? JSON.stringify([placement.bookId, placement.card.title, placement.card.cover?.public_url]) : undefined;
+    const key = placement ? JSON.stringify([placement.bookId, placement.card.title, placement.card.book_size, placement.card.cover?.public_url]) : undefined;
     if (key === this.carriedCoverKey) return;
     this.carriedCoverKey = key;
     this.carriedBook.setCover(placement, () => { this.needsRender = true; });
@@ -873,7 +895,7 @@ export class LibrarySceneController {
   }
 
   private handlePointerDown(e: PointerEvent) {
-    if (e.button !== 0 || this.player?.firstPerson) return;
+    if (e.button !== 0 || (this.player?.firstPerson && !this.player.looking)) return;
     this.activePointerId = e.pointerId;
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
     this.pointerLastPos = { x: e.clientX, y: e.clientY };
@@ -886,7 +908,7 @@ export class LibrarySceneController {
   }
 
   private handlePointerMove(e: PointerEvent) {
-    if (this.player?.firstPerson) return;
+    if (this.player?.firstPerson && !this.player.looking) return;
     if (this.activePointerId === e.pointerId) {
       const totalDx = e.clientX - this.pointerDownPos.x;
       const totalDy = e.clientY - this.pointerDownPos.y;
@@ -1302,6 +1324,8 @@ export class LibrarySceneController {
         object.material.dispose();
       }
     });
+    const radio = this.roomRoot.getObjectByName("Radio");
+    if (radio instanceof THREE.Mesh) { radio.geometry.dispose(); radio.material.dispose(); }
     this.carriedBook.dispose();
     this.bookRenderer.dispose();
     this.readerManager?.dispose();

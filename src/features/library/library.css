@@ -590,7 +590,7 @@
   .library-chat-transcript { min-height: 0; }
 }
 
-.library-workspace-shell[data-reading="true"] > :not(.library-canvas-host, .library-poster-layer, .library-desk-overlay, .library-guide) {
+.library-workspace-shell[data-reading="true"] > :not(.library-canvas-host, .library-poster-layer, .library-desk-overlay, .library-guide, .seat-return, .voice-dock) {
   display: none;
 }
 
@@ -926,3 +926,37 @@
   .library-guide p { line-height: 1.35; }
   .library-guide > div:last-child { margin-top: .2rem; }
 }
+
+.library-desk-overlay[hidden] { display: none; }
+.seat-return, .voice-dock, .room-dial {
+  position: absolute;
+  z-index: 29;
+  border-radius: .9rem;
+  pointer-events: auto;
+}
+.seat-return, .voice-dock { display:flex; align-items:center; gap:.2rem; padding:.3rem; }
+.seat-return {
+  left:50%; bottom: max(1rem, env(safe-area-inset-bottom)); transform:translateX(-50%);
+  width:max-content; max-width:94%;
+}
+.seat-return button:first-child { overflow:hidden; text-overflow:ellipsis; max-width:min(52vw,22rem); }
+.voice-dock { top: .75rem; right: .75rem; }
+.room-sound { padding:.8rem; border:1px solid var(--shelf-line); border-radius:.85rem; background:#17131066; }
+.room-dial { width:min(20rem,92%); left:50%; transform:translateX(-50%); padding:.95rem; bottom:4.6rem; }
+.library-workspace-shell:has(.library-desk-overlay:not([hidden])) .voice-dock { top:auto; bottom:.75rem; }
+@media(max-width:700px) {
+  .seat-return { bottom:4.5rem; }
+  .library-workspace-shell:has(.library-guide) .voice-dock {top:auto;bottom:8rem;}
+  .library-desk-overlay .library-glass-bar { gap:.25rem; }
+}
+.library-workspace-shell:has(.library-guide[data-step="Radio"]) :is([data-kind="radio"],[aria-label="Find globe radio"]),
+.library-workspace-shell:has(.library-guide[data-step="Stairs"]) :is([data-kind="stairs"],.library-walk-help button:first-child),
+.library-workspace-shell:has(.library-guide[data-step="Study"]) .library-seated-prompt-card input,
+body:has(.library-guide[data-step="Voice"]) [aria-label^="People in library"],
+body:has(.library-guide[data-step="Together"]) [aria-label^="Chat in this library"],
+.library-workspace-shell:has(.library-guide[data-step="Read"]) [aria-label="Look around"] {
+  outline: 2px solid #f4c781; outline-offset: 3px; box-shadow:0 0 20px #f4c78145;
+}
+.library-workspace-shell:has(.library-guide[data-step="Radio"]) .library-marker[data-kind="radio"] { --objective:"Radio"; }
+.library-guide[data-small=true] { padding-block:.2rem; }
+@media(max-height:650px) { .library-guide:not([data-small=true]) {max-height:43%;overflow:auto;} }

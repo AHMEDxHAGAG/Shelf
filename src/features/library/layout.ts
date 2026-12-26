@@ -195,17 +195,29 @@ export function buildLibraryCatalogLayout(
 
     const maxThick = Math.max(0.018, pitch - SLOT_GAP_M);
     const minThick = Math.min(maxThick, 0.030);
-    const thickness = Number((minThick + ((h1 % 1000) / 1000) * (maxThick - minThick)).toFixed(4));
+    let thickness = Number((minThick + ((h1 % 1000) / 1000) * (maxThick - minThick)).toFixed(4));
 
     const maxHeight = Math.max(0.14, row.clear_height * 0.92);
     const minHeight = Math.min(maxHeight, row.clear_height * 0.72);
-    const height = Number((minHeight + ((h2 % 1000) / 1000) * (maxHeight - minHeight)).toFixed(4));
+    let height = Number((minHeight + ((h2 % 1000) / 1000) * (maxHeight - minHeight)).toFixed(4));
 
     // Keep authentic portrait hardcover proportions (depth ≈ 0.63..0.71 × height) so
     // standard 2:3 book covers never stretch horizontally when swung out on hover.
     const maxDepth = Math.min(row.usable_depth * 0.88, Math.max(0.11, height * 0.71));
     const minDepth = Math.min(maxDepth, Math.max(0.10, height * 0.63));
-    const depth = Number((minDepth + ((h3 % 1000) / 1000) * (maxDepth - minDepth)).toFixed(4));
+    let depth = Number((minDepth + ((h3 % 1000) / 1000) * (maxDepth - minDepth)).toFixed(4));
+
+    if (card.book_size) {
+      // Width, height and binding in metres. A format never displaces adjacent slots.
+      const [w,h,t] = {
+        pocket: [.122,.188,.022], standard: [.176,.254,.034],
+        large: [.223,.304,.044], landscape: [.248,.174,.029],
+      }[card.book_size] as [number, number, number];
+      const fit = Math.min(1, maxHeight / h, row.usable_depth * .94 / w);
+      depth = w * fit;
+      height = h * fit;
+      thickness = Math.min(t,maxThick);
+    }
 
     // Distance along row from row.start: slot center = (slotIndex + 0.5) * pitch.
     const along = (slotIndex + 0.5) * pitch;

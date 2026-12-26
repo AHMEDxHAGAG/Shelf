@@ -1871,14 +1871,32 @@ export interface components {
             yaw: number;
             /** @enum {string} */
             zone: "stacks" | "desks" | "lounge" | "gallery";
-            /** @description Normalized height while traversing a spiral staircase. */
+            /** @description Normalized height while traversing a staircase. */
             stair?: number;
             /** @description Occupied chair including twelve gallery seats and four south lounge seats. */
             seat?: number;
-            /** @description Reader is holding a book. No title or identifier is shared. */
+            /** @description Reader is holding a book. */
             carrying?: boolean;
+            /** Format: uuid */
+            book_id?: string;
+            study?: string;
+            voice?: string;
+            mic?: boolean;
+        };
+        VoiceLink: {
+            from: string;
+            to: string;
+            id: string;
+            /** @enum {string} */
+            type: "offer" | "answer";
+            sdp: string;
         };
         PutPresenceRequest: {
+            /** @enum {string} */
+            station?: "quiet" | "lofi" | "off";
+            links?: {
+                [key: string]: components["schemas"]["VoiceLink"];
+            };
             state: components["schemas"]["PresenceState"];
             seq: number;
             pose?: components["schemas"]["RoomPose"];
@@ -1893,8 +1911,15 @@ export interface components {
             message?: string;
             /** Format: date-time */
             message_until?: string;
+            link?: components["schemas"]["VoiceLink"];
         };
         PresenceSnapshot: {
+            radio?: {
+                /** @enum {string} */
+                station: "quiet" | "lofi" | "off";
+                /** Format: date-time */
+                tuned_at: string;
+            };
             /** Format: date-time */
             server_time: string;
             lease_ttl_seconds: number;
@@ -1962,6 +1987,8 @@ export interface components {
             digest: string;
         };
         BookDraft: {
+            /** @enum {string} */
+            book_size?: "pocket" | "standard" | "large" | "landscape";
             shelf_bay_id?: string | null;
             /** @description Optional row of the requested bay, e.g. rear_bay_4_r3. */
             shelf_row_id?: string | null;
@@ -2260,6 +2287,8 @@ export interface components {
             version?: string;
         };
         Card: {
+            /** @enum {string} */
+            book_size?: "pocket" | "standard" | "large" | "landscape";
             shelf_bay_id?: string | null;
             /** @description Optional row of the requested bay, e.g. rear_bay_4_r3. */
             shelf_row_id?: string | null;
@@ -2276,6 +2305,8 @@ export interface components {
             series_number?: number | null;
         };
         DeletedCard: {
+            /** @enum {string} */
+            book_size?: "pocket" | "standard" | "large" | "landscape";
             shelf_bay_id?: string | null;
             /** @description Optional row of the requested bay, e.g. rear_bay_4_r3. */
             shelf_row_id?: string | null;
@@ -2295,6 +2326,8 @@ export interface components {
             deleted_by: string;
         };
         Book: {
+            /** @enum {string} */
+            book_size?: "pocket" | "standard" | "large" | "landscape";
             shelf_bay_id?: string | null;
             /** @description Optional row of the requested bay, e.g. rear_bay_4_r3. */
             shelf_row_id?: string | null;

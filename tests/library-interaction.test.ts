@@ -502,3 +502,34 @@ describe("room interactions", () => {
     } finally { controls.dispose(); }
   });
 });
+
+it("fits each physical format in one slot, including a landscape cover", () => {
+  const sizes = ["pocket","standard","large","landscape"] as const;
+  const catalog = sizes.map(book_size => ({
+    id: book_size, title:"Test book", author:"", cover:null, version:"1", readers:[], book_size,
+  }));
+  const layout = buildLibraryCatalogLayout(catalog,manifest);
+  const [small,standard,large,wide] = layout.placements;
+  expect(small!.height).toBeLessThan(standard!.height);
+  expect(large!.height).toBeGreaterThan(standard!.height);
+  expect(wide!.depth).toBeGreaterThan(wide!.height);
+  for (const [index,p] of layout.placements.entries()) {
+    expect(p.address.slotIndex).toBe(index);
+    expect(p.thickness).toBeLessThan(manifest.slot_summary.nominal_pitch_m);
+    expect(p.height).toBeLessThan(manifest.bays[0]!.rows[0]!.clear_height);
+    expect(p.depth).toBeLessThan(manifest.bays[0]!.rows[0]!.usable_depth);
+  }
+});
+
+it("attenuates nearby sound continuously across floors and cuts off far voices", async () => {
+  const { attenuation,distance,radioPoint } = await import("@/features/library/roomAudio");
+  expect(attenuation(0)).toBe(1);
+  expect(attenuation(3)).toBeGreaterThan(attenuation(8));
+  expect(attenuation(14)).toBe(0);
+  expect(attenuation(distance(radioPoint,{...radioPoint,zone:"gallery"}))).toBeLessThan(1);
+  const walk=new RoomWalk(manifest,0);
+  walk.walkTo({x:radioPoint.x,z:7.15});
+  for(let n=0;n<300 && walk.advance(new Set(),0,.08);n++) expect(walk.free(walk.pose)).toBe(true);
+  expect(walk.pose.zone).toBe("lounge");
+  expect(distance(walk.pose,radioPoint)).toBeLessThan(1);
+});

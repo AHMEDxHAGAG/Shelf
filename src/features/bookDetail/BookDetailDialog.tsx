@@ -1,3 +1,4 @@
+import { DeskControls } from "@/features/library/deskTransition";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   ArrowLeft,
@@ -1853,6 +1854,7 @@ export function BookDetailDialog({
                 >
                   <ArrowLeft size={15} aria-hidden="true" /> Stand up
                 </Button>
+                <DeskControls.Consumer>{controls => controls}</DeskControls.Consumer>
                 {onOpenShelf ? (
                   <Button
                     variant="secondary"
@@ -1891,7 +1893,7 @@ export function BookDetailDialog({
             <div
               className={cx(
                 "flex items-center gap-2 text-xs text-muted tabular-nums",
-                inLibrary && "library-glass-bar pointer-events-auto px-3 py-1.5",
+                inLibrary && "library-glass-bar pointer-events-auto hidden lg:flex px-3 py-1.5",
               )}
             >
               {sortedChapters.length > 0 ? (

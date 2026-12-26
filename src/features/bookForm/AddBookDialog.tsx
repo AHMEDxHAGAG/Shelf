@@ -134,6 +134,7 @@ export function AddBookDialog({
   const [author, setAuthor] = useState("");
   const [description, setDescription] = useState("");
   const [olWorkId, setOlWorkId] = useState("");
+  const [size, setSize] = useState<BookDraft["book_size"]>();
   const [cover, setCover] = useState<Cover | null>(null);
   const [providerCover, setProviderCover] = useState<AddBookCoverPickerHelpers["providerCover"]>(null);
   const [editionLabel, setEditionLabel] = useState(DEFAULT_EDITION_LABEL);
@@ -166,6 +167,7 @@ export function AddBookDialog({
     setAuthor("");
     setDescription("");
     setOlWorkId("");
+    setSize(undefined);
     setCover(null);
     setProviderCover(null);
     setEditionLabel(DEFAULT_EDITION_LABEL);
@@ -208,6 +210,7 @@ export function AddBookDialog({
     setTitle(prefill.title);
     setAuthor(prefill.author ?? "");
     setDescription(prefill.description ?? "");
+    setSize(undefined);
     setCover(null);
     setProviderCover(prefill.cover_ref ? { provider: prefill.provider, cover_ref: prefill.cover_ref } : null);
     setOlWorkId(prefill.ol_work_id ?? "");
@@ -312,6 +315,7 @@ export function AddBookDialog({
       description: trimmedDescription || null,
       ol_work_id: trimmedWorkId || null,
       cover_id: cover?.id ?? null,
+      ...(size ? { book_size: size } : {}),
       edition,
       ...(decision ? { decision } : {}),
     };
@@ -333,6 +337,14 @@ export function AddBookDialog({
     submittingRef.current = true;
     setSubmitting(true);
     try {
+      if (!size && cover?.public_url) {
+        const image = new Image();
+        image.src = cover.public_url;
+        try {
+          await Promise.race([image.decode(), new Promise(resolve => setTimeout(resolve, 1500))]);
+          if (image.naturalWidth > image.naturalHeight) draft.book_size = "landscape";
+        } catch { /* A failed preview must not block adding a book. */ }
+      }
       const { data } = await api.POST("/spaces/{spaceId}/books", {
         params: { path: { spaceId } },
         body: shelfTarget ? {
@@ -687,6 +699,20 @@ export function AddBookDialog({
               />
             </div>
 
+            <fieldset>
+              <legend className="text-sm font-medium">Shelf format</legend>
+              <div className="mt-2 grid grid-cols-5 gap-1">
+                {([["Auto", undefined, 16,22], ["Pocket","pocket",12,18], ["Standard","standard",16,23],
+                  ["Large","large",21,28], ["Wide","landscape",28,19]] as const).map(([label, value, w, h]) =>
+                  <button type="button" key={label} disabled={submitting} aria-pressed={size === value}
+                    onClick={() => setSize(value)}
+                    className="flex min-h-16 flex-col items-center justify-end gap-1 rounded-lg border border-line pb-2 text-xs text-muted aria-pressed:border-accent aria-pressed:bg-accent/10 aria-pressed:text-accent">
+                    <span aria-hidden style={{width:w,height:h}} className="rounded-sm border border-l-[3px] border-current bg-current/10"/>
+                    {label}
+                  </button>)}
+              </div>
+              <p className="mt-1 text-xs text-muted">Auto follows the cover orientation. Wide suits albums and landscape books.</p>
+            </fieldset>
               {renderCoverPicker ? (
                 <div>
                   {renderCoverPicker({
