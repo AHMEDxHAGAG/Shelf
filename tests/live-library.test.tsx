@@ -8,8 +8,14 @@ import type { components } from "@/api/generated/schema";
 import { ApiError, api } from "@/api/client";
 import { buildLibraryCatalogLayout } from "@/features/library/layout";
 import { validateRoomManifest, type RoomManifest } from "@/features/library/manifest";
-import { LiveLibraryView } from "@/features/library/LiveLibraryView";
-import { useRoomPresence } from "@/features/library/useRoomPresence";
+import { LiveLibraryView as LibraryView, type LiveLibraryViewProps } from "@/features/library/LiveLibraryView";
+import { useRoomAudio } from "@/features/library/roomAudio";
+import { useRoomPresence, type RoomPresenceValue } from "@/features/library/useRoomPresence";
+
+function LiveLibraryView(props: Omit<LiveLibraryViewProps, "audio" | "canJoinVoice">) {
+  const audio = useRoomAudio(props.presence, props.currentUserId, props.space.id);
+  return <LibraryView {...props} audio={audio} canJoinVoice={props.presence.status === "live"} />;
+}
 
 let latestSceneCallbacks: { onSelectBook?: (id: string, rect: null) => void; onPose?: (pose: { x: number; z: number; yaw: number; zone: "stacks" | "desks" | "lounge"; seat?: number }) => void } | null = null;
 const standUpSpy = vi.fn(() => true);
@@ -796,4 +802,58 @@ describe("useRoomPresence", () => {
     expect(deleteSpy).toHaveBeenCalledTimes(2);
     expect(deleteSpy.mock.calls[0]?.[1]).toMatchObject({ keepalive: true });
   });
+});
+
+
+it("keeps a live microphone and playback settings on entering and leaving a PDF", async () => {
+  const track = { stop: vi.fn(), onended: null };
+  const getUserMedia = vi.fn(async () => ({ getAudioTracks: () => [track] }));
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+  vi.stubGlobal("RTCPeerConnection", class {});
+  vi.stubGlobal("AudioContext", class {
+    resume = vi.fn(async () => {});
+    close = vi.fn(async () => {});
+  });
+  const presence: RoomPresenceValue = {
+    roster: [], onlineCount: 1, status: "live", myState: "browsing",
+    manualReading: false, pdfReading: false, serverTime: null,
+    startManualReading: vi.fn(), stopManualReading: vi.fn(), setPdfReadingActive: vi.fn(),
+    retry: vi.fn(), command: vi.fn(async () => true),
+  };
+  const useAudio = (pdfReading: boolean) =>
+    useRoomAudio({ ...presence, pdfReading }, "voice-test-reader", "voice-test-space");
+
+  try {
+    const room = renderHook(useAudio, { initialProps: false });
+    await act(async () => { room.result.current.join(); });
+    const id = room.result.current.voiceId;
+    expect(id).toBeDefined();
+    expect(getUserMedia).not.toHaveBeenCalled();
+
+    await act(async () => { await room.result.current.toggleMic(); });
+    act(() => {
+      room.result.current.setSilent(true);
+      room.result.current.setVolume(0.67);
+      room.result.current.toggleUser("other-reader");
+    });
+    for (const pdfReading of [true, false]) {
+      room.rerender(pdfReading);
+      expect(room.result.current).toMatchObject({ voiceId: id, mic: true, silent: true, volume: 0.67 });
+      expect(room.result.current.muted).toEqual(new Set(["other-reader"]));
+      expect(track.stop).not.toHaveBeenCalled();
+      expect(getUserMedia).toHaveBeenCalledTimes(1);
+    }
+    act(() => { room.result.current.leave(); });
+    expect(track.stop).toHaveBeenCalledTimes(1);
+    room.unmount();
+
+    const reopened = renderHook(useAudio, { initialProps: false });
+    expect(reopened.result.current).toMatchObject({ voiceId: undefined, mic: false, silent: true, volume: 0.67 });
+    expect(reopened.result.current.muted).toEqual(new Set(["other-reader"]));
+    reopened.unmount();
+  } finally {
+    cleanup();
+    localStorage.removeItem("shelf.room.audio.voice-test-reader.voice-test-space");
+    vi.unstubAllGlobals();
+  }
 });

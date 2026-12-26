@@ -3,7 +3,7 @@ import type { RoomAction } from "./roomControls";
 import { savedActionKey, type ActionKey } from "./actionKey";
 import { LibraryGuide } from "./LibraryGuide";
 import { RoomChat } from "./RoomChat";
-import { useRoomAudio } from "./roomAudio";
+import type { useRoomAudio } from "./roomAudio";
 import { RoomMic, RoomSoundPanel, RadioDial } from "./AudioControls";
 import { Eye, Mic, MicOff, Radio } from "lucide-react";
 import { DeskControls, DeskReadyContext } from "./deskTransition";
@@ -89,6 +89,9 @@ export type LibrarySheet = null | "bay" | "find" | "people" | "more";
 
 export interface LiveLibraryViewProps {
   roomToolbar?: HTMLDivElement | null;
+  voiceOnly?: boolean;
+  audio: ReturnType<typeof useRoomAudio>;
+  canJoinVoice: boolean;
   readingBookId?: string | null;
   readingPanel?: ReactNode;
   onReadHere?: (id: string | null) => void;
@@ -244,7 +247,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
   const { readingBookId, onReadHere, onStandUp, panelResetTick, onRoomUnavailableChange } = props;
   const [heldBook, setHeldBook] = useState<{ id: string; resume: { bookId: string; chapterId: string | null } | null }>();
-  const audio = useRoomAudio(presence,currentUserId,space.id);
+  const { audio, canJoinVoice } = props;
   const [looking,setLooking] = useState(false);
   const [study,setStudy] = useState("");
   const [draftStudy,setDraftStudy] = useState("");
@@ -825,8 +828,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const roomTools = (
     <div
       className="library-hud-top"
-      hidden={Boolean(readingBookId) && !audio.voiceId}
-      data-voice-only={readingBookId ? "" : undefined}
+      data-voice-only={readingBookId || props.voiceOnly ? "" : undefined}
     >
       <div className="library-room-tools">
         <div className="library-plaque library-title-card">
@@ -888,8 +890,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
         <RoomMic
           audio={audio}
-          peopleOpen={activeSheet === "people"}
-          openPeople={() => setActiveSheet(current => current === "people" ? null : "people")}
+          canJoin={canJoinVoice}
+          showError={activeSheet !== "people"}
         />
 
         {/* Compact running Study Timer pill (visible on desktop & mobile whenever a session is active) */}
@@ -1760,7 +1762,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   )}
                 </div>
 
-                <RoomSoundPanel audio={audio} live={presence.status==="live" && mySlot!==null}/>
+                <RoomSoundPanel audio={audio}/>
                 {isSpaceFull && (
                   <div className="rounded-xl border border-warning-border bg-warning-soft p-2.5 text-xs text-ink">
                     This space has all {maxMembers} members. A spot opens when someone leaves.

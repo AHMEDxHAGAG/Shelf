@@ -142,7 +142,7 @@ Rolling back `0018` preserves all existing spaces, members, books, reading progr
 
 ### Room audio and book formats
 
-Join voice from People to listen. Microphone capture starts only on unmute. Muting stops the local track. Leaving the tab or opening a PDF disconnects voice. Individual mute and library mute change local playback. Library mute includes the radio. Voice uses direct WebRTC audio with STUN and no TURN relay, so some network configurations can prevent a connection. Peers may learn one another’s network addresses. The presence API delivers session descriptions only to the intended member for 25 seconds. It does not carry or store microphone audio.
+Choose Join voice in the top bar to listen. Microphone capture starts only on unmute, and muting stops the local track. Opening a book or PDF keeps the voice session and microphone state. Leaving the tab disconnects voice. Individual mute, library mute, and radio volume are saved in the browser for each member and room. Library mute includes the radio. Voice uses direct WebRTC audio with STUN and no TURN relay, so some network configurations can prevent a connection. Peers may learn one another’s network addresses. The presence API delivers session descriptions only to the intended member for 25 seconds. It does not carry or store microphone audio.
 
 The radio is on the globe table in the lounge. Nearby members can change the shared station. Each browser follows the server tuning time and plays the original piano or lo-fi program from `public/library/radio`. Volume is local. Distance and floor height affect both voices and music.
 

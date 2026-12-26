@@ -959,10 +959,14 @@
 }
 .seat-return button:first-child { overflow:hidden; text-overflow:ellipsis; max-width:min(52vw,22rem); }
 .room-mic { position: relative; flex: 0 0 auto; }
-.shelf-toolbar .room-mic-button {
-  justify-content: center;
+.room-mic-button {
+  border-radius: var(--library-radius-control, .5rem);
   min-width: 2.5rem;
+  min-height: 2.5rem;
   padding-inline: .55rem;
+}
+@media (max-width: 939px) {
+  .room-join-label { display: none; }
 }
 .library-hud-top[data-voice-only] { justify-content: flex-end; }
 .library-hud-top[data-voice-only] .library-room-tools,
@@ -972,6 +976,7 @@
   background: color-mix(in srgb, var(--shelf-accent) 16%, transparent);
 }
 .shelf-toolbar .room-mic-button[data-mic-live="true"] { color: var(--shelf-accent); }
+.room-mic-button:focus-visible { outline: 2px solid var(--shelf-accent); outline-offset: 2px; }
 .room-mic-button:disabled { opacity: .65; }
 .room-mic-error {
   position: absolute;
@@ -981,7 +986,7 @@
   z-index: 40;
   padding: .6rem .7rem;
   border: 1px solid var(--shelf-line);
-  border-radius: var(--library-radius-control);
+  border-radius: var(--library-radius-control, .5rem);
   background: var(--shelf-surface);
   box-shadow: 0 .4rem 1.2rem #0006;
   font-size: .75rem;

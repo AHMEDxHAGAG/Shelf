@@ -218,6 +218,26 @@ class VoiceRoom {
   };
 }
 
+function readAudioPreferences(key: string) {
+  const defaults = { muted: new Set<string>(), silent: false, volume: 0.38 };
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (!saved) return defaults;
+    return {
+      muted: new Set<string>(
+        Array.isArray(saved.muted) ? saved.muted.filter((id: unknown) => typeof id === "string") : [],
+      ),
+      silent: saved.silent === true,
+      volume:
+        typeof saved.volume === "number" && Number.isFinite(saved.volume)
+          ? Math.min(1, Math.max(0, saved.volume))
+          : defaults.volume,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
 export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: string) {
   const ctx = useRef<AudioContext | null>(null);
   const voice = useRef<VoiceRoom | null>(null);
@@ -227,15 +247,23 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   const [mic, setMic] = useState(false);
   const [pending, setPending] = useState(false);
   const [connected, setConnected] = useState(0);
-  const [muted, setMuted] = useState(new Set<string>());
-  const [silent, setSilent] = useState(false);
-  const [volume, setVolume] = useState(0.38);
+  const preferencesKey = `shelf.room.audio.${uid}.${space}`;
+  const [preferences, setPreferences] = useState(() => readAudioPreferences(preferencesKey));
+  const { muted, silent, volume } = preferences;
   const [error, setError] = useState("");
   const [enabled, setEnabled] = useState(false);
   const [near, setNear] = useState(false);
   const [dial, setDial] = useState(false);
   const station = presence.radio?.station ?? "off";
   const offset = useRef(0);
+  useEffect(() => {
+    try {
+      localStorage.setItem(preferencesKey, JSON.stringify({ muted: [...muted], silent, volume }));
+    } catch {
+      /* Storage may be unavailable. */
+    }
+  }, [preferencesKey, muted, silent, volume]);
+
   useEffect(() => {
     if (presence.serverTime) offset.current = Date.parse(presence.serverTime) - Date.now();
   }, [presence.serverTime]);
@@ -277,16 +305,16 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
       void ctx.current?.close();
       ctx.current = null;
       setEnabled(false);
-      setMuted(new Set());
       setDial(false);
       setNear(false);
     };
   }, [uid, space, leave, unlock]);
   useEffect(() => {
-    if (presence.status !== "live" || presence.pdfReading) leave();
+    if (presence.status !== "live") leave();
     else if (pose.current) voice.current?.sync(pose.current, presence.roster);
-  }, [presence.status, presence.pdfReading, presence.roster, voiceId, mic, leave]);
+  }, [presence.status, presence.roster, voiceId, mic, leave]);
   function join() {
+    if (voice.current || presence.status !== "live") return;
     if (!presence.command || !window.RTCPeerConnection || !window.AudioContext || !crypto.randomUUID) {
       setError("Voice requires a secure browser with WebRTC support.");
       return;
@@ -376,10 +404,10 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   }, [presence.roster, voiceId, muted, silent, volume, station]);
 
   function toggleUser(id: string) {
-    setMuted((old) => {
-      const next = new Set(old);
-      if (!next.delete(id)) next.add(id);
-      return next;
+    setPreferences((old) => {
+      const muted = new Set(old.muted);
+      if (!muted.delete(id)) muted.add(id);
+      return { ...old, muted };
     });
   }
   async function tune(next: RoomRadio["station"]) {
@@ -396,7 +424,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     muted,
     toggleUser,
     silent,
-    setSilent,
+    setSilent: (silent: boolean) => setPreferences((old) => ({ ...old, silent })),
     join,
     leave,
     toggleMic,
@@ -404,7 +432,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     locate,
     station,
     volume,
-    setVolume,
+    setVolume: (volume: number) => setPreferences((old) => ({ ...old, volume })),
     near,
     dial,
     setDial,

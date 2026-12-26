@@ -1,4 +1,4 @@
-import { DeskReadyContext } from "../library/deskTransition";
+import { DeskReadyContext, ReaderVoiceControl } from "../library/deskTransition";
 import { pageOf, pagesAt, spreadOf } from "./folio/leaves.js";
 import {
   useCallback,
@@ -1485,6 +1485,7 @@ export default function PrivatePdfReaderModal({
                   </div>
                 </div>
           ) : null}
+          <ReaderVoiceControl.Consumer>{control => control}</ReaderVoiceControl.Consumer>
           <button
             ref={closeButtonRef}
             type="button"

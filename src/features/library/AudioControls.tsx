@@ -15,12 +15,14 @@ type Audio = ReturnType<typeof useRoomAudio>;
 
 export function RoomMic({
   audio,
-  openPeople,
-  peopleOpen,
+  canJoin,
+  compact = false,
+  showError = true,
 }: {
   audio: Audio;
-  openPeople: () => void;
-  peopleOpen: boolean;
+  canJoin: boolean;
+  compact?: boolean;
+  showError?: boolean;
 }) {
   const label = audio.pending
     ? "Waiting for microphone permission"
@@ -28,28 +30,32 @@ export function RoomMic({
       ? audio.mic
         ? "Mute microphone"
         : "Unmute microphone"
-      : "Voice settings";
+      : "Join voice";
   return (
     <div className="room-mic">
       <button
         type="button"
         className="library-pill-btn room-mic-button"
-        disabled={audio.pending}
-        onClick={audio.voiceId ? audio.toggleMic : openPeople}
+        disabled={audio.pending || (!audio.voiceId && !canJoin)}
+        onClick={audio.voiceId ? audio.toggleMic : audio.join}
         aria-label={label}
-        aria-expanded={audio.voiceId ? undefined : peopleOpen}
         data-mic-live={audio.mic}
-        title={label}
+        title={audio.voiceId ? label : "Join voice with microphone muted"}
       >
         {audio.pending ? (
           <LoaderCircle size={17} className="animate-spin" aria-hidden="true" />
         ) : audio.mic ? (
           <Mic size={17} aria-hidden="true" />
-        ) : (
+        ) : audio.voiceId ? (
           <MicOff size={17} aria-hidden="true" />
+        ) : (
+          <>
+            <Headphones size={17} aria-hidden="true" />
+            {!compact && <span className="room-join-label">Join voice</span>}
+          </>
         )}
       </button>
-      {audio.voiceId && audio.error && !peopleOpen && (
+      {audio.error && showError && (
         <p role="status" className="room-mic-error">
           {audio.error}
         </p>
@@ -58,7 +64,7 @@ export function RoomMic({
   );
 }
 
-export function RoomSoundPanel({ audio, live }: { audio: Audio; live: boolean }) {
+export function RoomSoundPanel({ audio }: { audio: Audio }) {
   const muteLabel = audio.silent ? "Unmute library" : "Mute library";
   return (
     <section className="room-sound" aria-label="Library audio">
@@ -66,19 +72,16 @@ export function RoomSoundPanel({ audio, live }: { audio: Audio; live: boolean })
         <h3 className="flex min-w-0 items-center gap-2 text-sm font-semibold">
           <Headphones size={16} className="shrink-0" aria-hidden="true" /> Proximity voice
         </h3>
-        <button
-          type="button"
-          className="room-voice-join"
-          disabled={!live && !audio.voiceId}
-          onClick={audio.voiceId ? audio.leave : audio.join}
-        >
-          {audio.voiceId ? "Leave voice" : "Join voice"}
-        </button>
+        {audio.voiceId && (
+          <button type="button" className="room-voice-join" onClick={audio.leave}>
+            Leave voice
+          </button>
+        )}
       </div>
       <p role="status" className="mt-1 text-xs leading-relaxed text-muted">
         {audio.voiceId
           ? `${audio.connected} connected nearby · ${audio.mic ? "Mic on" : "Mic muted"}. Use the mic in the top bar.`
-          : "Join muted. Direct voice connections can share your network address."}
+          : "Join from the top bar. Your mic starts muted. Direct connections can share your network address."}
       </p>
       {audio.error && (
         <p role="status" className="mt-2 text-xs text-ink">

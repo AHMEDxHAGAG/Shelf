@@ -10,4 +10,5 @@ export interface DeskSurface {
 
 // false waits for the camera, true allows standalone / no-WebGL fallback.
 export const DeskControls = createContext<ReactNode>(null);
+export const ReaderVoiceControl = createContext<ReactNode>(null);
 export const DeskReadyContext = createContext<boolean | DeskSurface>(true);

@@ -25,6 +25,9 @@ import { useActivityUnread } from "@/features/activity/useActivityUnread";
 import { ShortcutsDialog, useGlobalShortcuts } from "@/features/shortcuts";
 import { BookLaunchOverlay } from "@/features/shelf/BookLaunchOverlay";
 import { LiveLibraryView, useRoomPresence } from "@/features/library";
+import { RoomMic } from "@/features/library/AudioControls";
+import { ReaderVoiceControl } from "@/features/library/deskTransition";
+import { useRoomAudio } from "@/features/library/roomAudio";
 import { useContinueReading } from "@/features/shelf/continueReading";
 import {
   resolveReadingStatus,
@@ -749,6 +752,8 @@ function SpaceWorkspace({
       void directory.refresh();
     },
   });
+  const audio = useRoomAudio(presence, profile.id, space.id);
+  const canJoinVoice = presence.status === "live" && membership.room_slot != null;
   const [findOpenSignal, setFindOpenSignal] = useState(0);
   const [shelfTarget, setShelfTarget] = useState<import("@/features/library/layout").ShelfTarget>();
   const [placedBookId, setPlacedBookId] = useState<string>();
@@ -1065,43 +1070,45 @@ function SpaceWorkspace({
   const fullPageBookDetail = Boolean(selectedBookId && !inLibraryDesk);
 
   const selectedBookNode = selectedBookId ? (
-    <Suspense fallback={<LoadingState compact label="Opening book..." />}>
-      <LazySelectedBook
-        key={selectedBookId}
-        inLibrary={inLibraryDesk}
-        bookId={selectedBookId}
-        spaceId={space.id}
-        userId={profile.id}
-        membersById={membersById}
-        canTrackProgress={flags.can_track_progress}
-        canAddBooks={flags.can_add_books}
-        canEditBooks={flags.can_edit_books}
-        canDeleteBooks={flags.can_delete_books}
-        shelfRevision={snapshot?.revision}
-        bookDetailCache={bookDetailCache}
-        onBookTitleLoaded={(loadedId, title) => setLoadedBookTitle({ bookId: loadedId, title })}
-        onClose={closeBook}
-        onOpenShelf={
-          inLibraryDesk && selectedBookId
-            ? () => {
-                presence.stopManualReading();
-                setReturnToShelfBookId(selectedBookId);
-                closeBook(false);
-              }
-            : undefined
-        }
-        onChanged={invalidate}
-        onOpenPortfolio={onOpenPortfolio}
-        collections={collections}
-        onCollectionsChange={setCollections}
-        initialChapterId={resumeTarget?.bookId === selectedBookId ? resumeTarget.chapterId : null}
-        openToChapters={resumeTarget?.bookId === selectedBookId}
-        onPdfReadingChange={presence.setPdfReadingActive}
-        manualReading={presence.manualReading}
-        onStartManualReading={presence.startManualReading}
-        onStopManualReading={presence.stopManualReading}
-      />
-    </Suspense>
+    <ReaderVoiceControl.Provider value={<RoomMic audio={audio} canJoin={canJoinVoice} compact />}>
+      <Suspense fallback={<LoadingState compact label="Opening book..." />}>
+        <LazySelectedBook
+          key={selectedBookId}
+          inLibrary={inLibraryDesk}
+          bookId={selectedBookId}
+          spaceId={space.id}
+          userId={profile.id}
+          membersById={membersById}
+          canTrackProgress={flags.can_track_progress}
+          canAddBooks={flags.can_add_books}
+          canEditBooks={flags.can_edit_books}
+          canDeleteBooks={flags.can_delete_books}
+          shelfRevision={snapshot?.revision}
+          bookDetailCache={bookDetailCache}
+          onBookTitleLoaded={(loadedId, title) => setLoadedBookTitle({ bookId: loadedId, title })}
+          onClose={closeBook}
+          onOpenShelf={
+            inLibraryDesk && selectedBookId
+              ? () => {
+                  presence.stopManualReading();
+                  setReturnToShelfBookId(selectedBookId);
+                  closeBook(false);
+                }
+              : undefined
+          }
+          onChanged={invalidate}
+          onOpenPortfolio={onOpenPortfolio}
+          collections={collections}
+          onCollectionsChange={setCollections}
+          initialChapterId={resumeTarget?.bookId === selectedBookId ? resumeTarget.chapterId : null}
+          openToChapters={resumeTarget?.bookId === selectedBookId}
+          onPdfReadingChange={presence.setPdfReadingActive}
+          manualReading={presence.manualReading}
+          onStartManualReading={presence.startManualReading}
+          onStopManualReading={presence.stopManualReading}
+        />
+      </Suspense>
+    </ReaderVoiceControl.Provider>
   ) : null;
 
   return (
@@ -1344,7 +1351,10 @@ function SpaceWorkspace({
         className={!fullPageBookDetail ? "flex flex-1 min-h-0 w-full flex-col" : undefined}
       >
         <LiveLibraryView
-          roomToolbar={fullPageBookDetail ? null : roomToolbar}
+          roomToolbar={roomToolbar}
+          voiceOnly={fullPageBookDetail}
+          audio={audio}
+          canJoinVoice={canJoinVoice}
           readingBookId={inLibraryDesk ? selectedBookId : null}
           onStandUp={() => closeBook(false)}
           readingPanel={inLibraryDesk ? selectedBookNode : null}
