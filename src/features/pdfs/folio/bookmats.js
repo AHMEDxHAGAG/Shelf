@@ -870,6 +870,7 @@ export function makeTableMaterial() {
     ...lit(
       /* glsl */ `
 uniform float strength;
+uniform float inRoom;
 uniform vec4 flameP0;
 uniform vec3 paint;
 uniform vec3 under;
@@ -924,12 +925,26 @@ void main() {
   float soft = shadeOf(vP.xy, -keyDir.xy / keyDir.z * up, 5.5);
   // (the window's light is a little warm, the room's a little cool: together the wall's own colour)
   vec3 day = (vec3(0.48, 0.5, 0.526) * gets.x * domeK * (1.0 - 0.16 * soft) + vec3(0.52, 0.5, 0.474) * gets.w * s.x * nearer(vP * 1.5) * keyK * (1.0 - 0.42 * soft)) * ring;
-  // Subtle warm walnut wood-grain variation when painting the library reading desk
-  float isWood = smoothstep(0.05, 0.18, paint.r - paint.b) * (1.0 - black);
-  float grainWave = sin(vP.y * 1.65 + sin(vP.x * 0.18) * 2.2) * 0.5 + 0.5;
-  float fineGrain = sin(vP.y * 6.8 + cos(vP.x * 0.42 + vP.y * 0.3) * 1.4) * 0.5 + 0.5;
-  float woodTone = mix(1.0, 0.91 + 0.09 * grainWave + 0.04 * fineGrain, isWood);
-  vec3 deskPaint = paint * woodTone;
+  if (inRoom > 0.5) {
+    // Composite just the binding contact and moving leaf shadows over the
+    // seat-specific library frame, leaving its lights and wood grain intact.
+    float shadow = clamp(0.42 * soft + 0.46 * (1.0 - gets.x * s.x), 0.0, 0.78);
+    gl_FragColor = vec4(0.0, 0.0, 0.0, shadow * strength);
+    return;
+  }
+  // Warm antique olive-walnut desk surface matching the 3D library reading table (mat_desk_top)
+  float isWood = smoothstep(0.04, 0.16, paint.r - paint.b) * (1.0 - black);
+  float warp = folioNoise(vP.xy * 0.12) * 2.1 + folioNoise(vP.xy * 0.29) * 0.8;
+  float broadGrain = folioNoise(vec2(vP.x * 0.085, vP.y * 0.24 + warp * 0.22));
+  float fineGrain = folioNoise(vec2(vP.x * 0.22 + warp * 0.12, vP.y * 0.95));
+  float mottle = folioNoise(vP.xy * 0.065 + vec2(3.1, 7.4));
+  float woodTone = mix(1.0, 0.84 + 0.18 * broadGrain + 0.09 * fineGrain + 0.08 * mottle, isWood);
+  vec3 deskTint = mix(
+    vec3(1.0),
+    mix(vec3(0.92, 0.89, 0.78), vec3(1.09, 1.04, 0.91), broadGrain * 0.65 + mottle * 0.35),
+    isWood
+  );
+  vec3 deskPaint = paint * woodTone * deskTint;
   vec3 want = folioEase(mix(deskPaint * (day + lamps), vec3(0.03, 0.027, 0.023) * lamps, black));
   want = mix(want * 12.92, 1.055 * pow(max(want, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, want));
   vec3 r = mix(vec3(1.0), want / max(under, vec3(1e-3)), step(1e-3, under));
@@ -941,6 +956,7 @@ void main() {
 }`,
       {
         strength: { value: 1 },
+        inRoom: { value: 0 },
         paint: { value: new THREE.Vector3(1, 1, 1) },
         under: { value: new THREE.Vector3(1, 1, 1) },
         black: { value: 0 },

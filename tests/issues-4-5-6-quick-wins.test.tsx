@@ -230,7 +230,7 @@ describe("Issue #4 — quick progress filters and active filter empty state", ()
     ).toEqual(["Maya Lin", "Finished", "No chapters"]);
   });
 
-  it("filters exclusively by the signed-in reader across Library Find and BookIndex and shows active filter on empty match", async () => {
+  it("filters exclusively by the signed-in reader across Library Find and shows active filter on empty match", async () => {
     stubShelf();
     render(<AuthProvider><App /></AuthProvider>);
     await screen.findByRole("heading", { name: "Reading Room" });
@@ -271,26 +271,20 @@ describe("Issue #4 — quick progress filters and active filter empty state", ()
     expect(matchingTitles()).toHaveLength(1);
     expect(matchingTitles()[0]).toContain("Dune");
 
-    // Compose with search in BookIndex view.
-    fireEvent.click(screen.getByRole("button", { name: "Index view" }));
-    const indexList = await screen.findByRole("list", { name: "Book index" });
-    expect(within(indexList).getAllByRole("button")).toHaveLength(1);
-    expect(indexList).toHaveTextContent("Dune");
-
     const searchInput = screen.getByRole("searchbox", { name: "Search shelf" });
     fireEvent.change(searchInput, { target: { value: "herbert" } });
-    expect(within(screen.getByRole("list", { name: "Book index" })).getAllByRole("button")).toHaveLength(1);
+    expect(matchingTitles()).toHaveLength(1);
 
     // Non-matching composition clearly names active filters and offers a reset action.
     fireEvent.change(searchInput, { target: { value: "solaris" } });
-    expect(screen.queryByRole("list", { name: "Book index" })).toBeNull();
-    expect(screen.getByText("No matching books")).toBeInTheDocument();
-    expect(screen.getByText("Active filters: In progress, “solaris”")).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Matching books" })).toBeNull();
+    expect(screen.getByText("No matches")).toBeInTheDocument();
+    expect(screen.getByText(/In progress.*solaris/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear filters" })[0]!);
     expect(searchInput).toHaveValue("");
-    expect(within(screen.getByRole("group", { name: "My reading progress" })).getByRole("button", { name: /All books/ })).toHaveAttribute("aria-pressed", "true");
-    expect(within(screen.getByRole("list", { name: "Book index" })).getAllByRole("button")).toHaveLength(3);
+    expect(within(screen.getByRole("group", { name: "My reading progress" })).getByRole("button", { name: /^All/ })).toHaveAttribute("aria-pressed", "true");
+    expect(matchingTitles()).toHaveLength(3);
   });
 });
 

@@ -96,6 +96,7 @@ describe("createBookSounds", () => {
     sounds.tap();
     sounds.pull();
     sounds.push();
+    sounds.footstep(false);
     expect(ctorSpy).not.toHaveBeenCalled();
     sounds.dispose();
   });
@@ -110,6 +111,7 @@ describe("createBookSounds", () => {
     sounds.tap();
     sounds.pull();
     sounds.push();
+    sounds.footstep(false);
     expect(ctorSpy).not.toHaveBeenCalled();
     sounds.dispose();
   });
@@ -138,6 +140,13 @@ describe("createBookSounds", () => {
     // 1 pull body + 1 push body = 2 oscillators
     expect(mockCtx.createOscillator).toHaveBeenCalledTimes(2);
 
+    sounds.footstep(false);
+    sounds.footstep(true);
+    expect(mockCtx.createBufferSource).toHaveBeenCalledTimes(11);
+    expect(mockCtx.createOscillator).toHaveBeenCalledTimes(4);
+    sounds.setEnabled(false);
+    sounds.footstep(false);
+    expect(mockCtx.createOscillator).toHaveBeenCalledTimes(4);
     sounds.dispose();
     expect(mockCtx.close).toHaveBeenCalledOnce();
   });

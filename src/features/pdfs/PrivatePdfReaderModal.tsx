@@ -1,6 +1,8 @@
+import { DeskReadyContext } from "../library/deskTransition";
 import { pageOf, pagesAt, spreadOf } from "./folio/leaves.js";
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -153,6 +155,7 @@ export interface PageSyncOptions {
 }
 
 export interface PrivatePdfReaderModalProps {
+  cinematicEntrance?: boolean;
   spaceId: string;
   bookId: string;
   editionId: string;
@@ -233,6 +236,7 @@ interface OutlineImportDraft {
 }
 
 export default function PrivatePdfReaderModal({
+  cinematicEntrance = false,
   spaceId,
   bookId,
   editionId,
@@ -270,8 +274,10 @@ export default function PrivatePdfReaderModal({
   const [renderError, setRenderError] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [sceneReady, setSceneReady] = useState(0);
+  const deskReady = useContext(DeskReadyContext);
+  const entranceRevealed = !cinematicEntrance || !!deskReady;
+  const deskSurface = cinematicEntrance && typeof deskReady === "object" ? deskReady : undefined;
 
-  // Suspend the room throughout loading, reading and recovery.
   const onReaderActiveChangeRef = useRef(onReaderActiveChange);
   onReaderActiveChangeRef.current = onReaderActiveChange;
   useEffect(() => {
@@ -768,13 +774,13 @@ export default function PrivatePdfReaderModal({
 
   // Mount & explicitly dispose the real Folio 3D open-book engine locked to the seated warm desk lamp.
   useEffect(() => {
-    if (error || webglUnavailable || !mount3DRef.current) return;
+    if (!entranceRevealed || error || webglUnavailable || !mount3DRef.current) return;
     const container = mount3DRef.current;
     folioSyncedPageRef.current = null;
     folioSyncedZoomRef.current = null;
 
     const view = createFolioBookView({
-      container,
+      container, deskSurface,
       bookId,
       bookTitle,
       pageCount: Math.max(1, numPages),
@@ -829,7 +835,7 @@ export default function PrivatePdfReaderModal({
       folioViewRef.current = null;
       view.dispose();
     };
-  }, [error, webglUnavailable, webglRetryTick, bookId, bookTitle]);
+  }, [deskSurface, entranceRevealed, error, webglUnavailable, webglRetryTick, bookId, bookTitle]);
 
   // Attach Shelf's authenticated Range PDFDocumentProxy once loaded, sampling median aspect across interior pages.
   useEffect(() => {
@@ -1157,32 +1163,32 @@ export default function PrivatePdfReaderModal({
     };
   }, []);
 
-  // Warm walnut-espresso smoked-glass chrome unified with the seated 3D library reading desk.
+  // Warm antique olive-walnut smoked-glass chrome unified with the seated 3D library reading desk.
   const chrome = {
-    shell: "bg-[#1a130e] text-[#f5efe6]",
-    bar: "border-[rgba(245,222,184,0.14)] bg-[#19130f]/78 backdrop-blur-xl",
-    muted: "text-[#d5cab9]/75",
-    subtle: "text-[#c7b9a4]/60",
-    divider: "bg-[rgba(245,222,184,0.16)]",
-    btnIdle: "text-[#e9dfd0]/75 hover:bg-amber-100/10 hover:text-[#faf4ea]",
+    shell: "bg-[#241e14] text-[#f5efe6]",
+    bar: "border-[rgba(245,228,192,0.16)] bg-[#211b12]/78 backdrop-blur-xl",
+    muted: "text-[#dcd1bc]/75",
+    subtle: "text-[#cfc2a9]/60",
+    divider: "bg-[rgba(245,228,192,0.16)]",
+    btnIdle: "text-[#eee4d2]/75 hover:bg-amber-100/10 hover:text-[#faf4ea]",
     btnActive: "bg-amber-100/18 text-[#faf4ea] ring-1 ring-amber-200/25",
     btnAccent: "bg-amber-200/20 text-amber-100 ring-1 ring-amber-200/38",
     btnText: "text-[#f2e9dc]/88 hover:bg-amber-100/10 hover:text-white",
     swatchIdle: "border-white/30",
     swatchActive: "scale-110 border-white",
-    popover: "border-[rgba(245,222,184,0.16)] bg-[#1e1712]/88 text-[#f5efe6] shadow-[0_24px_56px_-14px_rgba(0,0,0,0.72)]",
-    popoverLabel: "text-[#d5cab9]/65",
-    popoverChipIdle: "bg-white/6 text-[#e9dfd0]/80 hover:bg-amber-100/12",
+    popover: "border-[rgba(245,228,192,0.16)] bg-[#251f15]/88 text-[#f5efe6] shadow-[0_24px_56px_-14px_rgba(0,0,0,0.72)]",
+    popoverLabel: "text-[#dcd1bc]/65",
+    popoverChipIdle: "bg-white/6 text-[#eee4d2]/80 hover:bg-amber-100/12",
     popoverChipActive: "bg-amber-200/20 font-medium text-amber-100 ring-1 ring-amber-200/40",
-    swatchRingOffset: "ring-white ring-offset-2 ring-offset-[#1e1712]",
+    swatchRingOffset: "ring-white ring-offset-2 ring-offset-[#251f15]",
     swatchRingIdle: "ring-1 ring-white/25 hover:scale-110",
     slider: "accent-amber-200",
-    hint: "border border-[rgba(245,222,184,0.14)] bg-[#19130f]/68 text-[#f2e9dc]/80 backdrop-blur-md",
-    loadingOverlay: "bg-[#1a130e]/82 text-[#e9dfd0]/80",
-    sidePanel: "border-[rgba(245,222,184,0.14)] bg-[#1c1611]/92 text-[#f5efe6] backdrop-blur-xl",
+    hint: "border border-[rgba(245,228,192,0.15)] bg-[#211b12]/68 text-[#f2e9dc]/82 backdrop-blur-md",
+    loadingOverlay: "bg-[#241e14]/82 text-[#eee4d2]/82",
+    sidePanel: "border-[rgba(245,228,192,0.15)] bg-[#231d14]/92 text-[#f5efe6] backdrop-blur-xl",
     sideHeading: "text-[#faf4ea]",
-    input: "border-[rgba(245,222,184,0.18)] bg-black/25 text-white placeholder:text-white/45 focus:border-amber-200/60 focus:outline-none",
-    listItemIdle: "bg-black/20 text-[#e9dfd0]/80 hover:bg-amber-100/10",
+    input: "border-[rgba(245,228,192,0.18)] bg-black/25 text-white placeholder:text-white/45 focus:border-amber-200/60 focus:outline-none",
+    listItemIdle: "bg-black/20 text-[#eee4d2]/80 hover:bg-amber-100/10",
     listItemActive: "bg-amber-100/15 text-white",
     matchPage: "text-amber-200",
     outlineBtn: "text-[#f2e9dc]/85 hover:bg-amber-100/10",
@@ -1201,7 +1207,10 @@ export default function PrivatePdfReaderModal({
       aria-modal="true"
       aria-label={`Private PDF reader: ${bookTitle}`}
       onKeyDown={handleDialogKeyDown}
-      className={`fixed inset-0 z-[var(--z-reader)] flex h-dvh w-screen flex-col overflow-hidden transition-colors duration-200 ${chrome.shell}`}
+      data-library-folio={deskSurface ? "" : undefined}
+      className={`fixed inset-0 z-[var(--z-reader)] flex h-dvh w-screen flex-col overflow-hidden transition-[opacity,background-color] duration-300 ease-out motion-reduce:transition-none ${
+        entranceRevealed ? "opacity-100" : "opacity-0 pointer-events-none"
+      } ${chrome.shell}`}
     >
       <header className={`relative flex min-h-12 shrink-0 flex-nowrap items-center justify-between gap-2 border-b px-2 py-1.5 sm:px-4 max-lg:[&_button]:min-h-10 max-lg:[&_button]:min-w-10 ${chrome.bar}`}>
         <div className="min-w-0 flex-1 lg:max-w-[170px] xl:max-w-[260px]">
@@ -1482,12 +1491,12 @@ export default function PrivatePdfReaderModal({
             disabled={closingFlush}
             onClick={() => requestClose()}
             aria-label="Close reader"
-            title="Return to reading desk"
+            title="Return to your seat"
             className={`inline-flex items-center gap-1.5 rounded-lg border border-[rgba(245,222,184,0.16)] bg-amber-100/8 px-2 py-1 text-xs font-medium transition disabled:opacity-40 ${chrome.btnText}`}
           >
             <X className="h-3.5 w-3.5 sm:hidden" aria-hidden="true" />
             <ChevronLeft className="hidden h-3.5 w-3.5 sm:block" aria-hidden="true" />
-            <span className="hidden sm:inline">Desk</span>
+            <span className="hidden sm:inline">Seat</span>
           </button>
         </div>
       </header>

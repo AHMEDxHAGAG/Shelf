@@ -10,8 +10,10 @@ import type { PresenceEntry } from "./useRoomPresence";
 type Member = components["schemas"]["Member"];
 
 export interface LiveLibraryCanvasHandle {
-  goToPreset: (presetId: string) => void;
-  focusBay: (bayId: string, rowId?: string) => void;
+  walkAround: (faceAisle?: boolean) => void;
+  useSeat: () => boolean;
+  goToStairs: () => void;
+  focusBay: (bayId: string, rowId?: string, immediate?: boolean) => void;
   focusBook: (placement: BookPlacement) => void;
   focusReader: (userId: string) => boolean;
   setFocusedBook: (bookId: string | null) => void;
@@ -28,6 +30,10 @@ export interface LiveLibraryCanvasProps {
   scopeKey: string;
   roster: PresenceEntry[];
   player: Player;
+  carriedBookId?: string;
+  footsteps: boolean;
+  onWalk: () => void;
+  onSeatAvailable: (available: boolean) => void;
   onPose?: (pose: RoomPose) => void;
   onStand: () => void;
   membersById: Readonly<Record<string, Member>>;
@@ -44,6 +50,7 @@ export interface LiveLibraryCanvasProps {
   onSelectBook: (bookId: string, rect: { left: number; top: number; width: number; height: number } | null) => void;
   onSelectReader: (userId: string) => void;
   onInteractiveAction: (action: InteractiveVolume["action"], volumeId: string) => void;
+  onDeskReady?: (surface: import("./deskTransition").DeskSurface) => void;
   onReady: () => void;
   onError: (message: string) => void;
   onContextLost: (permanent: boolean) => void;
@@ -69,8 +76,10 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
     useImperativeHandle(
       ref,
       () => ({
-        goToPreset: (presetId) => controllerRef.current?.goToPreset(presetId),
-        focusBay: (bayId, rowId) => controllerRef.current?.focusBay(bayId, rowId),
+        walkAround: (faceAisle) => controllerRef.current?.walkAround(faceAisle),
+        goToStairs: () => controllerRef.current?.goToStairs(),
+        useSeat: () => controllerRef.current?.useSeat() ?? false,
+        focusBay: (bayId, rowId, immediate) => controllerRef.current?.focusBay(bayId, rowId, immediate),
         focusBook: (placement) => controllerRef.current?.focusBook(placement),
         focusReader: (userId) => controllerRef.current?.focusReader(userId) ?? false,
         setFocusedBook: (bookId) => controllerRef.current?.setFocusedBook(bookId),
@@ -93,6 +102,8 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
       try {
         controller = new LibrarySceneController(container, props.manifest, {
           onPose: pose => callbacksRef.current.onPose?.(pose),
+          onWalk: () => callbacksRef.current.onWalk(),
+          onSeatAvailable: available => callbacksRef.current.onSeatAvailable(available),
           onStand: () => callbacksRef.current.onStand(),
           onSelectBay: (bayId) => callbacksRef.current.onSelectBay(bayId),
           onHoverBook: (bookId) => callbacksRef.current.onHoverBook(bookId),
@@ -100,6 +111,7 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
           onSelectBook: (bookId, rect) => callbacksRef.current.onSelectBook(bookId, rect),
           onSelectReader: (userId) => callbacksRef.current.onSelectReader(userId),
           onInteractiveAction: (action, vol) => callbacksRef.current.onInteractiveAction(action, vol),
+          onDeskReady: surface => callbacksRef.current.onDeskReady?.(surface),
           onReady: () => callbacksRef.current.onReady(),
           onError: (msg) => callbacksRef.current.onError(msg),
           onContextLost: (perm) => callbacksRef.current.onContextLost(perm),
@@ -125,6 +137,10 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
     }, [props.layout, props.matchingBookIds, props.section]);
 
     useEffect(() => {
+      controllerRef.current?.setCarriedBook(props.carriedBookId ? props.layout.byBookId.get(props.carriedBookId) : undefined);
+    }, [props.carriedBookId, props.layout]);
+
+    useEffect(() => {
       controllerRef.current?.updatePresence(props.scopeKey, props.roster, props.membersById, props.player);
     }, [props.membersById, props.roster, props.scopeKey, props.player]);
 
@@ -135,6 +151,10 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
     useEffect(() => {
       controllerRef.current?.setFocusedBook(props.focusedBookId);
     }, [props.focusedBookId]);
+
+    useEffect(() => {
+      controllerRef.current?.setFootsteps?.(props.footsteps);
+    }, [props.footsteps, props.manifest]);
 
     useEffect(() => {
       controllerRef.current?.setPaused(props.paused);

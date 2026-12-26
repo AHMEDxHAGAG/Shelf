@@ -14,27 +14,21 @@ export function isEditableTarget(target: EventTarget | null): boolean {
 export function hasKeyboardOverlay(includeSheets = true): boolean {
   return Boolean(document.querySelector(
     'dialog[open], [aria-modal="true"], [role="listbox"], [role="menu"]' +
-      (includeSheets ? ', .library-sheet, .library-chat' : ''),
+      (includeSheets ? ', .library-sheet:not([data-library-bay]), .library-chat-panel' : ''),
   ));
 }
 
 export interface GlobalShortcutHandlers {
   enabled: boolean;
   browsing: boolean;
-  canAddBooks: boolean;
   onFocusSearch: () => void;
-  onToggleView: () => void;
-  onAddBook: () => void;
   onToggleHelp: () => void;
 }
 
 export function useGlobalShortcuts({
   enabled,
   browsing,
-  canAddBooks,
   onFocusSearch,
-  onToggleView,
-  onAddBook,
   onToggleHelp,
 }: GlobalShortcutHandlers) {
   useEffect(() => {
@@ -66,16 +60,10 @@ export function useGlobalShortcuts({
       if (key === "/" && !event.shiftKey) {
         event.preventDefault();
         onFocusSearch();
-      } else if (lower === "v" && !event.shiftKey) {
-        event.preventDefault();
-        onToggleView();
-      } else if (lower === "a" && !event.shiftKey && canAddBooks) {
-        event.preventDefault();
-        onAddBook();
       }
     }
 
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [enabled, browsing, canAddBooks, onFocusSearch, onToggleView, onAddBook, onToggleHelp]);
+  }, [enabled, browsing, onFocusSearch, onToggleHelp]);
 }

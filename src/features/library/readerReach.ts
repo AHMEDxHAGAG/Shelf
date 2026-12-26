@@ -15,7 +15,7 @@ export function standYaw(stand: StandAnchor) {
 // validated anchor. Aim above the board, just outside the spine surface.
 export function reachTarget(stand: StandAnchor, books: readonly BookPlacement[]) {
   let best: THREE.Vector3 | null = null;
-  let distance = 0.79;
+  let distance = 1.05;
   for (const book of books) {
     if (book.address.bayId !== stand.bay_id) continue;
     const point = new THREE.Vector3()
@@ -46,6 +46,7 @@ export function bindReach(model: THREE.Object3D) {
   const rig = model.getObjectByName("ShelfReader");
   if (!rig) throw new Error("Missing ShelfReader rig");
   const arms = new THREE.Group();
+  arms.name = "ReaderArms";
   const pivot = new THREE.Group();
   pivot.position.copy(shoulder);
   const offset = new THREE.Group();

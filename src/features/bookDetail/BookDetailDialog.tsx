@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Circle,
   Eye,
+  Library,
   ListOrdered,
   MessageSquare,
   MoreHorizontal,
@@ -75,6 +76,7 @@ export type ChapterPositionMode = "current" | "finished" | "reset";
 
 export interface BookDetailDialogProps {
   inLibrary?: boolean;
+  onOpenShelf?: () => void;
   open: boolean;
   onClose: () => void;
   book: Book | null;
@@ -715,6 +717,7 @@ function AddEditionModal({ open, onClose, spaceId, bookId, onCreated }: AddEditi
 
 export function BookDetailDialog({
   inLibrary,
+  onOpenShelf,
   open,
   onClose,
   book,
@@ -1768,6 +1771,7 @@ export function BookDetailDialog({
 
   const pdfPanel = spaceId && book && edition ? (
     <PrivatePdfPanel
+      inLibrary={inLibrary}
       spaceId={spaceId}
       bookId={book.id}
       editionId={edition.id}
@@ -1840,14 +1844,26 @@ export function BookDetailDialog({
             inLibrary && "library-glass-bar pointer-events-auto",
           )}>
             {inLibrary ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={onClose}
-                className="min-h-8 shrink-0"
-              >
-                <ArrowLeft size={15} aria-hidden="true" /> Stand up
-              </Button>
+              <>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={onClose}
+                  className="min-h-8 shrink-0"
+                >
+                  <ArrowLeft size={15} aria-hidden="true" /> Stand up
+                </Button>
+                {onOpenShelf ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={onOpenShelf}
+                    className="min-h-8 shrink-0"
+                  >
+                    <Library size={14} aria-hidden="true" /> Shelf
+                  </Button>
+                ) : null}
+              </>
             ) : (
               <Button
                 variant="ghost"
@@ -1859,16 +1875,19 @@ export function BookDetailDialog({
               </Button>
             )}
             {inLibrary ? (
-              <span className="hidden items-center gap-1.5 pr-1 text-xs font-medium text-muted sm:inline-flex">
-                <span
-                  aria-hidden="true"
-                  className="h-1.5 w-1.5 rounded-full bg-accent"
-                />
-                <span>Seated at the reading desk</span>
-              </span>
+              <>
+                <span aria-hidden="true" className="hidden h-3.5 w-px bg-line/80 sm:block" />
+                <span className="hidden items-center gap-1.5 pr-1 text-xs font-medium text-muted sm:inline-flex">
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 rounded-full bg-accent"
+                  />
+                  <span>Seated in the library</span>
+                </span>
+              </>
             ) : null}
           </div>
-          {book && edition ? (
+          {book && edition && (sortedChapters.length > 0 || edition.pages) ? (
             <div
               className={cx(
                 "flex items-center gap-2 text-xs text-muted tabular-nums",

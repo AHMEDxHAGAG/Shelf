@@ -17,7 +17,7 @@ const standUpSpy = vi.fn(() => true);
 // Exercise the real HUD/reader boundary without needing WebGL in jsdom.
 vi.mock("@/features/library/sceneController", () => ({
   LibrarySceneController: class {
-    constructor(_host: HTMLElement, _manifest: RoomManifest, callbacks: { onReady: () => void; onPose?: (pose: { x: number; z: number; yaw: number; zone: "stacks" | "desks" | "lounge"; seat?: number }) => void }) {
+    constructor(_host: HTMLElement, _manifest: RoomManifest, private callbacks: { onReady: () => void; onWalk?: () => void; onPose?: (pose: { x: number; z: number; yaw: number; zone: "stacks" | "desks" | "lounge"; seat?: number }) => void }) {
       latestSceneCallbacks = callbacks;
       callbacks.onReady();
     }
@@ -29,7 +29,8 @@ vi.mock("@/features/library/sceneController", () => ({
     standUp() { return standUpSpy(); }
     updatePresence() {}
     updateCatalog() {}
-    goToPreset() {}
+    walkAround() { this.callbacks.onWalk?.(); }
+    setCarriedBook() {}
     focusBook() {}
     focusBay() {}
     dispose() {}
@@ -92,7 +93,22 @@ describe("buildLibraryCatalogLayout", () => {
     expect(layout.byBookId.get("target-" + (capacity - 1))?.address.bayId).toBe("rear_bay_5");
     expect(layout.byAddress.size).toBe(capacity + 2);
   });
-  it("handles 0, 1, 2 books cleanly starting in the first lit lower bay at eye level", () => {
+  it("fills an explicitly selected lower row before spilling into another row", () => {
+    const bay = realManifest.bays[1]!;
+    const row = bay.rows[2]!;
+    const cards = Array.from({ length: row.nominal_capacity + 1 }, (_, i) => ({
+      ...makeCard(String(i), "Volume"), shelf_bay_id: bay.id, shelf_row_id: row.id,
+    }));
+    const layout = buildLibraryCatalogLayout(cards, realManifest);
+    cards.slice(0, -1).forEach((card, slotIndex) => {
+      expect(layout.byBookId.get(card.id)?.address).toMatchObject({ bayId: bay.id, rowId: row.id, slotIndex });
+    });
+    const overflow = layout.byBookId.get(cards.at(-1)!.id)!.address;
+    expect(overflow.bayId).toBe(bay.id);
+    expect(overflow.rowId).not.toBe(row.id);
+  });
+
+  it("handles 0, 1, 2 books cleanly filling Row 1 sequentially with portrait hardcover proportions", () => {
     const empty = buildLibraryCatalogLayout([], realManifest);
     expect(empty.totalBooks).toBe(0);
     expect(empty.sectionsCount).toBe(1);
@@ -104,8 +120,9 @@ describe("buildLibraryCatalogLayout", () => {
     const p1 = one.byBookId.get("b-1")!;
     expect(p1.address.section).toBe(0);
     expect(p1.address.bayId).toBe("rear_bay_1");
-    expect(p1.address.rowIndex).toBe(3); // eye-level row fills first
+    expect(p1.address.rowIndex).toBe(4); // Row 1 (topmost shelf) fills first sequentially
     expect(p1.address.slotIndex).toBe(0);
+    expect(p1.depth / p1.height).toBeLessThanOrEqual(0.72);
     expect(one.byAddress.get(p1.address.addressKey)?.bookId).toBe("b-1");
 
     const two = buildLibraryCatalogLayout(
@@ -113,12 +130,12 @@ describe("buildLibraryCatalogLayout", () => {
       realManifest,
     );
     expect(two.totalBooks).toBe(2);
-    // Appending a book leaves b-1 in the exact same physical slot!
+    // Appending a book leaves b-1 in the exact same physical slot and places b-2 beside it on Row 1!
     expect(two.byBookId.get("b-1")?.address).toEqual(p1.address);
     const p2 = two.byBookId.get("b-2")!;
     expect(p2.address.bayId).toBe("rear_bay_1");
-    expect(p2.address.rowIndex).toBe(2);
-    expect(p2.address.slotIndex).toBe(0);
+    expect(p2.address.rowIndex).toBe(4);
+    expect(p2.address.slotIndex).toBe(1);
   });
 
   it("handles last slot of row, next row, next bay, last available slot, and capacity + 1 overflow", () => {
@@ -137,15 +154,16 @@ describe("buildLibraryCatalogLayout", () => {
     expect(layout.byBookId.size).toBe(totalRoomCap + 1);
     expect(layout.byAddress.size).toBe(totalRoomCap + 1);
 
-    // Last slot of first row
-    const lastInRow0 = layout.byBookId.get(`book-${(firstRowCap - 1) * firstBay.rows.length}`)!;
+    // Last slot of Row 1 (filled sequentially before spilling to Row 2)
+    const lastInRow0 = layout.byBookId.get(`book-${firstRowCap - 1}`)!;
     expect(lastInRow0.address.bayId).toBe("rear_bay_1");
+    expect(lastInRow0.address.rowIndex).toBe(4);
     expect(lastInRow0.address.slotIndex).toBe(firstRowCap - 1);
 
-    // First slot of next row
-    const firstInRow1 = layout.byBookId.get(`book-1`)!;
+    // First slot of Row 2 after Row 1 is full
+    const firstInRow1 = layout.byBookId.get(`book-${firstRowCap}`)!;
     expect(firstInRow1.address.bayId).toBe("rear_bay_1");
-    expect(firstInRow1.address.rowIndex).toBe(2); // second eye-level row
+    expect(firstInRow1.address.rowIndex).toBe(3);
     expect(firstInRow1.address.slotIndex).toBe(0);
 
     // First slot of next bay
@@ -238,7 +256,7 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     max_members: 20,
   };
 
-  it("renders space name once, presence/member count, Find & People sheets, and Read here toggle", async () => {
+  it("opens the shelf panel, keeps chat open after send, and opens a carried book only after sitting", async () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as WebGL2RenderingContext);
     const sendMessage = vi.fn().mockResolvedValue(true);
     const startManualReading = vi.fn();
@@ -288,8 +306,6 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
             retry: vi.fn(),
           }}
           browsing={!reading}
-          indexView={false}
-          onViewChange={vi.fn()}
           headingRef={{ current: null }}
           searchInputRef={{ current: null }}
           query=""
@@ -362,59 +378,76 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
         />
       </>;
     }
+    localStorage.removeItem("shelf.guide.v1.u1");
     const view = render(<Workspace catalog={books} />);
-    await screen.findByText("Library overview");
+    fireEvent.click(await screen.findByText("Skip guide"));
+    expect(localStorage.getItem("shelf.guide.v1.u1")).toBe("seen");
+    fireEvent.click(screen.getByRole("button", {name: "Open library guide"}));
+    fireEvent.click(screen.getByRole("button", {name: "Together"}));
+    fireEvent.click(screen.getByRole("button", {name: "Enter the library"}));
+    await screen.findByRole("button", { name: /Focus North Stacks.*Bay 1/i }, { timeout: 5000 });
     fireEvent.click(await screen.findByRole("button", { name: "Chat in this library" }));
     const message = screen.getByRole("textbox", { name: "Message the room" });
     fireEvent.change(message, { target: { value: "Hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(sendMessage).toHaveBeenCalledWith("Hello");
-    await screen.findByRole("button", { name: "Chat in this library" });
+    await waitFor(() => expect(message).toHaveValue(""));
+    fireEvent.change(message, { target: { value: "Next" } });
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(await screen.findByRole("region", { name: "Room chat" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Minimize chat" }));
     fireEvent.click(screen.getByText("Return from book"));
-    const focusFirst = await screen.findByRole("button", { name: /Focus North Stacks.*Bay 1/i });
-    fireEvent.click(focusFirst);
-    fireEvent.keyDown(document.body, { key: "ArrowRight", code: "ArrowRight" });
+    await screen.findByRole("button", { name: /Focus North Stacks.*Bay 1/i });
+    expect(screen.getByRole("button", { name: "Minimize shelf" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Row 3, 0 books" }));
+    expect(screen.getByText("Row 3 is empty")).toBeInTheDocument();
+    expect(document.querySelector("[data-bay-book]")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Row 1, 2 books" }));
+    const firstBook = document.querySelector<HTMLButtonElement>('[data-bay-book="b1"]')!;
+    act(() => firstBook.focus());
     expect(document.activeElement).toHaveAttribute("data-bay-book", "b1");
-    fireEvent.keyDown(document.body, { key: "ArrowDown", code: "ArrowDown" });
+    fireEvent.keyDown(firstBook, { key: "ArrowRight", code: "ArrowRight" });
     expect(document.activeElement).toHaveAttribute("data-bay-book", "b2");
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown", code: "ArrowDown" });
     fireEvent.click(screen.getByRole("button", { name: "Add volume" }));
-    expect(openAdd).toHaveBeenCalledWith(expect.objectContaining({ rowId: "rear_bay_1_r2" }));
-    fireEvent.keyDown(document.body, { key: "ArrowUp", code: "ArrowUp" });
+    expect(openAdd).toHaveBeenCalledWith(expect.objectContaining({ rowId: "rear_bay_1_r3" }));
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp", code: "ArrowUp" });
     expect(document.activeElement).toHaveAttribute("data-bay-book", "b1");
     fireEvent.click(screen.getByRole("button", { name: /Next bay/i }));
     fireEvent.click(screen.getByRole("button", { name: "Add volume" }));
-    expect(openAdd).toHaveBeenCalledWith({ id: "rear_bay_2", label: "North Stacks · Bay 2" });
+    expect(openAdd).toHaveBeenCalledWith({
+      id: "rear_bay_2",
+      label: "North Stacks · Bay 2 · Row 1",
+      rowId: "rear_bay_2_r4",
+    });
     view.rerender(<Workspace catalog={[...books, makeCard("b3", "Remote addition")]} />);
     expect(screen.getByRole("button", { name: /Focus North Stacks.*Bay 2/i })).toBeInTheDocument();
-    // Bay sheet header replaces the X close icon with a single "← Room" button (#205)
-    expect(screen.queryByRole("button", { name: "Close panel" })).toBeNull();
-    const roomButtons = screen.getAllByRole("button", { name: /Back to room|Room/i });
-    expect(roomButtons).toHaveLength(1);
-    fireEvent.click(roomButtons[0]!);
-    expect(screen.getByText("Library overview")).toBeInTheDocument();
-
-    // Escape in Bay view also exits cleanly back to Library overview (#205)
-    fireEvent.click(screen.getByText("Return from book"));
-    fireEvent.click(await screen.findByRole("button", { name: /Focus North Stacks.*Bay 1/i }));
-    expect(screen.getByRole("button", { name: "Back to room" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Minimize shelf" }));
+    expect(screen.queryByRole("button", { name: "Next bay" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Focus North Stacks.*Bay 2/i }));
+    expect(screen.getByRole("button", { name: "Next bay" })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.getByText("Library overview")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Next bay" })).toBeNull();
 
     expect(screen.getByRole("heading", { name: "Hagag" })).toBeInTheDocument();
-    expect(screen.getByText(/2 online · 3\/20 members/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /2 online, 3 of 20 members/i })).toBeInTheDocument();
 
     // Open People sheet and click "Read here"
     fireEvent.click(screen.getByRole("button", { name: /People in library/i }));
     expect(screen.getByText(/In the room now \(2\)/i)).toBeInTheDocument();
     expect(screen.getByText(/Reading · seated/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Read here" }));
-    expect(startManualReading).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Walk in room" }));
+    expect(startManualReading).not.toHaveBeenCalled();
 
     // Open Find sheet and open a book directly into the seated frosted-glass desk overlay
     fireEvent.click(screen.getByRole("button", { name: "Find a book" }));
-    expect(screen.getAllByText("The Left Hand of Darkness").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("The Left Hand of Darkness")).toBeInTheDocument();
     const openButtons = screen.getAllByRole("button", { name: "Open" });
     fireEvent.click(openButtons[0]!);
+    expect(onSelectBook).not.toHaveBeenCalled();
+    expect(screen.getByRole("region", { name: "Held book" })).toBeInTheDocument();
+    const seatPose = { x: 4.3, z: 2.8, yaw: 0, zone: "desks" as const, seat: 0 };
+    act(() => latestSceneCallbacks?.onPose?.(seatPose));
     expect(onSelectBook).toHaveBeenCalledWith("b1", null);
     expect(screen.getByTestId("library-desk-overlay")).toBeInTheDocument();
     expect(screen.getByText("Chapter controls for b1")).toBeInTheDocument();
@@ -424,8 +457,11 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     fireEvent.click(screen.getByRole("button", { name: "Stand up" }));
     expect(stopManualReading).toHaveBeenCalledTimes(1);
 
-    // Resume reading preserves the reader's current chapter target into the seated desk
+    act(() => latestSceneCallbacks?.onPose?.({ ...seatPose, seat: undefined }));
+    fireEvent.click(screen.getByRole("button", { name: "Put book back" }));
+    // Resume reading keeps the current chapter when the player sits.
     fireEvent.click(screen.getByRole("button", { name: /Resume reading/i }));
+    act(() => latestSceneCallbacks?.onPose?.(seatPose));
     expect(onSelectBook).toHaveBeenLastCalledWith("b1", { bookId: "b1", chapterId: "ch-3" });
     expect(screen.getByTestId("library-desk-overlay")).toBeInTheDocument();
 
@@ -434,6 +470,7 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     expect(screen.queryByTestId("library-desk-overlay")).toBeNull();
     expect(stopManualReading).toHaveBeenCalledTimes(2);
 
+    fireEvent.click(screen.getByRole("button", { name: "Put book back" }));
     // Sitting down without an open book shows the frosted-glass prompt and moves to Bay 1 (#206)
     standUpSpy.mockClear();
     act(() => {
@@ -444,8 +481,8 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     fireEvent.click(screen.getByRole("button", { name: /Select a book/i }));
     expect(standUpSpy).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("library-seated-prompt")).toBeNull();
-    expect(screen.getByRole("button", { name: "Back to room" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Back to room" }));
+    expect(screen.getByRole("button", { name: "Minimize shelf" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Minimize shelf" }));
   });
 
   it("uses design tokens and valid loaded font weights in library.css and shelf3d.css (#169)", () => {
@@ -459,14 +496,13 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     expect(libraryCss).toContain("--library-radius-surface: 0.75rem");
   });
 
-  it("shows empty-room fallback when WebGL is unavailable and keeps saved view preference on Open Index", async () => {
+  it("shows empty-room fallback when WebGL is unavailable and offers catalog search", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
       json: async () => rawManifest,
     } as Response);
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
 
-    const onViewChange = vi.fn();
     render(
       <LiveLibraryView
         space={{
@@ -509,8 +545,6 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
           retry: vi.fn(),
         }}
         browsing
-        indexView={false}
-        onViewChange={onViewChange}
         headingRef={{ current: null }}
         searchInputRef={{ current: null }}
         query=""
@@ -576,8 +610,8 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
       { timeout: 5000 },
     );
     expect(screen.getByRole("button", { name: /Retry library/i })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Open Index/i }));
-    expect(onViewChange).toHaveBeenCalledWith("index", { persist: false });
+    fireEvent.click(screen.getByRole("button", { name: "Browse catalog" }));
+    expect(screen.getByRole("searchbox", { name: "Search shelf" })).toBeInTheDocument();
   });
 });
 

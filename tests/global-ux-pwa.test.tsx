@@ -381,20 +381,15 @@ describe("URL panel state and browser Back", () => {
 });
 
 describe("Global keyboard shortcuts", () => {
-  it("handles /, Cmd/Ctrl+K, v, a, and ?, and ignores editable targets", () => {
+  it("handles /, Cmd/Ctrl+K, and ?, and ignores editable targets", () => {
     const onFocusSearch = vi.fn();
-    const onToggleView = vi.fn();
-    const onAddBook = vi.fn();
     const onToggleHelp = vi.fn();
 
-    function Harness({ canAddBooks = true }: { canAddBooks?: boolean }) {
+    function Harness() {
       useGlobalShortcuts({
         enabled: true,
         browsing: true,
-        canAddBooks,
         onFocusSearch,
-        onToggleView,
-        onAddBook,
         onToggleHelp,
       });
       return (
@@ -409,7 +404,7 @@ describe("Global keyboard shortcuts", () => {
       );
     }
 
-    const { rerender } = render(<Harness canAddBooks />);
+    render(<Harness />);
 
     fireEvent.keyDown(document.body, { key: "/" });
     expect(onFocusSearch).toHaveBeenCalledTimes(1);
@@ -420,11 +415,6 @@ describe("Global keyboard shortcuts", () => {
     fireEvent.keyDown(document.body, { key: "k", metaKey: true });
     expect(onFocusSearch).toHaveBeenCalledTimes(3);
 
-    fireEvent.keyDown(document.body, { key: "v" });
-    expect(onToggleView).toHaveBeenCalledTimes(1);
-
-    fireEvent.keyDown(document.body, { key: "a" });
-    expect(onAddBook).toHaveBeenCalledTimes(1);
 
     fireEvent.keyDown(document.body, { key: "?", shiftKey: true });
     expect(onToggleHelp).toHaveBeenCalledTimes(1);
@@ -453,19 +443,12 @@ describe("Global keyboard shortcuts", () => {
       fireEvent.keyDown(el, { key: "?", shiftKey: true });
     }
     expect(onFocusSearch).toHaveBeenCalledTimes(3);
-    expect(onToggleView).toHaveBeenCalledTimes(1);
-    expect(onAddBook).toHaveBeenCalledTimes(1);
     expect(onToggleHelp).toHaveBeenCalledTimes(1);
-
-    // 'a' is ignored when user lacks canAddBooks
-    rerender(<Harness canAddBooks={false} />);
-    fireEvent.keyDown(document.body, { key: "a" });
-    expect(onAddBook).toHaveBeenCalledTimes(1);
   });
 
   it("renders ShortcutsDialog and closes on Escape", () => {
     const onClose = vi.fn();
-    render(<ShortcutsDialog open onClose={onClose} canAddBooks />);
+    render(<ShortcutsDialog open onClose={onClose} />);
     expect(screen.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeInTheDocument();
     expect(screen.getByText("Focus shelf search")).toBeInTheDocument();
     expect(screen.getByText("Check or uncheck a range of chapters")).toBeInTheDocument();

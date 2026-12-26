@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { hasKeyboardOverlay, isEditableTarget } from "@/features/shortcuts/useGlobalShortcuts";
-import { RoomWalk, movementKeys, type RoomPose } from "./navigation";
+import { RoomWalk, landing, stairAxes, movementKeys, type Point, type RoomPose } from "./navigation";
 import type { RoomManifest, SeatAnchor } from "./manifest";
 import type { LibraryReaderManager } from "./readerManager";
 import type { PresenceEntry } from "./useRoomPresence";
@@ -11,6 +11,7 @@ export interface Player {
   reading: boolean;
   firstPerson: boolean;
   pdfReading?: boolean;
+  carrying?: boolean;
   serverTime: string | null;
 }
 
@@ -19,6 +20,8 @@ interface Actions {
   sync: () => void;
   bayFocused?: () => boolean;
   walkView: () => void;
+  climb?: (x: number, upper: boolean) => void;
+  footstep?: (soft: boolean) => void;
   readView: (seat: SeatAnchor | null) => void;
   stand: () => void;
 }
@@ -28,9 +31,12 @@ export class RoomControls {
   private walk?: RoomWalk;
   private keys = new Set<string>();
   private blocked = false;
-  private prompt = document.createElement("button");
   private bubbles = new Map<string, HTMLDivElement>();
+  otherPoses: RoomPose[] = [];
   private busy = new Set<number>();
+  private pendingSpawn?: { point: Point; yaw: number; upper: boolean };
+  private stairTarget?: number;
+  private stride = 0;
 
   constructor(
     private host: HTMLElement,
@@ -38,12 +44,7 @@ export class RoomControls {
     private readers: LibraryReaderManager,
     private actions: Actions,
   ) {
-    this.prompt.type = "button";
-    this.prompt.className = "library-seat";
-    this.prompt.hidden = true;
-    this.prompt.onclick = () => this.toggleSeat();
-    host.append(this.prompt);
-    window.addEventListener("keydown", this.down);
+    window.addEventListener("keydown", this.down, true);
     window.addEventListener("keyup", this.up);
     window.addEventListener("blur", this.clear);
     document.addEventListener("focusin", this.focus);
@@ -52,6 +53,7 @@ export class RoomControls {
 
   private clear = () => {
     this.keys.clear();
+    this.stairTarget = undefined;
     this.walk?.cancel();
   };
   private focus = (e: FocusEvent) => {
@@ -71,14 +73,19 @@ export class RoomControls {
       e.ctrlKey ||
       e.isComposing ||
       isEditableTarget(e.target) ||
-      hasKeyboardOverlay()
+      hasKeyboardOverlay(false) ||
+      (e.target instanceof Element && e.target.closest(".library-sheet:not([data-library-bay]), .library-chat-panel"))
     )
       return;
-    if (e.code.startsWith("Arrow") && this.actions.bayFocused?.()) return;
+    if (e.code.startsWith("Arrow") && this.actions.bayFocused?.() &&
+      e.target instanceof Element && e.target.closest("[data-bay-book], [data-library-bay]")) return;
     if (movementKeys.has(e.code)) {
       e.preventDefault();
+      // Repeats from a held movement key must not pop us out of a chair
+      // after E, or restart walking after closing chat or switching tabs.
+      if (e.repeat) return;
       if (!this.keys.size) {
-        if (this.walk.pose.seat !== undefined) this.toggleSeat();
+        if (this.walk.pose.seat !== undefined) this.useSeat();
         this.actions.walkView();
       }
       this.keys.add(e.code);
@@ -86,7 +93,11 @@ export class RoomControls {
       !e.repeat &&
       (e.code === "KeyE" || (e.key === "Escape" && this.walk.pose.seat !== undefined))
     ) {
-      if (this.toggleSeat()) e.preventDefault();
+      const stairs = this.nearStairs;
+      if (stairs !== undefined && e.code === "KeyE") {
+        this.takeStairs(stairs);
+        e.preventDefault();
+      } else if (this.useSeat()) e.preventDefault();
     }
   };
 
@@ -99,12 +110,12 @@ export class RoomControls {
     const current = currentSeat !== undefined
       ? this.room.seats.find((s) => s.slot === currentSeat)
       : undefined;
-    if (current && current.kind === "windsor" && !this.busy.has(current.slot)) {
+    if (current && !this.busy.has(current.slot)) {
       return current;
     }
     return (
       this.room.seats.find((s) => s.kind === "windsor" && !this.busy.has(s.slot)) ??
-      this.room.seats.find((s) => s.kind === "windsor") ??
+      this.room.seats.find((s) => !this.busy.has(s.slot)) ??
       this.room.seats[0]!
     );
   }
@@ -115,13 +126,20 @@ export class RoomControls {
     if (player.slot == null) this.walk = undefined;
     else if (prev?.id !== player.id || prev.slot !== player.slot) {
       this.walk = new RoomWalk(this.room, player.slot);
-      this.actions.publish(this.walk.pose);
+      if (this.pendingSpawn) {
+        this.walk.spawnNear(this.pendingSpawn.point, this.pendingSpawn.yaw, this.pendingSpawn.upper);
+        this.pendingSpawn = undefined;
+      }
+      this.publishPose();
     }
     const walk = this.walk;
     const prevSeat = walk?.pose.seat;
+    if (prev && prev.carrying !== player.carrying && walk) this.publishPose();
     this.busy.clear();
+    this.otherPoses = [];
     for (const entry of roster) {
       if (entry.user_id === player.id) continue;
+      if (entry.pose) this.otherPoses.push(entry.pose);
       const slot = entry.pose?.seat ?? (entry.state === "reading" ? entry.slot : null);
       if (slot != null) this.busy.add(slot);
     }
@@ -130,11 +148,8 @@ export class RoomControls {
       : undefined;
     const needDeskSeat =
       player.firstPerson &&
-      (!prev?.firstPerson ||
-        !currentSeatObj ||
-        currentSeatObj.kind !== "windsor" ||
-        this.busy.has(currentSeatObj.slot));
-    if (walk && (needDeskSeat || (player.reading && (!prev?.reading || walk.pose.seat === undefined)))) {
+      !currentSeatObj;
+    if (walk && (needDeskSeat || (player.reading && walk.pose.seat === undefined))) {
       this.clear();
       const seat = player.firstPerson
         ? this.pickDeskSeat(walk.pose.seat)
@@ -142,10 +157,10 @@ export class RoomControls {
             ? currentSeatObj
             : this.pickDeskSeat(walk.pose.seat));
       walk.sit(seat);
-      this.actions.publish(walk.pose);
+      this.publishPose();
     } else if (walk && !player.reading && prev?.reading) {
       walk.stand();
-      this.actions.publish(walk.pose);
+      this.publishPose();
     }
     // When two clients claim the same chair before a poll, the lower
     // member slot wins. Follow the resolved seat in first person as well.
@@ -166,7 +181,7 @@ export class RoomControls {
         ? this.pickDeskSeat()
         : (this.room.seats.find((seat) => !this.busy.has(seat.slot)) ?? this.pickDeskSeat());
       if (player.reading) walk.sit(alternate);
-      this.actions.publish(walk.pose);
+      this.publishPose();
     }
     const seatMovedInFirstPerson =
       player.firstPerson && Boolean(prev?.firstPerson) && walk?.pose.seat !== prevSeat;
@@ -176,13 +191,12 @@ export class RoomControls {
       seatMovedInFirstPerson
     ) {
       this.clear();
-      this.actions.readView(
-        player.firstPerson ? this.pickDeskSeat(walk?.pose.seat) : null,
-      );
+      const seated = this.room.seats.find(seat => seat.slot === walk?.pose.seat);
+      this.actions.readView(player.firstPerson ? seated ?? this.pickDeskSeat() : null);
     }
     const active = new Set<string>();
     for (const entry of roster) {
-      if (!entry.message || !entry.message_until || entry.state === "reading" || player.firstPerson) continue;
+      if (!entry.message || !entry.message_until || entry.state === "reading" || entry.user_id === player.id || player.firstPerson) continue;
       const ms = Date.parse(entry.message_until) - Date.parse(player.serverTime ?? "");
       if (!(ms > 0)) continue;
       active.add(entry.user_id);
@@ -207,22 +221,91 @@ export class RoomControls {
     // Never feed delayed server samples back into the local controls.
     return roster.map((e) =>
       e.user_id === player.id && walk
-        ? { ...e, pose: walk.pose, state: player.reading ? ("reading" as const) : ("browsing" as const) }
+        ? { ...e, pose: this.publishedPose(walk.pose), state: player.reading ? ("reading" as const) : ("browsing" as const) }
         : e,
     );
   }
 
-  private toggleSeat() {
+  turn(yaw: number) {
+    if (!this.walk || !this.player || this.walk.pose.seat !== undefined || this.walk.pose.yaw === yaw) return;
+    this.walk.pose = { ...this.walk.pose, yaw };
+    this.readers.move(this.player.id, this.publishedPose(this.walk.pose));
+    this.publishPose();
+  }
+
+  get pose() { return this.walk?.pose; }
+
+  get deskBearing() {
+    const walk = this.walk;
+    const seat = walk?.nearest(this.busy, false, Infinity);
+    if (!walk || !seat) return undefined;
+    return Math.atan2(seat.position[0] - walk.pose.x, seat.position[2] - walk.pose.z);
+  }
+
+  get canSit() {
+    return this.walk?.pose.seat === undefined && Boolean(this.walk?.nearest(this.busy));
+  }
+
+  get availableSeats() {
+    return this.room.seats.filter(s => !this.busy.has(s.slot) && (s.floor_y > 2) === this.walk?.upstairs);
+  }
+
+  get nearStairs() {
+    const walk = this.walk;
+    if (!walk || walk.pose.seat !== undefined) return;
+    return stairAxes.find(x => Math.hypot(x - walk.pose.x, landing(x, walk.upstairs).z - walk.pose.z) < 1);
+  }
+
+  takeStairs(x: number) {
+    const walk = this.walk;
+    if (!walk || this.blocked || this.player?.firstPerson || !stairAxes.includes(x)) return;
+    this.clear();
+    walk.stand();
+    this.actions.walkView();
+    if (this.nearStairs !== x) {
+      this.stairTarget = x;
+      walk.walkTo(landing(x, walk.upstairs));
+      return;
+    }
+    const upper = !walk.upstairs;
+    this.spawnAtShelf(landing(x, upper), upper ? Math.PI / 2 : 0, upper);
+    this.actions.climb?.(x, upper);
+    this.actions.sync();
+  }
+
+  spawnAtShelf(point: Point, yaw: number, upper = false) {
+    if (!this.walk) {
+      this.pendingSpawn = { point, yaw, upper };
+      return;
+    }
+    this.clear();
+    this.walk.spawnNear(point, yaw, upper);
+    this.readers.move(this.player!.id, this.publishedPose(this.walk.pose));
+    this.publishPose();
+  }
+
+  private publishedPose(pose: RoomPose): RoomPose {
+    return this.player?.carrying && pose.seat === undefined ? { ...pose, carrying: true } : pose;
+  }
+
+  private publishPose() {
+    if (this.walk) this.actions.publish(this.publishedPose(this.walk.pose));
+  }
+
+  useSeat() {
     const walk = this.walk;
     if (!walk || this.blocked || this.player?.firstPerson) return false;
     const near = walk.nearest(this.busy);
     if (walk.pose.seat !== undefined) {
       walk.stand();
       if (this.player?.reading) this.actions.stand();
-    } else if (near) walk.sit(near);
+    } else if (near) {
+      this.actions.walkView();
+      walk.sit(near);
+    }
     else return false;
     this.keys.clear();
-    this.actions.publish(walk.pose);
+    this.publishPose();
     this.actions.sync();
     return true;
   }
@@ -233,24 +316,43 @@ export class RoomControls {
     walk.stand();
     if (this.player?.reading) this.actions.stand();
     this.keys.clear();
-    this.actions.publish(walk.pose);
+    this.publishPose();
     this.actions.sync();
     return true;
   }
 
   tap(point: THREE.Vector3) {
     if (!this.walk || this.player?.firstPerson || this.blocked) return;
-    if (this.walk.pose.seat !== undefined) this.toggleSeat();
+    if (this.walk.pose.seat !== undefined) this.useSeat();
+    this.stairTarget = undefined;
     this.walk.walkTo(point);
     this.actions.walkView();
   }
 
   step(camera: THREE.Camera, dt: number) {
     if (!this.walk || !this.player || this.blocked || this.player.firstPerson) return;
+    if (this.keys.size) this.stairTarget = undefined;
+    if (this.stairTarget !== undefined && !this.walk.moving) {
+      const target = this.stairTarget;
+      this.stairTarget = undefined;
+      if (this.nearStairs === target) this.takeStairs(target);
+      return;
+    }
+    const before = this.walk.pose;
     const forward = camera.getWorldDirection(new THREE.Vector3());
     if (!this.walk.advance(this.keys, Math.atan2(-forward.x, -forward.z), dt)) return;
-    this.readers.move(this.player.id, this.walk.pose);
-    this.actions.publish(this.walk.pose);
+    const { x, z, zone } = this.walk.pose;
+    this.stride += Math.hypot(x - before.x, z - before.z);
+    if (this.stride >= .72) {
+      this.stride %= .72;
+      this.actions.footstep?.(zone !== "gallery" && ((z < 1.14 && x < 12) ||
+        (z > 1.76 && z < 6.1 && x > 2.8 && x < 13) || (z > 8.8 && x > 4.8 && x < 10.5) ||
+        Math.hypot(x - 16.42, z - 4.3) < 2.08));
+    }
+    // A tap route can curve around furniture without rotating the camera.
+    this.walk.pose.yaw = Math.atan2(forward.x, forward.z);
+    this.readers.move(this.player.id, this.publishedPose(this.walk.pose));
+    this.publishPose();
     return this.walk.pose;
   }
 
@@ -282,33 +384,11 @@ export class RoomControls {
       el.style.top = clampY(el, rawTopPct, padTop);
     };
     for (const [id, el] of this.bubbles) place(el, this.readers.head(id), 128);
-    const walk = this.walk;
-    const seated = walk?.pose.seat !== undefined;
-    const seat = seated ? this.room.seats.find((s) => s.slot === walk.pose.seat) : walk?.nearest(this.busy);
-    const label = seated ? "[E] Stand" : "[E] Sit";
-    if (this.prompt.textContent !== label) this.prompt.textContent = label;
-    // Anchor the button over the chair but keep its lower edge above the
-    // player's projected head, even when approaching from behind the seat.
-    // Hide the redundant floating "[E] Stand" badge while seated without a book
-    // so the cohesive frosted-glass prompt card owns the CTA cleanly.
-    const head = this.player && this.readers.head(this.player.id);
-    if (!seat || !head || this.player?.firstPerson || (seated && !this.player?.reading)) {
-      this.prompt.hidden = true;
-      return;
-    }
-    const point = new THREE.Vector3().fromArray(seat.position);
-    point.y += seated ? 1.58 : 0.95;
-    place(this.prompt, point, 84);
-    head.project(camera);
-    if (!this.prompt.hidden && head.z >= -1 && head.z <= 1) {
-      this.prompt.style.top = clampY(this.prompt, (1 - Math.max(point.y, head.y)) * 50, 84);
-    }
   }
 
   dispose() {
-    this.prompt.remove();
     for (const el of this.bubbles.values()) el.remove();
-    window.removeEventListener("keydown", this.down);
+    window.removeEventListener("keydown", this.down, true);
     window.removeEventListener("keyup", this.up);
     window.removeEventListener("blur", this.clear);
     document.removeEventListener("focusin", this.focus);

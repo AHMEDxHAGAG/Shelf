@@ -1,0 +1,109 @@
+import * as THREE from "three";
+import { stairAxes } from "./navigation";
+import type { RoomControls } from "./roomControls";
+import type { BookPlacement } from "./layout";
+
+// A small set of projected HTML controls keeps the touch area larger than the
+// glyph, without adding a render pass or a text texture for every chair.
+const icons = {
+  chair: "M5 12V5Q5 3 7 3H17Q19 3 19 5V12M4 12H20V16H4ZM6 16V21M18 16V21",
+  book: "M12 6Q8 3 2 4V18Q8 17 12 20Q16 17 22 18V4Q16 3 12 6V20",
+  stairs: "M2 20H9V14H15V8H22M4 11L11 4M4 4H11V11",
+};
+
+export class RoomHints {
+  private buttons: HTMLButtonElement[] = [];
+  constructor(private host: HTMLElement) {}
+
+  update(
+    camera: THREE.Camera,
+    controls: RoomControls,
+    walking: boolean,
+    books: BookPlacement[],
+    pick: (book: BookPlacement) => void,
+    hidden: boolean,
+  ) {
+    const placed: THREE.Vector3[] = [];
+    const pose = controls.pose;
+    const add = (kind: keyof typeof icons, point: THREE.Vector3, label: string, act: () => void) => {
+      point.project(camera);
+      if (Math.abs(point.x) > 0.92 || Math.abs(point.y) > 0.83 || Math.abs(point.z) > 1) return;
+      if (
+        placed.some(
+          (p) =>
+            Math.hypot((p.x - point.x) * this.host.clientWidth, (p.y - point.y) * this.host.clientHeight) <
+            96,
+        )
+      )
+        return;
+      const i = placed.push(point) - 1;
+      let btn = this.buttons[i];
+      if (!btn) {
+        btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "library-marker";
+        this.host.append(btn);
+        this.buttons.push(btn);
+      }
+      if (btn.dataset.kind !== kind) {
+        btn.dataset.kind = kind;
+        btn.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${icons[kind]}"/></svg>`;
+      }
+      btn.hidden = false;
+      btn.style.left = (point.x + 1) * 50 + "%";
+      btn.style.top = (1 - point.y) * 50 + "%";
+      btn.setAttribute("aria-label", label);
+      btn.title = label;
+      btn.onclick = act;
+    };
+    if (!hidden && walking && pose && pose.seat === undefined) {
+      const upper = pose.zone === "gallery";
+      for (const x of stairAxes) {
+        if (Math.hypot(x - pose.x, pose.z) > 8) continue;
+        add(
+          "stairs",
+          new THREE.Vector3(x, upper ? 3.12 : 1.22, upper ? -0.7 : 1.46),
+          upper ? "Go downstairs" : "Go upstairs",
+          () => controls.takeStairs(x),
+        );
+      }
+      const distance = (p: number[]) => Math.hypot(p[0]! - pose.x, p[2]! - pose.z);
+      // Project only markers with a clear sightline past the two tall
+      // lecterns and other players. No triangle raycasts on walking frames.
+      const blocked = (x: number, z: number) => {
+        const dx = x - pose.x,
+          dz = z - pose.z;
+        const behind = (cx: number, cz: number, radius: number) => {
+          const t = ((cx - pose.x) * dx + (cz - pose.z) * dz) / (dx * dx + dz * dz);
+          return t > 0.04 && t < 0.96 && Math.hypot(pose.x + dx * t - cx, pose.z + dz * t - cz) < radius;
+        };
+        return (
+          (!upper && (behind(2.96, 1.82, 0.42) || behind(10.21, 7.57, 0.42))) ||
+          controls.otherPoses.some((p) => (p.zone === "gallery") === upper && behind(p.x, p.z, 0.25))
+        );
+      };
+      const chairs = controls.availableSeats.sort((a, b) => distance(a.position) - distance(b.position));
+      let count = 0;
+      for (const seat of chairs) {
+        if (count === 2 || distance(seat.position) > 4.8) break;
+        const point = new THREE.Vector3(...seat.position);
+        if (blocked(point.x, point.z)) continue;
+        const n = placed.length;
+        add("chair", point.clone().setY(seat.seat_surface_y + 0.61), "Walk to chair " + (seat.slot + 1), () =>
+          controls.tap(point),
+        );
+        if (placed.length > n) count++;
+      }
+    } else if (!hidden && !walking && books.length) {
+      const middle = books[Math.floor(books.length / 2)]!;
+      const point = new THREE.Vector3(...middle.center);
+      point.y = Math.max(...books.map((p) => p.center[1] + p.height / 2)) + 0.033;
+      add("book", point, "Pick up " + middle.card.title, () => pick(middle));
+    }
+    for (let i = placed.length; i < this.buttons.length; i++) this.buttons[i]!.hidden = true;
+  }
+
+  dispose() {
+    for (const btn of this.buttons) btn.remove();
+  }
+}
