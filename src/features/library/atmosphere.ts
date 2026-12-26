@@ -7,9 +7,9 @@ export function atmosphere(scene: THREE.Scene) {
   canvas.height = 256;
   const ctx = canvas.getContext("2d")!;
   const sky = ctx.createLinearGradient(0, 0, 0, 256);
-  sky.addColorStop(0, "#342738");
-  sky.addColorStop(0.57, "#895841");
-  sky.addColorStop(1, "#321f1c");
+  sky.addColorStop(0, "#181411");
+  sky.addColorStop(0.55, "#3a2c21");
+  sky.addColorStop(1, "#14100d");
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, 512, 256);
   const studio = document.createElement("canvas");

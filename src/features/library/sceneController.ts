@@ -106,7 +106,7 @@ export class LibrarySceneController {
   private controls?: RoomControls;
   private player?: Player;
   private readonly disposeSky: () => void;
-  private readonly fog = new THREE.Fog(0x805845, 11, 43);
+  private readonly fog = new THREE.Fog(0x1f1914, 15, 48);
   private readerManager: LibraryReaderManager | null = null;
   private lastBooks: BookPlacement[] = [];
   private lastPresence: {

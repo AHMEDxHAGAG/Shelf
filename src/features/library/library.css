@@ -9,7 +9,9 @@
   min-height: 0;
   height: 100%;
   overflow: hidden;
-  background: linear-gradient(#342738,#895841 57%,#321f1c);
+  background:
+    radial-gradient(ellipse 68% 58% at 50% 52%, rgba(74, 54, 38, 0.44) 0%, rgba(30, 23, 18, 0.2) 52%, transparent 78%),
+    linear-gradient(180deg, #161310 0%, #1d1814 48%, #120f0c 100%);
   color: var(--shelf-ink);
   isolation: isolate;
 }
@@ -23,8 +25,7 @@
 }
 
 .library-webgl-canvas {
-  background: radial-gradient(ellipse at 48% 60%, #9d6e50 0%, transparent 68%),
-    linear-gradient(160deg, #332637, #684238 55%, #291c20);
+  background: transparent;
   display: block;
   width: 100%;
   height: 100%;
@@ -43,7 +44,7 @@
   height: 100%;
   object-fit: cover;
   object-position: center;
-  background: #080605;
+  background: #14110e;
   transition: opacity 320ms ease;
   pointer-events: none;
 }
