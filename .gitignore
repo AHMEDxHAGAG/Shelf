@@ -22,3 +22,9 @@ test-results/
 # Private visual references and comparison sheets
 /3d Library Inspiration/
 /art/library/out/final/compare/
+
+# Local tooling and connection settings
+/.agentic-qe/
+/.claude/
+/.mcp.json
+/.ruff_cache/

@@ -44,6 +44,11 @@
   outline: none;
 }
 
+.library-webgl-canvas:focus-visible {
+  outline: 2px solid var(--shelf-accent);
+  outline-offset: -2px;
+}
+
 .library-webgl-canvas:active {
   cursor: grabbing;
 }

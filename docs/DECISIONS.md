@@ -1,13 +1,13 @@
 # Shelf — Architecture Decision Records
 
-> Companion to [PLAN.md](file:///home/ahmed/Projects/Shelf/docs/PLAN.md). Decisions reflect Phase 1 discovery evidence and Phase 2 Architecture Call #1 (`gpt-6.3-astra`, medium). Status `Accepted` indicates design approval prior to Phase 3 implementation.
+> Companion to [PLAN.md](PLAN.md). Decisions reflect Phase 1 discovery evidence and Phase 2 Architecture Call #1 (`gpt-6.3-astra`, medium). Status `Accepted` indicates design approval prior to Phase 3 implementation.
 
 ---
 
 ## ADR-001: CSS 3D via Adapted MIT Codebases
 
-- **Status:** Accepted
-- **Context:** Four CSS 3D / DOM bookshelf codebases exist locally in `/home/ahmed/Projects/Shelf`: `/beui-bookshelf/`, `/vanilla-javascript-and-css-library/`, `/3d-book-browsing/`, and `/3d-book-browsing v2/`. No Three.js/WebGL reference exists, and the app must stay smooth with 100+ books on mid-range mobile phones and Safari.
+- **Status:** Retained for the portfolio shelf. The live multiplayer room now uses Three.js and Blender assets.
+- **Context:** Four CSS 3D / DOM bookshelf codebases exist locally at the project root: `/beui-bookshelf/`, `/vanilla-javascript-and-css-library/`, `/3d-book-browsing/`, and `/3d-book-browsing v2/`. No Three.js/WebGL reference exists, and the app must stay smooth with 100+ books on mid-range mobile phones and Safari.
 - **Decision:** Build the 3D bookshelf with pure DOM + CSS `preserve-3d` transforms and `motion/react`, adapting reviewed parts of `/beui-bookshelf/` (MIT per docs frontmatter at `https://beui.dev/components/motion/bookshelf.md`) and `/vanilla-javascript-and-css-library/` (MIT, Shirin Manzari). Treat `/3d-book-browsing/` and `/3d-book-browsing v2/` as visual inspiration only. Keep all four directories untouched and root-anchored in `.gitignore` and `.vercelignore`. Sol owns `src/features/shelf/` (initial 3D book in Phase 3; 100+ book scaling in Wave 4D); Helium owns the plain semantic list view and `lib/audio`.
 - **Alternatives Rejected:**
   - *Three.js / WebGL room:* Higher GPU/battery cost, WebGL context-loss risks on mobile Safari, harder text crispness and accessibility, and no reusable local reference.

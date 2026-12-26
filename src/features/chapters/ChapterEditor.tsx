@@ -1,3 +1,4 @@
+import { Textarea } from "@/ui/Fields";
 import { handleTabKeys } from "@/ui/tabKeys";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
@@ -1026,14 +1027,14 @@ export function ChapterEditor({
             <label htmlFor={pasteId} className="block text-sm font-medium text-ink">
               Paste table of contents
             </label>
-            <textarea
+            <Textarea
               id={pasteId}
               rows={5}
               disabled={disabled}
               value={pasteText}
               onChange={(event) => setPasteText(event.target.value)}
               placeholder={"Chapter 1 ... 1\nChapter 2 … 17\n00:10:24 Introduction"}
-              className="mt-1.5 w-full rounded-lg border border-line bg-surface px-3.5 py-2 text-sm text-ink placeholder:text-muted/70 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+              className="mt-1.5 w-full bg-surface"
             />
           </div>
 
