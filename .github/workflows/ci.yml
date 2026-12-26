@@ -96,11 +96,33 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Check mobile reader header in Chromium
+        run: npm run test:reader-mobile
+
+      - name: Upload mobile reader screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reader-mobile
+          path: test-results/reader-mobile-*.png
+          if-no-files-found: ignore
+
       - name: Run unit and component tests
         run: npm test
 
       - name: Build production bundle
         run: npm run build
+
+      - name: Check dark-page ink in Chromium WebGL
+        run: npm run test:reader-contrast
+
+      - name: Upload dark-page ink screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reader-dark-ink
+          path: test-results/reader-dark-ink.png
+          if-no-files-found: ignore
 
   contract:
     name: OpenAPI Contract Lint

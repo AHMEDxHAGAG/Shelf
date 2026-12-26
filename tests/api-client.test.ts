@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api, clearAccessToken, confirmSession, getShelfSnapshot, onSessionInvalidated, setAccessToken } from "../src/api/client";
+import { ApiError, api, clearAccessToken, confirmSession, fetchPrivatePdfRange, getShelfSnapshot, onSessionInvalidated, setAccessToken } from "../src/api/client";
 
 function token(sub: string, seconds: number, serial = "initial") {
   return `header.${btoa(JSON.stringify({ sub, serial, exp: Date.now() / 1000 + seconds })).replace(/=+$/, "")}.signature`;
@@ -23,6 +23,56 @@ afterEach(() => {
 });
 
 describe("Shelf API client", () => {
+  const pdfRangeParams = { spaceId: "s1", bookId: "b1", editionId: "e1", pdfId: "pdf1", start: 0, end: 3, expectedTotalSize: 4 };
+  const pdfResponse = () => new Response(new Uint8Array([1, 2, 3, 4]), { status: 206, headers: { "Content-Range": "bytes 0-3/4", "X-Shelf-Pdf-Id": "pdf1" } });
+
+  it("keeps in-flight private PDF reads alive when the same user's token rotates", async () => {
+    const generation = setAccessToken(token("reader", 600), "reader");
+    confirmSession("reader", generation);
+    const pending = pendingResponse();
+    vi.stubGlobal("fetch", vi.fn(() => pending.promise));
+    const invalidated = vi.fn();
+    const unsubscribe = onSessionInvalidated(invalidated);
+    try {
+      const request = fetchPrivatePdfRange(pdfRangeParams);
+      expect(setAccessToken(token("reader", 600, "rotated"), "reader")).toBe(generation);
+      pending.resolve(pdfResponse());
+      await expect(request).resolves.toMatchObject({ data: new Uint8Array([1, 2, 3, 4]) });
+      expect(invalidated).not.toHaveBeenCalled();
+    } finally { unsubscribe(); }
+  });
+
+  it("silently refreshes a stale private PDF token once and preserves the reader session", async () => {
+    confirmSession("reader", setAccessToken(token("reader", 600), "reader"));
+    const fresh = token("reader", 600, "fresh");
+    const invalidated = vi.fn();
+    const unsubscribe = onSessionInvalidated(invalidated);
+    const transport = vi.fn(async (request: Request) => {
+      if (request.url.endsWith("/auth/token")) return Response.json({ token: fresh });
+      return request.headers.get("Authorization") === `Bearer ${fresh}` ? pdfResponse() : unauthenticated();
+    });
+    vi.stubGlobal("fetch", transport);
+    try {
+      await expect(fetchPrivatePdfRange(pdfRangeParams)).resolves.toMatchObject({ start: 0, end: 3 });
+      expect(transport).toHaveBeenCalledTimes(3);
+      expect(invalidated).not.toHaveBeenCalled();
+    } finally { unsubscribe(); }
+  });
+
+  it("aborts private PDF reads and invalidates the reader for an actual account switch", async () => {
+    confirmSession("reader", setAccessToken(token("reader", 600), "reader"));
+    const pending = pendingResponse();
+    vi.stubGlobal("fetch", () => pending.promise);
+    const invalidated = vi.fn();
+    const unsubscribe = onSessionInvalidated(invalidated);
+    try {
+      const request = fetchPrivatePdfRange(pdfRangeParams);
+      setAccessToken(token("other", 600), "other");
+      pending.resolve(pdfResponse());
+      await expect(request).rejects.toMatchObject({ name: "AbortError" });
+      expect(invalidated).toHaveBeenCalledExactlyOnceWith("subject_changed");
+    } finally { unsubscribe(); }
+  });
   it("shares refresh before expiry and lets one request cancel its wait", async () => {
     confirmSession("reader", setAccessToken(token("reader", 5), "reader"));
     const fresh = token("reader", 600, "refreshed");

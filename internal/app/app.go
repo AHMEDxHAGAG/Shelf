@@ -47,6 +47,8 @@ type RateLimitConfig struct {
 	HeavyMutation  httpx.RateLimitRule
 	Presence       httpx.RateLimitRule
 	PresenceIP     httpx.RateLimitRule
+	PdfRange       httpx.RateLimitRule
+	PdfAnnotations httpx.RateLimitRule
 }
 
 func DefaultRateLimitConfig() RateLimitConfig {
@@ -60,6 +62,8 @@ func DefaultRateLimitConfig() RateLimitConfig {
 		HeavyMutation:  httpx.RateLimitRule{Name: "heavy_mutation", Limit: 60, Window: time.Minute},
 		Presence:       httpx.RateLimitRule{Name: "presence", Limit: 180, Window: time.Minute},
 		PresenceIP:     httpx.RateLimitRule{Name: "presence_ip", Limit: 6000, Window: time.Minute},
+		PdfRange:       httpx.RateLimitRule{Name: "pdf_range", Limit: 1200, Window: time.Minute},
+		PdfAnnotations: httpx.RateLimitRule{Name: "pdf_annotations", Limit: 120, Window: time.Minute},
 	}
 }
 
@@ -198,6 +202,10 @@ func matchRateLimitRule(cfg RateLimitConfig, r *http.Request) (httpx.RateLimitRu
 	m := r.Method
 	isRead := m == http.MethodGet || m == http.MethodHead
 	switch {
+	case isRead && strings.HasPrefix(p, "/api/v1/spaces/") && strings.HasSuffix(p, "/pdf/content"):
+		return cfg.PdfRange, true
+	case m == http.MethodPut && strings.HasPrefix(p, "/api/v1/spaces/") && strings.HasSuffix(p, "/pdf/annotations"):
+		return cfg.PdfAnnotations, true
 	case p == "/api/auth" || strings.HasPrefix(p, "/api/auth/"):
 		return cfg.AuthProxy, true
 	case m == http.MethodPost && p == "/api/v1/invites/preview":

@@ -1,5 +1,11 @@
 # Private PDF reader implementation
 
+Reading direction is configurable as LTR or RTL in **Book & light** and saved
+per book in browser preferences. RTL reverses physical page placement, edge peels,
+turning gestures and Left/Right keys; Next/Previous and PageDown/PageUp keep their
+logical meaning. PDF page numbers, text orientation, and stored ink coordinates
+are unchanged, including for vertical CJK PDFs with right-to-left page order.
+
 Tracks [Shelf issue #54](https://github.com/AHMEDxHAGAG/Shelf/issues/54).
 
 ## Implemented scope

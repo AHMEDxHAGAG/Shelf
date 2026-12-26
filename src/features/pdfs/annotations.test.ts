@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import {
   createAnnotationHistory,
+  boundStrokePoints,
+  MAX_STROKE_POINTS,
   hitTestStroke,
   pushAnnotationHistory,
   redoAnnotationHistory,
@@ -11,6 +13,8 @@ import {
   extractPdfOutline,
   findChapterForPage,
   searchPdfDocument,
+  selectOutlineBranch,
+  outlinePageWarning,
 } from "./searchAndOutline";
 import {
   buildReplacedChapterRows,
@@ -18,6 +22,20 @@ import {
   rowsToChapterInputs,
 } from "@/features/chapters/ChapterEditor";
 import type { Chapter, PDFAnnotationStroke } from "./api";
+
+describe("stroke point budget", () => {
+  it("keeps short gestures intact and bounds long gestures without losing their endpoints", () => {
+    const short = [[0, 0], [0.5, 1], [1, 0]];
+    expect(boundStrokePoints(short)).toBe(short);
+    const long = Array.from({ length: 2401 }, (_, i) => [i / 2400, Math.abs(Math.sin(i / 80))]);
+    const bounded = boundStrokePoints(long);
+    expect(bounded).toHaveLength(MAX_STROKE_POINTS);
+    expect(bounded[0]).toEqual(long[0]);
+    expect(bounded.at(-1)).toEqual(long.at(-1));
+    expect(long).toHaveLength(2401);
+    expect(bounded.every((p, i) => i === 0 || p[0]! > bounded[i - 1]![0]!)).toBe(true);
+  });
+});
 
 describe("annotation history and hit-testing", () => {
   it("supports push, undo, redo, and clears redo on new branch", () => {
@@ -80,6 +98,24 @@ describe("annotation history and hit-testing", () => {
 });
 
 describe("searchPdfDocument, extractPdfOutline, and findChapterForPage", () => {
+  it("toggles an outline branch through all descendants without changing its siblings", () => {
+    const entries = [0, 1, 2, 3, 1, 0].map((depth, index) => ({ id: String(index), depth, selected: true }));
+    const changed = selectOutlineBranch(entries, "1", false);
+    expect(changed.map((entry) => entry.selected)).toEqual([true, false, false, false, true, true]);
+    expect(entries.every((entry) => entry.selected)).toBe(true);
+    expect(outlinePageWarning([1, 2, 3])).toBeNull();
+    expect(outlinePageWarning([1, 1, 3])).toMatch(/duplicate/);
+    expect(outlinePageWarning([3, 1, 1])).toMatch(/duplicate and out-of-order/);
+  });
+
+  it("resolves deeply nested outlines without recursion and bounds cycles", async () => {
+    type Node = { title: string; dest: number[] | null; items: Node[] };
+    let nested: Node = { title: "Deep chapter", dest: [0], items: [] };
+    for (let i = 0; i < 1500; i += 1) nested = { title: "", dest: null, items: [nested] };
+    const cycle: Node = { title: "", dest: null, items: [] }; cycle.items.push(cycle);
+    const doc = { numPages: 10, getOutline: vi.fn(async () => [nested, cycle]) } as unknown as PDFDocumentProxy;
+    expect(await extractPdfOutline(doc)).toEqual([{ id: "outline-0-1", title: "Deep chapter", startPage: 1, endPage: 10, depth: 1500 }]);
+  });
   it("extracts text lazily, calls cleanup(), caches, and respects AbortSignal", async () => {
     const cleaned: number[] = [];
     const pageTexts = [

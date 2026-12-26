@@ -1,7 +1,9 @@
 import "../../../tests/setup-jest-dom";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { EditionPDF } from "./api";
+import type { EditionPDF, PDFAnnotationStroke } from "./api";
+
+interface TestOutlineNode { title: string; dest: number[]; items?: TestOutlineNode[] }
 
 const folioMock = vi.hoisted(() => ({
   throwWebGL: false,
@@ -12,12 +14,15 @@ const folioMock = vi.hoisted(() => ({
   lastPage: 1,
   lastAnnotationsCount: 0,
   lastBookmarkCount: 0,
-  lastAppearance: { material: "cloth", cloth: "#5c1f22", paper: "wove", tiltDeg: 0 },
+  lastAppearance: { material: "cloth", cloth: "#5c1f22", paper: "wove", tiltDeg: 0, readingDirection: "ltr" },
+  onEraseStrokes: null as null | ((erased: ReadonlyMap<number, ReadonlySet<string>>) => void),
   lastTool: "read",
   lastInkColor: "#1d4ed8",
   resetCalls: 0,
   onPageChange: null as null | ((page: number) => void),
   onZoomChange: null as null | ((zoom: number) => void),
+  onTiltChange: null as null | ((tilt: number) => void),
+  onCommitStroke: null as null | ((page: number, stroke: PDFAnnotationStroke) => void),
   activeTask: null as null | { cancel: () => void; promise: Promise<unknown> },
 }));
 
@@ -34,6 +39,7 @@ const pdfMock = vi.hoisted(() => ({
   resolveDoc: null as null | ((doc: unknown) => void),
   triggerFatalRange: null as null | ((err: Error) => void),
   renderedPages: [] as number[],
+  outline: null as TestOutlineNode[] | null,
 }));
 
 vi.mock("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({
@@ -53,6 +59,7 @@ vi.mock("./FolioBookView", () => ({
   ],
   pickDefaultCloth: () => "#5c1f22",
   createFolioBookView: (opts: {
+    onEraseStrokes?: (erased: ReadonlyMap<number, ReadonlySet<string>>) => void;
     container: HTMLElement;
     lighting: string;
     appearance?: { material: string; cloth: string; paper: string; tiltDeg?: number };
@@ -60,12 +67,15 @@ vi.mock("./FolioBookView", () => ({
     initialPage: number;
     onPageChange: (p: number) => void;
     onZoomChange?: (z: number) => void;
+    onTiltChange?: (tilt: number) => void;
+    onCommitStroke?: (page: number, stroke: PDFAnnotationStroke) => void;
     onWebGLUnavailable?: () => void;
   }) => {
     if (folioMock.throwWebGL) {
       opts.onWebGLUnavailable?.();
       return null;
     }
+    folioMock.onEraseStrokes = opts.onEraseStrokes ?? null;
     folioMock.instances += 1;
     folioMock.lastLighting = opts.lighting;
     if (opts.appearance) folioMock.lastAppearance = { ...folioMock.lastAppearance, ...opts.appearance };
@@ -73,6 +83,8 @@ vi.mock("./FolioBookView", () => ({
     folioMock.lastPage = opts.initialPage;
     folioMock.onPageChange = opts.onPageChange;
     folioMock.onZoomChange = opts.onZoomChange ?? null;
+    folioMock.onTiltChange = opts.onTiltChange ?? null;
+    folioMock.onCommitStroke = opts.onCommitStroke ?? null;
     const canvas = document.createElement("canvas");
     opts.container.innerHTML = "";
     opts.container.appendChild(canvas);
@@ -185,7 +197,7 @@ vi.mock("pdfjs-dist", () => {
   const makeDoc = () => ({
     numPages: pdfMock.numPages,
     cleanup: vi.fn(async () => {}),
-    getOutline: vi.fn(async () => [
+    getOutline: vi.fn(async () => pdfMock.outline ?? [
       { title: "Chapter 1", dest: [0] },
       { title: "Chapter 2", dest: [4] },
     ]),
@@ -273,12 +285,15 @@ beforeEach(() => {
   folioMock.lastPage = 1;
   folioMock.lastAnnotationsCount = 0;
   folioMock.lastBookmarkCount = 0;
-  folioMock.lastAppearance = { material: "cloth", cloth: "#5c1f22", paper: "wove", tiltDeg: 0 };
+  folioMock.lastAppearance = { material: "cloth", cloth: "#5c1f22", paper: "wove", tiltDeg: 0, readingDirection: "ltr" };
+  folioMock.onEraseStrokes = null;
   folioMock.lastTool = "read";
   folioMock.lastInkColor = "#1d4ed8";
   folioMock.resetCalls = 0;
   folioMock.onPageChange = null;
   folioMock.onZoomChange = null;
+  folioMock.onTiltChange = null;
+  folioMock.onCommitStroke = null;
   folioMock.activeTask = null;
   window.localStorage.clear();
   pdfMock.mode = "resolve";
@@ -289,6 +304,7 @@ beforeEach(() => {
   pdfMock.cleanedPages = 0;
   pdfMock.destroyedTasks = 0;
   pdfMock.renderedPages = [];
+  pdfMock.outline = null;
   pdfMock.resolveDoc = null;
   pdfMock.triggerFatalRange = null;
 
@@ -336,6 +352,67 @@ afterEach(() => {
 });
 
 describe("PrivatePdfReaderModal", () => {
+  it("persists RTL per book and reverses arrows while keeping Next and PageDown logical", async () => {
+    const props = { spaceId: "s1", bookId: "b1", editionId: "e1", bookTitle: "Arabic", pdf: samplePdf, onClose: vi.fn() };
+    const first = render(<PrivatePdfReaderModal {...props} />);
+    await waitFor(() => expect(folioMock.instances).toBe(1));
+    fireEvent.click(screen.getByRole("button", { name: /book & light settings/i }));
+    fireEvent.change(screen.getByRole("combobox", { name: /reading direction/i }), { target: { value: "rtl" } });
+    await waitFor(() => expect(folioMock.lastAppearance.readingDirection).toBe("rtl"));
+    expect(JSON.parse(localStorage.getItem("shelf.folio.appearance.v2.b1")!).readingDirection).toBe("rtl");
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(screen.getByText(/page 3 of 10/i)).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByText(/page 1 of 10/i)).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "PageDown" });
+    expect(screen.getByText(/page 3 of 10/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^next$/i }));
+    expect(screen.getByText(/page 5 of 10/i)).toBeInTheDocument();
+    first.unmount();
+    const reopened = render(<PrivatePdfReaderModal {...props} />);
+    await waitFor(() => expect(folioMock.lastAppearance.readingDirection).toBe("rtl"));
+    reopened.unmount();
+    render(<PrivatePdfReaderModal {...props} bookId="other-book" />);
+    await waitFor(() => expect(folioMock.lastAppearance.readingDirection).toBe("ltr"));
+  });
+
+  it("advances RTL single-page mode with a left-margin drag towards the right", async () => {
+    localStorage.setItem("shelf.folio.appearance.v2.rtl-book", JSON.stringify({ readingDirection: "rtl" }));
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="rtl-book" editionId="e1" bookTitle="Manga" pdf={samplePdf} onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByText(/streaming private pdf/i)).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /2d mode/i }));
+    const stage = screen.getByTestId("pdf-reader-2d-canvas").closest("div.relative.flex.flex-1")!;
+    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
+      left: 0, top: 0, width: 1000, height: 600, right: 1000, bottom: 600, x: 0, y: 0, toJSON: () => ({}),
+    });
+    fireEvent.pointerDown(stage, { pointerId: 1, clientX: 100, clientY: 300 });
+    fireEvent.pointerMove(stage, { pointerId: 1, clientX: 500, clientY: 300 });
+    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 500, clientY: 300 });
+    await waitFor(() => expect(screen.getByText(/page 2 of 10/i)).toBeInTheDocument());
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(screen.getByText(/page 3 of 10/i)).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByText(/page 2 of 10/i)).toBeInTheDocument();
+  });
+
+  it.each(["pen", "pencil", "highlighter"] as const)("saves an overlong 3D %s stroke within the server point budget", async (tool) => {
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Notes" pdf={samplePdf} onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: /pen tool/i })).toBeEnabled());
+    const points = Array.from({ length: 1501 }, (_, i) => [i / 1500, 0.5]);
+    act(() => folioMock.onCommitStroke?.(2, {
+      id: "long-3d-stroke", tool, color: "#fde047", width: 0.028, opacity: 0.36, points,
+    }));
+    await waitFor(() => expect(apiMock.putAnnotations).toHaveBeenCalledTimes(1));
+    const body = apiMock.putAnnotations.mock.calls[0]![3];
+    const saved = body.pages["2"][0];
+    expect(saved.points).toHaveLength(500);
+    expect(saved.points[0]).toEqual(points[0]);
+    expect(saved.points.at(-1)).toEqual(points.at(-1));
+    expect(saved.tool).toBe(tool);
+    expect(points).toHaveLength(1501);
+  });
+
   it("creates the 3D WebGL scene and renders initial spread after async PDF loading completes", async () => {
     render(
       <PrivatePdfReaderModal
@@ -355,6 +432,22 @@ describe("PrivatePdfReaderModal", () => {
     expect(screen.getByTestId("pdf-reader-3d-mount").querySelector("canvas")).not.toBeNull();
   });
 
+  it("opens and closes secondary reader controls without adding header rows", async () => {
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByText(/streaming private pdf/i)).not.toBeInTheDocument());
+    const more = screen.getByRole("button", { name: /more reader controls/i });
+    const controls = document.getElementById(more.getAttribute("aria-controls")!)!;
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    expect(controls).toHaveClass("hidden");
+    fireEvent.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(controls).not.toHaveClass("hidden");
+    expect(controls).toContainElement(screen.getByRole("button", { name: /zoom in/i }));
+    expect(controls).toContainElement(screen.getByRole("button", { name: /export annotated pdf/i }));
+    fireEvent.click(screen.getByRole("button", { name: /2d mode/i }));
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: /3d book/i })).toBeInTheDocument();
+  });
   it("falls back to usable 2D canvas mode when WebGL initialization fails", async () => {
     folioMock.throwWebGL = true;
     render(
@@ -529,6 +622,46 @@ describe("PrivatePdfReaderModal", () => {
     expect(screen.getByRole("status")).toHaveTextContent(/could not save your reading page/i);
   });
 
+  it("isolates the app root, cycles both dialog scopes, and restores attributes and launch focus", async () => {
+    const root = document.createElement("div");
+    root.id = "root";
+    root.setAttribute("aria-hidden", "false");
+    const launch = document.createElement("button");
+    root.appendChild(launch);
+    document.body.appendChild(root);
+    launch.focus();
+    const onClose = vi.fn();
+    const modal = render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} onClose={onClose} />);
+    try {
+      await waitFor(() => expect(screen.queryByText(/streaming private pdf/i)).not.toBeInTheDocument());
+      expect(root).toHaveAttribute("inert");
+      expect(root).toHaveAttribute("aria-hidden", "true");
+      const dialog = screen.getByRole("dialog", { name: /private pdf reader/i });
+      const hidden = document.createElement("button");
+      hidden.style.display = "none";
+      dialog.appendChild(hidden);
+      const buttons = within(dialog).getAllByRole("button").filter((el) => !el.hasAttribute("disabled"));
+      const first = buttons[0]!;
+      const last = buttons.at(-1)!;
+      last.focus(); fireEvent.keyDown(last, { key: "Tab" }); expect(first).toHaveFocus();
+      fireEvent.keyDown(first, { key: "Tab", shiftKey: true }); expect(last).toHaveFocus();
+      const trigger = screen.getByRole("button", { name: /book & light settings/i });
+      fireEvent.click(trigger);
+      const preferences = screen.getByRole("dialog", { name: /book and light preferences/i });
+      const controls = Array.from(preferences.querySelectorAll<HTMLElement>("button,input,select"));
+      expect(controls[0]).toHaveFocus();
+      controls.at(-1)!.focus(); fireEvent.keyDown(controls.at(-1)!, { key: "Tab" }); expect(controls[0]).toHaveFocus();
+      fireEvent.keyDown(controls[0]!, { key: "Tab", shiftKey: true }); expect(controls.at(-1)).toHaveFocus();
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.queryByRole("dialog", { name: /book and light preferences/i })).not.toBeInTheDocument();
+      expect(trigger).toHaveFocus(); expect(onClose).not.toHaveBeenCalled();
+      hidden.remove();
+      modal.unmount();
+      expect(root).not.toHaveAttribute("inert");
+      expect(root).toHaveAttribute("aria-hidden", "false");
+      expect(launch).toHaveFocus();
+    } finally { modal.unmount(); root.remove(); }
+  });
   it("stops Escape from bubbling to parent dialogs and restores focus on close", async () => {
     const parentEscape = vi.fn();
     const onClose = vi.fn();
@@ -564,6 +697,19 @@ describe("PrivatePdfReaderModal", () => {
     }
   });
 
+  it("saves a multi-stroke eraser gesture once and restores every stroke with one Undo", async () => {
+    const strokes = ["ink-a", "ink-b"].map((id) => ({ id, tool: "pen", color: "#1d4ed8", width: 0.0035, opacity: 0.95, points: [[0.1, 0.2], [0.5, 0.6]] }));
+    apiMock.getAnnotations.mockResolvedValue({ pdf_id: samplePdf.id, version: "0", bookmarks: [], pages: { "1": strokes } });
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} onClose={vi.fn()} />);
+    await waitFor(() => expect(folioMock.lastAnnotationsCount).toBe(2));
+    act(() => folioMock.onEraseStrokes?.(new Map([[1, new Set(["ink-a", "ink-b"])]])));
+    expect(folioMock.lastAnnotationsCount).toBe(0);
+    await waitFor(() => expect(apiMock.putAnnotations).toHaveBeenCalledTimes(1));
+    expect(apiMock.putAnnotations.mock.calls[0]![3].pages).toEqual({});
+    fireEvent.click(screen.getByRole("button", { name: /undo annotation/i }));
+    expect(folioMock.lastAnnotationsCount).toBe(2);
+    expect(screen.getByRole("button", { name: /undo annotation/i })).toBeDisabled();
+  });
   it("supports personal bookmarks, undo/redo, and debounced private server persistence", async () => {
     render(
       <PrivatePdfReaderModal
@@ -598,6 +744,40 @@ describe("PrivatePdfReaderModal", () => {
     );
   });
 
+  it("reviews nested outline selection, filters depth, and repairs invalid page order before import", async () => {
+    pdfMock.outline = [
+      { title: "Part I", dest: [0], items: [
+        { title: "Chapter A", dest: [0], items: [{ title: "Detail A", dest: [1] }] },
+        { title: "Chapter B", dest: [4] },
+      ] },
+      { title: "Part II", dest: [3] },
+    ];
+    const edition = { id: "e1", label: "Hardcover", isbn13: null, ol_edition_id: null, pages: 10, toc_source: "manual" as const, version: "1", total: 0, chapters: [] };
+    apiMock.replaceChapters.mockResolvedValue(edition);
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} edition={edition} canEditBooks onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByText(/streaming private pdf/i)).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /pdf outline/i }));
+    await waitFor(() => expect(screen.getByText("Part I")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /import to chapters/i }));
+    expect(screen.queryByRole("checkbox", { name: "Include Detail A" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Outline depth"), { target: { value: "all" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include Part I" }));
+    for (const title of ["Chapter A", "Detail A", "Chapter B"]) expect(screen.getByRole("checkbox", { name: `Include ${title}` })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Include Part II" })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    expect(screen.getAllByRole("checkbox").every((element) => !(element as HTMLInputElement).checked)).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Top-level only" }));
+    expect(screen.getByRole("checkbox", { name: "Include Part I" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Include Chapter A" })).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Select all" }));
+    expect(screen.getByText(/selected chapters have duplicate and out-of-order page numbers/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /save chapters/i }));
+    expect(apiMock.replaceChapters).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /sort by page and remove duplicates/i }));
+    fireEvent.click(screen.getByRole("button", { name: /save chapters/i }));
+    await waitFor(() => expect(apiMock.replaceChapters).toHaveBeenCalledOnce());
+    expect(apiMock.replaceChapters.mock.calls[0]![0].chapters.map((chapter: { start_page: number }) => chapter.start_page)).toEqual([1, 2, 4, 5]);
+  });
   it("supports in-book text search, reading loupe/zoom, and outline import with explicit user review", async () => {
     const onEditionUpdated = vi.fn();
     apiMock.replaceChapters.mockResolvedValue({
@@ -1007,6 +1187,20 @@ describe("PrivatePdfReaderModal", () => {
     expect(screen.queryByText(/match 1 of 1/i)).not.toBeInTheDocument();
   });
 
+  it("persists settled tilt gestures and restores the same book's angle on reopen", async () => {
+    const props = { spaceId: "s1", bookId: "b1", editionId: "e1", bookTitle: "Dune", pdf: samplePdf, onClose: vi.fn() };
+    const first = render(<PrivatePdfReaderModal {...props} />);
+    await waitFor(() => expect(folioMock.onTiltChange).not.toBeNull());
+    act(() => folioMock.onTiltChange?.(17));
+    expect(screen.getByRole("button", { name: /switch to overhead top view/i })).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(screen.getByRole("button", { name: /book & light settings/i }));
+    expect(screen.getByLabelText(/3d book viewing angle/i)).toHaveValue("17");
+    expect(JSON.parse(localStorage.getItem("shelf.folio.appearance.v2.b1")!).tiltDeg).toBe(17);
+    first.unmount();
+    render(<PrivatePdfReaderModal {...props} />);
+    await waitFor(() => expect(folioMock.lastAppearance.tiltDeg).toBe(17));
+    expect(folioMock.instances).toBe(2);
+  });
   it("syncs Folio 3D page turns back to modal state and forwards lighting changes", async () => {
     render(
       <PrivatePdfReaderModal
@@ -1042,6 +1236,7 @@ describe("PrivatePdfReaderModal", () => {
     });
 
     // Pressing 0 resets zoom and view back to the resting spread.
+    fireEvent.keyDown(window, { key: "Escape" }); // Close the nested preferences dialog first.
     fireEvent.keyDown(window, { key: "0" });
     await waitFor(() => expect(folioMock.resetCalls).toBe(1));
 
@@ -1062,6 +1257,7 @@ describe("PrivatePdfReaderModal", () => {
     await waitFor(() => expect(folioMock.lastAppearance.tiltDeg).toBe(0));
 
     // Slider inside Book & light popover allows fine-grained viewing angle selection.
+    fireEvent.click(screen.getByRole("button", { name: /book & light settings/i }));
     fireEvent.change(screen.getByLabelText(/3d book viewing angle/i), { target: { value: "9" } });
     await waitFor(() => expect(folioMock.lastAppearance.tiltDeg).toBe(9));
 

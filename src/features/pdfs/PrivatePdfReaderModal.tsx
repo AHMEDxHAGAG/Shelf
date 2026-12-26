@@ -50,6 +50,7 @@ import {
   type FolioPaperMood,
 } from "./FolioBookView";
 import { sampleBookMetrics } from "./folioAnalysis";
+import { readingSign } from "./readingDirection";
 import {
   PDFJS_DOCUMENT_OPTIONS,
   getEditionPdfAnnotations,
@@ -65,6 +66,7 @@ import {
   clampNorm,
   createAnnotationHistory,
   generateStrokeId,
+  eraseStrokesFromPages,
   hitTestStroke,
   pushAnnotationHistory,
   redoAnnotationHistory,
@@ -84,6 +86,8 @@ import {
   extractPdfOutline,
   findChapterForPage,
   searchPdfDocument,
+  selectOutlineBranch,
+  outlinePageWarning,
   type PdfOutlineEntry,
   type PdfSearchMatch,
 } from "./searchAndOutline";
@@ -101,6 +105,7 @@ function loadSavedAppearance(bookId: string): FolioBookAppearance {
     cloth: pickDefaultCloth(bookId),
     paper: "wove",
     tiltDeg: DEFAULT_TILT_DEG,
+    readingDirection: "ltr",
   };
   try {
     const raw = window.localStorage.getItem(APPEARANCE_STORAGE_PREFIX + bookId);
@@ -108,6 +113,7 @@ function loadSavedAppearance(bookId: string): FolioBookAppearance {
     const parsed = JSON.parse(raw) as Partial<FolioBookAppearance>;
     return {
       material: parsed.material === "leather" ? "leather" : "cloth",
+      readingDirection: parsed.readingDirection === "rtl" ? "rtl" : "ltr",
       cloth: typeof parsed.cloth === "string" && /^#[0-9a-fA-F]{6}$/.test(parsed.cloth) ? parsed.cloth : fallback.cloth,
       paper:
         parsed.paper === "bright" || parsed.paper === "cream" || parsed.paper === "aged"
@@ -265,7 +271,14 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
     container.querySelectorAll<HTMLElement>(
       'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
     ),
-  );
+  ).filter((element) => {
+    for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+      if (node.hidden || node.hasAttribute("inert") || node.getAttribute("aria-hidden") === "true") return false;
+      const style = getComputedStyle(node);
+      if (style.display === "none" || style.visibility === "hidden") return false;
+    }
+    return element.tabIndex >= 0;
+  });
 }
 
 interface OutlineImportDraft {
@@ -274,6 +287,7 @@ interface OutlineImportDraft {
   startPage: number;
   endPage: number;
   selected: boolean;
+  depth: number;
 }
 
 export default function PrivatePdfReaderModal({
@@ -305,6 +319,7 @@ export default function PrivatePdfReaderModal({
   const [lighting, setLighting] = useState<LightingPreset>("daylight");
   const [appearance, setAppearance] = useState<FolioBookAppearance>(() => loadSavedAppearance(bookId));
   const [bookMenuOpen, setBookMenuOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [loupeEnabled, setLoupeEnabled] = useState(false);
   const [loupePos, setLoupePos] = useState<{ x: number; y: number } | null>(null);
@@ -364,16 +379,21 @@ export default function PrivatePdfReaderModal({
   const [outlineEntries, setOutlineEntries] = useState<PdfOutlineEntry[] | null>(null);
   const [outlineLoading, setOutlineLoading] = useState(false);
   const [importDrafts, setImportDrafts] = useState<OutlineImportDraft[] | null>(null);
+  const [importDepth, setImportDepth] = useState<"chapters" | "all">("chapters");
   const [importBusy, setImportBusy] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
   const [importConfirm, setImportConfirm] = useState<{ affected: number; digest: string } | null>(null);
+  const chosenImportDrafts = importDrafts?.filter((draft) => draft.selected && draft.title.trim() && (importDepth === "all" || draft.depth <= 1)) ?? [];
+  const importWarning = outlinePageWarning(chosenImportDrafts.map((draft) => Math.max(1, draft.startPage - pdf.printed_page_offset)));
 
   // Annotated PDF export
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const bookMenuRef = useRef<HTMLDivElement | null>(null);
+  const bookMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
@@ -489,8 +509,15 @@ export default function PrivatePdfReaderModal({
   // Save previous focus, focus the modal, and restore focus on close/unmount.
   useEffect(() => {
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const root = document.getElementById("root");
+    const wasInert = root?.getAttribute("inert") ?? null;
+    const wasHidden = root?.getAttribute("aria-hidden") ?? null;
     closeButtonRef.current?.focus();
+    root?.setAttribute("inert", "");
+    root?.setAttribute("aria-hidden", "true");
     return () => {
+      if (wasInert === null) root?.removeAttribute("inert"); else root?.setAttribute("inert", wasInert);
+      if (wasHidden === null) root?.removeAttribute("aria-hidden"); else root?.setAttribute("aria-hidden", wasHidden);
       const prev = previousFocusRef.current;
       previousFocusRef.current = null;
       if (prev && document.contains(prev)) {
@@ -498,6 +525,10 @@ export default function PrivatePdfReaderModal({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (bookMenuOpen && bookMenuRef.current) getFocusableElements(bookMenuRef.current)[0]?.focus();
+  }, [bookMenuOpen]);
 
   // Close and purge memory immediately if the Shelf session changes or expires.
   useEffect(
@@ -788,16 +819,18 @@ export default function PrivatePdfReaderModal({
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
-        requestCloseRef.current();
+        if (bookMenuOpen) { setBookMenuOpen(false); bookMenuTriggerRef.current?.focus(); }
+        else requestCloseRef.current();
         return;
       }
+      if (bookMenuOpen) return;
       if (isEditableTarget(event.target)) return;
       if (event.key === "ArrowRight" || event.key === "PageDown") {
         event.preventDefault();
-        navigate(mode === "3d" ? 2 : 1);
+        navigate((mode === "3d" ? 2 : 1) * (event.key === "PageDown" ? 1 : readingSign(appearance.readingDirection)));
       } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
         event.preventDefault();
-        navigate(mode === "3d" ? -2 : -1);
+        navigate((mode === "3d" ? -2 : -1) * (event.key === "PageUp" ? 1 : readingSign(appearance.readingDirection)));
       } else if (event.key === "Home") {
         event.preventDefault();
         jumpToPage(1);
@@ -812,20 +845,21 @@ export default function PrivatePdfReaderModal({
     };
     window.addEventListener("keydown", onWindowKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", onWindowKeyDown, { capture: true });
-  }, [mode, numPages, navigate, jumpToPage]);
+  }, [mode, numPages, navigate, jumpToPage, bookMenuOpen, appearance.readingDirection]);
 
   const handleDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Tab" || !dialogRef.current) return;
-    const focusables = getFocusableElements(dialogRef.current);
-    if (focusables.length === 0) return;
+    const scope = bookMenuOpen && bookMenuRef.current ? bookMenuRef.current : dialogRef.current;
+    const focusables = getFocusableElements(scope);
+    if (focusables.length === 0) { event.preventDefault(); scope.focus(); return; }
     const first = focusables[0]!;
     const last = focusables[focusables.length - 1]!;
     if (event.shiftKey) {
-      if (document.activeElement === first || !dialogRef.current.contains(document.activeElement)) {
+      if (document.activeElement === first || !focusables.includes(document.activeElement as HTMLElement)) {
         event.preventDefault();
         last.focus();
       }
-    } else if (document.activeElement === last || !dialogRef.current.contains(document.activeElement)) {
+    } else if (document.activeElement === last || !focusables.includes(document.activeElement as HTMLElement)) {
       event.preventDefault();
       first.focus();
     }
@@ -858,6 +892,7 @@ export default function PrivatePdfReaderModal({
         folioSyncedZoomRef.current = nextZoom;
         setZoom(nextZoom);
       },
+      onTiltChange: (tiltDeg) => setAppearance((prev) => ({ ...prev, tiltDeg })),
       onCommitStroke: (strokePage, stroke) => {
         applyAnnotationMutationRef.current?.((prev) => {
           const key = String(strokePage);
@@ -871,15 +906,10 @@ export default function PrivatePdfReaderModal({
           };
         });
       },
-      onEraseStroke: (strokePage, strokeId) => {
+      onEraseStrokes: (erased) => {
         applyAnnotationMutationRef.current?.((prev) => {
-          const key = String(strokePage);
-          const list = prev.pages[key] ?? [];
-          const next = list.filter((item) => item.id !== strokeId);
-          if (next.length === list.length) return prev;
-          const pages = { ...prev.pages };
-          if (next.length > 0) pages[key] = next;
-          else delete pages[key];
+          const pages = eraseStrokesFromPages(prev.pages, erased);
+          if (pages === prev.pages) return prev;
           return { ...prev, pages };
         });
       },
@@ -1088,9 +1118,10 @@ export default function PrivatePdfReaderModal({
     const width = Math.max(1, rect.width);
     const relX = (event.clientX - rect.left) / width;
     let direction: 1 | -1 | null = null;
-    if (relX >= 1 - MARGIN_DRAG_RATIO && page < numPages) {
+    const readingX = appearance.readingDirection === "rtl" ? 1 - relX : relX;
+    if (readingX >= 1 - MARGIN_DRAG_RATIO && page < numPages) {
       direction = 1;
-    } else if (relX <= MARGIN_DRAG_RATIO && page > 1) {
+    } else if (readingX <= MARGIN_DRAG_RATIO && page > 1) {
       direction = -1;
     }
     if (!direction) return;
@@ -1113,11 +1144,12 @@ export default function PrivatePdfReaderModal({
     const drag = dragTurnRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     const dx = event.clientX - drag.startX;
-    const signed = drag.direction === 1 ? -dx : dx;
+    const directedDx = dx * readingSign(appearance.readingDirection);
+    const signed = drag.direction === 1 ? -directedDx : directedDx;
     const progress = Math.max(0, Math.min(1, signed / Math.max(80, drag.width * 0.45)));
     drag.progress = progress;
     if (mode === "2d" && !prefersReducedMotion()) {
-      setTurnDragOffset(drag.direction === 1 ? -progress * 48 : progress * 48);
+      setTurnDragOffset((drag.direction === 1 ? -progress * 48 : progress * 48) * readingSign(appearance.readingDirection));
     }
   };
 
@@ -1395,12 +1427,14 @@ export default function PrivatePdfReaderModal({
     setImportError(null);
     setImportSuccess(null);
     setImportConfirm(null);
+    setImportDepth("chapters");
     setImportDrafts(
       outlineEntries.map((entry) => ({
         id: entry.id,
         title: entry.title,
         startPage: entry.startPage,
         endPage: entry.endPage,
+        depth: entry.depth,
         selected: true,
       })),
     );
@@ -1408,8 +1442,8 @@ export default function PrivatePdfReaderModal({
 
   const handleConfirmOutlineImport = async (confirmDigest?: string) => {
     if (!edition || !importDrafts || importBusy) return;
-    const chosen = importDrafts
-      .filter((d) => d.selected && d.title.trim().length > 0)
+    if (importWarning) { setImportError(importWarning); return; }
+    const chosen = chosenImportDrafts
       .map((d) => ({
         title: d.title.trim().slice(0, 500),
         start_page: Math.max(1, d.startPage - pdf.printed_page_offset),
@@ -1589,14 +1623,15 @@ export default function PrivatePdfReaderModal({
   return createPortal(
     <div
       ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={`Private PDF reader: ${bookTitle}`}
       onKeyDown={handleDialogKeyDown}
       className={`fixed inset-0 z-[100] flex h-dvh w-screen flex-col overflow-hidden transition-colors duration-200 ${chrome.shell}`}
     >
-      <header className={`flex min-h-12 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 sm:px-4 lg:flex-nowrap ${chrome.bar}`}>
-        <div className="min-w-0 lg:max-w-[260px] xl:max-w-[340px]">
+      <header className={`relative flex min-h-12 shrink-0 flex-nowrap items-center justify-between gap-2 border-b px-2 py-1.5 sm:px-4 max-lg:[&_button]:min-h-10 max-lg:[&_button]:min-w-10 ${chrome.bar}`}>
+        <div className="min-w-0 flex-1 lg:max-w-[170px] xl:max-w-[260px]">
           <div dir="auto" className="truncate font-serif text-[15px] leading-tight font-medium tracking-[-0.01em]">
             {bookTitle}
           </div>
@@ -1606,7 +1641,21 @@ export default function PrivatePdfReaderModal({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 lg:shrink-0 lg:flex-nowrap">
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => togglePanel("search")}
+            aria-label="Search in book"
+            aria-pressed={panel === "search"}
+            title="Search in book"
+            className={`rounded-lg p-1.5 text-xs transition ${
+              panel === "search" ? chrome.btnActive : chrome.btnIdle
+            }`}
+          >
+            <Search className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button type="button" aria-label="More reader controls" aria-controls="reader-more-controls" aria-expanded={moreOpen} onClick={() => { setMoreOpen((open) => !open); setBookMenuOpen(false); }} className={`rounded-lg px-2 lg:hidden ${chrome.btnIdle}`}>⋯</button>
+          <div id="reader-more-controls" aria-label="Additional reader controls" className={`${moreOpen ? "flex" : "hidden"} absolute inset-x-2 top-full z-30 max-h-[75dvh] flex-wrap items-center gap-1 overflow-y-auto rounded-xl border p-2 shadow-xl lg:static lg:flex lg:max-h-none lg:flex-nowrap lg:overflow-visible lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none ${chrome.bar}`}>
           <button
             type="button"
             onClick={handleToggleBookmark}
@@ -1624,18 +1673,6 @@ export default function PrivatePdfReaderModal({
           <span className={`mx-0.5 h-4 w-px ${chrome.divider}`} aria-hidden="true" />
 
           {/* Search, Outline, Bookmarks, Loupe, Zoom */}
-          <button
-            type="button"
-            onClick={() => togglePanel("search")}
-            aria-label="Search in book"
-            aria-pressed={panel === "search"}
-            title="Search in book"
-            className={`rounded-lg p-1.5 text-xs transition ${
-              panel === "search" ? chrome.btnActive : chrome.btnIdle
-            }`}
-          >
-            <Search className="h-4 w-4" aria-hidden="true" />
-          </button>
           <button
             type="button"
             onClick={() => togglePanel("outline")}
@@ -1774,6 +1811,7 @@ export default function PrivatePdfReaderModal({
                 type="button"
                 onClick={() => setBookMenuOpen((open) => !open)}
                 aria-label="Book & light settings"
+                ref={bookMenuTriggerRef}
                 aria-expanded={bookMenuOpen}
                 title="Book binding, paper & room lighting"
                 className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs whitespace-nowrap transition ${
@@ -1786,9 +1824,26 @@ export default function PrivatePdfReaderModal({
               {bookMenuOpen ? (
                 <div
                   role="dialog"
+                  ref={bookMenuRef}
+                  tabIndex={-1}
+                  aria-modal="true"
                   aria-label="Book and light preferences"
-                  className={`absolute right-0 top-full z-40 mt-2 w-64 space-y-3 rounded-xl border p-3 text-xs backdrop-blur-md ${chrome.popover}`}
+                  className={`absolute right-0 top-full z-40 mt-2 max-h-[65dvh] w-64 space-y-3 overflow-y-auto max-lg:fixed max-lg:inset-x-3 max-lg:top-16 max-lg:w-auto rounded-xl border p-3 text-xs backdrop-blur-md ${chrome.popover}`}
                 >
+                  <label className="flex items-center justify-between gap-2">
+                    <span>Reading direction</span>
+                    <select
+                      aria-label="Reading direction"
+                      value={appearance.readingDirection}
+                      onChange={(event) => setAppearance((prev) => ({
+                        ...prev, readingDirection: event.target.value === "rtl" ? "rtl" : "ltr",
+                      }))}
+                      className={`rounded-md border px-2 py-1 ${chrome.popover}`}
+                    >
+                      <option value="ltr">LTR</option>
+                      <option value="rtl">RTL</option>
+                    </select>
+                  </label>
                   <div className="space-y-1.5">
                     <div className={`flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.12em] ${chrome.popoverLabel}`}>
                       <span>View angle</span>
@@ -1917,22 +1972,25 @@ export default function PrivatePdfReaderModal({
               ) : null}
             </div>
           ) : null}
+          </div>
           <Button
             size="sm"
             variant="ghost"
             onClick={() => {
               const nextMode = mode === "3d" ? "2d" : "3d";
               setBookMenuOpen(false);
+              setMoreOpen(false);
               if (nextMode === "3d") {
                 setTool("read");
                 setLoupeEnabled(false);
               }
               setMode(nextMode);
             }}
+            aria-label={mode === "3d" ? "2D mode" : "3D book"}
             className={`text-xs ${chrome.btnText}`}
           >
             <Layers className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{mode === "3d" ? "2D mode" : "3D book"}</span>
+            <span className="hidden sm:inline">{mode === "3d" ? "2D mode" : "3D book"}</span>
           </Button>
           <button
             ref={closeButtonRef}
@@ -2241,32 +2299,65 @@ export default function PrivatePdfReaderModal({
                         {importError}
                       </div>
                     ) : null}
+                    <label className="flex items-center gap-2">
+                      Outline depth
+                      <select aria-label="Outline depth" value={importDepth} onChange={(event) => { setImportDepth(event.target.value as "chapters" | "all"); setImportConfirm(null); }} className={`rounded border p-1 ${chrome.input}`}>
+                        <option value="chapters">Parts &amp; Chapters</option>
+                        <option value="all">All entries</option>
+                      </select>
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      {(["Select all", "Top-level only", "Clear all"] as const).map((label) => (
+                        <button key={label} type="button" className={`rounded px-2 py-1 ${chrome.btnIdle}`} onClick={() => {
+                          setImportConfirm(null);
+                          setImportDrafts((prev) => prev?.map((item) => ({ ...item, selected: label === "Select all" || (label === "Top-level only" && item.depth === 0) })) ?? null);
+                        }}>{label}</button>
+                      ))}
+                    </div>
+                    {importWarning ? <div role="alert" className={`rounded border p-2 ${chrome.bannerWarn}`}>
+                      {importWarning}
+                      <button type="button" className="block underline" onClick={() => {
+                        const seen = new Set<number>();
+                        setImportConfirm(null);
+                        setImportError(null);
+                        setImportDrafts((prev) => prev ? [...prev].sort((a, b) => a.startPage - b.startPage).map((item) => {
+                          const logical = Math.max(1, item.startPage - pdf.printed_page_offset);
+                          const selected = item.selected && (importDepth === "all" || item.depth <= 1) && !seen.has(logical);
+                          if (selected) seen.add(logical);
+                          return { ...item, selected, depth: 0 };
+                        }) : null);
+                        setImportDepth("all");
+                      }}>Sort by page and remove duplicates</button>
+                    </div> : null}
                     <ul className="flex-1 space-y-1.5 overflow-y-auto pr-1 editorial-scroll">
-                      {importDrafts.map((draft) => (
+                      {importDrafts.filter((draft) => importDepth === "all" || draft.depth <= 1).map((draft) => (
                         <li key={draft.id} className={`flex items-center gap-1.5 rounded p-1.5 ${chrome.listItemIdle}`}>
                           <input
                             type="checkbox"
                             checked={draft.selected}
                             aria-label={`Include ${draft.title}`}
-                            onChange={(e) =>
+                            disabled={importBusy}
+                            onChange={(e) => {
+                              setImportConfirm(null);
+                              setImportError(null);
                               setImportDrafts((prev) =>
-                                prev?.map((item) =>
-                                  item.id === draft.id ? { ...item, selected: e.target.checked } : item,
-                                ) ?? null,
-                              )
-                            }
+                                prev ? selectOutlineBranch(prev, draft.id, e.target.checked) : null,
+                              );
+                            }}
                           />
                           <input
                             type="text"
                             value={draft.title}
                             aria-label={`Chapter title for page ${draft.startPage}`}
-                            onChange={(e) =>
+                            disabled={importBusy}
+                            onChange={(e) => {
+                              setImportConfirm(null);
                               setImportDrafts((prev) =>
                                 prev?.map((item) =>
                                   item.id === draft.id ? { ...item, title: e.target.value } : item,
                                 ) ?? null,
-                              )
-                            }
+                              );
+                            }}
                             className={`min-w-0 flex-1 rounded border px-1.5 py-0.5 text-xs ${chrome.input}`}
                           />
                           <span className={`shrink-0 tabular-nums ${chrome.muted}`}>p.{draft.startPage}</span>
@@ -2380,9 +2471,10 @@ export default function PrivatePdfReaderModal({
           variant="ghost"
           disabled={page <= 1 || Boolean(error)}
           onClick={() => navigate(-step)}
+          aria-keyshortcuts={appearance.readingDirection === "rtl" ? "ArrowRight" : "ArrowLeft"}
           className={chrome.btnText}
         >
-          <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+          <ChevronLeft className={`h-4 w-4 ${appearance.readingDirection === "rtl" ? "rotate-180" : ""}`} aria-hidden="true" />
           <span>Previous</span>
         </Button>
         <span className={`tabular-nums ${chrome.muted}`}>
@@ -2395,10 +2487,11 @@ export default function PrivatePdfReaderModal({
           variant="ghost"
           disabled={page >= numPages || Boolean(error)}
           onClick={() => navigate(step)}
+          aria-keyshortcuts={appearance.readingDirection === "rtl" ? "ArrowLeft" : "ArrowRight"}
           className={chrome.btnText}
         >
           <span>Next</span>
-          <ChevronRight className="h-4 w-4" aria-hidden="true" />
+          <ChevronRight className={`h-4 w-4 ${appearance.readingDirection === "rtl" ? "rotate-180" : ""}`} aria-hidden="true" />
         </Button>
         {closingFlush || annPersist.saving ? (
           <span className={chrome.subtle}>Saving marks…</span>

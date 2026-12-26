@@ -17,3 +17,4 @@ __pycache__/
 /art/library/out/*/
 !/art/library/out/final/
 /master-animated-shorts/
+test-results/
