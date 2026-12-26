@@ -5,6 +5,7 @@ import { LibraryBookRenderer } from "./bookRenderer";
 import type { BookPlacement, LibraryCatalogLayout } from "./layout";
 import type { CameraSpec, InteractiveVolume, RoomManifest, ShelfBayManifest } from "./manifest";
 import { LibraryReaderManager } from "./readerManager";
+import { firstVisibleHit, roomOcclusionDistance } from "./picking";
 import type { PresenceEntry } from "./useRoomPresence";
 
 type Member = components["schemas"]["Member"];
@@ -638,9 +639,9 @@ export class LibrarySceneController {
     if (this.focusedBayId && e.pointerType === "mouse") {
       this.setPointerNdcFromEvent(e);
       this.raycaster.setFromCamera(this.pointerNdc, this.activeCamera);
-      const bookHits = this.raycaster.intersectObject(this.bookRenderer.pickTarget, false);
-      const hitBookId = bookHits.length > 0 && bookHits[0]!.instanceId !== undefined
-        ? this.bookRenderer.getBookIdFromInstance(bookHits[0]!.instanceId)
+      const hit = this.pickVisibleBook();
+      const hitBookId = hit?.instanceId !== undefined
+        ? this.bookRenderer.getBookIdFromInstance(hit.instanceId)
         : null;
       if (hitBookId !== this.hoveredBookId) {
         this.hoveredBookId = hitBookId;
@@ -735,39 +736,55 @@ export class LibrarySceneController {
     this.activeCamera.position.z += dz;
   }
 
+  private pickVisibleBook(): THREE.Intersection | null {
+    const roomDistance = roomOcclusionDistance(this.raycaster, this.roomRoot);
+    this.bookRenderer.group.updateWorldMatrix(true, true);
+    this.readerManager?.group.updateWorldMatrix(true, true);
+    const readerHit = this.readerManager ? firstVisibleHit(
+      this.raycaster.intersectObject(this.readerManager.group, true), roomDistance,
+    ) : null;
+    return firstVisibleHit(
+      this.raycaster.intersectObject(this.bookRenderer.pickTarget, false),
+      Math.min(roomDistance, readerHit?.distance ?? Infinity),
+    );
+  }
+
   private handleTap(e: PointerEvent) {
     this.setPointerNdcFromEvent(e);
     this.raycaster.setFromCamera(this.pointerNdc, this.activeCamera);
 
-    // 1. In close bay view, prioritize picking the nearest visible book spine first!
-    if (this.focusedBayId) {
-      const bookHits = this.raycaster.intersectObject(this.bookRenderer.pickTarget, false);
-      if (bookHits.length > 0 && bookHits[0]!.instanceId !== undefined) {
-        const bookId = this.bookRenderer.getBookIdFromInstance(bookHits[0]!.instanceId);
-        if (bookId) {
-          const rect = this.getBookScreenRect(bookId);
-          this.callbacks.onSelectBook(bookId, rect);
-          return;
-        }
+    // Compare visible books and readers together, behind the nearest rendered room surface.
+    const roomDistance = roomOcclusionDistance(this.raycaster, this.roomRoot);
+    this.bookRenderer.group.updateWorldMatrix(true, true);
+    this.readerManager?.group.updateWorldMatrix(true, true);
+    const bookHit = firstVisibleHit(
+      this.raycaster.intersectObject(this.bookRenderer.pickTarget, false), roomDistance,
+    );
+    const readerHit = this.readerManager ? firstVisibleHit(
+      this.raycaster.intersectObject(this.readerManager.group, true), roomDistance,
+    ) : null;
+    if (readerHit && (!bookHit || readerHit.distance < bookHit.distance)) {
+      const uid = this.readerManager?.getUserIdFromHit(readerHit.object);
+      if (uid) {
+        this.callbacks.onSelectReader(uid);
+        return;
       }
     }
-
-    // 2. Check online readers (click a friend to open compact identity sheet & locate)
-    if (this.readerManager && this.readerManager.group.children.length > 0) {
-      const readerHits = this.raycaster.intersectObjects(this.readerManager.group.children, true);
-      if (readerHits.length > 0) {
-        const uid = this.readerManager.getUserIdFromHit(readerHits[0]!.object);
-        if (uid) {
-          this.callbacks.onSelectReader(uid);
-          return;
-        }
+    if (this.focusedBayId && bookHit?.instanceId !== undefined) {
+      const bookId = this.bookRenderer.getBookIdFromInstance(bookHit.instanceId);
+      if (bookId) {
+        this.callbacks.onSelectBook(bookId, this.getBookScreenRect(bookId));
+        return;
       }
     }
 
     // 3. Check bays & interactive room landmarks (globe, lecterns, lit desks)
-    const volHits = this.raycaster.intersectObjects(this.pickVolumesGroup.children, false);
-    if (volHits.length > 0) {
-      const hitData = volHits[0]!.object.userData as {
+    this.pickVolumesGroup.updateWorldMatrix(true, true);
+    // Proxy materials are intentionally invisible; only rendered room depth bounds them.
+    const volumeHit = this.raycaster.intersectObjects(this.pickVolumesGroup.children, false)
+      .find((hit) => hit.distance <= roomDistance + 0.002 && hit.object.visible);
+    if (volumeHit) {
+      const hitData = volumeHit.object.userData as {
         pickKind?: string;
         bayId?: string;
         action?: InteractiveVolume["action"];
@@ -831,6 +848,7 @@ export class LibrarySceneController {
         }
       }
 
+      if (this.readerManager?.setView(this.activeCamera)) this.needsRender = true;
       if (this.readerManager?.update(dt)) {
         this.needsRender = true;
       }

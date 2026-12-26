@@ -1,0 +1,157 @@
+// @vitest-environment node
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { LibraryBookRenderer } from "@/features/library/bookRenderer";
+import { LibraryReaderManager } from "@/features/library/readerManager";
+import { LibrarySceneController } from "@/features/library/sceneController";
+import { buildLibraryCatalogLayout } from "@/features/library/layout";
+import { validateRoomManifest } from "@/features/library/manifest";
+import { firstVisibleHit, roomOcclusionDistance } from "@/features/library/picking";
+
+const manifest = validateRoomManifest(JSON.parse(readFileSync("public/library/manifest.json", "utf8")));
+const card = { id: "book", title: "Before", author: "Author", cover: null, version: "1", readers: [] };
+beforeEach(() => {
+  vi.stubGlobal("self", globalThis);
+  vi.stubGlobal("createImageBitmap", async () => ({ width: 1, height: 1 }));
+  vi.stubGlobal("document", { createElement: () => ({ getContext: () => null }) });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+it("refreshes edited label metadata and colors and releases the superseded GPU texture", () => {
+  const renderer = new LibraryBookRenderer();
+  const p = buildLibraryCatalogLayout([card], manifest).placements[0]!;
+  renderer.setPlacements([p], null);
+  renderer.setHighlightState({ hoveredBookId: null, focusedBookId: null, focusedBayId: p.address.bayId });
+  const overlay = renderer["spineOverlays"].get("book")!;
+  let texture = overlay.texture;
+  for (const edit of [{ card: { ...card, title: "After" } }, { card: { ...card, title: "After", author: "New Author" } }, { cloth: "#ff0000", ink: "#00ff00", foil: "#0000ff" }]) {
+    const dispose = vi.spyOn(texture, "dispose");
+    Object.assign(p, edit);
+    renderer.setPlacements([p], null);
+    expect(overlay.texture).not.toBe(texture);
+    expect(overlay.material.map).toBe(overlay.texture);
+    expect(dispose).toHaveBeenCalledOnce();
+    texture = overlay.texture;
+  }
+  renderer.setPlacements([p], null);
+  expect(overlay.texture).toBe(texture);
+  renderer.setPlacements([], null);
+  expect(renderer["spineOverlays"].size).toBe(0);
+  renderer.dispose();
+});
+
+function mesh(z: number) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 0.2), new THREE.MeshBasicMaterial());
+  m.position.z = z;
+  m.updateMatrixWorld(true);
+  return m;
+}
+
+it("excludes hidden ancestors and checks rendered room occlusion", () => {
+  const reader = mesh(0);
+  const group = new THREE.Group(); group.add(reader); group.visible = false;
+  const ray = new THREE.Raycaster(new THREE.Vector3(0, 0, 5), new THREE.Vector3(0, 0, -1));
+  expect(ray.intersectObject(group, true).length).toBeGreaterThan(0);
+  expect(firstVisibleHit(ray.intersectObject(group, true))).toBeNull();
+  group.visible = true;
+  const room = new THREE.Group(); room.add(mesh(1));
+  expect(firstVisibleHit(ray.intersectObject(group, true), roomOcclusionDistance(ray, room))).toBeNull();
+  room.visible = false;
+  expect(firstVisibleHit(ray.intersectObject(group, true), roomOcclusionDistance(ray, room))?.object).toBe(reader);
+});
+
+it("uses the same visibility and depth checks for book hover and reader/book clicks", () => {
+  const controller = Object.create(LibrarySceneController.prototype) as LibrarySceneController;
+  const books = new LibraryBookRenderer();
+  const p = buildLibraryCatalogLayout([card], manifest).placements[0]!;
+  p.center = [0, 0, 0]; p.yaw = 0; p.thickness = 1; p.height = 1; p.depth = 0.2;
+  books.setPlacements([p], null);
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+  camera.position.set(0, 0, 5); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(true);
+  const reader = mesh(1); reader.userData.readerUserId = "friend";
+  const readerRoot = new THREE.Group(); readerRoot.add(reader);
+  const manager = { group: readerRoot, getUserIdFromHit: () => "friend" };
+  const room = new THREE.Group();
+  const callbacks = { onSelectBook: vi.fn(), onSelectReader: vi.fn(), onHoverBook: vi.fn(), onSelectBay: vi.fn() };
+  Object.assign(controller, {
+    renderer: { domElement: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }), style: {} } },
+    callbacks, bookRenderer: books, readerManager: manager, roomRoot: room,
+    activeCamera: camera, raycaster: new THREE.Raycaster(), pointerNdc: new THREE.Vector2(),
+    focusedBayId: p.address.bayId, hoveredBookId: null, focusedBookId: null, activePointerId: null,
+    pickVolumesGroup: new THREE.Group(),
+  });
+  controller["getBookScreenRect"] = () => null;
+  const event = { clientX: 50, clientY: 50, pointerType: "mouse" } as PointerEvent;
+  controller["handleTap"](event);
+  expect(callbacks.onSelectReader).toHaveBeenCalledWith("friend");
+  expect(controller["pickVisibleBook"]()).toBeNull();
+  readerRoot.visible = false;
+  controller["handleTap"](event);
+  expect(callbacks.onSelectBook).toHaveBeenCalledWith("book", null);
+  controller["handlePointerMove"](event);
+  expect(callbacks.onHoverBook).toHaveBeenLastCalledWith("book");
+  room.add(mesh(2));
+  callbacks.onSelectBook.mockClear(); callbacks.onSelectReader.mockClear();
+  controller["handleTap"](event);
+  controller["handlePointerMove"](event);
+  expect(callbacks.onSelectBook).not.toHaveBeenCalled();
+  expect(callbacks.onSelectReader).not.toHaveBeenCalled();
+  expect(callbacks.onHoverBook).toHaveBeenLastCalledWith(null);
+  const proxy = mesh(1); proxy.userData = { pickKind: "bay", bayId: "rear_bay_1" };
+  (proxy.material as THREE.Material).visible = false;
+  controller["pickVolumesGroup"].add(proxy);
+  controller["focusBay"] = vi.fn();
+  controller["handleTap"](event);
+  expect(callbacks.onSelectBay).not.toHaveBeenCalled();
+  room.visible = false; books.group.visible = false;
+  controller["handleTap"](event);
+  expect(callbacks.onSelectBay).toHaveBeenCalledWith("rear_bay_1");
+  books.dispose();
+});
+
+describe("real reader GLB distance detail", () => {
+  it("renders twenty distant readers with merged posed bodies, unique faces, and pickable identities", async () => {
+    const data = readFileSync("public/library/reader.glb");
+    const gltf = await new GLTFLoader().parseAsync(Uint8Array.from(data).buffer, "");
+    const roomData = readFileSync("public/library/room.glb");
+    const room = await new GLTFLoader().parseAsync(Uint8Array.from(roomData).buffer, "");
+    const manager = new LibraryReaderManager({ manifest, roomRoot: room.scene, onNeedsRender: vi.fn() });
+    manager["template"] = { scene: gltf.scene, clip: gltf.animations[0]! };
+    manager.syncPresence({ scopeKey: "test", roster: Array.from({ length: 20 }, (_, slot) => ({ user_id: `member-${slot}`, slot, state: slot < 10 ? "reading" as const : "browsing" as const })), membersById: {} });
+    let fullMeshes = 0; manager.group.traverse((n) => { if (n instanceof THREE.Mesh) fullMeshes++; });
+    const wide = new THREE.OrthographicCamera(-9, 9, 6, -6);
+    expect(manager.setView(wide)).toBe(true);
+    let distantMeshes = 0; manager.group.traverseVisible((n) => { if (n instanceof THREE.Mesh) distantMeshes++; });
+    expect(distantMeshes).toBeLessThanOrEqual(60);
+    expect(distantMeshes).toBeLessThan(fullMeshes / 10);
+    const materials = new Set<THREE.Material>();
+    for (const reader of manager["readers"].values()) {
+      const group = reader.distantPose!;
+      expect(group.children).toHaveLength(2);
+      const body = group.children[0] as THREE.Mesh;
+      expect(Object.keys(body.geometry.morphAttributes)).toHaveLength(0);
+      const face = group.children[1] as THREE.Mesh;
+      expect(face.material).toBe(reader.faceMaterial);
+      materials.add(face.material as THREE.Material);
+      expect(manager.getUserIdFromHit(body)).toBe(reader.userId);
+      // Bounds prove animated morph limbs were baked in seated/standing rest pose.
+      reader.root.updateWorldMatrix(true, true);
+      const fullBounds = new THREE.Box3().setFromObject(reader.model, true);
+      const lodBounds = new THREE.Box3().setFromObject(group, true);
+      expect(fullBounds.min.distanceTo(lodBounds.min)).toBeLessThan(0.002);
+      expect(fullBounds.max.distanceTo(lodBounds.max)).toBeLessThan(0.002);
+    }
+    expect(materials.size).toBe(20);
+    expect(manager.update(0.1)).toBe(false);
+    const first = manager["readers"].get("member-0")!;
+    const near = new THREE.PerspectiveCamera(); near.position.copy(first.root.position).add(new THREE.Vector3(0, 1, 2));
+    expect(manager.setView(near)).toBe(true);
+    expect(first.model.visible).toBe(true);
+    expect(first.distantPose!.visible).toBe(false);
+    first.root.visible = false;
+    expect(manager.getUserIdFromHit(first.model.children[0]!)).toBeNull();
+    manager.dispose();
+  });
+});

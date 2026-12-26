@@ -69,7 +69,7 @@ Every Shelf space enforces a hard limit of **20 total current members (including
   - Runs inside `WithSpaceLock` (`SELECT ... FOR UPDATE` on `shelf.spaces`).
   - Counts active members (`left_at IS NULL`); if `>= 20`, returns `409 Conflict` with error code `space_full`, without consuming invite uses, bumping revision, or writing activity events.
   - Current active members retrying an invite remain idempotent (`200 OK`); former members (`left_at IS NOT NULL`) cannot bypass a full space.
-  - Leaving a space (`left_at = now()`) clears `room_slot = NULL` and deletes that member's presence leases, freeing their chair/stand for the next joiner.
+  - Migration `0019_room_slot_reassignment` fills vacant slots in legacy spaces, then reassigns seats on departure, removal, transfer with departure, or account deletion. Members waiting longest get priority, with user ID breaking ties. Existing seats stay fixed.
 - **Seat ordering (`src/features/library/readerManager.ts`)**:
   - Maps `room_slot 0..19` bijectively across all 20 seats (16 Windsor + 4 wingbacks), prioritizing camera-facing front-left desk seats for lower slots so small spaces immediately showcase members' profile faces and open books in the Home overview.
 
@@ -79,7 +79,7 @@ Every Shelf space enforces a hard limit of **20 total current members (including
 
 Implemented in `internal/presence/presence.go` and `src/features/library/useRoomPresence.ts`:
 
-- **Endpoints** (member-authenticated, rate-limited at `180/min` under `Presence`):
+- **Endpoints** allow 180 requests per minute per authenticated member in each space. A separate limit of 6,000 requests per minute applies to each IP address.
   - `GET /api/v1/spaces/{spaceId}/presence`
   - `PUT /api/v1/spaces/{spaceId}/presence/{sessionId}` (`{ state: "browsing" | "reading", seq: <int64> }`)
   - `DELETE /api/v1/spaces/{spaceId}/presence/{sessionId}`
@@ -110,9 +110,11 @@ Implemented in `internal/presence/presence.go` and `src/features/library/useRoom
 
 ---
 
-## 6. Migration Rollback Notes (`0018_live_library_presence`)
+## 6. Migration order and rollback
 
-The schema change is fully reversible:
+Apply `0018_live_library_presence` before `0019_room_slot_reassignment`. Roll back in reverse order. Reverting `0019` removes the reassignment triggers and functions and leaves assigned slots in place.
+
+The original migration files are listed below.
 - Up: `db/migrations/0018_live_library_presence.up.sql`
 - Down: `db/migrations/0018_live_library_presence.down.sql` (drops `shelf.presence_leases`, drops `shelf_members_active_room_slot_idx`, and drops `shelf.members.room_slot`).
 

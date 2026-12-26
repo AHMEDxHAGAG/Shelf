@@ -89,6 +89,12 @@ func TestLegacySlotReassignmentAllDeparturePaths(t *testing.T) {
 	for _, mode := range []string{"leave", "remove", "transfer", "delete"} {
 		t.Run(mode, func(t *testing.T) {
 			p := setupPhase4(t)
+			var authServer *fakeAuthServer
+			if mode == "delete" {
+				authServer = newFakeAuthServer(t, false)
+				p.handler = newHandler(p.database, authServer.proxy, verifyFunc(func(_ context.Context, token string) (string, error) { return token, nil }))
+				authServer.addSession("legacy-session", "legacy01")
+			}
 			users := []string{"owner"}
 			for i := 1; i < 23; i++ {
 				users = append(users, fmt.Sprintf("legacy%02d", i))
@@ -115,9 +121,9 @@ func TestLegacySlotReassignmentAllDeparturePaths(t *testing.T) {
 				current := readJSON[spaces.Space](t, p.expect("GET", path, "owner", 200, ""))
 				p.expect("POST", path+"/transfer-ownership", "owner", 200, transferBody(current.Revision, "legacy01", "1", "leave"))
 			case "delete":
-				// Same membership DELETE executed by account deletion, without upstream auth resources.
-				if _, err := p.database.Exec(t.Context(), `DELETE FROM shelf.members WHERE space_id=$1 AND user_id='legacy01'`, space.ID); err != nil {
-					t.Fatal(err)
+				response := callAccountEndpoint(p.handler, "DELETE", "/api/v1/me", "legacy01", "legacy-session", "https://shelf.example")
+				if response.Code != 204 {
+					t.Fatalf("delete account: %d %s", response.Code, response.Body)
 				}
 			}
 			var slot *int

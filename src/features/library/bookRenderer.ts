@@ -10,6 +10,7 @@ const MAX_SPINE_TEXTURES = 64;
 
 interface SpineOverlay {
   bookId: string;
+  labelKey: string;
   mesh: THREE.Mesh;
   material: THREE.MeshStandardMaterial;
   texture: THREE.CanvasTexture;
@@ -371,7 +372,16 @@ export class LibraryBookRenderer {
     for (const bookId of desired) {
       const p = this.getPlacement(bookId);
       if (!p) continue;
+      const labelKey = JSON.stringify([p.card.title, p.card.author, p.cloth, p.foil, p.ink]);
       let overlay = this.spineOverlays.get(bookId);
+      if (overlay && overlay.labelKey !== labelKey) {
+        const texture = createSpineLabelTexture(p);
+        overlay.texture.dispose();
+        overlay.texture = texture;
+        overlay.labelKey = labelKey;
+        overlay.material.map = texture;
+        overlay.material.needsUpdate = true;
+      }
       if (!overlay) {
         const texture = createSpineLabelTexture(p);
         const material = new THREE.MeshStandardMaterial({
@@ -384,7 +394,7 @@ export class LibraryBookRenderer {
         mesh.scale.set(p.thickness * 0.96, p.height * 0.97, 1);
         mesh.rotation.set(0, p.yaw, 0);
         this.group.add(mesh);
-        overlay = { bookId, mesh, material, texture };
+        overlay = { bookId, labelKey, mesh, material, texture };
         this.spineOverlays.set(bookId, overlay);
       }
       const pull = this.getPullAmount(p.bookId);

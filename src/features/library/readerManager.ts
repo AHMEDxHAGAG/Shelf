@@ -4,6 +4,8 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { components } from "@/api/generated/schema";
 import { MemberFaceTextureCache } from "./avatarTexture";
+import { ReaderPoseCache } from "./readerLod";
+import { isWorldVisible } from "./picking";
 import type { RoomManifest, SeatAnchor, StandAnchor } from "./manifest";
 import type { PresenceEntry, PresenceState } from "./useRoomPresence";
 
@@ -52,6 +54,9 @@ interface ActiveReader {
     targetState: PresenceState;
     targetSlot: number;
   };
+  distantPose: THREE.Group | null;
+  distantState: PresenceState | null;
+  distant: boolean;
   currentOpacity: number;
   fadeMaterials: THREE.Material[];
 }
@@ -133,6 +138,7 @@ export class LibraryReaderManager {
   private readonly manifest: RoomManifest;
   private readonly roomRoot: THREE.Object3D;
   private readonly faceCache = new MemberFaceTextureCache();
+  private readonly poseCache = new ReaderPoseCache();
   private readonly shadowGeo: THREE.PlaneGeometry;
   private readonly shadowTex: THREE.CanvasTexture;
   private readonly shadowMat: THREE.MeshBasicMaterial;
@@ -329,6 +335,7 @@ export class LibraryReaderManager {
   }
 
   getUserIdFromHit(object: THREE.Object3D | null): string | null {
+    if (object && !isWorldVisible(object)) return null;
     let cur: THREE.Object3D | null = object;
     while (cur) {
       if (typeof cur.userData.readerUserId === "string") {
@@ -421,6 +428,9 @@ export class LibraryReaderManager {
       nextAccentAt: this.clockSeconds + 3.5 + ((seed % 700) / 100),
       headGlancePhase: (seed % 628) / 100,
       transition: null,
+      distantPose: null,
+      distantState: null,
+      distant: false,
       currentOpacity: 1,
       fadeMaterials,
     };
@@ -598,6 +608,37 @@ export class LibraryReaderManager {
     }
   }
 
+  /** Home/wide views use merged rest poses; close portraits keep the authored animation. */
+  setView(camera: THREE.Camera): boolean {
+    let changed = false;
+    const worldPosition = new THREE.Vector3();
+    for (const reader of this.readers.values()) {
+      reader.root.getWorldPosition(worldPosition);
+      const distant = !reader.transition && (camera instanceof THREE.OrthographicCamera
+        ? (camera.right - camera.left) / camera.zoom > 8
+        : camera.position.distanceToSquared(worldPosition) > (reader.distant ? 5.5 ** 2 : 6.5 ** 2));
+      if (distant && (!reader.distantPose || reader.distantState !== reader.state)) {
+        if (reader.distantPose) reader.root.remove(reader.distantPose);
+        reader.poseArm(undefined, 0);
+        this.setPoseTime(reader, reader.state === "reading" ? READ_REST_S : BROWSE_REST_S);
+        if (reader.headNode) reader.headNode.rotation.y = 0;
+        reader.accentActive = false;
+        reader.distantPose = this.poseCache.create(reader.model, reader.state, reader.faceMaterial);
+        reader.distantState = reader.state;
+        reader.root.add(reader.distantPose);
+        changed = true;
+      }
+      if (reader.distant !== distant) changed = true;
+      reader.distant = distant;
+      reader.model.visible = !distant;
+      if (reader.distantPose) {
+        reader.distantPose.visible = distant;
+        reader.distantPose.position.copy(reader.model.position);
+      }
+    }
+    return changed;
+  }
+
   /**
    * Advances staggered hold-accent-hold acting and state fade transitions.
    * Returns true if visual state changed and a frame render is needed.
@@ -635,7 +676,7 @@ export class LibraryReaderManager {
         continue;
       }
 
-      if (this.reducedMotion) continue;
+      if (this.reducedMotion || reader.distant || !reader.root.visible) continue;
 
       // 2. Hold -> occasional accent -> hold (no continuous bobbing!)
       if (!reader.accentActive) {
@@ -721,6 +762,7 @@ export class LibraryReaderManager {
     this.disposed = true;
     this.clearAllReaders();
     this.faceCache.invalidateAll();
+    this.poseCache.dispose();
     this.shadowGeo.dispose();
     this.shadowTex.dispose();
     this.shadowMat.dispose();
