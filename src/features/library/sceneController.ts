@@ -89,7 +89,7 @@ export class LibrarySceneController {
   private readonly debugGroup = new THREE.Group();
   private readonly bookRenderer = new LibraryBookRenderer();
   private readerManager: LibraryReaderManager | null = null;
-  private lastOccupiedBays: ReadonlySet<string> = new Set();
+  private lastBooks: BookPlacement[] = [];
   private lastPresence: {
     scopeKey: string;
     roster: PresenceEntry[];
@@ -251,7 +251,7 @@ export class LibrarySceneController {
       this.roomRoot.add(room);
       this.railMeshes = [];
       room.traverse((obj) => {
-        if (obj.name.startsWith("GalleryRail_") || obj.name === "Shell.rail_cap_main") {
+        if (obj.name.startsWith("GalleryRail_") || (obj.userData.name ?? obj.name) === "Shell.rail_cap_main") {
           this.railMeshes.push(obj);
         }
       });
@@ -268,7 +268,7 @@ export class LibrarySceneController {
       await this.readerManager.init();
       if (this.disposed) return;
 
-      this.readerManager.setOccupiedBays(this.lastOccupiedBays);
+      this.readerManager.setBooks(this.lastBooks);
       if (this.lastPresence) {
         this.readerManager.syncPresence(this.lastPresence);
       }
@@ -377,10 +377,8 @@ export class LibrarySceneController {
   updateCatalog(layout: LibraryCatalogLayout, section: number, matchingIds: ReadonlySet<string> | null) {
     const placements = layout.getSectionPlacements(section);
     this.bookRenderer.setPlacements(placements, matchingIds);
-    const occupiedBays = new Set<string>();
-    for (const p of placements) occupiedBays.add(p.address.bayId);
-    this.lastOccupiedBays = occupiedBays;
-    this.readerManager?.setOccupiedBays(occupiedBays);
+    this.lastBooks = placements;
+    this.readerManager?.setBooks(placements);
     this.needsRender = true;
   }
 

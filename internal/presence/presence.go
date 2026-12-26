@@ -158,7 +158,7 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 		if _, err := tx.Exec(ctx, `DELETE FROM shelf.presence_leases
 			WHERE ctid IN (
 				SELECT ctid FROM shelf.presence_leases
-				WHERE space_id = $1 AND expires_at <= now()
+				WHERE space_id = $1 AND expires_at <= now() - interval '2 minutes'
 				LIMIT $2
 			)`, spaceID, staleCleanupBatchSize); err != nil {
 			return err
@@ -174,8 +174,9 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 				seq = EXCLUDED.seq,
 				updated_at = now(),
 				expires_at = EXCLUDED.expires_at
-			WHERE shelf.presence_leases.membership_joined_at <> EXCLUDED.membership_joined_at
-				OR EXCLUDED.seq >= shelf.presence_leases.seq`,
+			WHERE shelf.presence_leases.expires_at > shelf.presence_leases.updated_at
+				AND shelf.presence_leases.membership_joined_at = EXCLUDED.membership_joined_at
+				AND EXCLUDED.seq > shelf.presence_leases.seq`,
 			spaceID, sub, sessionID, member.JoinedAt, input.State, *input.Seq, LeaseTTLSeconds); err != nil {
 			return err
 		}
@@ -185,7 +186,7 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 			WHERE space_id = $1 AND user_id = $2
 				AND session_id IN (
 					SELECT session_id FROM shelf.presence_leases
-					WHERE space_id = $1 AND user_id = $2
+					WHERE space_id = $1 AND user_id = $2 AND expires_at > now()
 					ORDER BY updated_at DESC, session_id DESC
 					OFFSET $3
 				)`, spaceID, sub, maxSessionsPerUser); err != nil {
@@ -215,11 +216,18 @@ func (r routes) release(w http.ResponseWriter, req *http.Request) {
 	}
 	sub := auth.Subject(req.Context())
 	err = r.database.Transaction(req.Context(), pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := policy.RequireRoute(ctx, tx, spaceID, sub, req); err != nil {
+		member, err := policy.RequireRoute(ctx, tx, spaceID, sub, req)
+		if err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `DELETE FROM shelf.presence_leases
-			WHERE space_id = $1 AND user_id = $2 AND session_id = $3`, spaceID, sub, sessionID)
+		// Retain an expired marker beyond the tab request timeout. This also
+		// fences the initial PUT when release reaches the server first.
+		_, err = tx.Exec(ctx, `INSERT INTO shelf.presence_leases
+			(space_id, user_id, session_id, membership_joined_at, state, seq, updated_at, expires_at)
+			VALUES ($1, $2, $3, $4, 'browsing', 0, now(), now())
+			ON CONFLICT (space_id,user_id,session_id) DO UPDATE
+			SET state = 'browsing', updated_at = now(), expires_at = now()`,
+			spaceID, sub, sessionID, member.JoinedAt)
 		return err
 	})
 	if err != nil {

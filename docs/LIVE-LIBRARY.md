@@ -88,6 +88,7 @@ Implemented in `internal/presence/presence.go` and `src/features/library/useRoom
   - Client heartbeat: every **15 seconds** while visible, plus immediate `PUT` on join and on `browsing <-> reading` state changes.
   - Roster polling: every **4.5 seconds** (with jitter) while visible.
   - Hidden tab / `pagehide` / unmount: immediately pauses polling and sends best-effort `DELETE` (via `fetch(..., { keepalive: true })`) so departed members disappear promptly.
+  - Each return to visibility starts a fresh session ID. The server retains an expired marker for at least two minutes after release to ignore delayed requests, even when the first heartbeat arrives after release.
   - Multi-tab aggregation: up to 8 concurrent `session_id` leases per `(space_id, user_id)`; if any live session is `"reading"`, the member's effective state is `"reading"`.
   - Monotonic `seq` prevents out-of-order network responses from reverting a newer state.
   - `membership_joined_at` binds leases to the active membership period so removed/rejoined members never inherit stale leases.

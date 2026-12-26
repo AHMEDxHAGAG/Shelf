@@ -862,7 +862,7 @@ function SpaceWorkspace({
     deletedBookRef.current = false;
     openedFromShelfRef.current = false;
     setLaunchOrigin(null);
-    setLastClosedBookId(wasDeleted ? null : previous);
+    setLastClosedBookId(wasDeleted || indexView ? null : previous);
     closeSoundRef.current();
     // Deep links and deleted books have no opener.
     requestAnimationFrame(() => {
@@ -872,7 +872,7 @@ function SpaceWorkspace({
       if (!wasDeleted && trigger?.isConnected) trigger.focus({ preventScroll: true });
       else heading.current?.focus({ preventScroll: true });
     });
-  }, [selectedBookId]);
+  }, [selectedBookId, indexView]);
 
   const openRoutePanel = useCallback(
     (nextPanel: RoutePanel, replace = false) => {
@@ -1886,6 +1886,7 @@ function SpaceWorkspace({
             onOpenPortfolio={onOpenPortfolio}
             findOpenSignal={findOpenSignal}
             lastClosedBookId={lastClosedBookId}
+            onRestoreHandled={() => setLastClosedBookId(null)}
           />
         ) : books ? books.length ? (
           <BookIndex

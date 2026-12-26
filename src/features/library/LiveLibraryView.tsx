@@ -147,6 +147,7 @@ export interface LiveLibraryViewProps {
   onOpenPortfolio: (handle: string) => void;
   findOpenSignal: number;
   lastClosedBookId: string | null;
+  onRestoreHandled: () => void;
 }
 
 export function LiveLibraryView(props: LiveLibraryViewProps) {
@@ -215,6 +216,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     onOpenPortfolio,
     findOpenSignal,
     lastClosedBookId,
+    onRestoreHandled,
   } = props;
 
   const canvasRef = useRef<LiveLibraryCanvasHandle>(null);
@@ -307,7 +309,9 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
   // Restore bay & book focus when returning from book detail
   useEffect(() => {
-    if (!lastClosedBookId || !layout) return;
+    if (!lastClosedBookId || !layout || !allBooks || !browsing) return;
+    // Consume this navigation once. A later poll creates a new layout.
+    onRestoreHandled();
     const placement = layout.byBookId.get(lastClosedBookId);
     if (placement) {
       setSection(placement.address.section);
@@ -318,7 +322,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       setFocusedBookId(null);
       setFocusedBayId(layout.firstOccupiedBayId);
     }
-  }, [lastClosedBookId, layout]);
+  }, [lastClosedBookId, layout, allBooks, browsing, onRestoreHandled]);
 
   const matchingBookIds = useMemo<ReadonlySet<string> | null>(() => {
     if (!hasFilters || !filteredBooks) return null;

@@ -68,7 +68,7 @@ export function useRoomPresence({
   const myStateRef = useRef<PresenceState>(myState);
   myStateRef.current = myState;
 
-  const sessionIdRef = useRef<string>(createTabSessionId());
+  const sessionIdRef = useRef("");
   const seqRef = useRef<number>(0);
   const generationRef = useRef<number>(0);
   const lastPutAtRef = useRef<number>(0);
@@ -85,7 +85,6 @@ export function useRoomPresence({
     setServerTime(null);
     setManualReading(false);
     setPdfReading(false);
-    sessionIdRef.current = createTabSessionId();
     seqRef.current = 0;
   }, [spaceId]);
 
@@ -94,14 +93,14 @@ export function useRoomPresence({
       const nextSeq = ++seqRef.current;
       const sessionId = sessionIdRef.current;
       const run = async () => {
-        if (generationRef.current !== gen || controller.signal.aborted) return;
+        if (!sessionId || sessionId !== sessionIdRef.current || generationRef.current !== gen || controller.signal.aborted) return;
         try {
           const { data } = await api.PUT("/spaces/{spaceId}/presence/{sessionId}", {
             params: { path: { spaceId, sessionId } },
             body: { state: nextState, seq: nextSeq },
             signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
           });
-          if (generationRef.current !== gen || controller.signal.aborted) return;
+          if (!sessionId || sessionId !== sessionIdRef.current || generationRef.current !== gen || controller.signal.aborted) return;
           if (data) {
             lastPutAtRef.current = Date.now();
             setRoster(data.members);
@@ -109,7 +108,7 @@ export function useRoomPresence({
             setStatus("live");
           }
         } catch (cause) {
-          if (generationRef.current !== gen || controller.signal.aborted) return;
+          if (!sessionId || sessionId !== sessionIdRef.current || generationRef.current !== gen || controller.signal.aborted) return;
           if (cause instanceof ApiError && (cause.status === 403 || cause.status === 404)) {
             setRoster([]);
             setStatus("unavailable");
@@ -149,7 +148,6 @@ export function useRoomPresence({
     }
 
     const gen = ++generationRef.current;
-    const sessionId = sessionIdRef.current;
     const controller = new AbortController();
     let heartbeatTimer: number | undefined;
     let pollTimer: number | undefined;
@@ -179,6 +177,8 @@ export function useRoomPresence({
       const jitter = Math.random() * ROSTER_POLL_JITTER_MS;
       pollTimer = window.setTimeout(async () => {
         if (disposed || !isDocumentVisible()) return;
+        const polledSession = sessionIdRef.current;
+        const pollSeq = seqRef.current;
         // Skip redundant GET when a heartbeat PUT just updated the roster.
         if (Date.now() - lastPutAtRef.current < 2_500) {
           schedulePoll();
@@ -189,7 +189,7 @@ export function useRoomPresence({
             params: { path: { spaceId } },
             signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
           });
-          if (disposed || generationRef.current !== gen || controller.signal.aborted) return;
+          if (disposed || polledSession !== sessionIdRef.current || pollSeq !== seqRef.current || controller.signal.aborted) return;
           if (data) {
             pollFailures = 0;
             setRoster(data.members);
@@ -197,7 +197,7 @@ export function useRoomPresence({
             setStatus("live");
           }
         } catch (cause) {
-          if (disposed || generationRef.current !== gen || controller.signal.aborted) return;
+          if (disposed || polledSession !== sessionIdRef.current || pollSeq !== seqRef.current || controller.signal.aborted) return;
           if (cause instanceof ApiError && (cause.status === 403 || cause.status === 404)) {
             setRoster([]);
             setStatus("unavailable");
@@ -216,6 +216,7 @@ export function useRoomPresence({
 
     const startVisibleLoop = () => {
       if (disposed || !isDocumentVisible()) return;
+      sessionIdRef.current ||= createTabSessionId();
       pollFailures = 0;
       void sendPut(myStateRef.current, gen, controller).finally(() => {
         if (!disposed && isDocumentVisible()) {
@@ -225,27 +226,26 @@ export function useRoomPresence({
       });
     };
 
+    const onPageHide = () => {
+      clearTimers();
+      const released = sessionIdRef.current;
+      sessionIdRef.current = "";
+      if (released) sendRelease(spaceId, released);
+    };
+
     const onVisibilityChange = () => {
-      if (isDocumentVisible()) {
-        startVisibleLoop();
-      } else {
-        clearTimers();
-        sendRelease(spaceId, sessionId);
-      }
+      if (!isDocumentVisible()) onPageHide();
+      else if (!sessionIdRef.current) startVisibleLoop();
     };
 
     const onOnline = () => {
       if (isDocumentVisible()) startVisibleLoop();
     };
 
-    const onPageHide = () => {
-      clearTimers();
-      sendRelease(spaceId, sessionId);
-    };
-
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("online", onOnline);
     window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onVisibilityChange);
 
     if (isDocumentVisible()) {
       startVisibleLoop();
@@ -259,7 +259,8 @@ export function useRoomPresence({
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("pagehide", onPageHide);
-      sendRelease(spaceId, sessionId);
+      window.removeEventListener("pageshow", onVisibilityChange);
+      onPageHide();
     };
   }, [enabled, retryTick, sendPut, sendRelease, spaceId]);
 

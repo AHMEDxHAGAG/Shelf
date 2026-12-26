@@ -1,3 +1,5 @@
+import { bindReach, reachTarget, standYaw } from "./readerReach";
+import type { BookPlacement } from "./layout";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { components } from "@/api/generated/schema";
@@ -24,6 +26,7 @@ interface ReaderTemplate {
 }
 
 interface ActiveReader {
+  poseArm: ReturnType<typeof bindReach>;
   userId: string;
   slot: number;
   state: PresenceState;
@@ -138,7 +141,7 @@ export class LibraryReaderManager {
   private template: ReaderTemplate | null = null;
   private readers = new Map<string, ActiveReader>();
   private occupiedSeats = new Map<number, string>();
-  private occupiedBayIds = new Set<string>();
+  private targets = new Map<number, THREE.Vector3>();
   private focusedBayId: string | null = null;
   private latestRoster: PresenceEntry[] = [];
   private latestMembersById: Readonly<Record<string, Member>> = {};
@@ -200,19 +203,26 @@ export class LibraryReaderManager {
     const propIds = new Set(this.manifest.seats.flatMap((s) => s.conflicting_props));
 
     this.roomRoot.traverse((obj) => {
-      if (chairIds.has(obj.name)) {
+      const name = obj.userData.name ?? obj.name;
+      if (chairIds.has(name)) {
         const restWorld = new THREE.Vector3();
         obj.getWorldPosition(restWorld);
         const parentInv = new THREE.Matrix4();
         if (obj.parent) {
           parentInv.copy(obj.parent.matrixWorld).invert();
         }
-        this.chairNodes.set(obj.name, { node: obj, restWorld, parentInv });
+        this.chairNodes.set(name, { node: obj, restWorld, parentInv });
       }
-      if (propIds.has(obj.name)) {
-        this.propNodes.set(obj.name, obj);
+      if (propIds.has(name)) {
+        this.propNodes.set(name, obj);
       }
     });
+    for (const id of chairIds) {
+      if (!this.chairNodes.has(id)) throw new Error("Missing chair " + id);
+    }
+    for (const id of propIds) {
+      if (!this.propNodes.has(id)) throw new Error("Missing desk prop " + id);
+    }
   }
 
   async init(): Promise<void> {
@@ -227,8 +237,25 @@ export class LibraryReaderManager {
     this.reducedMotion = reduced;
   }
 
-  setOccupiedBays(bayIds: ReadonlySet<string>) {
-    this.occupiedBayIds = new Set(bayIds);
+  setBooks(books: readonly BookPlacement[]) {
+    const previous = this.targets;
+    this.targets = new Map();
+    for (const stand of this.manifest.stands) {
+      const target = reachTarget(stand, books);
+      if (target) this.targets.set(stand.slot, target);
+    }
+    for (const reader of this.readers.values()) {
+      if (reader.state === "browsing" && reader.accentActive) {
+        const before = previous.get(reader.slot);
+        const after = this.targets.get(reader.slot);
+        if (before && after ? before.equals(after) : before === after) continue;
+        reader.poseArm(undefined, 0);
+        if (reader.headNode) reader.headNode.rotation.y = 0;
+        this.setPoseTime(reader, BROWSE_REST_S);
+        reader.accentActive = false;
+        reader.nextAccentAt = this.clockSeconds + 3;
+      }
+    }
   }
 
   setFocusedBay(bayId: string | null) {
@@ -361,6 +388,7 @@ export class LibraryReaderManager {
     root.add(contactShadow);
     root.add(model);
 
+    const poseArm = bindReach(model);
     let mixer: THREE.AnimationMixer | null = null;
     let action: THREE.AnimationAction | null = null;
     if (this.template.clip) {
@@ -374,6 +402,7 @@ export class LibraryReaderManager {
 
     const seed = stableHash(userId);
     const active: ActiveReader = {
+      poseArm,
       userId,
       slot,
       state: entry.state,
@@ -434,6 +463,7 @@ export class LibraryReaderManager {
   }
 
   private placeReaderImmediate(reader: ActiveReader, state: PresenceState, slot: number) {
+    reader.poseArm(undefined, 0);
     reader.state = state;
     reader.slot = slot;
     reader.accentActive = false;
@@ -455,9 +485,8 @@ export class LibraryReaderManager {
       if (stand) {
         // Preserve validated >=0.90 m standing anchor separation while turning slightly in a
         // relaxed browsing stance so adjacent readers never crowd or overlap.
-        const sideSign = slot % 2 === 0 ? 1 : -1;
         reader.root.position.set(stand.position[0], stand.position[1], stand.position[2]);
-        reader.root.rotation.set(0, stand.facing_yaw + sideSign * 0.28, 0);
+        reader.root.rotation.set(0, standYaw(stand), 0);
         reader.root.visible = !(this.focusedBayId && stand.bay_id === this.focusedBayId);
       }
       reader.model.position.y = 0;
@@ -634,15 +663,16 @@ export class LibraryReaderManager {
       } else {
         // Browsing: if facing a bay with real books, play reach (frames 0..45);
         // if facing an empty bay, play a restrained searching head turn instead of grabbing thin air!
-        const stand = this.standBySlot.get(reader.slot);
-        const hasBooksHere = stand ? this.occupiedBayIds.has(stand.bay_id) : false;
-        if (hasBooksHere) {
+        const target = this.targets.get(reader.slot);
+        if (target) {
           const duration = BROWSE_END_S - BROWSE_REST_S;
           reader.accentProgress += dt;
           const t = Math.min(duration, reader.accentProgress);
           this.setPoseTime(reader, BROWSE_REST_S + t);
+          reader.poseArm(target, t);
           if (reader.accentProgress >= duration) {
             reader.accentActive = false;
+            reader.poseArm(undefined, 0);
             this.setPoseTime(reader, BROWSE_REST_S);
             const stagger = 7 + ((stableHash(reader.userId + String(Math.floor(this.clockSeconds))) % 900) / 100);
             reader.nextAccentAt = this.clockSeconds + stagger;

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import "@testing-library/jest-dom/vitest";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
@@ -205,89 +206,102 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     const onSelectBook = vi.fn();
     const books = [makeCard("b1", "The Left Hand of Darkness", "Ursula K. Le Guin"), makeCard("b2", "Ficciones", "Jorge Luis Borges")];
 
-    render(
-      <LiveLibraryView
-        space={hagagSpace}
-        currentUserId="u1"
-        allBooks={books}
-        filteredBooks={books}
-        members={[ownerMember, friendMember]}
-        membersById={{ u1: ownerMember, u2: friendMember }}
-        presence={{
-          roster: [
-            { user_id: "u1", state: "browsing", slot: 0 },
-            { user_id: "u2", state: "reading", slot: 1 },
-          ],
-          onlineCount: 2,
-          status: "live",
-          myState: "browsing",
-          manualReading: false,
-          pdfReading: false,
-          serverTime: "2026-12-26T00:00:00Z",
-          startManualReading,
-          stopManualReading,
-          setPdfReadingActive: vi.fn(),
-          retry: vi.fn(),
-        }}
-        browsing
-        indexView={false}
-        onViewChange={vi.fn()}
-        headingRef={{ current: null }}
-        searchInputRef={{ current: null }}
-        query=""
-        onQueryChange={vi.fn()}
-        statusFilter="all"
-        onStatusFilterChange={vi.fn()}
-        readerFilter="all"
-        onReaderFilterChange={vi.fn()}
-        noChaptersOnly={false}
-        onToggleNoChapters={vi.fn()}
-        collectionFilter="all"
-        onCollectionFilterChange={vi.fn()}
-        collections={[]}
-        tagFilter="all"
-        onTagFilterChange={vi.fn()}
-        availableTags={[]}
-        sort="recently_added"
-        onSortChange={vi.fn()}
-        hasFilters={false}
-        resultSummary="2 books"
-        myProgressCounts={{ all: 2, inProgress: 0, finished: 0 }}
-        onClearAllFilters={vi.fn()}
-        canAddBooks
-        canSeeInvites
-        canTransferCatalog
-        canExportCatalog
-        canDeleteBooks
-        isOwner
-        trashCount={0}
-        hasActivityUnread={false}
-        studyElapsedSeconds={0}
-        studyRunning={false}
-        hasActiveStudySession={false}
-        sound={false}
-        reducedMotion
-        continueReading={null}
-        onToggleSound={vi.fn()}
-        onSelectBook={onSelectBook}
-        onBookOpenSound={vi.fn()}
-        onOpenAdd={vi.fn()}
-        onOpenMembers={vi.fn()}
-        onOpenInvites={vi.fn()}
-        onOpenTrash={vi.fn()}
-        onOpenActivity={vi.fn()}
-        onOpenStudy={vi.fn()}
-        onOpenCollections={vi.fn()}
-        onOpenTransfer={vi.fn()}
-        onOpenRename={vi.fn()}
-        onOpenDeleteSpace={vi.fn()}
-        onOpenShortcuts={vi.fn()}
-        onOpenSpaceSwitcher={vi.fn()}
-        onOpenPortfolio={vi.fn()}
-        findOpenSignal={0}
-        lastClosedBookId={null}
-      />,
-    );
+    function Workspace({ catalog }: { catalog: Card[] }) {
+      const [closed, setClosed] = useState<string | null>(null);
+      return <>
+        <button onClick={() => setClosed("b1")}>Return from book</button>
+        <LiveLibraryView
+          space={hagagSpace}
+          currentUserId="u1"
+          allBooks={catalog}
+          filteredBooks={books}
+          members={[ownerMember, friendMember]}
+          membersById={{ u1: ownerMember, u2: friendMember }}
+          presence={{
+            roster: [
+              { user_id: "u1", state: "browsing", slot: 0 },
+              { user_id: "u2", state: "reading", slot: 1 },
+            ],
+            onlineCount: 2,
+            status: "live",
+            myState: "browsing",
+            manualReading: false,
+            pdfReading: false,
+            serverTime: "2026-12-26T00:00:00Z",
+            startManualReading,
+            stopManualReading,
+            setPdfReadingActive: vi.fn(),
+            retry: vi.fn(),
+          }}
+          browsing
+          indexView={false}
+          onViewChange={vi.fn()}
+          headingRef={{ current: null }}
+          searchInputRef={{ current: null }}
+          query=""
+          onQueryChange={vi.fn()}
+          statusFilter="all"
+          onStatusFilterChange={vi.fn()}
+          readerFilter="all"
+          onReaderFilterChange={vi.fn()}
+          noChaptersOnly={false}
+          onToggleNoChapters={vi.fn()}
+          collectionFilter="all"
+          onCollectionFilterChange={vi.fn()}
+          collections={[]}
+          tagFilter="all"
+          onTagFilterChange={vi.fn()}
+          availableTags={[]}
+          sort="recently_added"
+          onSortChange={vi.fn()}
+          hasFilters={false}
+          resultSummary="2 books"
+          myProgressCounts={{ all: 2, inProgress: 0, finished: 0 }}
+          onClearAllFilters={vi.fn()}
+          canAddBooks
+          canSeeInvites
+          canTransferCatalog
+          canExportCatalog
+          canDeleteBooks
+          isOwner
+          trashCount={0}
+          hasActivityUnread={false}
+          studyElapsedSeconds={0}
+          studyRunning={false}
+          hasActiveStudySession={false}
+          sound={false}
+          reducedMotion
+          continueReading={null}
+          onToggleSound={vi.fn()}
+          onSelectBook={onSelectBook}
+          onBookOpenSound={vi.fn()}
+          onOpenAdd={vi.fn()}
+          onOpenMembers={vi.fn()}
+          onOpenInvites={vi.fn()}
+          onOpenTrash={vi.fn()}
+          onOpenActivity={vi.fn()}
+          onOpenStudy={vi.fn()}
+          onOpenCollections={vi.fn()}
+          onOpenTransfer={vi.fn()}
+          onOpenRename={vi.fn()}
+          onOpenDeleteSpace={vi.fn()}
+          onOpenShortcuts={vi.fn()}
+          onOpenSpaceSwitcher={vi.fn()}
+          onOpenPortfolio={vi.fn()}
+          findOpenSignal={0}
+          lastClosedBookId={closed}
+          onRestoreHandled={() => setClosed(null)}
+        />
+      </>;
+    }
+    const view = render(<Workspace catalog={books} />);
+    const focusFirst = await screen.findByRole("button", { name: /Focus North Stacks.*Bay 1/i });
+    fireEvent.click(screen.getByText("Return from book"));
+    fireEvent.click(focusFirst);
+    fireEvent.click(screen.getByRole("button", { name: /Next bay/i }));
+    view.rerender(<Workspace catalog={[...books, makeCard("b3", "Remote addition")]} />);
+    expect(screen.getByRole("button", { name: /Focus North Stacks.*Bay 2/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Home" }));
 
     expect(screen.getByRole("heading", { name: "Hagag" })).toBeInTheDocument();
     expect(screen.getByText(/2 online · 3\/20 members/i)).toBeInTheDocument();
@@ -413,6 +427,7 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
         onToggleSound={vi.fn()}
         findOpenSignal={0}
         lastClosedBookId={null}
+        onRestoreHandled={vi.fn()}
       />,
     );
 
@@ -447,11 +462,13 @@ describe("useRoomPresence", () => {
   }
 
   it("heartbeats browsing on join, transitions to reading with monotonic seq, and releases on unmount", async () => {
+    const sessions: string[] = [];
     const seqs: number[] = [];
     const states: string[] = [];
     const putSpy = vi.spyOn(api, "PUT").mockImplementation(async (_path, init) => {
       const body = (init as { body?: { state: string; seq: number } } | undefined)?.body;
       if (body) {
+        sessions.push((init as { params: { path: { sessionId: string } } }).params.path.sessionId);
         seqs.push(body.seq);
         states.push(body.state);
       }
@@ -498,7 +515,11 @@ describe("useRoomPresence", () => {
     expect(states[2]).toBe("browsing");
     expect(seqs[2]!).toBeGreaterThan(seqs[1]!);
 
+    fireEvent(window, new Event("pagehide"));
+    fireEvent(window, new Event("pageshow"));
+    await waitFor(() => expect(putSpy).toHaveBeenCalledTimes(4));
+    expect(sessions[3]).not.toBe(sessions[0]);
     unmount();
-    expect(deleteSpy).toHaveBeenCalledTimes(1);
+    expect(deleteSpy).toHaveBeenCalledTimes(2);
   });
 });
