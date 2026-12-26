@@ -302,15 +302,24 @@ export class LibraryReaderManager {
     }
   }
 
+  private blocksFocusedBay(reader: ActiveReader): boolean {
+    if (!this.focusedBayId || reader.state !== "browsing") return false;
+    if (reader.pose) {
+      const bay = this.manifest.bays.find((b) => b.id === this.focusedBayId);
+      if (!bay) return false;
+      const dx = Math.max(bay.bounds.min[0] - reader.pose.x, 0, reader.pose.x - bay.bounds.max[0]);
+      const dz = Math.max(bay.bounds.min[2] - reader.pose.z, 0, reader.pose.z - bay.bounds.max[2]);
+      return Math.hypot(dx, dz) <= 1.6;
+    }
+    const stand = this.standBySlot.get(reader.slot);
+    return stand?.bay_id === this.focusedBayId;
+  }
+
   setFocusedBay(bayId: string | null) {
     if (this.focusedBayId === bayId) return;
     this.focusedBayId = bayId;
     for (const reader of this.readers.values()) {
-      const stand = this.standBySlot.get(reader.slot);
-      const blocksFocusedBay = Boolean(
-        bayId && reader.state === "browsing" && (reader.pose || stand?.bay_id === bayId),
-      );
-      reader.root.visible = !blocksFocusedBay;
+      reader.root.visible = !this.blocksFocusedBay(reader);
     }
     this.onNeedsRender();
   }
@@ -577,13 +586,12 @@ export class LibraryReaderManager {
         // relaxed browsing stance so adjacent readers never crowd or overlap.
         reader.root.position.set(stand.position[0], stand.position[1], stand.position[2]);
         reader.root.rotation.set(0, standYaw(stand), 0);
-        reader.root.visible = !(this.focusedBayId && stand.bay_id === this.focusedBayId);
       }
       if (reader.pose) {
         reader.root.position.set(reader.pose.x, .012, reader.pose.z);
         reader.root.rotation.y = reader.pose.yaw;
-        reader.root.visible = !this.focusedBayId;
       }
+      reader.root.visible = !this.blocksFocusedBay(reader);
       reader.model.position.y = 0;
       this.setPoseTime(reader, BROWSE_REST_S);
     }
@@ -691,7 +699,9 @@ export class LibraryReaderManager {
 
   move(userId: string, pose: RoomPose) {
     const reader = this.readers.get(userId);
-    if (reader) reader.pose = pose;
+    if (!reader) return;
+    reader.pose = pose;
+    reader.root.visible = !this.blocksFocusedBay(reader);
   }
 
   head(userId: string) {

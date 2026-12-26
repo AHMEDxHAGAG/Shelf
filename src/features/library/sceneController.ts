@@ -13,11 +13,17 @@ import type { PresenceEntry } from "./useRoomPresence";
 
 type Member = components["schemas"]["Member"];
 
+export interface SceneHoverHint {
+  label: string;
+  sublabel?: string;
+}
+
 export interface SceneCallbacks {
   onPose?: (pose: RoomPose) => void;
   onStand?: () => void;
   onSelectBay: (bayId: string | null) => void;
   onHoverBook: (bookId: string | null) => void;
+  onHoverHint?: (hint: SceneHoverHint | null) => void;
   onSelectBook: (bookId: string, rect: { left: number; top: number; width: number; height: number } | null) => void;
   onSelectReader: (userId: string) => void;
   onInteractiveAction: (action: InteractiveVolume["action"], volumeId: string) => void;
@@ -125,6 +131,8 @@ export class LibrarySceneController {
   private focusedRowId?: string;
   private hoveredBookId: string | null = null;
   private focusedBookId: string | null = null;
+  private hoveredHintKey: string | null = null;
+  private lastHoverPickTs = 0;
   private cameraGoal: CameraGoal | null = null;
   private railMeshes: THREE.Object3D[] = [];
 
@@ -151,6 +159,7 @@ export class LibrarySceneController {
   private readonly boundPointerMove: (e: PointerEvent) => void;
   private readonly boundPointerUp: (e: PointerEvent) => void;
   private readonly boundPointerCancel: (e: PointerEvent) => void;
+  private readonly boundPointerLeave: () => void;
   private readonly boundWheel: (e: WheelEvent) => void;
   private readonly boundContextLost: (e: Event) => void;
   private readonly boundContextRestored: () => void;
@@ -204,6 +213,7 @@ export class LibrarySceneController {
     this.boundPointerMove = this.handlePointerMove.bind(this);
     this.boundPointerUp = this.handlePointerUp.bind(this);
     this.boundPointerCancel = this.handlePointerCancel.bind(this);
+    this.boundPointerLeave = this.handlePointerLeave.bind(this);
     this.boundWheel = this.handleWheel.bind(this);
     this.boundContextLost = this.handleContextLost.bind(this);
     this.boundContextRestored = this.handleContextRestored.bind(this);
@@ -213,6 +223,7 @@ export class LibrarySceneController {
     dom.addEventListener("pointermove", this.boundPointerMove);
     dom.addEventListener("pointerup", this.boundPointerUp);
     dom.addEventListener("pointercancel", this.boundPointerCancel);
+    dom.addEventListener("pointerleave", this.boundPointerLeave);
     dom.addEventListener("wheel", this.boundWheel, { passive: false });
     dom.addEventListener("webglcontextlost", this.boundContextLost);
     dom.addEventListener("webglcontextrestored", this.boundContextRestored);
@@ -485,6 +496,17 @@ export class LibrarySceneController {
     this.needsRender = true;
   }
 
+  setHoveredBook(bookId: string | null) {
+    if (this.hoveredBookId === bookId) return;
+    this.hoveredBookId = bookId;
+    this.bookRenderer.setHighlightState({
+      hoveredBookId: this.hoveredBookId,
+      focusedBookId: this.focusedBookId,
+      focusedBayId: this.focusedBayId,
+    });
+    this.needsRender = true;
+  }
+
   getBookScreenRect(bookId: string) {
     return this.bookRenderer.projectBookRect(
       bookId,
@@ -518,6 +540,7 @@ export class LibrarySceneController {
     this.activeViewId = preset.id;
     if (this.hoveredBookId) this.callbacks.onHoverBook(null);
     this.hoveredBookId = null;
+    this.emitHoverHint(null);
     this.focusedBayId = null;
     this.setRailObscuringHidden(false);
     this.readerManager?.setFocusedBay(null);
@@ -532,6 +555,7 @@ export class LibrarySceneController {
   focusBay(bayId: string, rowId?: string) {
     const bay = this.manifest.bays.find((b) => b.id === bayId);
     if (!bay) return;
+    this.emitHoverHint(null);
     this.activeViewId = `bay:${bay.id}`;
     this.focusedBayId = bay.id;
     this.focusedRowId = rowId;
@@ -746,10 +770,13 @@ export class LibrarySceneController {
       return;
     }
 
-    // Hover feedback in close bay view (restrained brass edge + title)
-    if (this.focusedBayId && e.pointerType === "mouse") {
+    // Hover feedback (for mouse pointers when not dragging)
+    if (e.pointerType !== "mouse" || this.player?.firstPerson) return;
+
+    if (this.focusedBayId) {
       this.setPointerNdcFromEvent(e);
       this.raycaster.setFromCamera(this.pointerNdc, this.activeCamera);
+      this.emitHoverHint(null);
       const hit = this.pickVisibleBook();
       const hitBookId = hit?.instanceId !== undefined
         ? this.bookRenderer.getBookIdFromInstance(hit.instanceId)
@@ -765,6 +792,99 @@ export class LibrarySceneController {
         this.callbacks.onHoverBook(hitBookId);
         this.needsRender = true;
       }
+      return;
+    }
+
+    // Throttled overview / preset hover picking for avatars, interactive furniture, and bays
+    const now = performance.now();
+    if (now - this.lastHoverPickTs < 45) return;
+    this.lastHoverPickTs = now;
+
+    this.setPointerNdcFromEvent(e);
+    this.raycaster.setFromCamera(this.pointerNdc, this.activeCamera);
+
+    // Overview / preset hover picking for avatars, interactive furniture, and bays
+    const roomDistance = roomOcclusionDistance(this.raycaster, this.roomRoot);
+    this.readerManager?.group.updateWorldMatrix(true, true);
+    const readerHit = this.readerManager
+      ? firstVisibleHit(this.raycaster.intersectObject(this.readerManager.group, true), roomDistance)
+      : null;
+    if (readerHit) {
+      const uid = this.readerManager?.getUserIdFromHit(readerHit.object);
+      if (uid) {
+        const memberName = this.lastPresence?.membersById[uid]?.profile.display_name ?? "Library member";
+        const entry = this.lastPresence?.roster.find((r) => r.user_id === uid);
+        this.renderer.domElement.style.cursor = "pointer";
+        this.emitHoverHint({
+          label: memberName,
+          sublabel: entry?.state === "reading" ? "Reading in library" : "Browsing library",
+        });
+        return;
+      }
+    }
+
+    this.pickVolumesGroup.updateWorldMatrix(true, true);
+    const volumeHit = this.raycaster
+      .intersectObjects(this.pickVolumesGroup.children, false)
+      .find((hit) => hit.distance <= roomDistance + 0.002 && hit.object.visible);
+    if (volumeHit) {
+      const hitData = volumeHit.object.userData as {
+        pickKind?: string;
+        bayId?: string;
+        action?: InteractiveVolume["action"];
+        volumeId?: string;
+      };
+      if (hitData.pickKind === "interactive" && hitData.volumeId) {
+        const item = this.manifest.interactives.find((v) => v.id === hitData.volumeId);
+        if (item) {
+          const actionHint =
+            item.action === "spaces"
+              ? "Switch space"
+              : item.action === "search"
+                ? "Search catalog"
+                : item.action === "study"
+                  ? "Study timer"
+                  : item.action === "people"
+                    ? "View readers"
+                    : "Open";
+          this.renderer.domElement.style.cursor = "pointer";
+          this.emitHoverHint({ label: item.label, sublabel: actionHint });
+          return;
+        }
+      }
+      if (hitData.pickKind === "bay" && hitData.bayId) {
+        const bay = this.manifest.bays.find((b) => b.id === hitData.bayId);
+        if (bay) {
+          this.renderer.domElement.style.cursor = "pointer";
+          this.emitHoverHint({ label: bay.label, sublabel: "Inspect shelf bay" });
+          return;
+        }
+      }
+    }
+
+    this.renderer.domElement.style.cursor = "grab";
+    this.emitHoverHint(null);
+  }
+
+  private emitHoverHint(hint: SceneHoverHint | null) {
+    const key = hint ? `${hint.label}|${hint.sublabel ?? ""}` : null;
+    if (key === this.hoveredHintKey) return;
+    this.hoveredHintKey = key;
+    this.callbacks.onHoverHint?.(hint);
+  }
+
+  private handlePointerLeave() {
+    this.renderer.domElement.style.cursor = "grab";
+    this.emitHoverHint(null);
+    if (this.hoveredBookId) {
+      this.hoveredBookId = null;
+      this.bookRenderer.setHighlightState({
+        hoveredBookId: null,
+        focusedBookId: this.focusedBookId,
+        focusedBayId: this.focusedBayId,
+      });
+      this.callbacks.onHoverBook(null);
+      this.needsRender = true;
     }
   }
 
@@ -1032,6 +1152,7 @@ export class LibrarySceneController {
     dom.removeEventListener("pointermove", this.boundPointerMove);
     dom.removeEventListener("pointerup", this.boundPointerUp);
     dom.removeEventListener("pointercancel", this.boundPointerCancel);
+    dom.removeEventListener("pointerleave", this.boundPointerLeave);
     dom.removeEventListener("wheel", this.boundWheel);
     dom.removeEventListener("webglcontextlost", this.boundContextLost);
     dom.removeEventListener("webglcontextrestored", this.boundContextRestored);

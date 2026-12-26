@@ -2,7 +2,7 @@ import { useEffect, useImperativeHandle, useRef, forwardRef } from "react";
 import type { components } from "@/api/generated/schema";
 import type { BookPlacement, LibraryCatalogLayout } from "./layout";
 import type { InteractiveVolume, RoomManifest } from "./manifest";
-import { LibrarySceneController, type SceneMetrics } from "./sceneController";
+import { LibrarySceneController, type SceneHoverHint, type SceneMetrics } from "./sceneController";
 import type { Player } from "./roomControls";
 import type { RoomPose } from "./navigation";
 import type { PresenceEntry } from "./useRoomPresence";
@@ -30,6 +30,7 @@ export interface LiveLibraryCanvasProps {
   onPose?: (pose: RoomPose) => void;
   onStand: () => void;
   membersById: Readonly<Record<string, Member>>;
+  hoveredBookId: string | null;
   focusedBookId: string | null;
   paused: boolean;
   reducedMotion: boolean;
@@ -38,6 +39,7 @@ export interface LiveLibraryCanvasProps {
   rightInsetPx: number;
   onSelectBay: (bayId: string | null) => void;
   onHoverBook: (bookId: string | null) => void;
+  onHoverHint?: (hint: SceneHoverHint | null) => void;
   onSelectBook: (bookId: string, rect: { left: number; top: number; width: number; height: number } | null) => void;
   onSelectReader: (userId: string) => void;
   onInteractiveAction: (action: InteractiveVolume["action"], volumeId: string) => void;
@@ -92,6 +94,7 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
           onStand: () => callbacksRef.current.onStand(),
           onSelectBay: (bayId) => callbacksRef.current.onSelectBay(bayId),
           onHoverBook: (bookId) => callbacksRef.current.onHoverBook(bookId),
+          onHoverHint: (hint) => callbacksRef.current.onHoverHint?.(hint),
           onSelectBook: (bookId, rect) => callbacksRef.current.onSelectBook(bookId, rect),
           onSelectReader: (userId) => callbacksRef.current.onSelectReader(userId),
           onInteractiveAction: (action, vol) => callbacksRef.current.onInteractiveAction(action, vol),
@@ -122,6 +125,10 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
     useEffect(() => {
       controllerRef.current?.updatePresence(props.scopeKey, props.roster, props.membersById, props.player);
     }, [props.membersById, props.roster, props.scopeKey, props.player]);
+
+    useEffect(() => {
+      controllerRef.current?.setHoveredBook?.(props.hoveredBookId);
+    }, [props.hoveredBookId]);
 
     useEffect(() => {
       controllerRef.current?.setFocusedBook(props.focusedBookId);

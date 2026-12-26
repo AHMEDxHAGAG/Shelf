@@ -358,7 +358,7 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
       </>;
     }
     const view = render(<Workspace catalog={books} />);
-    const focusFirst = await screen.findByRole("button", { name: /Focus North Stacks.*Bay 1/i });
+    await screen.findByText("Library overview");
     fireEvent.click(await screen.findByRole("button", { name: "Chat in this library" }));
     const message = screen.getByRole("textbox", { name: "Message the room" });
     fireEvent.change(message, { target: { value: "Hello" } });
@@ -366,6 +366,7 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     expect(sendMessage).toHaveBeenCalledWith("Hello");
     await screen.findByRole("button", { name: "Chat in this library" });
     fireEvent.click(screen.getByText("Return from book"));
+    const focusFirst = await screen.findByRole("button", { name: /Focus North Stacks.*Bay 1/i });
     fireEvent.click(focusFirst);
     fireEvent.keyDown(document.body, { key: "ArrowRight", code: "ArrowRight" });
     expect(document.activeElement).toHaveAttribute("data-bay-book", "b1");
@@ -380,7 +381,9 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     expect(openAdd).toHaveBeenCalledWith({ id: "rear_bay_2", label: "North Stacks · Bay 2" });
     view.rerender(<Workspace catalog={[...books, makeCard("b3", "Remote addition")]} />);
     expect(screen.getByRole("button", { name: /Focus North Stacks.*Bay 2/i })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Home" }));
+    // Closing the Bay sheet exits bay focus cleanly back to Library overview
+    fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
+    expect(screen.getByText("Library overview")).toBeInTheDocument();
 
     expect(screen.getByRole("heading", { name: "Hagag" })).toBeInTheDocument();
     expect(screen.getByText(/2 online · 3\/20 members/i)).toBeInTheDocument();

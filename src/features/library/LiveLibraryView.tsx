@@ -57,6 +57,7 @@ import { formatClock } from "@/features/study";
 import { Avatar, BookCover, Button, SegmentedControl, SelectMenu } from "@/ui";
 import { buildLibraryCatalogLayout } from "./layout";
 import type { LiveLibraryCanvasHandle } from "./LiveLibraryCanvas";
+import type { SceneHoverHint } from "./sceneController";
 import {
   ROOM_POSTER_URL,
   loadRoomManifest,
@@ -309,6 +310,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const [selectedRowId, setSelectedRowId] = useState<string>();
   const [focusedBookId, setFocusedBookId] = useState<string | null>(null);
   const [hoveredBookId, setHoveredBookId] = useState<string | null>(null);
+  const [hoverHint, setHoverHint] = useState<SceneHoverHint | null>(null);
   const [activeSheet, setActiveSheet] = useState<LibrarySheet>(null);
   const [selectedReaderId, setSelectedReaderId] = useState<string | null>(null);
   const [debugVisible, setDebugVisible] = useState(() => {
@@ -366,13 +368,20 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     return () => ro.disconnect();
   }, [activeSheet]);
 
-  // Escape closes topmost in-room sheet first
+  // Escape closes topmost in-room sheet first (and exits bay focus cleanly)
   useEffect(() => {
     if (!browsing || !activeSheet) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented && !e.repeat && !hasKeyboardOverlay(false)) {
         e.preventDefault();
         e.stopPropagation();
+        if (activeSheet === "bay") {
+          setFocusedBayId(null);
+          setFocusedBookId(null);
+          setHoveredBookId(null);
+          setActivePreset("home");
+          canvasRef.current?.goToPreset("home");
+        }
         setActiveSheet(null);
         setSelectedReaderId(null);
       }
@@ -423,6 +432,11 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const primaryOccupiedBay = useMemo(() => {
     return bayOccupancy.find((b) => b.bookIds.length > 0) ?? bayOccupancy[0] ?? null;
   }, [bayOccupancy]);
+
+  const focusedBayEntry = useMemo(() => {
+    if (!focusedBayId) return null;
+    return bayOccupancy.find((b) => b.bay.id === focusedBayId) ?? null;
+  }, [bayOccupancy, focusedBayId]);
 
   const activeBayEntry = useMemo(() => {
     const targetId = focusedBayId ?? primaryOccupiedBay?.bay.id ?? null;
@@ -521,10 +535,21 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const handleGoHome = useCallback(() => {
     setFocusedBayId(null);
     setFocusedBookId(null);
+    setHoveredBookId(null);
     setActivePreset("home");
     setActiveSheet((cur) => (cur === "bay" ? null : cur));
+    setSelectedReaderId(null);
     canvasRef.current?.goToPreset("home");
   }, []);
+
+  const closeActiveSheet = useCallback(() => {
+    if (activeSheet === "bay") {
+      handleGoHome();
+      return;
+    }
+    setActiveSheet(null);
+    setSelectedReaderId(null);
+  }, [activeSheet, handleGoHome]);
 
   const handleSelectPreset = useCallback((presetId: string) => {
     setFocusedBayId(null);
@@ -700,6 +725,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             onStand={presence.stopManualReading}
             roster={presence.roster}
             membersById={membersById}
+            hoveredBookId={hoveredBookId}
             focusedBookId={focusedBookId}
             paused={(!browsing && !readingBookId) || presence.pdfReading}
             reducedMotion={reducedMotion}
@@ -721,6 +747,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               }
             }}
             onHoverBook={setHoveredBookId}
+            onHoverHint={setHoverHint}
             onSelectBook={(bookId, rect) => openBookFromRoom(bookId, rect)}
             onSelectReader={(userId) => handleLocateReader(userId)}
             onInteractiveAction={handleInteractiveAction}
@@ -762,21 +789,25 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             {space.name}
           </h1>
           <div className="library-title-row">
-            {activeBayEntry ? (
+            {focusedBayEntry ? (
               <button
                 type="button"
-                onClick={() => handleFocusBay(activeBayEntry.bay.id, true)}
+                onClick={() => handleFocusBay(focusedBayEntry.bay.id, true)}
                 className="library-location-btn text-left font-medium text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                aria-label={`Focus ${activeBayEntry.bay.label}`}
+                aria-label={`Focus ${focusedBayEntry.bay.label}`}
               >
                 <MapPin size={13} className="shrink-0 text-accent" aria-hidden="true" />
-                <span className="truncate">{activeBayEntry.bay.label}</span>
+                <span className="truncate">{focusedBayEntry.bay.label}</span>
               </button>
             ) : (
               <span className="text-xs font-medium text-ink">Library overview</span>
             )}
             <span className="shrink-0 text-xs font-medium text-muted tabular-nums">
-              {allBooks ? `${totalBooksCount} ${totalBooksCount === 1 ? "book" : "books"}` : "Loading…"}
+              {focusedBayEntry
+                ? `${focusedBayEntry.bookIds.length} ${focusedBayEntry.bookIds.length === 1 ? "book" : "books"}`
+                : allBooks
+                  ? `${totalBooksCount} ${totalBooksCount === 1 ? "book" : "books"}`
+                  : "Loading…"}
             </span>
           </div>
         </div>
@@ -1069,8 +1100,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
         </div>
       </div>
 
-      {/* Hovered spine caption in close bay view */}
-      {hoveredBook && !activeSheet && (
+      {/* Hovered spine caption in close bay view OR overview interactive landmark caption */}
+      {hoveredBook && (!activeSheet || activeSheet === "bay") ? (
         <div className="library-plaque library-hover-caption" role="status" aria-live="polite">
           <p dir="auto" className="truncate font-serif text-sm font-semibold text-ink">
             {hoveredBook.title}
@@ -1081,7 +1112,18 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             </p>
           )}
         </div>
-      )}
+      ) : hoverHint && !activeSheet ? (
+        <div className="library-plaque library-hover-caption" role="status" aria-live="polite">
+          <p dir="auto" className="truncate font-serif text-sm font-semibold text-ink">
+            {hoverHint.label}
+          </p>
+          {hoverHint.sublabel && (
+            <p dir="auto" className="truncate text-xs text-muted">
+              {hoverHint.sublabel}
+            </p>
+          )}
+        </div>
+      ) : null}
 
       {/* Bottom-right corner: Empty prompt OR Room chat (never overlapping) */}
       <div className="library-hud-bottom-right">
@@ -1166,10 +1208,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             </div>
             <button
               type="button"
-              onClick={() => {
-                setActiveSheet(null);
-                setSelectedReaderId(null);
-              }}
+              onClick={closeActiveSheet}
               aria-label="Close panel"
               className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-canvas hover:text-ink"
             >
