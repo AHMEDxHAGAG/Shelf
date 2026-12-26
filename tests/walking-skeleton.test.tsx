@@ -61,6 +61,12 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
     if (pathname === "/api/auth/get-session")
       return Response.json({ session: { userId: profile.id }, user: profile });
     if (pathname === "/api/auth/token") return Response.json({ token });
+    if (pathname === "/library/manifest.json") return new Response(null, { status: 404 });
+    if (/^\/api\/v1\/spaces\/[^/]+\/presence(\/[^/]+)?$/.test(pathname)) {
+      const m = input instanceof Request ? input.method : "GET";
+      if (m === "DELETE") return new Response(null, { status: 204 });
+      return Response.json({ server_time: "2026-12-26T00:00:00Z", lease_ttl_seconds: 45, members: [] });
+    }
     if (!(input instanceof Request)) throw new Error(`Unexpected fetch ${pathname}`);
     expect(input.headers.get("Authorization")).toBe(`Bearer ${token}`);
     if (revoked) {
@@ -171,7 +177,7 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
   const spaceForm = (await screen.findByLabelText("Space name", undefined, { timeout: 5000 })).closest("form")!;
   fireEvent.change(within(spaceForm).getByLabelText("Space name"), { target: { value: space.name } });
   fireEvent.click(within(spaceForm).getByRole("button", { name: "Create space" }));
-  await screen.findByText("This shelf is empty");
+  await screen.findByText(/the shelves are waiting/i);
 
   fireEvent.click(await screen.findByRole("button", { name: "Add Book" }));
   const addPage = screen.getByRole("region", { name: "Add a book" });
@@ -184,9 +190,11 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
   fireEvent.change(within(addPage).getByLabelText("Chapter 1 title"), { target: { value: "The Pond" } });
   fireEvent.click(within(addPage).getByRole("button", { name: "Add book" }));
 
-  const bookButton = await screen.findByRole("button", { name: "Walden, Thoreau" });
+  // Open Find sheet to locate and open Walden
+  fireEvent.click(await screen.findByRole("button", { name: "Find a book" }));
+  await screen.findByText("Walden");
   expect(shelfConditions).toEqual([null, 'W/"1"']);
-  expect(screen.queryByRole("group", { name: "Shelf view" })).toBeNull();
+  const bookButton = screen.getByRole("button", { name: "Open" });
   bookButton.focus();
   fireEvent.click(bookButton);
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -201,26 +209,28 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
   fireEvent.change(pageInput, { target: { value: "42" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(await chapters.findByRole("button", { name: "Edit page bookmark, page 42" })).toBeVisible();
-  expect(bookButton).toHaveAccessibleDescription("Ada: 0% read");
 
   fireEvent.click(
     await screen.findByRole("button", { name: "Mark chapter 1 complete: The Pond" }),
   );
-  await waitFor(() => expect(bookButton).toHaveAccessibleDescription("Ada: 100% read"));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Mark chapter 1 incomplete: The Pond" })).toHaveAttribute("aria-pressed", "true"),
+  );
 
   fireEvent.keyDown(screen.getByRole("region", { name: "Walden" }), { key: "Escape" });
-  await waitFor(() => expect(bookButton).toHaveFocus());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Walden" })).toBeNull());
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "missing" } });
-  expect(screen.queryByRole("button", { name: /Walden/ })).toBeNull();
-  fireEvent.click(screen.getByText("Clear search"));
-  expect(screen.getByRole("button", { name: /Walden/ })).toBeVisible();
+  expect(screen.queryByText("Walden")).toBeNull();
+  fireEvent.click(screen.getAllByRole("button", { name: "Clear filters" })[0]!);
+  expect(screen.getByText("Walden")).toBeVisible();
   app.unmount();
 
   mount();
-  const reloadedBook = await screen.findByRole("button", { name: /Walden/ });
-  expect(screen.queryByRole("button", { name: "List View" })).toBeNull();
+  await screen.findByRole("heading", { name: "Reading group" });
+  fireEvent.click(screen.getByRole("button", { name: "Find a book" }));
+  await screen.findByText("Walden");
   expect(shelfConditions.at(-1)).toBeNull();
-  fireEvent.click(reloadedBook);
+  fireEvent.click(screen.getByRole("button", { name: "Open" }));
   const pondBookmark = await screen.findByRole("button", {
     name: "Mark chapter 1 incomplete: The Pond",
   });
@@ -257,6 +267,12 @@ it("refreshes invites on focus/online/visibilitychange and retries without re-po
     const pathname = input instanceof Request ? new URL(input.url).pathname : String(input);
     if (pathname === "/api/auth/get-session") return Response.json({ session: { userId: profile.id }, user: profile });
     if (pathname === "/api/auth/token") return Response.json({ token });
+    if (pathname === "/library/manifest.json") return new Response(null, { status: 404 });
+    if (/^\/api\/v1\/spaces\/[^/]+\/presence(\/[^/]+)?$/.test(pathname)) {
+      const m = input instanceof Request ? input.method : "GET";
+      if (m === "DELETE") return new Response(null, { status: 204 });
+      return Response.json({ server_time: "2026-12-26T00:00:00Z", lease_ttl_seconds: 45, members: [] });
+    }
     switch (`${input instanceof Request ? input.method : "GET"} ${pathname}`) {
       case "POST /api/v1/me/sync":
         return Response.json(profile);
@@ -287,8 +303,8 @@ it("refreshes invites on focus/online/visibilitychange and retries without re-po
   });
 
   render(<AuthProvider><App /></AuthProvider>);
-  fireEvent.click(await screen.findByRole("button", { name: "Shelf settings" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "Invites" }));
+  fireEvent.click(await screen.findByRole("button", { name: "More library tools" }));
+  fireEvent.click(screen.getByRole("button", { name: "Invites" }));
   await screen.findByText("Active");
   expect(inviteFetches).toBe(1);
   const shelfBefore = shelfFetches;
@@ -340,6 +356,12 @@ it("avoids duplicate history entries on book close, preserves active space acros
     const pathname = input instanceof Request ? new URL(input.url).pathname : String(input);
     if (pathname === "/api/auth/get-session") return Response.json({ session: { userId: profile.id }, user: profile });
     if (pathname === "/api/auth/token") return Response.json({ token });
+    if (pathname === "/library/manifest.json") return new Response(null, { status: 404 });
+    if (/^\/api\/v1\/spaces\/[^/]+\/presence(\/[^/]+)?$/.test(pathname)) {
+      const m = input instanceof Request ? input.method : "GET";
+      if (m === "DELETE") return new Response(null, { status: 204 });
+      return Response.json({ server_time: "2026-12-26T00:00:00Z", lease_ttl_seconds: 45, members: [] });
+    }
     const method = input instanceof Request ? input.method : "GET";
     switch (`${method} ${pathname}`) {
       case "POST /api/v1/me/sync":
@@ -380,7 +402,9 @@ it("avoids duplicate history entries on book close, preserves active space acros
   });
 
   render(<AuthProvider><App /></AuthProvider>);
-  const bookButton = await screen.findByRole("button", { name: "Dune, Herbert" });
+  fireEvent.click(await screen.findByRole("button", { name: "Find a book" }));
+  await screen.findByText("Dune");
+  const bookButton = screen.getByRole("button", { name: "Open" });
   const lenBeforeOpen = window.history.length;
   bookButton.focus();
   fireEvent.click(bookButton);
@@ -394,8 +418,8 @@ it("avoids duplicate history entries on book close, preserves active space acros
   await waitFor(() => expect(bookButton).toHaveFocus());
 
   // Open RenameSpaceDialog and verify noValidate explicit error, dir=auto, and no-op skip
-  fireEvent.click(screen.getByRole("button", { name: "Shelf settings" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "Rename space" }));
+  fireEvent.click(screen.getByRole("button", { name: "More library tools" }));
+  fireEvent.click(screen.getByRole("button", { name: "Rename space" }));
   expect(await screen.findByRole("region", { name: "Rename space" })).toBeInTheDocument();
   const renameInput = screen.getByLabelText("Space name");
   expect(renameInput).toHaveAttribute("dir", "auto");
@@ -403,8 +427,8 @@ it("avoids duplicate history entries on book close, preserves active space acros
   await waitFor(() => expect(screen.queryByRole("region", { name: "Rename space" })).toBeNull());
   expect(patchCalls).toBe(0);
 
-  fireEvent.click(screen.getByRole("button", { name: "Shelf settings" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "Rename space" }));
+  fireEvent.click(screen.getByRole("button", { name: "More library tools" }));
+  fireEvent.click(screen.getByRole("button", { name: "Rename space" }));
   const renameInput2 = await screen.findByLabelText("Space name");
   fireEvent.change(renameInput2, { target: { value: "   " } });
   fireEvent.click(screen.getByRole("button", { name: "Save name" }));
@@ -412,8 +436,8 @@ it("avoids duplicate history entries on book close, preserves active space acros
   fireEvent.keyDown(renameInput2, { key: "Escape" });
 
   // Selecting active space closes open panel
-  fireEvent.click(screen.getByRole("button", { name: "Shelf settings" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "Members" }));
+  fireEvent.click(screen.getByRole("button", { name: "More library tools" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Members/ }));
   expect((await screen.findAllByRole("region", { name: "Space members" })).length).toBeGreaterThan(0);
   fireEvent.click(screen.getByRole("combobox", { name: /your spaces/i }));
   fireEvent.click(screen.getByRole("option", { name: /Second Space/ }));

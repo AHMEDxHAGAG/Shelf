@@ -260,6 +260,12 @@ describe("Delete space in Manage (App integration)", () => {
         return Response.json({ session: { userId: ownerProfile.id }, user: ownerProfile });
       }
       if (pathname === "/api/auth/token") return Response.json({ token });
+      if (pathname === "/library/manifest.json") return new Response(null, { status: 404 });
+      if (/^\/api\/v1\/spaces\/[^/]+\/presence(\/[^/]+)?$/.test(pathname)) {
+        const m = input instanceof Request ? input.method : "GET";
+        if (m === "DELETE") return new Response(null, { status: 204 });
+        return Response.json({ server_time: "2026-12-26T00:00:00Z", lease_ttl_seconds: 45, members: [] });
+      }
       if (!(input instanceof Request)) throw new Error(`Unexpected fetch ${pathname}`);
       const method = input.method;
       const url = new URL(input.url);
@@ -291,8 +297,8 @@ describe("Delete space in Manage (App integration)", () => {
   }
 
   async function openDeleteDialog() {
-    fireEvent.click(await screen.findByRole("button", { name: "Shelf settings" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Delete space" }));
+    fireEvent.click(await screen.findByRole("button", { name: "More library tools" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete space" }));
     return screen.findByRole("region", { name: "Delete space" });
   }
 
@@ -346,9 +352,9 @@ describe("Delete space in Manage (App integration)", () => {
     render(<AuthProvider><App /></AuthProvider>);
     await screen.findByRole("heading", { name: "Shared Space" });
 
-    fireEvent.click(await screen.findByRole("button", { name: "Shelf settings" }));
-    expect(screen.getByRole("menuitem", { name: "Members" })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: "Delete space" })).toBeNull();
-    expect(screen.queryByRole("menuitem", { name: "Rename space" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "More library tools" }));
+    expect(screen.getByRole("button", { name: /^Members/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete space" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Rename space" })).toBeNull();
   });
 });

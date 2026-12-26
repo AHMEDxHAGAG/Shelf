@@ -124,6 +124,13 @@ function stubAppFetch(booksBySpace: Record<string, Card[]>) {
           currently_reading: [],
         });
       }
+      if (pathname === "/library/manifest.json") {
+        return new Response(null, { status: 404 });
+      }
+      if (/^\/api\/v1\/spaces\/[^/]+\/presence(\/[^/]+)?$/.test(pathname)) {
+        if (method === "DELETE") return new Response(null, { status: 204 });
+        return Response.json({ server_time: "2026-12-26T00:00:00Z", lease_ttl_seconds: 45, members: [] });
+      }
       if (pathname === "/api/v1/spaces") {
         return Response.json(spaces);
       }
@@ -310,14 +317,14 @@ describe("App shelf.view persistence and BookIndex open sound", () => {
     stubAppFetch(sharedBooks);
 
     const first = render(<AuthProvider><App /></AuthProvider>);
-    expect(await screen.findByRole("button", { name: "Shelf view" })).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByRole("button", { name: "Library view" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Index view" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByRole("list", { name: "Book index" })).toBeNull();
     first.unmount();
 
     localStorage.setItem("shelf.view", "bogus-value");
     const invalid = render(<AuthProvider><App /></AuthProvider>);
-    expect(await screen.findByRole("button", { name: "Shelf view" })).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByRole("button", { name: "Library view" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByRole("list", { name: "Book index" })).toBeNull();
     invalid.unmount();
 
@@ -367,8 +374,8 @@ describe("App shelf.view persistence and BookIndex open sound", () => {
     expect(await screen.findByRole("list", { name: "Book index" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Index view" })).toHaveAttribute("aria-pressed", "true");
 
-    // Switching back to Shelf persists "shelf"
-    fireEvent.click(screen.getByRole("button", { name: "Shelf view" }));
+    // Switching back to Library persists "shelf"
+    fireEvent.click(screen.getByRole("button", { name: "Library view" }));
     expect(localStorage.getItem("shelf.view")).toBe("shelf");
     expect(screen.queryByRole("list", { name: "Book index" })).toBeNull();
   });

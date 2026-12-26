@@ -1,0 +1,298 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, api } from "@/api/client";
+import type { components } from "@/api/generated/schema";
+
+export type PresenceState = components["schemas"]["PresenceState"];
+export type PresenceEntry = components["schemas"]["PresenceEntry"];
+export type PresenceSnapshot = components["schemas"]["PresenceSnapshot"];
+
+export type PresenceConnectionStatus = "connecting" | "live" | "unavailable";
+
+export interface RoomPresenceValue {
+  roster: PresenceEntry[];
+  onlineCount: number;
+  status: PresenceConnectionStatus;
+  myState: PresenceState;
+  manualReading: boolean;
+  pdfReading: boolean;
+  serverTime: string | null;
+  startManualReading: () => void;
+  stopManualReading: () => void;
+  setPdfReadingActive: (active: boolean) => void;
+  retry: () => void;
+}
+
+const HEARTBEAT_MS = 15_000;
+const ROSTER_POLL_BASE_MS = 4_500;
+const ROSTER_POLL_JITTER_MS = 800;
+const MAX_BACKOFF_MS = 30_000;
+
+function createTabSessionId(): string {
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+      const bytes = new Uint8Array(18);
+      crypto.getRandomValues(bytes);
+      return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    }
+  } catch {
+    // Fallback below.
+  }
+  return `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}`;
+}
+
+function isDocumentVisible(): boolean {
+  return typeof document === "undefined" || document.visibilityState !== "hidden";
+}
+
+/**
+ * Workspace-level live room presence hook.
+ * Survives book detail, PDF reader, Index, and modal transitions while inside a space.
+ * Shares only coarse activity ("browsing" | "reading") and never bumps shelf revisions.
+ */
+export function useRoomPresence({
+  spaceId,
+  enabled,
+  onUnauthorizedSpace,
+}: {
+  spaceId: string;
+  enabled: boolean;
+  onUnauthorizedSpace?: () => void;
+}): RoomPresenceValue {
+  const [roster, setRoster] = useState<PresenceEntry[]>([]);
+  const [status, setStatus] = useState<PresenceConnectionStatus>("connecting");
+  const [serverTime, setServerTime] = useState<string | null>(null);
+  const [manualReading, setManualReading] = useState(false);
+  const [pdfReading, setPdfReading] = useState(false);
+
+  const myState: PresenceState = manualReading || pdfReading ? "reading" : "browsing";
+  const myStateRef = useRef<PresenceState>(myState);
+  myStateRef.current = myState;
+
+  const sessionIdRef = useRef<string>(createTabSessionId());
+  const seqRef = useRef<number>(0);
+  const generationRef = useRef<number>(0);
+  const lastPutAtRef = useRef<number>(0);
+  const putChainRef = useRef<Promise<void>>(Promise.resolve());
+  const onUnauthorizedRef = useRef(onUnauthorizedSpace);
+  onUnauthorizedRef.current = onUnauthorizedSpace;
+
+  const [retryTick, setRetryTick] = useState(0);
+
+  // Reset local state when switching spaces.
+  useEffect(() => {
+    setRoster([]);
+    setStatus("connecting");
+    setServerTime(null);
+    setManualReading(false);
+    setPdfReading(false);
+    sessionIdRef.current = createTabSessionId();
+    seqRef.current = 0;
+  }, [spaceId]);
+
+  const sendPut = useCallback(
+    (nextState: PresenceState, gen: number, controller: AbortController): Promise<void> => {
+      const nextSeq = ++seqRef.current;
+      const sessionId = sessionIdRef.current;
+      const run = async () => {
+        if (generationRef.current !== gen || controller.signal.aborted) return;
+        try {
+          const { data } = await api.PUT("/spaces/{spaceId}/presence/{sessionId}", {
+            params: { path: { spaceId, sessionId } },
+            body: { state: nextState, seq: nextSeq },
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+          });
+          if (generationRef.current !== gen || controller.signal.aborted) return;
+          if (data) {
+            lastPutAtRef.current = Date.now();
+            setRoster(data.members);
+            setServerTime(data.server_time);
+            setStatus("live");
+          }
+        } catch (cause) {
+          if (generationRef.current !== gen || controller.signal.aborted) return;
+          if (cause instanceof ApiError && (cause.status === 403 || cause.status === 404)) {
+            setRoster([]);
+            setStatus("unavailable");
+            onUnauthorizedRef.current?.();
+            return;
+          }
+          if (cause instanceof ApiError && cause.status === 401) {
+            setRoster([]);
+            setStatus("unavailable");
+            return;
+          }
+          setStatus("unavailable");
+        }
+      };
+      putChainRef.current = putChainRef.current.then(run, run);
+      return putChainRef.current;
+    },
+    [spaceId],
+  );
+
+  const sendRelease = useCallback((targetSpaceId: string, sessionId: string) => {
+    void api
+      .DELETE("/spaces/{spaceId}/presence/{sessionId}", {
+        params: { path: { spaceId: targetSpaceId, sessionId } },
+      })
+      .catch(() => {
+        // Lease expiry cleans up automatically if unload/release fails.
+      });
+  }, []);
+
+  // Main presence lifecycle (join, heartbeat, roster refresh, visibility pause/resume, release).
+  useEffect(() => {
+    if (!enabled) {
+      setRoster([]);
+      setStatus("unavailable");
+      return;
+    }
+
+    const gen = ++generationRef.current;
+    const sessionId = sessionIdRef.current;
+    const controller = new AbortController();
+    let heartbeatTimer: number | undefined;
+    let pollTimer: number | undefined;
+    let pollFailures = 0;
+    let disposed = false;
+
+    const clearTimers = () => {
+      window.clearTimeout(heartbeatTimer);
+      window.clearTimeout(pollTimer);
+    };
+
+    const scheduleHeartbeat = () => {
+      window.clearTimeout(heartbeatTimer);
+      if (disposed || !isDocumentVisible()) return;
+      heartbeatTimer = window.setTimeout(() => {
+        if (disposed || !isDocumentVisible()) return;
+        void sendPut(myStateRef.current, gen, controller).finally(() => {
+          if (!disposed && isDocumentVisible()) scheduleHeartbeat();
+        });
+      }, HEARTBEAT_MS);
+    };
+
+    const schedulePoll = () => {
+      window.clearTimeout(pollTimer);
+      if (disposed || !isDocumentVisible()) return;
+      const baseDelay = Math.min(MAX_BACKOFF_MS, ROSTER_POLL_BASE_MS * 2 ** Math.min(pollFailures, 3));
+      const jitter = Math.random() * ROSTER_POLL_JITTER_MS;
+      pollTimer = window.setTimeout(async () => {
+        if (disposed || !isDocumentVisible()) return;
+        // Skip redundant GET when a heartbeat PUT just updated the roster.
+        if (Date.now() - lastPutAtRef.current < 2_500) {
+          schedulePoll();
+          return;
+        }
+        try {
+          const { data } = await api.GET("/spaces/{spaceId}/presence", {
+            params: { path: { spaceId } },
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+          });
+          if (disposed || generationRef.current !== gen || controller.signal.aborted) return;
+          if (data) {
+            pollFailures = 0;
+            setRoster(data.members);
+            setServerTime(data.server_time);
+            setStatus("live");
+          }
+        } catch (cause) {
+          if (disposed || generationRef.current !== gen || controller.signal.aborted) return;
+          if (cause instanceof ApiError && (cause.status === 403 || cause.status === 404)) {
+            setRoster([]);
+            setStatus("unavailable");
+            onUnauthorizedRef.current?.();
+            return;
+          }
+          pollFailures += 1;
+          if (pollFailures >= 2) {
+            setStatus("unavailable");
+          }
+        } finally {
+          if (!disposed && isDocumentVisible()) schedulePoll();
+        }
+      }, baseDelay + jitter);
+    };
+
+    const startVisibleLoop = () => {
+      if (disposed || !isDocumentVisible()) return;
+      pollFailures = 0;
+      void sendPut(myStateRef.current, gen, controller).finally(() => {
+        if (!disposed && isDocumentVisible()) {
+          scheduleHeartbeat();
+          schedulePoll();
+        }
+      });
+    };
+
+    const onVisibilityChange = () => {
+      if (isDocumentVisible()) {
+        startVisibleLoop();
+      } else {
+        clearTimers();
+        sendRelease(spaceId, sessionId);
+      }
+    };
+
+    const onOnline = () => {
+      if (isDocumentVisible()) startVisibleLoop();
+    };
+
+    const onPageHide = () => {
+      clearTimers();
+      sendRelease(spaceId, sessionId);
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("pagehide", onPageHide);
+
+    if (isDocumentVisible()) {
+      startVisibleLoop();
+    }
+
+    return () => {
+      disposed = true;
+      generationRef.current += 1;
+      clearTimers();
+      controller.abort();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("pagehide", onPageHide);
+      sendRelease(spaceId, sessionId);
+    };
+  }, [enabled, retryTick, sendPut, sendRelease, spaceId]);
+
+  // Immediate transition when myState changes while visible.
+  const prevStateRef = useRef<PresenceState>(myState);
+  useEffect(() => {
+    if (prevStateRef.current === myState) return;
+    prevStateRef.current = myState;
+    if (!enabled || !isDocumentVisible()) return;
+    const controller = new AbortController();
+    void sendPut(myState, generationRef.current, controller);
+    return () => controller.abort();
+  }, [enabled, myState, sendPut]);
+
+  const startManualReading = useCallback(() => setManualReading(true), []);
+  const stopManualReading = useCallback(() => setManualReading(false), []);
+  const setPdfReadingActive = useCallback((active: boolean) => setPdfReading(active), []);
+  const retry = useCallback(() => {
+    setStatus("connecting");
+    setRetryTick((t) => t + 1);
+  }, []);
+
+  return {
+    roster,
+    onlineCount: roster.length,
+    status,
+    myState,
+    manualReading,
+    pdfReading,
+    serverTime,
+    startManualReading,
+    stopManualReading,
+    setPdfReadingActive,
+    retry,
+  };
+}

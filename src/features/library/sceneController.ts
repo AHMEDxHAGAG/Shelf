@@ -1,0 +1,864 @@
+import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import type { components } from "@/api/generated/schema";
+import { LibraryBookRenderer } from "./bookRenderer";
+import type { BookPlacement, LibraryCatalogLayout } from "./layout";
+import type { CameraSpec, InteractiveVolume, RoomManifest, ShelfBayManifest } from "./manifest";
+import { LibraryReaderManager } from "./readerManager";
+import type { PresenceEntry } from "./useRoomPresence";
+
+type Member = components["schemas"]["Member"];
+
+export interface SceneCallbacks {
+  onSelectBay: (bayId: string | null) => void;
+  onHoverBook: (bookId: string | null) => void;
+  onSelectBook: (bookId: string, rect: { left: number; top: number; width: number; height: number } | null) => void;
+  onSelectReader: (userId: string) => void;
+  onInteractiveAction: (action: InteractiveVolume["action"], volumeId: string) => void;
+  onContextLost: (permanent: boolean) => void;
+  onReady: () => void;
+  onError: (message: string) => void;
+}
+
+export interface SceneMetrics {
+  drawCalls: number;
+  triangles: number;
+  textures: number;
+  geometries: number;
+  fps: number;
+  activeView: string;
+}
+
+interface CameraGoal {
+  type: "ortho" | "persp";
+  startPos: THREE.Vector3;
+  endPos: THREE.Vector3;
+  startTarget: THREE.Vector3;
+  endTarget: THREE.Vector3;
+  startOrthoWidth: number;
+  endOrthoWidth: number;
+  startFov: number;
+  endFov: number;
+  elapsed: number;
+  duration: number;
+}
+
+const DRAG_THRESHOLD_PX = 8;
+const CAMERA_MOVE_DURATION_S = 0.48;
+const MAX_CONTEXT_LOSSES = 2;
+
+let cachedRoomScene: THREE.Group | null = null;
+let inflightRoomScene: Promise<THREE.Group> | null = null;
+
+function loadRoomModel(url: string): Promise<THREE.Group> {
+  if (cachedRoomScene) return Promise.resolve(cachedRoomScene.clone(true));
+  if (!inflightRoomScene) {
+    const loader = new GLTFLoader();
+    inflightRoomScene = loader
+      .loadAsync(url)
+      .then((gltf) => {
+        gltf.scene.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.castShadow = !obj.name.includes("plank") && !obj.name.includes("rug") && !obj.name.includes("subfloor");
+            obj.receiveShadow = true;
+          }
+        });
+        cachedRoomScene = gltf.scene;
+        return cachedRoomScene.clone(true);
+      })
+      .finally(() => {
+        inflightRoomScene = null;
+      });
+  }
+  return inflightRoomScene.then((g) => g.clone(true));
+}
+
+export class LibrarySceneController {
+  private readonly container: HTMLElement;
+  private readonly manifest: RoomManifest;
+  private readonly callbacks: SceneCallbacks;
+
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly orthoCamera: THREE.OrthographicCamera;
+  private readonly perspCamera: THREE.PerspectiveCamera;
+  private activeCamera: THREE.OrthographicCamera | THREE.PerspectiveCamera;
+
+  private readonly roomRoot = new THREE.Group();
+  private readonly pickVolumesGroup = new THREE.Group();
+  private readonly debugGroup = new THREE.Group();
+  private readonly bookRenderer = new LibraryBookRenderer();
+  private readerManager: LibraryReaderManager | null = null;
+
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointerNdc = new THREE.Vector2();
+  private readonly currentTarget = new THREE.Vector3();
+  private currentOrthoWidth: number;
+  private currentFov = 42;
+  private activeViewId = "home";
+  private focusedBayId: string | null = null;
+  private hoveredBookId: string | null = null;
+  private focusedBookId: string | null = null;
+  private cameraGoal: CameraGoal | null = null;
+  private railMeshes: THREE.Object3D[] = [];
+
+  private bottomInsetPx = 0;
+  private reducedMotion = false;
+  private paused = false;
+  private debugVisible = false;
+  private disposed = false;
+  private needsRender = true;
+  private rafId: number | null = null;
+  private lastFrameTs = 0;
+  private frameTimes: number[] = [];
+  private contextLossCount = 0;
+
+  // Pointer drag vs tap tracking
+  private activePointerId: number | null = null;
+  private pointerDownPos = { x: 0, y: 0 };
+  private pointerLastPos = { x: 0, y: 0 };
+  private pointerMoved = false;
+
+  private resizeObserver: ResizeObserver;
+  private readonly boundPointerDown: (e: PointerEvent) => void;
+  private readonly boundPointerMove: (e: PointerEvent) => void;
+  private readonly boundPointerUp: (e: PointerEvent) => void;
+  private readonly boundPointerCancel: (e: PointerEvent) => void;
+  private readonly boundWheel: (e: WheelEvent) => void;
+  private readonly boundContextLost: (e: Event) => void;
+  private readonly boundContextRestored: () => void;
+
+  constructor(container: HTMLElement, manifest: RoomManifest, callbacks: SceneCallbacks) {
+    this.container = container;
+    this.manifest = manifest;
+    this.callbacks = callbacks;
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: false,
+      powerPreference: "high-performance",
+    });
+    const isMobile = typeof window !== "undefined" && window.innerWidth < 768;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.domElement.className = "library-webgl-canvas";
+    this.renderer.domElement.setAttribute("aria-hidden", "true");
+    this.container.appendChild(this.renderer.domElement);
+
+    // Rich dark room void matching W.png / P.png cutaway background
+    this.scene.background = new THREE.Color("#080605");
+
+    const home = manifest.cameras.home;
+    this.currentOrthoWidth = home.ortho_width ?? 17.77778;
+    this.orthoCamera = new THREE.OrthographicCamera(-9, 9, 6, -6, 0.1, 120);
+    this.perspCamera = new THREE.PerspectiveCamera(42, 16 / 9, 0.08, 120);
+    this.activeCamera = this.orthoCamera;
+
+    this.applyCameraImmediate(home);
+    this.setupLighting();
+
+    this.roomRoot.name = "LibraryRoomRoot";
+    this.pickVolumesGroup.name = "LibraryPickVolumes";
+    this.debugGroup.name = "LibraryDebugOverlay";
+    this.debugGroup.visible = false;
+
+    this.scene.add(this.roomRoot, this.bookRenderer.group, this.pickVolumesGroup, this.debugGroup);
+    this.buildPickVolumes();
+    this.buildDebugOverlay();
+
+    this.boundPointerDown = this.handlePointerDown.bind(this);
+    this.boundPointerMove = this.handlePointerMove.bind(this);
+    this.boundPointerUp = this.handlePointerUp.bind(this);
+    this.boundPointerCancel = this.handlePointerCancel.bind(this);
+    this.boundWheel = this.handleWheel.bind(this);
+    this.boundContextLost = this.handleContextLost.bind(this);
+    this.boundContextRestored = this.handleContextRestored.bind(this);
+
+    const dom = this.renderer.domElement;
+    dom.addEventListener("pointerdown", this.boundPointerDown);
+    dom.addEventListener("pointermove", this.boundPointerMove);
+    dom.addEventListener("pointerup", this.boundPointerUp);
+    dom.addEventListener("pointercancel", this.boundPointerCancel);
+    dom.addEventListener("wheel", this.boundWheel, { passive: false });
+    dom.addEventListener("webglcontextlost", this.boundContextLost);
+    dom.addEventListener("webglcontextrestored", this.boundContextRestored);
+
+    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver.observe(this.container);
+    this.handleResize();
+
+    this.startLoop();
+    void this.loadAssets();
+  }
+
+  private setupLighting() {
+    // Warm moody ambient hemisphere matching W.png / D.png / P.png palette without double-lighting
+    const hemi = new THREE.HemisphereLight(0xf6dfc0, 0x2a1c12, 0.72);
+    this.scene.add(hemi);
+
+    // Primary soft warm directional key from front-west (matching Light_Key in lighting.py)
+    const key = new THREE.DirectionalLight(0xfff0da, 1.55);
+    key.position.set(2.5, 9.5, 13.5);
+    key.target.position.set(6.5, 0.4, 5.5);
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.camera.near = 1;
+    key.shadow.camera.far = 36;
+    key.shadow.camera.left = -12;
+    key.shadow.camera.right = 14;
+    key.shadow.camera.top = 12;
+    key.shadow.camera.bottom = -12;
+    key.shadow.bias = -0.0005;
+    this.scene.add(key, key.target);
+
+    // Gentle east/stack fill keeping rear walnut stacks & upper gallery readable
+    const fill = new THREE.DirectionalLight(0xffdfb8, 0.68);
+    fill.position.set(14.5, 8.2, 8.5);
+    fill.target.position.set(6.5, 1.6, 0.5);
+    this.scene.add(fill, fill.target);
+
+    // Warm stained-glass rose window interior bounce
+    const winPos = this.manifest.landmarks.stained_glass_center;
+    const winLight = new THREE.PointLight(0xffcb8c, 6.5, 11.0, 1.6);
+    winLight.position.set(winPos[0] + 0.9, winPos[1], winPos[2]);
+    this.scene.add(winLight);
+
+    // Five warm sconce pools illuminating piers, lower-left first bay, and upper gallery
+    for (const [skey, pos] of Object.entries(this.manifest.landmarks.sconces)) {
+      const intensity = skey === "sconce_lower_left" || skey === "sconce_west" ? 3.2 : 2.1;
+      const pt = new THREE.PointLight(0xffb85c, intensity, 6.2, 1.8);
+      pt.position.set(pos[0], pos[1], pos[2] + 0.14);
+      this.scene.add(pt);
+    }
+  }
+
+  private async loadAssets() {
+    try {
+      const room = await loadRoomModel(this.manifest.assets.room_glb);
+      if (this.disposed) return;
+
+      this.roomRoot.add(room);
+      this.railMeshes = [];
+      room.traverse((obj) => {
+        if (obj.name.startsWith("GalleryRail_") || obj.name === "Shell.rail_cap_main") {
+          this.railMeshes.push(obj);
+        }
+      });
+
+      this.readerManager = new LibraryReaderManager({
+        manifest: this.manifest,
+        roomRoot: this.roomRoot,
+        onNeedsRender: () => {
+          this.needsRender = true;
+        },
+      });
+      this.readerManager.setReducedMotion(this.reducedMotion);
+      this.scene.add(this.readerManager.group);
+      await this.readerManager.init();
+      if (this.disposed) return;
+
+      this.needsRender = true;
+      this.callbacks.onReady();
+    } catch (err) {
+      if (this.disposed) return;
+      this.callbacks.onError(err instanceof Error ? err.message : "Could not load 3D library.");
+    }
+  }
+
+  private buildPickVolumes() {
+    const invisibleMat = new THREE.MeshBasicMaterial({ visible: false });
+
+    // Bay pick volumes (prioritized in overview)
+    for (const bay of this.manifest.bays) {
+      const min = bay.bounds.min;
+      const max = bay.bounds.max;
+      const w = Math.max(0.1, max[0] - min[0]);
+      const h = Math.max(0.1, max[1] - min[1]);
+      const d = Math.max(0.1, max[2] - min[2]);
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), invisibleMat);
+      mesh.position.set((min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5, (min[2] + max[2]) * 0.5);
+      mesh.userData = { pickKind: "bay", bayId: bay.id };
+      this.pickVolumesGroup.add(mesh);
+    }
+
+    // Interactive room landmark pick volumes (Globe, Lecterns, Lit Desks)
+    for (const item of this.manifest.interactives) {
+      const min = item.bounds.min;
+      const max = item.bounds.max;
+      const w = Math.max(0.15, max[0] - min[0]);
+      const h = Math.max(0.15, max[1] - min[1]);
+      const d = Math.max(0.15, max[2] - min[2]);
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), invisibleMat);
+      mesh.position.set((min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5, (min[2] + max[2]) * 0.5);
+      mesh.userData = { pickKind: "interactive", action: item.action, volumeId: item.id };
+      this.pickVolumesGroup.add(mesh);
+    }
+  }
+
+  private buildDebugOverlay() {
+    // Dev-only markers for bays, seats (green), stands (gold), and interactives (cyan)
+    const seatGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.04, 16);
+    const seatMat = new THREE.MeshBasicMaterial({ color: 0x34d399, wireframe: true });
+    for (const seat of this.manifest.seats) {
+      const m = new THREE.Mesh(seatGeo, seatMat);
+      m.position.set(seat.position[0], seat.seat_surface_y, seat.position[2]);
+      this.debugGroup.add(m);
+    }
+
+    const standGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.04, 16);
+    const standMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, wireframe: true });
+    for (const stand of this.manifest.stands) {
+      const m = new THREE.Mesh(standGeo, standMat);
+      m.position.set(stand.position[0], stand.floor_y + 0.04, stand.position[2]);
+      this.debugGroup.add(m);
+    }
+
+    const bayMat = new THREE.LineBasicMaterial({ color: 0x60a5fa });
+    for (const bay of this.manifest.bays) {
+      const min = bay.bounds.min;
+      const max = bay.bounds.max;
+      const box = new THREE.BoxGeometry(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(box), bayMat);
+      edges.position.set((min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5, (min[2] + max[2]) * 0.5);
+      this.debugGroup.add(edges);
+      box.dispose();
+    }
+  }
+
+  setDebugVisible(visible: boolean) {
+    this.debugVisible = visible;
+    this.debugGroup.visible = visible;
+    this.needsRender = true;
+  }
+
+  setReducedMotion(reduced: boolean) {
+    this.reducedMotion = reduced;
+    this.readerManager?.setReducedMotion(reduced);
+    if (reduced && this.cameraGoal) {
+      this.finishCameraGoal();
+    }
+  }
+
+  setPaused(paused: boolean) {
+    this.paused = paused;
+    if (!paused) {
+      this.needsRender = true;
+    }
+  }
+
+  setBottomInset(px: number) {
+    if (Math.abs(this.bottomInsetPx - px) < 1) return;
+    this.bottomInsetPx = Math.max(0, px);
+    this.updateCameraProjection();
+    this.needsRender = true;
+  }
+
+  updateCatalog(layout: LibraryCatalogLayout, section: number, matchingIds: ReadonlySet<string> | null) {
+    const placements = layout.getSectionPlacements(section);
+    this.bookRenderer.setPlacements(placements, matchingIds);
+    const occupiedBays = new Set<string>();
+    for (const p of placements) occupiedBays.add(p.address.bayId);
+    this.readerManager?.setOccupiedBays(occupiedBays);
+    this.needsRender = true;
+  }
+
+  updatePresence(scopeKey: string, roster: PresenceEntry[], membersById: Readonly<Record<string, Member>>) {
+    this.readerManager?.syncPresence({ scopeKey, roster, membersById });
+    this.needsRender = true;
+  }
+
+  setFocusedBook(bookId: string | null) {
+    this.focusedBookId = bookId;
+    this.bookRenderer.setHighlightState({
+      hoveredBookId: this.hoveredBookId,
+      focusedBookId: this.focusedBookId,
+      focusedBayId: this.focusedBayId,
+    });
+    this.needsRender = true;
+  }
+
+  getBookScreenRect(bookId: string) {
+    return this.bookRenderer.projectBookRect(
+      bookId,
+      this.activeCamera,
+      this.renderer.domElement.getBoundingClientRect(),
+    );
+  }
+
+  getMetrics(): SceneMetrics {
+    const avgMs = this.frameTimes.length
+      ? this.frameTimes.reduce((a, b) => a + b, 0) / this.frameTimes.length
+      : 16.6;
+    return {
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      textures: this.renderer.info.memory.textures,
+      geometries: this.renderer.info.memory.geometries,
+      fps: Math.round(1000 / Math.max(1, avgMs)),
+      activeView: this.activeViewId,
+    };
+  }
+
+  goToPreset(presetId: string) {
+    const preset =
+      this.manifest.cameras.presets.find((p) => p.id === presetId) ??
+      (presetId === "detail"
+        ? this.manifest.cameras.detail
+        : presetId === "eye_level"
+          ? this.manifest.cameras.eye_level
+          : this.manifest.cameras.home);
+    this.activeViewId = preset.id;
+    this.focusedBayId = null;
+    this.setRailObscuringHidden(false);
+    this.bookRenderer.setHighlightState({
+      hoveredBookId: this.hoveredBookId,
+      focusedBookId: this.focusedBookId,
+      focusedBayId: null,
+    });
+    this.transitionToCamera(preset);
+  }
+
+  focusBay(bayId: string) {
+    const bay = this.manifest.bays.find((b) => b.id === bayId);
+    if (!bay) return;
+    this.activeViewId = `bay:${bay.id}`;
+    this.focusedBayId = bay.id;
+    this.setRailObscuringHidden(bay.obstructed_by_rail);
+    this.bookRenderer.setHighlightState({
+      hoveredBookId: this.hoveredBookId,
+      focusedBookId: this.focusedBookId,
+      focusedBayId: bay.id,
+    });
+    this.transitionToCamera({
+      id: `bay:${bay.id}`,
+      label: bay.label,
+      type: "persp",
+      position: bay.camera.position,
+      target: bay.camera.target,
+      fov: bay.camera.fov,
+    });
+  }
+
+  focusBook(placement: BookPlacement) {
+    this.focusBay(placement.address.bayId);
+    this.setFocusedBook(placement.bookId);
+  }
+
+  focusReader(userId: string): boolean {
+    const view = this.readerManager?.getReaderFocusView(userId);
+    if (!view) return false;
+    this.activeViewId = `reader:${userId}`;
+    this.focusedBayId = null;
+    this.setRailObscuringHidden(false);
+    this.transitionToCamera({
+      id: `reader:${userId}`,
+      label: "Reader",
+      type: "persp",
+      position: [view.position.x, view.position.y, view.position.z],
+      target: [view.target.x, view.target.y, view.target.z],
+      fov: 38,
+    });
+    return true;
+  }
+
+  private setRailObscuringHidden(hidden: boolean) {
+    for (const mesh of this.railMeshes) {
+      mesh.visible = !hidden;
+    }
+  }
+
+  private applyCameraImmediate(spec: CameraSpec) {
+    this.currentTarget.set(spec.target[0], spec.target[1], spec.target[2]);
+    if (spec.type === "ortho") {
+      this.activeCamera = this.orthoCamera;
+      this.currentOrthoWidth = spec.ortho_width ?? 17.77778;
+      this.orthoCamera.position.set(spec.position[0], spec.position[1], spec.position[2]);
+      this.orthoCamera.lookAt(this.currentTarget);
+    } else {
+      this.activeCamera = this.perspCamera;
+      this.currentFov = spec.fov ?? 42;
+      this.perspCamera.fov = this.currentFov;
+      this.perspCamera.position.set(spec.position[0], spec.position[1], spec.position[2]);
+      this.perspCamera.lookAt(this.currentTarget);
+    }
+    this.updateCameraProjection();
+    this.needsRender = true;
+  }
+
+  private transitionToCamera(spec: CameraSpec) {
+    if (this.reducedMotion) {
+      this.cameraGoal = null;
+      this.applyCameraImmediate(spec);
+      return;
+    }
+    const startPos = this.activeCamera.position.clone();
+    const startTarget = this.currentTarget.clone();
+    const targetType = spec.type;
+    this.activeCamera = targetType === "ortho" ? this.orthoCamera : this.perspCamera;
+    this.activeCamera.position.copy(startPos);
+    this.activeCamera.lookAt(startTarget);
+
+    this.cameraGoal = {
+      type: targetType,
+      startPos,
+      endPos: new THREE.Vector3(spec.position[0], spec.position[1], spec.position[2]),
+      startTarget,
+      endTarget: new THREE.Vector3(spec.target[0], spec.target[1], spec.target[2]),
+      startOrthoWidth: this.currentOrthoWidth,
+      endOrthoWidth: spec.ortho_width ?? this.currentOrthoWidth,
+      startFov: this.currentFov,
+      endFov: spec.fov ?? 42,
+      elapsed: 0,
+      duration: CAMERA_MOVE_DURATION_S,
+    };
+    this.needsRender = true;
+  }
+
+  private finishCameraGoal() {
+    if (!this.cameraGoal) return;
+    const g = this.cameraGoal;
+    this.activeCamera.position.copy(g.endPos);
+    this.currentTarget.copy(g.endTarget);
+    this.currentOrthoWidth = g.endOrthoWidth;
+    this.currentFov = g.endFov;
+    this.activeCamera.lookAt(this.currentTarget);
+    this.cameraGoal = null;
+    this.updateCameraProjection();
+    this.needsRender = true;
+  }
+
+  private updateCameraProjection() {
+    const width = this.container.clientWidth;
+    const height = this.container.clientHeight;
+    if (width <= 0 || height <= 0) return;
+
+    const aspect = width / height;
+    // On portrait mobile screens in home view, zoom slightly closer toward first occupied bay
+    // while keeping full room easy to pan so targets are never microscopic!
+    const portraitScale = aspect < 0.85 && this.activeViewId === "home" ? 0.78 : 1.0;
+    const halfW = (this.currentOrthoWidth * portraitScale) * 0.5;
+    const halfH = halfW / aspect;
+
+    this.orthoCamera.left = -halfW;
+    this.orthoCamera.right = halfW;
+    this.orthoCamera.top = halfH;
+    this.orthoCamera.bottom = -halfH;
+    // Reframe active content smoothly above bottom mobile sheet when open
+    if (this.bottomInsetPx > 0 && height > this.bottomInsetPx + 120) {
+      this.orthoCamera.setViewOffset(width, height, 0, this.bottomInsetPx * 0.42, width, height);
+      this.perspCamera.setViewOffset(width, height, 0, this.bottomInsetPx * 0.42, width, height);
+    } else {
+      this.orthoCamera.clearViewOffset();
+      this.perspCamera.clearViewOffset();
+    }
+    this.orthoCamera.updateProjectionMatrix();
+
+    this.perspCamera.aspect = aspect;
+    this.perspCamera.fov = this.currentFov;
+    this.perspCamera.updateProjectionMatrix();
+  }
+
+  private handleResize() {
+    const width = this.container.clientWidth;
+    const height = this.container.clientHeight;
+    if (width <= 0 || height <= 0) return;
+    this.renderer.setSize(width, height, false);
+    this.updateCameraProjection();
+    this.needsRender = true;
+  }
+
+  private setPointerNdcFromEvent(e: PointerEvent) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointerNdc.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+    this.pointerNdc.y = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+  }
+
+  private handlePointerDown(e: PointerEvent) {
+    if (e.button !== 0) return;
+    this.activePointerId = e.pointerId;
+    this.pointerDownPos = { x: e.clientX, y: e.clientY };
+    this.pointerLastPos = { x: e.clientX, y: e.clientY };
+    this.pointerMoved = false;
+    try {
+      this.renderer.domElement.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic events without pointer capture.
+    }
+  }
+
+  private handlePointerMove(e: PointerEvent) {
+    if (this.activePointerId === e.pointerId) {
+      const totalDx = e.clientX - this.pointerDownPos.x;
+      const totalDy = e.clientY - this.pointerDownPos.y;
+      if (!this.pointerMoved && Math.hypot(totalDx, totalDy) > DRAG_THRESHOLD_PX) {
+        this.pointerMoved = true;
+        // User drag immediately cancels any older camera move.
+        this.cameraGoal = null;
+      }
+      if (this.pointerMoved) {
+        const dx = e.clientX - this.pointerLastPos.x;
+        const dy = e.clientY - this.pointerLastPos.y;
+        this.panCameraByPixels(dx, dy);
+        this.pointerLastPos = { x: e.clientX, y: e.clientY };
+      }
+      return;
+    }
+
+    // Hover feedback in close bay view (restrained brass edge + title)
+    if (this.focusedBayId && e.pointerType === "mouse") {
+      this.setPointerNdcFromEvent(e);
+      this.raycaster.setFromCamera(this.pointerNdc, this.activeCamera);
+      const bookHits = this.raycaster.intersectObject(this.bookRenderer.pickTarget, false);
+      const hitBookId = bookHits.length > 0 && bookHits[0]!.instanceId !== undefined
+        ? this.bookRenderer.getBookIdFromInstance(bookHits[0]!.instanceId)
+        : null;
+      if (hitBookId !== this.hoveredBookId) {
+        this.hoveredBookId = hitBookId;
+        this.bookRenderer.setHighlightState({
+          hoveredBookId: this.hoveredBookId,
+          focusedBookId: this.focusedBookId,
+          focusedBayId: this.focusedBayId,
+        });
+        this.renderer.domElement.style.cursor = hitBookId ? "pointer" : "grab";
+        this.callbacks.onHoverBook(hitBookId);
+        this.needsRender = true;
+      }
+    }
+  }
+
+  private handlePointerUp(e: PointerEvent) {
+    if (this.activePointerId !== e.pointerId) return;
+    try {
+      this.renderer.domElement.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore.
+    }
+    this.activePointerId = null;
+    if (!this.pointerMoved) {
+      this.handleTap(e);
+    }
+  }
+
+  private handlePointerCancel(e: PointerEvent) {
+    if (this.activePointerId === e.pointerId) {
+      this.activePointerId = null;
+      this.pointerMoved = false;
+    }
+  }
+
+  private handleWheel(e: WheelEvent) {
+    e.preventDefault();
+    this.cameraGoal = null;
+    const factor = Math.exp(e.deltaY * 0.0012);
+    if (this.activeCamera === this.orthoCamera) {
+      this.currentOrthoWidth = Math.max(5.5, Math.min(22.0, this.currentOrthoWidth * factor));
+      this.updateCameraProjection();
+    } else {
+      const offset = this.perspCamera.position.clone().sub(this.currentTarget);
+      const dist = offset.length();
+      const nextDist = Math.max(1.25, Math.min(14.0, dist * factor));
+      offset.setLength(nextDist);
+      this.perspCamera.position.copy(this.currentTarget).add(offset);
+      this.clampCameraInsideBounds();
+    }
+    this.needsRender = true;
+  }
+
+  private panCameraByPixels(dx: number, dy: number) {
+    const width = Math.max(1, this.container.clientWidth);
+    const scale =
+      this.activeCamera === this.orthoCamera
+        ? this.currentOrthoWidth / width
+        : (this.perspCamera.position.distanceTo(this.currentTarget) * 1.15) / width;
+
+    const right = new THREE.Vector3();
+    const up = new THREE.Vector3();
+    this.activeCamera.matrixWorld.extractBasis(right, up, new THREE.Vector3());
+    // Project pan onto horizontal floor plane so user never dives below the floorboards!
+    right.y = 0;
+    if (right.lengthSq() > 1e-6) right.normalize();
+    const forwardFlat = new THREE.Vector3(-right.z, 0, right.x);
+
+    const delta = new THREE.Vector3()
+      .addScaledVector(right, -dx * scale)
+      .addScaledVector(forwardFlat, dy * scale);
+
+    this.currentTarget.add(delta);
+    this.activeCamera.position.add(delta);
+    this.clampCameraInsideBounds();
+    this.needsRender = true;
+  }
+
+  private clampCameraInsideBounds() {
+    // Keep camera target safely within the cutaway library footprint (no flying through walls)
+    const minX = 0.5;
+    const maxX = 16.5;
+    const minZ = -1.8;
+    const maxZ = 12.2;
+    const clampedX = Math.max(minX, Math.min(maxX, this.currentTarget.x));
+    const clampedZ = Math.max(minZ, Math.min(maxZ, this.currentTarget.z));
+    const dx = clampedX - this.currentTarget.x;
+    const dz = clampedZ - this.currentTarget.z;
+    this.currentTarget.x = clampedX;
+    this.currentTarget.z = clampedZ;
+    this.activeCamera.position.x += dx;
+    this.activeCamera.position.z += dz;
+  }
+
+  private handleTap(e: PointerEvent) {
+    this.setPointerNdcFromEvent(e);
+    this.raycaster.setFromCamera(this.pointerNdc, this.activeCamera);
+
+    // 1. In close bay view, prioritize picking the nearest visible book spine first!
+    if (this.focusedBayId) {
+      const bookHits = this.raycaster.intersectObject(this.bookRenderer.pickTarget, false);
+      if (bookHits.length > 0 && bookHits[0]!.instanceId !== undefined) {
+        const bookId = this.bookRenderer.getBookIdFromInstance(bookHits[0]!.instanceId);
+        if (bookId) {
+          const rect = this.getBookScreenRect(bookId);
+          this.callbacks.onSelectBook(bookId, rect);
+          return;
+        }
+      }
+    }
+
+    // 2. Check online readers (click a friend to open compact identity sheet & locate)
+    if (this.readerManager && this.readerManager.group.children.length > 0) {
+      const readerHits = this.raycaster.intersectObjects(this.readerManager.group.children, true);
+      if (readerHits.length > 0) {
+        const uid = this.readerManager.getUserIdFromHit(readerHits[0]!.object);
+        if (uid) {
+          this.callbacks.onSelectReader(uid);
+          return;
+        }
+      }
+    }
+
+    // 3. Check bays & interactive room landmarks (globe, lecterns, lit desks)
+    const volHits = this.raycaster.intersectObjects(this.pickVolumesGroup.children, false);
+    if (volHits.length > 0) {
+      const hitData = volHits[0]!.object.userData as {
+        pickKind?: string;
+        bayId?: string;
+        action?: InteractiveVolume["action"];
+        volumeId?: string;
+      };
+      if (hitData.pickKind === "bay" && hitData.bayId) {
+        this.focusBay(hitData.bayId);
+        this.callbacks.onSelectBay(hitData.bayId);
+        return;
+      }
+      if (hitData.pickKind === "interactive" && hitData.action && hitData.volumeId) {
+        this.callbacks.onInteractiveAction(hitData.action, hitData.volumeId);
+        return;
+      }
+    }
+  }
+
+  private handleContextLost(event: Event) {
+    event.preventDefault();
+    this.contextLossCount += 1;
+    const permanent = this.contextLossCount >= MAX_CONTEXT_LOSSES;
+    this.callbacks.onContextLost(permanent);
+  }
+
+  private handleContextRestored() {
+    this.needsRender = true;
+    this.callbacks.onReady();
+  }
+
+  private startLoop() {
+    const tick = (now: number) => {
+      if (this.disposed) return;
+      this.rafId = requestAnimationFrame(tick);
+
+      if (this.paused || document.visibilityState === "hidden") {
+        this.lastFrameTs = now;
+        return;
+      }
+
+      const dt = this.lastFrameTs > 0 ? Math.min(0.1, (now - this.lastFrameTs) / 1000) : 0.016;
+      this.lastFrameTs = now;
+
+      if (this.cameraGoal) {
+        this.cameraGoal.elapsed += dt;
+        const rawT = Math.min(1, this.cameraGoal.elapsed / this.cameraGoal.duration);
+        // Smooth cubic ease-out, zero overshoot
+        const t = 1 - (1 - rawT) ** 3;
+        this.activeCamera.position.lerpVectors(this.cameraGoal.startPos, this.cameraGoal.endPos, t);
+        this.currentTarget.lerpVectors(this.cameraGoal.startTarget, this.cameraGoal.endTarget, t);
+        this.currentOrthoWidth = THREE.MathUtils.lerp(
+          this.cameraGoal.startOrthoWidth,
+          this.cameraGoal.endOrthoWidth,
+          t,
+        );
+        this.currentFov = THREE.MathUtils.lerp(this.cameraGoal.startFov, this.cameraGoal.endFov, t);
+        this.activeCamera.lookAt(this.currentTarget);
+        this.updateCameraProjection();
+        this.needsRender = true;
+        if (rawT >= 1) {
+          this.cameraGoal = null;
+        }
+      }
+
+      if (this.readerManager?.update(dt)) {
+        this.needsRender = true;
+      }
+
+      if (this.needsRender) {
+        const t0 = performance.now();
+        this.renderer.render(this.scene, this.activeCamera);
+        const frameMs = Math.max(0.5, performance.now() - t0);
+        this.frameTimes.push(frameMs);
+        if (this.frameTimes.length > 30) this.frameTimes.shift();
+        this.needsRender = false;
+      }
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  dispose() {
+    this.disposed = true;
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    this.resizeObserver.disconnect();
+
+    const dom = this.renderer.domElement;
+    dom.removeEventListener("pointerdown", this.boundPointerDown);
+    dom.removeEventListener("pointermove", this.boundPointerMove);
+    dom.removeEventListener("pointerup", this.boundPointerUp);
+    dom.removeEventListener("pointercancel", this.boundPointerCancel);
+    dom.removeEventListener("wheel", this.boundWheel);
+    dom.removeEventListener("webglcontextlost", this.boundContextLost);
+    dom.removeEventListener("webglcontextrestored", this.boundContextRestored);
+
+    this.bookRenderer.dispose();
+    this.readerManager?.dispose();
+
+    this.pickVolumesGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+        else obj.material.dispose();
+      }
+    });
+    this.debugGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+        else obj.material.dispose();
+      }
+    });
+
+    this.renderer.dispose();
+    if (dom.parentElement === this.container) {
+      this.container.removeChild(dom);
+    }
+  }
+}

@@ -1181,14 +1181,14 @@ describe("MembersPanel enhancements (#49)", () => {
     // Search/filter members by handle, clear search recovery
     const searchInput = screen.getByRole("searchbox", { name: "Search members" });
     fireEvent.change(searchInput, { target: { value: "grace-hopper" } });
-    expect(screen.getByText("Showing 1 of 3 members.")).toBeInTheDocument();
+    expect(screen.getByText("Showing 1 of 3 members (3/20 capacity).")).toBeInTheDocument();
     expect(screen.getByText("Priya Nair")).toBeInTheDocument();
     expect(screen.queryByText("Omar Farouk")).not.toBeInTheDocument();
 
     fireEvent.change(searchInput, { target: { value: "nonexistent" } });
     expect(screen.getByText(/No members match/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
-    expect(screen.getByText("3 members in this space.")).toBeInTheDocument();
+    expect(screen.getByText("3 of 20 members in this space.")).toBeInTheDocument();
   });
 });
 

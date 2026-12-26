@@ -121,6 +121,10 @@ export interface BookDetailDialogProps {
   progressBusy?: boolean;
   optimisticCheck?: { id: string; checked: boolean };
   optimisticChecks?: Readonly<Record<string, boolean>>;
+  onPdfReadingChange?: (active: boolean) => void;
+  manualReading?: boolean;
+  onStartManualReading?: () => void;
+  onStopManualReading?: () => void;
 }
 
 type ReaderTone = {
@@ -747,6 +751,10 @@ export function BookDetailDialog({
   progressBusy = false,
   optimisticCheck,
   optimisticChecks,
+  onPdfReadingChange,
+  manualReading = false,
+  onStartManualReading,
+  onStopManualReading,
 }: BookDetailDialogProps) {
   const sectionRef = useRef<HTMLElement>(null);
   const manageDetailsRef = useRef<HTMLDetailsElement>(null);
@@ -1962,6 +1970,7 @@ export function BookDetailDialog({
                   )}
                   initialPage={progress?.mine?.edition_id === edition.id ? progress.mine.current_page ?? null : null}
                   onEditionUpdated={onEditionUpdated}
+                  onReaderActiveChange={onPdfReadingChange}
                   onSyncPage={
                     canTrackProgress
                       ? onSyncReadingPage
@@ -1982,6 +1991,31 @@ export function BookDetailDialog({
                       : undefined
                   }
                 />
+              ) : null}
+
+              {/* Explicit Read here action for physical / external books (live room presence) */}
+              {spaceId && book && (onStartManualReading || onStopManualReading) ? (
+                <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-line/80 bg-surface/65 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-ink">
+                      {manualReading ? "Reading in the library" : "Reading a physical or external copy?"}
+                    </p>
+                    <p className="text-[11px] text-muted">
+                      {manualReading
+                        ? "Other members see you seated with an open book."
+                        : "Take a chair in the room without changing progress."}
+                    </p>
+                  </div>
+                  {manualReading ? (
+                    <Button size="sm" variant="secondary" onClick={onStopManualReading}>
+                      End reading
+                    </Button>
+                  ) : (
+                    <Button size="sm" variant="secondary" onClick={onStartManualReading}>
+                      Read here
+                    </Button>
+                  )}
+                </div>
               ) : null}
 
               {/* Collapsible Synopsis */}

@@ -34,6 +34,7 @@ export interface PrivatePdfPanelProps {
     options?: PageSyncOptions,
   ) => Promise<PageSyncResult> | PageSyncResult;
   onEditionUpdated?: (edition: Edition) => void;
+  onReaderActiveChange?: (active: boolean) => void;
 }
 
 function formatSize(bytes: number): string {
@@ -54,6 +55,7 @@ export function PrivatePdfPanel({
   initialPage,
   onSyncPage,
   onEditionUpdated,
+  onReaderActiveChange,
 }: PrivatePdfPanelProps) {
   const attestationId = useId();
   const [pdf, setPdf] = useState<EditionPDF | null>(null);
@@ -389,7 +391,11 @@ export function PrivatePdfPanel({
             initialPage={initialPage}
             onSyncPage={onSyncPage}
             onEditionUpdated={onEditionUpdated}
-            onClose={() => setReaderOpen(false)}
+            onReaderActiveChange={onReaderActiveChange}
+            onClose={() => {
+              onReaderActiveChange?.(false);
+              setReaderOpen(false);
+            }}
           />
         </Suspense>
       ) : null}

@@ -27,6 +27,7 @@ export interface MembersPanelProps {
   spaceId: string;
   spaceRevision?: string;
   members: readonly Member[];
+  maxMembers?: number;
   currentUserId: string;
   canManage: boolean;
   hideHeading?: boolean;
@@ -116,6 +117,7 @@ export function MembersPanel({
   spaceId,
   spaceRevision,
   members,
+  maxMembers = 20,
   currentUserId,
   canManage,
   hideHeading = false,
@@ -374,11 +376,16 @@ export function MembersPanel({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           {!hideHeading ? <h2 className="font-serif text-xl font-semibold text-ink">Members</h2> : null}
-          <p className={cx("text-sm text-muted", !hideHeading && "mt-0.5")}>
+          <p className={cx("text-sm text-muted tabular-nums", !hideHeading && "mt-0.5")}>
             {normalizedQuery
-              ? `Showing ${filteredMembers.length} of ${members.length} ${members.length === 1 ? "member" : "members"}.`
-              : `${members.length} ${members.length === 1 ? "member" : "members"} in this space.`}
+              ? `Showing ${filteredMembers.length} of ${members.length} ${members.length === 1 ? "member" : "members"} (${members.length}/${maxMembers} capacity).`
+              : `${members.length} of ${maxMembers} ${members.length === 1 ? "member" : "members"} in this space.`}
           </p>
+          {members.length >= maxMembers ? (
+            <p className="mt-1 text-xs font-medium text-amber-800 dark:text-amber-300" role="status">
+              This space has all {maxMembers} members. A spot opens when someone leaves.
+            </p>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

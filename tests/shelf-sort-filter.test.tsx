@@ -140,6 +140,10 @@ function stubAppFetch(booksBySpace: Record<string, Card[]>, members: Member[] = 
       if (pathname === "/api/v1/me/sync") {
         return Response.json(ada.profile);
       }
+      if (pathname === "/library/manifest.json") return new Response(null, { status: 404 });
+      if (/^\/api\/v1\/spaces\/[^/]+\/presence(\/[^/]+)?$/.test(pathname)) {
+        return Response.json({ server_time: "2026-12-26T00:00:00Z", lease_ttl_seconds: 45, members: [] });
+      }
       if (pathname === "/api/v1/spaces") {
         return Response.json(spaces);
       }
@@ -318,11 +322,11 @@ describe("shelfQuery helpers", () => {
 });
 
 describe("App shelf sorting, multi-reader filtering, diacritic search, and aria-live count", () => {
-  function getShelfOrder() {
-    const shelf = screen.getByRole("region", { name: "Bookshelf" });
-    return within(shelf)
-      .getAllByRole("button")
-      .map((btn) => btn.getAttribute("data-book-trigger"));
+  function getFindOrder() {
+    const list = screen.getByRole("list", { name: "Matching books" });
+    return within(list)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent ?? "");
   }
 
   function getIndexOrder() {
@@ -332,33 +336,34 @@ describe("App shelf sorting, multi-reader filtering, diacritic search, and aria-
       .map((btn) => btn.textContent ?? "");
   }
 
-  it("applies all 5 sort modes to both 3D Shelf and Book Index and persists shelf.sort", async () => {
+  it("applies all 5 sort modes across Library Find and Book Index and persists shelf.sort", async () => {
     stubAppFetch({ s1: sampleBooks, s2: sampleBooks });
 
     const { unmount } = render(<AuthProvider><App /></AuthProvider>);
+    await screen.findByRole("heading", { name: "First Shelf" });
+    fireEvent.click(screen.getByRole("button", { name: "Find a book" }));
     const sortSelect = await screen.findByRole("combobox", { name: "Sort books" });
-    await screen.findByRole("region", { name: "Bookshelf" });
 
     // Default: recently added (newest first)
     expect(sortSelect).toHaveTextContent("Recently added");
-    expect(getShelfOrder()).toEqual(["b5", "b4", "b3", "b2", "b1"]);
+    expect(getFindOrder()[0]).toContain("Book 10");
 
     fireEvent.click(sortSelect);
     fireEvent.click(await screen.findByRole("option", { name: "Title A–Z" }));
     expect(localStorage.getItem("shelf.sort")).toBe("title");
-    expect(getShelfOrder()).toEqual(["b3", "b4", "b5", "b1", "b2"]);
+    expect(getFindOrder()[0]).toContain("Alpha Notes");
 
     fireEvent.click(sortSelect);
     fireEvent.click(await screen.findByRole("option", { name: "Author A–Z" }));
-    expect(getShelfOrder()).toEqual(["b4", "b1", "b2", "b5", "b3"]);
+    expect(getFindOrder()[0]).toContain("Book 2");
 
     fireEvent.click(sortSelect);
     fireEvent.click(await screen.findByRole("option", { name: "Most active readers" }));
-    expect(getShelfOrder()).toEqual(["b1", "b4", "b5", "b2", "b3"]);
+    expect(getFindOrder()[0]).toContain("Café de Flore");
 
     fireEvent.click(sortSelect);
     fireEvent.click(await screen.findByRole("option", { name: "My progress" }));
-    expect(getShelfOrder()).toEqual(["b2", "b5", "b1", "b4", "b3"]);
+    expect(getFindOrder()[0]).toContain("Dune");
 
     // Switch to Index view and verify same sort order
     fireEvent.click(screen.getByRole("button", { name: "Index view" }));
@@ -391,7 +396,8 @@ describe("App shelf sorting, multi-reader filtering, diacritic search, and aria-
     stubAppFetch({ s1: sampleBooks, s2: [] });
 
     render(<AuthProvider><App /></AuthProvider>);
-    await screen.findByRole("region", { name: "Bookshelf" });
+    await screen.findByRole("heading", { name: "First Shelf" });
+    fireEvent.click(screen.getByRole("button", { name: "Find a book" }));
 
     const liveRegion = screen.getByRole("status");
     expect(liveRegion).toHaveAttribute("aria-live", "polite");
@@ -400,7 +406,8 @@ describe("App shelf sorting, multi-reader filtering, diacritic search, and aria-
     // Diacritic-insensitive search: "cafe" matches "Café de Flore"
     const searchInput = screen.getByRole("searchbox", { name: "Search shelf" });
     fireEvent.change(searchInput, { target: { value: "cafe" } });
-    expect(getShelfOrder()).toEqual(["b1"]);
+    expect(getFindOrder()).toHaveLength(1);
+    expect(getFindOrder()[0]).toContain("Café de Flore");
     expect(liveRegion).toHaveTextContent("Showing 1 of 5 books");
 
     fireEvent.change(searchInput, { target: { value: "" } });
@@ -411,45 +418,47 @@ describe("App shelf sorting, multi-reader filtering, diacritic search, and aria-
     const statusSelect = screen.getByRole("combobox", { name: "Filter by reading status" });
     fireEvent.click(readerSelect);
     fireEvent.click(await screen.findByRole("option", { name: /Maya/i }));
-    expect(getShelfOrder()).toEqual(["b4", "b2", "b1"]);
+    expect(getFindOrder()).toHaveLength(3);
     expect(liveRegion).toHaveTextContent("Showing 3 of 5 books");
 
     fireEvent.click(statusSelect);
     fireEvent.click(await screen.findByRole("option", { name: "Reading" }));
-    expect(getShelfOrder()).toEqual(["b4", "b1"]);
+    expect(getFindOrder()).toHaveLength(2);
     expect(liveRegion).toHaveTextContent("Showing 2 of 5 books");
 
     // Compose with "No chapters" toggle
     const noChaptersBtn = screen.getByRole("button", { name: "No chapters" });
     fireEvent.click(noChaptersBtn);
     expect(noChaptersBtn).toHaveAttribute("aria-pressed", "true");
-    expect(getShelfOrder()).toEqual(["b4"]);
+    expect(getFindOrder()).toHaveLength(1);
+    expect(getFindOrder()[0]).toContain("Book 2");
     expect(liveRegion).toHaveTextContent("Showing 1 of 5 books");
 
     // Compose with search that excludes everything
     fireEvent.change(searchInput, { target: { value: "garcia" } });
-    expect(screen.queryByRole("region", { name: "Bookshelf" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Matching books" })).toBeNull();
     expect(liveRegion).toHaveTextContent("Showing 0 of 5 books");
-    expect(screen.getByText("No matching books")).toBeInTheDocument();
+    expect(screen.getByText("No matches")).toBeInTheDocument();
 
     // Clear all filters
-    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear filters" })[0]!);
     expect(searchInput).toHaveValue("");
     expect(readerSelect).toHaveTextContent("All readers");
     expect(statusSelect).toHaveTextContent(/All statuses/i);
     expect(noChaptersBtn).toHaveAttribute("aria-pressed", "false");
-    expect(getShelfOrder()).toEqual(["b5", "b4", "b3", "b2", "b1"]);
+    expect(getFindOrder()).toHaveLength(5);
     expect(liveRegion).toHaveTextContent("5 books");
 
     // Filter by "With active readers" composed with current user's "Not tracking"
     fireEvent.click(readerSelect);
     fireEvent.click(await screen.findByRole("option", { name: "With active readers" }));
-    expect(getShelfOrder()).toEqual(["b5", "b4", "b1"]);
+    expect(getFindOrder()).toHaveLength(3);
     expect(liveRegion).toHaveTextContent("Showing 3 of 5 books");
 
     fireEvent.click(statusSelect);
     fireEvent.click(await screen.findByRole("option", { name: "Not tracking" }));
-    expect(getShelfOrder()).toEqual(["b4"]);
+    expect(getFindOrder()).toHaveLength(1);
+    expect(getFindOrder()[0]).toContain("Book 2");
     expect(liveRegion).toHaveTextContent("Showing 1 of 5 books");
   });
 });

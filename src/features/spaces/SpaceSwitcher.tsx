@@ -21,6 +21,7 @@ export interface SpaceSwitcherProps {
   onSignOut: () => void | Promise<void>;
   isSigningOut?: boolean;
   showWelcome?: boolean;
+  openMenuSignal?: number;
   className?: string;
 }
 
@@ -38,6 +39,7 @@ export function SpaceSwitcher({
   onSignOut,
   isSigningOut = false,
   showWelcome = false,
+  openMenuSignal = 0,
   className,
 }: SpaceSwitcherProps) {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -64,6 +66,12 @@ export function SpaceSwitcher({
     setIsCreateOpen(false);
     setMenuOpen(false);
   }
+
+  useEffect(() => {
+    if (openMenuSignal > 0 && spaces.length > 0) {
+      setMenuOpen(true);
+    }
+  }, [openMenuSignal, spaces.length]);
 
   useEffect(() => {
     if (!menuOpen) return;

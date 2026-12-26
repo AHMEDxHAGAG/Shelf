@@ -128,11 +128,12 @@ describe("Shelf API client", () => {
     expect(transport).toHaveBeenCalledTimes(2);
   });
 
-  it("follows next_cursor across shelf snapshot pages and drops ETag if revision changes", async () => {
+  it("follows next_cursor across shelf snapshot pages, retries on revision change, and rejects repeated cursors", async () => {
     confirmSession("reader", setAccessToken(token("reader", 600), "reader"));
     const etag = 'W/"shelf-10"';
     const book1 = { id: "b1", title: "First", author: "A", cover: null, version: "1", readers: [] };
     const book2 = { id: "b2", title: "Second", author: "B", cover: null, version: "1", readers: [] };
+    const book3 = { id: "b3", title: "Third", author: "C", cover: null, version: "1", readers: [] };
 
     const matchingTransport = vi.fn(async (request: Request) => {
       const url = new URL(request.url);
@@ -151,20 +152,34 @@ describe("Shelf API client", () => {
     });
     expect(matchingTransport).toHaveBeenCalledTimes(2);
 
-    const tornTransport = vi.fn(async (request: Request) => {
+    // Revision changes mid-pagination: must NOT combine mixed revisions; retries cleanly from page 1.
+    let attempt = 0;
+    const retriedTransport = vi.fn(async (request: Request) => {
       const url = new URL(request.url);
       if (!url.searchParams.has("cursor")) {
-        return Response.json({ books: [book1], revision: "10", next_cursor: "c1" }, { headers: { ETag: etag } });
+        attempt += 1;
+        if (attempt === 1) {
+          return Response.json({ books: [book1], revision: "10", next_cursor: "c1" }, { headers: { ETag: etag } });
+        }
+        return Response.json({ books: [book1, book3], revision: "11" }, { headers: { ETag: 'W/"shelf-11"' } });
       }
       return Response.json({ books: [book2], revision: "11" }, { headers: { ETag: 'W/"shelf-11-p2"' } });
     });
-    vi.stubGlobal("fetch", tornTransport);
+    vi.stubGlobal("fetch", retriedTransport);
 
     await expect(getShelfSnapshot("space-1")).resolves.toEqual({
       status: 200,
-      etag: null,
-      snapshot: { revision: "11", books: [book1, book2] },
+      etag: 'W/"shelf-11"',
+      snapshot: { revision: "11", books: [book1, book3] },
     });
+    expect(retriedTransport).toHaveBeenCalledTimes(3);
+
+    // Repeated cursor is detected and rejected cleanly.
+    const loopTransport = vi.fn(async () =>
+      Response.json({ books: [book1], revision: "12", next_cursor: "loop-c" }, { headers: { ETag: 'W/"shelf-12"' } }),
+    );
+    vi.stubGlobal("fetch", loopTransport);
+    await expect(getShelfSnapshot("space-1")).rejects.toMatchObject({ code: "unexpected_response" });
   });
 
   it("wraps non-JSON errors on the public health route without refreshing", async () => {

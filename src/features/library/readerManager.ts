@@ -1,0 +1,641 @@
+import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import type { components } from "@/api/generated/schema";
+import { MemberFaceTextureCache } from "./avatarTexture";
+import type { RoomManifest, SeatAnchor, StandAnchor } from "./manifest";
+import type { PresenceEntry, PresenceState } from "./useRoomPresence";
+
+type Member = components["schemas"]["Member"];
+
+const FPS = 30;
+// Authored animation ranges from art/reader/build.py:
+// 0..45: standing rest (0) -> reach (24) -> standing rest (45)
+// 60..105: seated with OpenBook (60) -> gentle look down (84) -> seated rest (105)
+const BROWSE_REST_S = 0;
+const BROWSE_END_S = 45 / FPS; // 1.5s
+const READ_REST_S = 60 / FPS; // 2.0s
+const READ_END_S = 104.5 / FPS; // clamped strictly below 105 so it never wraps to frame 0!
+
+const TRANSITION_HALF_S = 0.22;
+
+interface ReaderTemplate {
+  scene: THREE.Group;
+  clip: THREE.AnimationClip | null;
+}
+
+interface ActiveReader {
+  userId: string;
+  slot: number;
+  state: PresenceState;
+  root: THREE.Group;
+  model: THREE.Group;
+  headNode: THREE.Object3D | null;
+  coatNode: THREE.Object3D | null;
+  mixer: THREE.AnimationMixer | null;
+  action: THREE.AnimationAction | null;
+  faceMaterial: THREE.MeshStandardMaterial | null;
+  faceRelease: (() => void) | null;
+  faceKey: string | null;
+  contactShadow: THREE.Mesh;
+  // Acting timing: hold -> occasional accent -> hold (per ACTING.md / LOOK_MOTION.md)
+  accentActive: boolean;
+  accentProgress: number;
+  nextAccentAt: number;
+  headGlancePhase: number;
+  // Smooth fade-out / teleport / fade-in transition on mode change
+  transition: null | {
+    phase: "out" | "in";
+    elapsed: number;
+    targetState: PresenceState;
+    targetSlot: number;
+  };
+  currentOpacity: number;
+  fadeMaterials: THREE.Material[];
+}
+
+function stableHash(str: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function createContactShadowTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const grad = ctx.createRadialGradient(size / 2, size / 2, 2, size / 2, size / 2, size / 2);
+    grad.addColorStop(0, "rgba(12, 8, 5, 0.58)");
+    grad.addColorStop(0.55, "rgba(12, 8, 5, 0.24)");
+    grad.addColorStop(1, "rgba(12, 8, 5, 0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+let cachedTemplate: ReaderTemplate | null = null;
+let inflightTemplate: Promise<ReaderTemplate> | null = null;
+
+function loadReaderTemplate(url: string): Promise<ReaderTemplate> {
+  if (cachedTemplate) return Promise.resolve(cachedTemplate);
+  if (!inflightTemplate) {
+    const loader = new GLTFLoader();
+    inflightTemplate = loader
+      .loadAsync(url)
+      .then((gltf) => {
+        const clip = gltf.animations[0] ?? null;
+        // Strip the embedded sample fox texture from template immediately so it can never flash
+        gltf.scene.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.castShadow = true;
+            obj.receiveShadow = true;
+            const mat = obj.material;
+            if (mat instanceof THREE.MeshStandardMaterial && (obj.name === "Face" || mat.name === "ProfileFace")) {
+              if (mat.map) {
+                mat.map.dispose();
+                mat.map = null;
+              }
+              mat.roughness = 0.55;
+              mat.metalness = 0.0;
+              mat.needsUpdate = true;
+            }
+          }
+        });
+        cachedTemplate = { scene: gltf.scene, clip };
+        return cachedTemplate;
+      })
+      .finally(() => {
+        inflightTemplate = null;
+      });
+  }
+  return inflightTemplate;
+}
+
+/**
+ * Manages one shared 3D ShelfReader asset cloned per online member, with each member's
+ * own flat 2D profile image, grounded seat/stand placement, chair pull-back,
+ * conflicting desk prop suppression, and staggered hold-accent-hold acting.
+ */
+export class LibraryReaderManager {
+  readonly group = new THREE.Group();
+
+  private readonly manifest: RoomManifest;
+  private readonly roomRoot: THREE.Object3D;
+  private readonly faceCache = new MemberFaceTextureCache();
+  private readonly shadowGeo: THREE.PlaneGeometry;
+  private readonly shadowTex: THREE.CanvasTexture;
+  private readonly shadowMat: THREE.MeshBasicMaterial;
+  private readonly onNeedsRender: () => void;
+
+  private template: ReaderTemplate | null = null;
+  private readers = new Map<string, ActiveReader>();
+  private occupiedSeats = new Map<number, string>();
+  private occupiedBayIds = new Set<string>();
+  private latestRoster: PresenceEntry[] = [];
+  private latestMembersById: Readonly<Record<string, Member>> = {};
+  private scopeKey = "";
+  private reducedMotion = false;
+  private clockSeconds = 0;
+  private disposed = false;
+
+  // Original local positions of movable Windsor chairs so we restore them cleanly when vacated
+  private chairNodes = new Map<string, { node: THREE.Object3D; restWorld: THREE.Vector3; parentInv: THREE.Matrix4 }>();
+  private propNodes = new Map<string, THREE.Object3D>();
+  private seatBySlot = new Map<number, SeatAnchor>();
+  private standBySlot = new Map<number, StandAnchor>();
+
+  constructor(params: {
+    manifest: RoomManifest;
+    roomRoot: THREE.Object3D;
+    onNeedsRender: () => void;
+  }) {
+    this.manifest = params.manifest;
+    this.roomRoot = params.roomRoot;
+    this.onNeedsRender = params.onNeedsRender;
+    this.group.name = "LiveReaders";
+
+    this.shadowGeo = new THREE.PlaneGeometry(0.68, 0.68);
+    this.shadowTex = createContactShadowTexture();
+    this.shadowMat = new THREE.MeshBasicMaterial({
+      map: this.shadowTex,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.72,
+    });
+
+    for (const seat of this.manifest.seats) {
+      this.seatBySlot.set(seat.slot, seat);
+    }
+    for (const stand of this.manifest.stands) {
+      this.standBySlot.set(stand.slot, stand);
+    }
+
+    this.indexRoomFurniture();
+  }
+
+  private indexRoomFurniture() {
+    this.roomRoot.updateWorldMatrix(true, true);
+    const chairIds = new Set(this.manifest.seats.filter((s) => s.kind === "windsor").map((s) => s.node_name));
+    const propIds = new Set(this.manifest.seats.flatMap((s) => s.conflicting_props));
+
+    this.roomRoot.traverse((obj) => {
+      if (chairIds.has(obj.name)) {
+        const restWorld = new THREE.Vector3();
+        obj.getWorldPosition(restWorld);
+        const parentInv = new THREE.Matrix4();
+        if (obj.parent) {
+          parentInv.copy(obj.parent.matrixWorld).invert();
+        }
+        this.chairNodes.set(obj.name, { node: obj, restWorld, parentInv });
+      }
+      if (propIds.has(obj.name)) {
+        this.propNodes.set(obj.name, obj);
+      }
+    });
+  }
+
+  async init(): Promise<void> {
+    const tpl = await loadReaderTemplate(this.manifest.assets.reader_glb);
+    if (this.disposed) return;
+    this.template = tpl;
+    this.reconcileRoster();
+    this.onNeedsRender();
+  }
+
+  setReducedMotion(reduced: boolean) {
+    this.reducedMotion = reduced;
+  }
+
+  setOccupiedBays(bayIds: ReadonlySet<string>) {
+    this.occupiedBayIds = new Set(bayIds);
+  }
+
+  syncPresence(params: {
+    scopeKey: string;
+    roster: PresenceEntry[];
+    membersById: Readonly<Record<string, Member>>;
+  }) {
+    if (this.scopeKey !== params.scopeKey) {
+      this.scopeKey = params.scopeKey;
+      this.clearAllReaders();
+      this.faceCache.invalidateAll();
+    }
+    this.latestRoster = params.roster;
+    this.latestMembersById = params.membersById;
+    this.reconcileRoster();
+  }
+
+  /** Returns the world anchor position & facing direction for a present user (for Locate in room). */
+  getReaderFocusView(userId: string): { position: THREE.Vector3; target: THREE.Vector3 } | null {
+    const reader = this.readers.get(userId);
+    if (!reader) return null;
+    const target = reader.root.position.clone().add(new THREE.Vector3(0, 1.02, 0));
+    const forward = new THREE.Vector3(
+      Math.sin(reader.root.rotation.y),
+      0,
+      Math.cos(reader.root.rotation.y),
+    ).normalize();
+    const right = new THREE.Vector3(forward.z, 0, -forward.x);
+    // Front three-quarter view so the user clearly recognizes their friend's face and pose!
+    const position = target
+      .clone()
+      .addScaledVector(forward, 1.85)
+      .addScaledVector(right, 0.75)
+      .add(new THREE.Vector3(0, 0.58, 0));
+    return { position, target };
+  }
+
+  getUserIdFromHit(object: THREE.Object3D | null): string | null {
+    let cur: THREE.Object3D | null = object;
+    while (cur) {
+      if (typeof cur.userData.readerUserId === "string") {
+        return cur.userData.readerUserId;
+      }
+      cur = cur.parent;
+    }
+    return null;
+  }
+
+  private createReaderClone(entry: PresenceEntry, slot: number): ActiveReader | null {
+    if (!this.template) return null;
+    const userId = entry.user_id;
+    const root = new THREE.Group();
+    root.name = `Reader_${userId}`;
+    root.userData.readerUserId = userId;
+
+    const model = this.template.scene.clone(true);
+    let faceMaterial: THREE.MeshStandardMaterial | null = null;
+    let headNode: THREE.Object3D | null = null;
+    let coatNode: THREE.Object3D | null = null;
+    const fadeMaterials: THREE.Material[] = [];
+
+    model.traverse((obj) => {
+      obj.userData.readerUserId = userId;
+      if (obj.name === "Head") headNode = obj;
+      if (obj.name === "Coat") coatNode = obj;
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+        const srcMat = obj.material;
+        if (srcMat instanceof THREE.MeshStandardMaterial) {
+          if (obj.name === "Face" || srcMat.name === "ProfileFace") {
+            const fm = srcMat.clone();
+            fm.name = `ProfileFace_${userId}`;
+            fm.roughness = 0.52;
+            fm.metalness = 0.0;
+            // Subtle warm self-illumination keeps faces clearly legible even in moody library light
+            fm.emissive = new THREE.Color(0xffffff);
+            fm.emissiveIntensity = 0.16;
+            obj.material = fm;
+            faceMaterial = fm;
+            fadeMaterials.push(fm);
+          } else {
+            // Clone lightweight material for independent fade transitions while sharing immutable geometry
+            const cloned = srcMat.clone();
+            obj.material = cloned;
+            fadeMaterials.push(cloned);
+          }
+        }
+      }
+    });
+
+    const contactShadow = new THREE.Mesh(this.shadowGeo, this.shadowMat);
+    contactShadow.rotation.x = -Math.PI / 2;
+    contactShadow.position.y = 0.004;
+    root.add(contactShadow);
+    root.add(model);
+
+    let mixer: THREE.AnimationMixer | null = null;
+    let action: THREE.AnimationAction | null = null;
+    if (this.template.clip) {
+      mixer = new THREE.AnimationMixer(model);
+      action = mixer.clipAction(this.template.clip);
+      action.setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = true;
+      action.play();
+      action.paused = true;
+    }
+
+    const seed = stableHash(userId);
+    const active: ActiveReader = {
+      userId,
+      slot,
+      state: entry.state,
+      root,
+      model,
+      headNode,
+      coatNode,
+      mixer,
+      action,
+      faceMaterial,
+      faceRelease: null,
+      faceKey: null,
+      contactShadow,
+      accentActive: false,
+      accentProgress: 0,
+      nextAccentAt: this.clockSeconds + 3.5 + ((seed % 700) / 100),
+      headGlancePhase: (seed % 628) / 100,
+      transition: null,
+      currentOpacity: 1,
+      fadeMaterials,
+    };
+
+    this.applyMemberFace(active);
+    this.placeReaderImmediate(active, entry.state, slot);
+    this.group.add(root);
+    return active;
+  }
+
+  private applyMemberFace(reader: ActiveReader) {
+    if (!reader.faceMaterial) return;
+    const member = this.latestMembersById[reader.userId];
+    const displayName = member?.profile.display_name ?? "Reader";
+    const avatarUrl = member?.profile.avatar_url ?? null;
+    const desiredKey = `${this.scopeKey}\0${reader.userId}\0${avatarUrl ?? ""}\0${displayName}`;
+    if (reader.faceKey === desiredKey) return;
+
+    reader.faceRelease?.();
+    const handle = this.faceCache.acquire({
+      scope: this.scopeKey,
+      userId: reader.userId,
+      displayName,
+      avatarUrl,
+      onTextureUpdated: () => this.onNeedsRender(),
+    });
+    reader.faceRelease = handle.release;
+    reader.faceKey = desiredKey;
+    reader.faceMaterial.map = handle.texture;
+    reader.faceMaterial.emissiveMap = handle.texture;
+    reader.faceMaterial.needsUpdate = true;
+  }
+
+  private setPoseTime(reader: ActiveReader, timeSeconds: number) {
+    if (!reader.mixer || !reader.action) return;
+    reader.action.paused = false;
+    reader.action.time = timeSeconds;
+    reader.mixer.setTime(timeSeconds);
+    reader.action.paused = true;
+  }
+
+  private placeReaderImmediate(reader: ActiveReader, state: PresenceState, slot: number) {
+    reader.state = state;
+    reader.slot = slot;
+    reader.accentActive = false;
+    reader.accentProgress = 0;
+
+    if (state === "reading") {
+      const seat = this.seatBySlot.get(slot);
+      if (seat) {
+        reader.root.position.set(seat.position[0], seat.position[1], seat.position[2]);
+        reader.root.rotation.set(0, seat.facing_yaw, 0);
+        // On higher wingback cushions, subtly lift Coat/hips while keeping feet firmly planted on floor!
+        if (reader.coatNode) {
+          reader.model.position.y = seat.kind === "wingback" ? seat.hip_lift_y * 0.45 : 0;
+        }
+      }
+      this.setPoseTime(reader, READ_REST_S);
+    } else {
+      const stand = this.standBySlot.get(slot);
+      if (stand) {
+        reader.root.position.set(stand.position[0], stand.position[1], stand.position[2]);
+        reader.root.rotation.set(0, stand.facing_yaw, 0);
+      }
+      reader.model.position.y = 0;
+      this.setPoseTime(reader, BROWSE_REST_S);
+    }
+  }
+
+  private applyReaderOpacity(reader: ActiveReader, opacity: number) {
+    const clamped = Math.max(0.02, Math.min(1, opacity));
+    if (Math.abs(reader.currentOpacity - clamped) < 0.005) return;
+    reader.currentOpacity = clamped;
+    const isTransparent = clamped < 0.99;
+    for (const mat of reader.fadeMaterials) {
+      mat.transparent = isTransparent;
+      mat.opacity = clamped;
+      mat.needsUpdate = true;
+    }
+    reader.contactShadow.visible = clamped > 0.25;
+  }
+
+  private reconcileRoster() {
+    if (!this.template) return;
+
+    const presentIds = new Set<string>();
+    const nextOccupiedSeats = new Map<number, string>();
+
+    for (const entry of this.latestRoster) {
+      // Legacy overflow members with slot === null stay in accessible people list without double seating.
+      if (entry.slot === null || entry.slot === undefined || entry.slot < 0 || entry.slot >= 20) {
+        continue;
+      }
+      presentIds.add(entry.user_id);
+      if (entry.state === "reading") {
+        nextOccupiedSeats.set(entry.slot, entry.user_id);
+      }
+
+      const existing = this.readers.get(entry.user_id);
+      if (!existing) {
+        const created = this.createReaderClone(entry, entry.slot);
+        if (created) {
+          this.readers.set(entry.user_id, created);
+        }
+      } else {
+        this.applyMemberFace(existing);
+        const stateChanged = existing.state !== entry.state || existing.slot !== entry.slot;
+        if (stateChanged) {
+          if (this.reducedMotion) {
+            existing.transition = null;
+            this.applyReaderOpacity(existing, 1);
+            this.placeReaderImmediate(existing, entry.state, entry.slot);
+          } else {
+            existing.transition = {
+              phase: "out",
+              elapsed: 0,
+              targetState: entry.state,
+              targetSlot: entry.slot,
+            };
+          }
+        }
+      }
+    }
+
+    // Remove departed / offline users cleanly
+    for (const [userId, reader] of this.readers) {
+      if (!presentIds.has(userId)) {
+        this.disposeReader(reader);
+        this.readers.delete(userId);
+      }
+    }
+
+    this.occupiedSeats = nextOccupiedSeats;
+    this.syncChairPositionsAndDeskProps();
+    this.onNeedsRender();
+  }
+
+  private syncChairPositionsAndDeskProps() {
+    const hiddenProps = new Set<string>();
+
+    for (const seat of this.manifest.seats) {
+      const isOccupied = this.occupiedSeats.has(seat.slot);
+      if (seat.kind === "windsor") {
+        const chairInfo = this.chairNodes.get(seat.node_name);
+        if (chairInfo) {
+          const targetWorld = isOccupied
+            ? new THREE.Vector3(
+                seat.occupied_chair_position[0],
+                seat.occupied_chair_position[1],
+                seat.occupied_chair_position[2],
+              )
+            : chairInfo.restWorld;
+          const localPos = targetWorld.clone().applyMatrix4(chairInfo.parentInv);
+          chairInfo.node.position.copy(localPos);
+        }
+      }
+      if (isOccupied) {
+        for (const propName of seat.conflicting_props) {
+          hiddenProps.add(propName);
+        }
+      }
+    }
+
+    for (const [propName, node] of this.propNodes) {
+      node.visible = !hiddenProps.has(propName);
+    }
+  }
+
+  /**
+   * Advances staggered hold-accent-hold acting and state fade transitions.
+   * Returns true if visual state changed and a frame render is needed.
+   */
+  update(deltaSeconds: number): boolean {
+    if (this.readers.size === 0) return false;
+    const dt = Math.min(0.1, Math.max(0, deltaSeconds));
+    this.clockSeconds += dt;
+    let dirty = false;
+
+    for (const reader of this.readers.values()) {
+      // 1. State transition fade-out -> move -> fade-in
+      if (reader.transition) {
+        dirty = true;
+        reader.transition.elapsed += dt;
+        const frac = Math.min(1, reader.transition.elapsed / TRANSITION_HALF_S);
+        if (reader.transition.phase === "out") {
+          this.applyReaderOpacity(reader, 1 - frac);
+          if (frac >= 1) {
+            this.placeReaderImmediate(reader, reader.transition.targetState, reader.transition.targetSlot);
+            reader.transition = {
+              phase: "in",
+              elapsed: 0,
+              targetState: reader.transition.targetState,
+              targetSlot: reader.transition.targetSlot,
+            };
+          }
+        } else {
+          this.applyReaderOpacity(reader, frac);
+          if (frac >= 1) {
+            this.applyReaderOpacity(reader, 1);
+            reader.transition = null;
+          }
+        }
+        continue;
+      }
+
+      if (this.reducedMotion) continue;
+
+      // 2. Hold -> occasional accent -> hold (no continuous bobbing!)
+      if (!reader.accentActive) {
+        if (this.clockSeconds >= reader.nextAccentAt) {
+          reader.accentActive = true;
+          reader.accentProgress = 0;
+          dirty = true;
+        }
+        continue;
+      }
+
+      dirty = true;
+      if (reader.state === "reading") {
+        // Play frames 60..104.5 (1.48s) gentle downward glance at open book, clamped strictly to seated range
+        const duration = READ_END_S - READ_REST_S;
+        reader.accentProgress += dt;
+        const t = Math.min(duration, reader.accentProgress);
+        this.setPoseTime(reader, READ_REST_S + t);
+        if (reader.accentProgress >= duration) {
+          reader.accentActive = false;
+          this.setPoseTime(reader, READ_REST_S);
+          const stagger = 9 + ((stableHash(reader.userId + String(Math.floor(this.clockSeconds))) % 800) / 100);
+          reader.nextAccentAt = this.clockSeconds + stagger;
+        }
+      } else {
+        // Browsing: if facing a bay with real books, play reach (frames 0..45);
+        // if facing an empty bay, play a restrained searching head turn instead of grabbing thin air!
+        const stand = this.standBySlot.get(reader.slot);
+        const hasBooksHere = stand ? this.occupiedBayIds.has(stand.bay_id) : false;
+        if (hasBooksHere) {
+          const duration = BROWSE_END_S - BROWSE_REST_S;
+          reader.accentProgress += dt;
+          const t = Math.min(duration, reader.accentProgress);
+          this.setPoseTime(reader, BROWSE_REST_S + t);
+          if (reader.accentProgress >= duration) {
+            reader.accentActive = false;
+            this.setPoseTime(reader, BROWSE_REST_S);
+            const stagger = 7 + ((stableHash(reader.userId + String(Math.floor(this.clockSeconds))) % 900) / 100);
+            reader.nextAccentAt = this.clockSeconds + stagger;
+          }
+        } else {
+          // Curious searching glance across empty shelves (1.6s eased turn and return)
+          const duration = 1.6;
+          reader.accentProgress += dt;
+          const u = Math.min(1, reader.accentProgress / duration);
+          const yawOffset = Math.sin(u * Math.PI * 2) * 0.22;
+          if (reader.headNode) {
+            reader.headNode.rotation.y = yawOffset;
+          }
+          if (reader.accentProgress >= duration) {
+            reader.accentActive = false;
+            if (reader.headNode) reader.headNode.rotation.y = 0;
+            const stagger = 8 + ((stableHash(reader.userId + String(Math.floor(this.clockSeconds))) % 800) / 100);
+            reader.nextAccentAt = this.clockSeconds + stagger;
+          }
+        }
+      }
+    }
+
+    return dirty;
+  }
+
+  private disposeReader(reader: ActiveReader) {
+    this.group.remove(reader.root);
+    reader.mixer?.stopAllAction();
+    reader.faceRelease?.();
+    for (const mat of reader.fadeMaterials) {
+      mat.dispose();
+    }
+  }
+
+  private clearAllReaders() {
+    for (const reader of this.readers.values()) {
+      this.disposeReader(reader);
+    }
+    this.readers.clear();
+    this.occupiedSeats.clear();
+    this.syncChairPositionsAndDeskProps();
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.clearAllReaders();
+    this.faceCache.invalidateAll();
+    this.shadowGeo.dispose();
+    this.shadowTex.dispose();
+    this.shadowMat.dispose();
+  }
+}

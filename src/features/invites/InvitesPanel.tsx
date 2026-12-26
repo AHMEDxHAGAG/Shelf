@@ -13,6 +13,8 @@ export interface InvitesPanelProps {
   spaceId: string;
   invites: readonly Invite[];
   membersById?: Readonly<Record<string, Member>>;
+  memberCount?: number;
+  maxMembers?: number;
   canInvite?: boolean;
   hideHeading?: boolean;
   onInviteCreated?: (created: CreatedInvite) => void;
@@ -105,6 +107,8 @@ export function InvitesPanel({
   spaceId,
   invites,
   membersById,
+  memberCount,
+  maxMembers = 20,
   canInvite = true,
   hideHeading = false,
   onInviteCreated,
@@ -249,6 +253,13 @@ export function InvitesPanel({
         <p className={cx("text-sm text-muted", !hideHeading && "mt-0.5")}>
           Invited friends always join as Readers. You can change their permissions afterwards.
         </p>
+        {typeof memberCount === "number" && (
+          <p className="mt-1 text-xs font-medium text-muted tabular-nums">
+            {memberCount >= maxMembers
+              ? `This space has all ${maxMembers} members. A spot opens when someone leaves. Existing invite links stay valid and will work once space opens.`
+              : `${memberCount}/${maxMembers} members · ${Math.max(0, maxMembers - memberCount)} ${maxMembers - memberCount === 1 ? "spot" : "spots"} open`}
+          </p>
+        )}
       </div>
 
       {error ? (

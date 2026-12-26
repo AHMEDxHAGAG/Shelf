@@ -247,6 +247,10 @@ describe("document.title formatting", () => {
       if (pathname === "/api/v1/spaces/s1/books/b1/editions/e1") return Response.json(sampleEdition);
       if (pathname === "/api/v1/spaces/s1/members") return Response.json([sampleMember]);
       if (pathname === "/api/v1/spaces/s1/trash") return Response.json({ items: [], next_cursor: null, total_count: 0 });
+      if (pathname === "/library/manifest.json") return new Response(null, { status: 404 });
+      if (/^\/api\/v1\/spaces\/[^/]+\/presence(\/[^/]+)?$/.test(pathname)) {
+        return Response.json({ server_time: "2026-12-26T00:00:00Z", lease_ttl_seconds: 45, members: [] });
+      }
       if (pathname === "/api/v1/me/portfolio") {
         return Response.json({
           display_name: "Ada",
@@ -277,14 +281,15 @@ describe("document.title formatting", () => {
 
     await waitFor(() => expect(document.title).toBe("Reading Group — Shelf"));
 
-    fireEvent.click(await screen.findByRole("button", { name: "Dune, Frank Herbert" }));
+    fireEvent.click(screen.getByRole("button", { name: "Find a book" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open" }));
     await waitFor(() => expect(document.title).toBe("Dune · Reading Group — Shelf"));
 
     fireEvent.keyDown(screen.getByRole("region", { name: "Dune" }), { key: "Escape" });
     await waitFor(() => expect(document.title).toBe("Reading Group — Shelf"));
 
-    fireEvent.click(screen.getByRole("button", { name: "Shelf settings" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Members" }));
+    fireEvent.click(screen.getByRole("button", { name: "More library tools" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Members/ }));
     await waitFor(() => expect(document.title).toBe("Members · Reading Group — Shelf"));
 
     fireEvent.click(screen.getByRole("button", { name: "Reading portfolio for Ada" }));
@@ -337,6 +342,10 @@ describe("URL panel state and browser Back", () => {
         return Response.json({ revision: "1", books: [] }, { headers: { ETag: 'W/"1"' } });
       }
       if (pathname === "/api/v1/spaces/s1/members") return Response.json([sampleMember]);
+      if (pathname === "/library/manifest.json") return new Response(null, { status: 404 });
+      if (/^\/api\/v1\/spaces\/[^/]+\/presence(\/[^/]+)?$/.test(pathname)) {
+        return Response.json({ server_time: "2026-12-26T00:00:00Z", lease_ttl_seconds: 45, members: [] });
+      }
       if (pathname === "/api/v1/spaces/s1/trash") return Response.json({ items: [], next_cursor: null, total_count: 0 });
       throw new Error(`Unexpected fetch ${pathname}`);
     });
@@ -352,8 +361,8 @@ describe("URL panel state and browser Back", () => {
     await screen.findByRole("heading", { name: "Reading Group" });
     const historyBefore = window.history.length;
 
-    fireEvent.click(screen.getByRole("button", { name: "Shelf settings" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Members" }));
+    fireEvent.click(screen.getByRole("button", { name: "More library tools" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Members/ }));
 
     await screen.findAllByRole("region", { name: "Space members" });
     expect(window.location.pathname).toBe("/spaces/s1");
@@ -539,6 +548,11 @@ describe("ErrorBoundary and Toast notifications", () => {
         return Response.json({ revision: space.revision, books: [] }, { headers: { ETag: `W/"${space.revision}"` } });
       }
       if (pathname === "/api/v1/spaces/s1/members") return Response.json([sampleMember]);
+      if (pathname === "/library/manifest.json") return new Response(null, { status: 404 });
+      if (/^\/api\/v1\/spaces\/[^/]+\/presence(\/[^/]+)?$/.test(pathname)) {
+        if (method === "DELETE") return new Response(null, { status: 204 });
+        return Response.json({ server_time: "2026-12-26T00:00:00Z", lease_ttl_seconds: 45, members: [] });
+      }
       if (pathname === "/api/v1/spaces/s1/trash") return Response.json({ items: [], next_cursor: null, total_count: 0 });
       throw new Error(`Unexpected fetch ${method} ${pathname}`);
     });
@@ -552,8 +566,8 @@ describe("ErrorBoundary and Toast notifications", () => {
     );
 
     await screen.findByRole("heading", { name: "Reading Group" });
-    fireEvent.click(screen.getByRole("button", { name: "Shelf settings" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Rename space" }));
+    fireEvent.click(screen.getByRole("button", { name: "More library tools" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rename space" }));
     fireEvent.change(await screen.findByLabelText("Space name"), { target: { value: "Book Club" } });
     fireEvent.click(screen.getByRole("button", { name: "Save name" }));
 

@@ -1,0 +1,268 @@
+import type { components } from "@/api/generated/schema";
+import { bookAppearance } from "@/features/shelf/bookColor";
+import type { RoomManifest, ShelfBayManifest, ShelfRowManifest, Vec3 } from "./manifest";
+
+type Card = components["schemas"]["Card"];
+
+export const LIBRARY_LAYOUT_VERSION = 1;
+export const DEFAULT_SLOT_PITCH_M = 0.050;
+const SLOT_GAP_M = 0.004;
+
+export interface PhysicalAddress {
+  section: number;
+  bayId: string;
+  bayIndex: number;
+  rowId: string;
+  rowIndex: number;
+  slotIndex: number;
+  globalSlot: number;
+  addressKey: string;
+}
+
+export interface BookPlacement {
+  bookId: string;
+  card: Card;
+  address: PhysicalAddress;
+  /** World-space center of the book's base on the shelf board (glTF Y-up). */
+  baseCenter: Vec3;
+  /** World-space center of the book's bounding box (glTF Y-up). */
+  center: Vec3;
+  /** Unit normal pointing out from the spine into the aisle (glTF Y-up). */
+  frontNormal: Vec3;
+  /** Unit direction along the shelf row from start to end (glTF Y-up). */
+  runDir: Vec3;
+  /** Physical dimensions in metres (clamped strictly to row clear height and usable depth). */
+  thickness: number;
+  height: number;
+  depth: number;
+  /** Yaw around +Y so local +Z points along frontNormal. */
+  yaw: number;
+  cloth: string;
+  ink: string;
+  foil: string;
+}
+
+export interface BayOccupancy {
+  bay: ShelfBayManifest;
+  section: number;
+  bookIds: string[];
+  capacity: number;
+}
+
+export interface LibraryCatalogLayout {
+  version: number;
+  slotsPerSection: number;
+  sectionsCount: number;
+  totalBooks: number;
+  placements: BookPlacement[];
+  byBookId: ReadonlyMap<string, BookPlacement>;
+  byAddress: ReadonlyMap<string, BookPlacement>;
+  firstOccupiedBayId: string | null;
+  sectionRange: (section: number) => { startIndex: number; endIndex: number; count: number };
+  getSectionPlacements: (section: number) => BookPlacement[];
+  getBayOccupancy: (section: number) => BayOccupancy[];
+}
+
+interface RowSlotTemplate {
+  bay: ShelfBayManifest;
+  bayIndex: number;
+  row: ShelfRowManifest;
+  slotIndex: number;
+  slotCountInRow: number;
+  pitch: number;
+}
+
+function hashId(input: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function makeAddressKey(section: number, rowId: string, slotIndex: number): string {
+  return `s${section}:${rowId}:${slotIndex}`;
+}
+
+/**
+ * Deterministic, pure catalog-to-shelf layout engine.
+ * - Accepts the full authorized catalog in canonical order (creation time + ID from snapshot).
+ * - Never depends on active filters, local sorting, online presence, edits, or arrival order.
+ * - Appending a book never moves earlier volumes.
+ * - Overflow beyond a full room cleanly wraps into numbered stack sections (0, 1, 2...).
+ */
+export function buildLibraryCatalogLayout(
+  books: readonly Card[],
+  manifest: RoomManifest,
+  layoutVersion = LIBRARY_LAYOUT_VERSION,
+): LibraryCatalogLayout {
+  const pitch = manifest.slot_summary?.nominal_pitch_m > 0
+    ? manifest.slot_summary.nominal_pitch_m
+    : DEFAULT_SLOT_PITCH_M;
+
+  // Build ordered slot templates for one complete section of the room.
+  const orderedBays = [...manifest.bays].sort((a, b) => a.fill_order - b.fill_order);
+  const templates: RowSlotTemplate[] = [];
+  const bayCapacityMap = new Map<string, number>();
+
+  for (let bayIndex = 0; bayIndex < orderedBays.length; bayIndex += 1) {
+    const bay = orderedBays[bayIndex]!;
+    const orderedRows = [...bay.rows].sort((a, b) => a.fill_order - b.fill_order);
+    let bayCap = 0;
+    for (const row of orderedRows) {
+      const count = Math.max(0, Math.floor(row.usable_width / pitch));
+      bayCap += count;
+      for (let slotIndex = 0; slotIndex < count; slotIndex += 1) {
+        templates.push({
+          bay,
+          bayIndex,
+          row,
+          slotIndex,
+          slotCountInRow: count,
+          pitch,
+        });
+      }
+    }
+    bayCapacityMap.set(bay.id, bayCap);
+  }
+
+  const slotsPerSection = Math.max(1, templates.length);
+  const placements: BookPlacement[] = [];
+  const byBookId = new Map<string, BookPlacement>();
+  const byAddress = new Map<string, BookPlacement>();
+
+  for (let idx = 0; idx < books.length; idx += 1) {
+    const card = books[idx]!;
+    if (byBookId.has(card.id)) continue;
+
+    const section = Math.floor(idx / slotsPerSection);
+    const localIdx = idx % slotsPerSection;
+    const tpl = templates[localIdx]!;
+    const { bay, bayIndex, row, slotIndex } = tpl;
+
+    // Deterministic bounded dimensions derived solely from card.id (never from title/edits/filters).
+    const h1 = hashId(`${card.id}:t:${layoutVersion}`);
+    const h2 = hashId(`${card.id}:h:${layoutVersion}`);
+    const h3 = hashId(`${card.id}:d:${layoutVersion}`);
+
+    const maxThick = Math.max(0.018, pitch - SLOT_GAP_M);
+    const minThick = Math.min(maxThick, 0.030);
+    const thickness = Number((minThick + ((h1 % 1000) / 1000) * (maxThick - minThick)).toFixed(4));
+
+    const maxHeight = Math.max(0.14, row.clear_height * 0.92);
+    const minHeight = Math.min(maxHeight, row.clear_height * 0.72);
+    const height = Number((minHeight + ((h2 % 1000) / 1000) * (maxHeight - minHeight)).toFixed(4));
+
+    const maxDepth = Math.max(0.12, row.usable_depth * 0.92);
+    const minDepth = Math.min(maxDepth, row.usable_depth * 0.72);
+    const depth = Number((minDepth + ((h3 % 1000) / 1000) * (maxDepth - minDepth)).toFixed(4));
+
+    // Distance along row from row.start: slot center = (slotIndex + 0.5) * pitch.
+    const along = (slotIndex + 0.5) * pitch;
+    // Recess back slightly from spine plane along -frontNormal by depth / 2 + small natural setback (0..10mm)
+    const setback = ((h3 % 100) / 100) * 0.010;
+    const inward = depth * 0.5 + setback;
+
+    const [sx, sy, sz] = row.start;
+    const [rx, ry, rz] = row.run_dir;
+    const [nx, ny, nz] = row.front_normal;
+
+    const bx = sx + rx * along - nx * inward;
+    const by = sy + ry * along - ny * inward;
+    const bz = sz + rz * along - nz * inward;
+
+    const baseCenter: Vec3 = [
+      Number(bx.toFixed(4)),
+      Number(by.toFixed(4)),
+      Number(bz.toFixed(4)),
+    ];
+    const center: Vec3 = [
+      baseCenter[0],
+      Number((baseCenter[1] + height * 0.5).toFixed(4)),
+      baseCenter[2],
+    ];
+
+    // Local +Z faces spine normal (nx, nz): atan2(nx, nz)
+    const yaw = Math.atan2(nx, nz);
+
+    const appearance = bookAppearance(card.id);
+    const addressKey = makeAddressKey(section, row.id, slotIndex);
+    const address: PhysicalAddress = {
+      section,
+      bayId: bay.id,
+      bayIndex,
+      rowId: row.id,
+      rowIndex: row.row_index,
+      slotIndex,
+      globalSlot: idx,
+      addressKey,
+    };
+
+    const placement: BookPlacement = {
+      bookId: card.id,
+      card,
+      address,
+      baseCenter,
+      center,
+      frontNormal: row.front_normal,
+      runDir: row.run_dir,
+      thickness,
+      height,
+      depth,
+      yaw,
+      cloth: appearance.cloth,
+      ink: appearance.ink,
+      foil: appearance.ink.toLowerCase().startsWith("#2") || appearance.ink.toLowerCase().startsWith("#3")
+        ? "#5a3c1b"
+        : "#d9b56c",
+    };
+
+    placements.push(placement);
+    byBookId.set(card.id, placement);
+    byAddress.set(addressKey, placement);
+  }
+
+  const sectionsCount = Math.max(1, Math.ceil(placements.length / slotsPerSection));
+  const firstOccupiedBayId = placements[0]?.address.bayId ?? orderedBays[0]?.id ?? null;
+
+  return {
+    version: layoutVersion,
+    slotsPerSection,
+    sectionsCount,
+    totalBooks: placements.length,
+    placements,
+    byBookId,
+    byAddress,
+    firstOccupiedBayId,
+    sectionRange(section: number) {
+      const clamped = Math.max(0, Math.min(sectionsCount - 1, section));
+      const startIndex = clamped * slotsPerSection;
+      const endIndex = Math.min(placements.length, startIndex + slotsPerSection);
+      return {
+        startIndex,
+        endIndex,
+        count: Math.max(0, endIndex - startIndex),
+      };
+    },
+    getSectionPlacements(section: number) {
+      const { startIndex, endIndex } = this.sectionRange(section);
+      return placements.slice(startIndex, endIndex);
+    },
+    getBayOccupancy(section: number) {
+      const sectionItems = this.getSectionPlacements(section);
+      const map = new Map<string, string[]>();
+      for (const p of sectionItems) {
+        const list = map.get(p.address.bayId) ?? [];
+        list.push(p.bookId);
+        map.set(p.address.bayId, list);
+      }
+      return orderedBays.map((bay) => ({
+        bay,
+        section,
+        bookIds: map.get(bay.id) ?? [],
+        capacity: bayCapacityMap.get(bay.id) ?? 0,
+      }));
+    },
+  };
+}

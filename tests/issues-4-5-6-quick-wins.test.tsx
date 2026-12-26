@@ -188,6 +188,10 @@ describe("Issue #4 — quick progress filters and active filter empty state", ()
         if (pathname === "/api/v1/spaces/s1/shelf") {
           return Response.json({ revision: "1", books }, { headers: { ETag: 'W/"s1-1"' } });
         }
+        if (pathname === "/library/manifest.json") return new Response(null, { status: 404 });
+        if (/^\/api\/v1\/spaces\/[^/]+\/presence(\/[^/]+)?$/.test(pathname)) {
+          return Response.json({ server_time: "2026-12-26T00:00:00Z", lease_ttl_seconds: 45, members: [] });
+        }
         if (pathname === "/api/v1/me/portfolio") {
           return Response.json(makePortfolio());
         }
@@ -226,40 +230,46 @@ describe("Issue #4 — quick progress filters and active filter empty state", ()
     ).toEqual(["Maya Lin", "Finished", "No chapters"]);
   });
 
-  it("filters exclusively by the signed-in reader across Shelf3D and BookIndex and shows active filter on empty match", async () => {
+  it("filters exclusively by the signed-in reader across Library Find and BookIndex and shows active filter on empty match", async () => {
     stubShelf();
     render(<AuthProvider><App /></AuthProvider>);
-    await screen.findByRole("region", { name: "Bookshelf" });
+    await screen.findByRole("heading", { name: "Reading Room" });
 
+    // Open Find sheet in Library view to access quick progress filters
+    fireEvent.click(screen.getByRole("button", { name: "Find a book" }));
     const group = screen.getByRole("group", { name: "My reading progress" });
-    const allBtn = within(group).getByRole("button", { name: "All books" });
-    const inProgressBtn = within(group).getByRole("button", { name: "In progress" });
-    const finishedBtn = within(group).getByRole("button", { name: "Finished" });
+    const allBtn = within(group).getByRole("button", { name: /All/ });
+    const inProgressBtn = within(group).getByRole("button", { name: /In progress/ });
+    const finishedBtn = within(group).getByRole("button", { name: /Finished/ });
 
     expect(allBtn).toHaveAttribute("aria-pressed", "true");
     expect(inProgressBtn).toHaveAttribute("aria-pressed", "false");
     expect(finishedBtn).toHaveAttribute("aria-pressed", "false");
 
+    const matchingTitles = () =>
+      within(screen.getByRole("list", { name: "Matching books" }))
+        .getAllByRole("listitem")
+        .map((li) => li.textContent ?? "");
+
     // In progress excludes b3 even though Maya is reading b3, and excludes b2 (Ada finished).
     fireEvent.click(inProgressBtn);
     expect(inProgressBtn).toHaveAttribute("aria-pressed", "true");
-    const shelfIds = () =>
-      within(screen.getByRole("region", { name: "Bookshelf" }))
-        .getAllByRole("button")
-        .map((btn) => btn.getAttribute("data-book-trigger"));
-    expect(shelfIds()).toEqual(["b1"]);
+    expect(matchingTitles()).toHaveLength(1);
+    expect(matchingTitles()[0]).toContain("Dune");
 
     // Finished excludes b1 even though Maya finished b1.
     fireEvent.click(finishedBtn);
     expect(finishedBtn).toHaveAttribute("aria-pressed", "true");
-    expect(shelfIds()).toEqual(["b2"]);
+    expect(matchingTitles()).toHaveLength(1);
+    expect(matchingTitles()[0]).toContain("Piranesi");
 
     // Even if another member was selected in the reader dropdown, clicking In progress scopes back to self.
     fireEvent.click(screen.getByRole("combobox", { name: "Filter by reader" }));
     fireEvent.click(await screen.findByRole("option", { name: /Maya/i }));
     fireEvent.click(inProgressBtn);
     expect(screen.getByRole("combobox", { name: "Filter by reader" })).toHaveTextContent("All readers");
-    expect(shelfIds()).toEqual(["b1"]);
+    expect(matchingTitles()).toHaveLength(1);
+    expect(matchingTitles()[0]).toContain("Dune");
 
     // Compose with search in BookIndex view.
     fireEvent.click(screen.getByRole("button", { name: "Index view" }));
@@ -279,7 +289,7 @@ describe("Issue #4 — quick progress filters and active filter empty state", ()
 
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(searchInput).toHaveValue("");
-    expect(allBtn).toHaveAttribute("aria-pressed", "true");
+    expect(within(screen.getByRole("group", { name: "My reading progress" })).getByRole("button", { name: /All books/ })).toHaveAttribute("aria-pressed", "true");
     expect(within(screen.getByRole("list", { name: "Book index" })).getAllByRole("button")).toHaveLength(3);
   });
 });
@@ -442,6 +452,10 @@ describe("Issue #5 — Continue reading from the shelf", () => {
           return Response.json([{ id: "s1", name: "Quiet Shelf", revision: "1", my_membership: ada }]);
         }
         if (pathname === "/api/v1/spaces/s1/members") return Response.json([ada]);
+        if (pathname === "/library/manifest.json") return new Response(null, { status: 404 });
+        if (/^\/api\/v1\/spaces\/[^/]+\/presence(\/[^/]+)?$/.test(pathname)) {
+          return Response.json({ server_time: "2026-12-26T00:00:00Z", lease_ttl_seconds: 45, members: [] });
+        }
         if (pathname === "/api/v1/spaces/s1/shelf") {
           return Response.json({ revision: "1", books: nonResumable }, { headers: { ETag: 'W/"s1-1"' } });
         }
@@ -450,7 +464,7 @@ describe("Issue #5 — Continue reading from the shelf", () => {
     );
 
     render(<AuthProvider><App /></AuthProvider>);
-    await screen.findByRole("region", { name: "Bookshelf" });
+    await screen.findByRole("heading", { name: "Quiet Shelf" });
     expect(screen.queryByRole("complementary", { name: "Continue reading" })).toBeNull();
   });
 
@@ -571,6 +585,10 @@ describe("Issue #5 — Continue reading from the shelf", () => {
         if (pathname === "/api/v1/spaces/s1/members") return Response.json([ada, maya]);
         if (pathname === "/api/v1/spaces/s1/shelf") {
           return Response.json({ revision: "1", books: cards }, { headers: { ETag: 'W/"s1-1"' } });
+        }
+        if (pathname === "/library/manifest.json") return new Response(null, { status: 404 });
+        if (/^\/api\/v1\/spaces\/[^/]+\/presence(\/[^/]+)?$/.test(pathname)) {
+          return Response.json({ server_time: "2026-12-26T00:00:00Z", lease_ttl_seconds: 45, members: [] });
         }
         if (pathname === "/api/v1/me/portfolio") {
           return Response.json(

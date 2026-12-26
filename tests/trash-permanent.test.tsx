@@ -660,6 +660,12 @@ describe("Manage menu trash badge (#48)", () => {
         return Response.json([space]);
       if (path === "/api/v1/spaces/s1/members")
         return Response.json([membersById.u1, membersById.u2]);
+      if (path === "/library/manifest.json") return new Response(null, { status: 404 });
+      if (/^\/api\/v1\/spaces\/[^/]+\/presence(\/[^/]+)?$/.test(path)) {
+        const method = input instanceof Request ? input.method : "GET";
+        if (method === "DELETE") return new Response(null, { status: 204 });
+        return Response.json({ server_time: "2026-12-26T00:00:00Z", lease_ttl_seconds: 45, members: [] });
+      }
       if (path === "/api/v1/spaces/s1/shelf" && input instanceof Request) {
         const etag = 'W/"7"';
         if (input.headers.get("If-None-Match") === etag) return new Response(null, { status: 304 });
@@ -674,10 +680,10 @@ describe("Manage menu trash badge (#48)", () => {
         <App />
       </AuthProvider>,
     );
-    await screen.findByText(/this shelf is empty/i);
+    await screen.findByText(/the shelves are waiting/i);
 
-    fireEvent.click(screen.getByRole("button", { name: /shelf settings/i }));
-    const trashItem = await screen.findByRole("menuitem", { name: /trash, 3 deleted books/i });
+    fireEvent.click(screen.getByRole("button", { name: /more library tools/i }));
+    const trashItem = await screen.findByRole("button", { name: /trash, 3 deleted books/i });
     expect(trashItem).toHaveTextContent("3");
     expect(fake.getTrashUrls.some((url) => url.searchParams.get("limit") === "1")).toBe(true);
 

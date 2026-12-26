@@ -1849,9 +1849,9 @@ export interface components {
             revision: components["schemas"]["Version"];
             my_membership: components["schemas"]["Member"];
             /** @description Current active member count, including the owner and offline members. */
-            member_count: number;
+            member_count?: number;
             /** @description Maximum allowed current members in the space (20). */
-            max_members: number;
+            max_members?: number;
         };
         Member: {
             profile: components["schemas"]["Profile"];

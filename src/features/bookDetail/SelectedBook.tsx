@@ -50,6 +50,10 @@ interface SelectedBookProps {
   onCollectionsChange?: (next: Collection[]) => void;
   initialChapterId?: string | null;
   openToChapters?: boolean;
+  onPdfReadingChange?: (active: boolean) => void;
+  manualReading?: boolean;
+  onStartManualReading?: () => void;
+  onStopManualReading?: () => void;
 }
 
 function fetchEdition(spaceId: string, bookId: string, editionId: string, signal: AbortSignal) {
@@ -137,7 +141,19 @@ export function SelectedBook({
   onCollectionsChange,
   initialChapterId = null,
   openToChapters = false,
+  onPdfReadingChange,
+  manualReading = false,
+  onStartManualReading,
+  onStopManualReading,
 }: SelectedBookProps) {
+  const onPdfReadingChangeRef = useRef(onPdfReadingChange);
+  onPdfReadingChangeRef.current = onPdfReadingChange;
+  const onStopManualReadingRef = useRef(onStopManualReading);
+  onStopManualReadingRef.current = onStopManualReading;
+  useEffect(() => () => {
+    onPdfReadingChangeRef.current?.(false);
+    onStopManualReadingRef.current?.();
+  }, [spaceId, bookId]);
   const { showToast } = useToast();
   const initialCached = bookDetailCache?.get(spaceId, bookId);
   const [detail, setDetail] = useState<Detail | undefined>(() =>
@@ -902,6 +918,10 @@ export function SelectedBook({
         }}
         initialChapterId={initialChapterId}
         openToChapters={openToChapters}
+        onPdfReadingChange={onPdfReadingChange}
+        manualReading={manualReading}
+        onStartManualReading={onStartManualReading}
+        onStopManualReading={onStopManualReading}
         canTrackProgress={canTrackProgress}
         canAddBooks={canAddBooks}
         canEditBooks={canEditBooks}

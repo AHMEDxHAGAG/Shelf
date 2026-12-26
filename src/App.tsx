@@ -30,13 +30,13 @@ import { BookSearchPanel, CoverPicker } from "@/features/search";
 import { ShortcutsDialog, useGlobalShortcuts } from "@/features/shortcuts";
 import { BookLaunchOverlay } from "@/features/shelf/BookLaunchOverlay";
 import { BookIndex } from "@/features/shelf/BookIndex";
+import { LiveLibraryView, useRoomPresence } from "@/features/library";
 import { useContinueReading } from "@/features/shelf/continueReading";
 import {
   READING_STATUS_FILTER_OPTIONS,
   resolveReadingStatus,
   type ReadingStatusFilter,
 } from "@/features/shelf/readingStatus";
-import { Shelf3D } from "@/features/shelf/Shelf3D";
 import {
   SHELF_SORT_OPTIONS,
   collectShelfTags,
@@ -376,6 +376,7 @@ function AuthenticatedShelf({
   const [spaces, setSpaces] = useState<Space[] | undefined>(() => joinedSpace ? [joinedSpace] : undefined);
   const [error, setError] = useState<string>();
   const [panelResetTick, setPanelResetTick] = useState(0);
+  const [spaceSwitcherSignal, setSpaceSwitcherSignal] = useState(0);
   const [shelfView, setShelfView] = useState<ShelfView>(() => parseShelfView(readPreference("shelf.view")));
   const [shelfSort, setShelfSort] = useState<ShelfSort>(() => parseShelfSort(readPreference("shelf.sort")));
   const [sound, setSound] = useState(() => readPreference("shelf.sound") === "on");
@@ -537,6 +538,7 @@ function AuthenticatedShelf({
         onSignOut={onSignOut}
         isSigningOut={isSigningOut}
         showWelcome={showWelcome}
+        openMenuSignal={spaceSwitcherSignal}
       />
       {route.profile ? (
         <PortfolioPage
@@ -598,6 +600,7 @@ function AuthenticatedShelf({
           onRefreshSpaces={refreshSpaces}
           onMembershipChanged={updateSpaceMembership}
           onOpenPortfolio={onOpenPortfolio}
+          onOpenSpaceSwitcher={() => setSpaceSwitcherSignal((tick) => tick + 1)}
           onDeleted={handleSpaceDeleted}
           onLeft={() => {
             showToast(`Left "${space.name}"`);
@@ -648,6 +651,7 @@ interface SpaceWorkspaceProps {
   onRefreshSpaces: () => void;
   onMembershipChanged: (spaceId: string, membership: Space["my_membership"]) => void;
   onOpenPortfolio: (handle: string) => void;
+  onOpenSpaceSwitcher: () => void;
   onDeleted: (spaceId: string) => void;
   onLeft: () => void;
   onUnavailable: () => void;
@@ -657,7 +661,7 @@ function SpaceWorkspace({
   space, profile, cache, bookDetailCache, panelResetTick, routePanel, onSelectPanel, selectedBookId, onSelectBook,
   indexView, onViewChange, sort, onSortChange,
   sound, reducedMotion, onToggleSound, onBookOpenSound, onBookCloseSound,
-  onSpaceSaved, onRefreshSpaces, onMembershipChanged, onOpenPortfolio, onDeleted, onLeft, onUnavailable,
+  onSpaceSaved, onRefreshSpaces, onMembershipChanged, onOpenPortfolio, onOpenSpaceSwitcher, onDeleted, onLeft, onUnavailable,
 }: SpaceWorkspaceProps) {
   const { showToast } = useToast();
   const { snapshot, error, unavailable, invalidate } = useShelfPolling(space.id, cache);
@@ -721,6 +725,16 @@ function SpaceWorkspace({
   const closeSoundRef = useRef(onBookCloseSound);
   const lastMemberRevision = useRef<string>(null);
   const lostAccess = unavailable || directory.unavailable;
+  const presence = useRoomPresence({
+    spaceId: space.id,
+    enabled: !lostAccess,
+    onUnauthorizedSpace: () => {
+      invalidate();
+      void directory.refresh();
+    },
+  });
+  const [findOpenSignal, setFindOpenSignal] = useState(0);
+  const [lastClosedBookId, setLastClosedBookId] = useState<string | null>(null);
   const studyTimer = useStudyTimer({ enabled: !lostAccess, spaceId: space.id });
   const [leaderboardRefreshKey, setLeaderboardRefreshKey] = useState(0);
   const canSeeInvites = flags.can_invite || membership.is_owner;
@@ -846,6 +860,7 @@ function SpaceWorkspace({
     deletedBookRef.current = false;
     openedFromShelfRef.current = false;
     setLaunchOrigin(null);
+    setLastClosedBookId(wasDeleted ? null : previous);
     closeSoundRef.current();
     // Deep links and deleted books have no opener.
     requestAnimationFrame(() => {
@@ -1027,8 +1042,12 @@ function SpaceWorkspace({
     browsing: browsing && !shortcutsOpen,
     canAddBooks: flags.can_add_books,
     onFocusSearch: () => {
-      searchInputRef.current?.focus();
-      searchInputRef.current?.select();
+      if (!indexView) {
+        setFindOpenSignal((n) => n + 1);
+      } else {
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
     },
     onToggleView: () => onViewChange(indexView ? "shelf" : "index"),
     onAddBook: () => openRoutePanel("add"),
@@ -1091,9 +1110,18 @@ function SpaceWorkspace({
 
   if (lostAccess) return <main className={workspaceLayout}><ErrorBanner message="This space is unavailable." /></main>;
 
+  const totalMembersCount = Math.max(memberList.length, space.member_count ?? memberList.length);
+  const maxMembers = space.max_members ?? 20;
+  const fullBleedLibrary = browsing && !indexView;
+
   return (
-    <main className={selectedBookId ? readingDeskLayout : workspaceLayout}>
-      {error && <ErrorBanner className={selectedBookId ? "my-3" : "mb-4"} message={error} onRetry={invalidate} />}
+    <main className={selectedBookId ? readingDeskLayout : fullBleedLibrary ? "w-full" : workspaceLayout}>
+      {error && (
+        <div className={fullBleedLibrary ? "mx-auto max-w-[1760px] px-4 pt-3" : undefined}>
+          <ErrorBanner className={selectedBookId ? "my-3" : "mb-4"} message={error} onRetry={invalidate} />
+        </div>
+      )}
+      {indexView && (
       <div hidden={!browsing}>
         <div className="shelf-heading flex items-end justify-between gap-3">
           <div className="min-w-0">
@@ -1103,12 +1131,13 @@ function SpaceWorkspace({
             </h1>
             <p className="mt-1 text-xs font-medium text-muted tabular-nums">
               {snapshot ? `${snapshot.books.length} ${snapshot.books.length === 1 ? "book" : "books"} · ` : ""}
-              {directory.members.length} {directory.members.length === 1 ? "reader" : "readers"}
+              {presence.status === "live" ? `${presence.onlineCount} online · ` : ""}
+              {totalMembersCount}/{maxMembers} {totalMembersCount === 1 ? "member" : "members"}
             </p>
           </div>
           <div role="group" aria-label="Collection view" className="view-switch" data-index={indexView}>
-            <button aria-label="Shelf view" aria-pressed={!indexView} aria-keyshortcuts="v" onClick={() => onViewChange("shelf")}>
-              <Library size={17} aria-hidden="true" /><span className="hidden sm:inline">Shelf</span>
+            <button aria-label="Library view" aria-pressed={!indexView} aria-keyshortcuts="v" onClick={() => onViewChange("shelf")}>
+              <Library size={17} aria-hidden="true" /><span className="hidden sm:inline">Library</span>
             </button>
             <button aria-label="Index view" aria-pressed={indexView} aria-keyshortcuts="v" onClick={() => onViewChange("index")}>
               <List size={17} aria-hidden="true" /><span className="hidden sm:inline">Index</span>
@@ -1554,6 +1583,7 @@ function SpaceWorkspace({
           )}
         </div>
       </div>
+      )}
       {addOpen && !selectedBookId && flags.can_add_books && (
         <AddBookDialog
           open
@@ -1604,6 +1634,10 @@ function SpaceWorkspace({
             onCollectionsChange={setCollections}
             initialChapterId={resumeTarget?.bookId === selectedBookId ? resumeTarget.chapterId : null}
             openToChapters={resumeTarget?.bookId === selectedBookId}
+            onPdfReadingChange={presence.setPdfReadingActive}
+            manualReading={presence.manualReading}
+            onStartManualReading={presence.startManualReading}
+            onStopManualReading={presence.stopManualReading}
           />
         </BookDetailEntrance>
       )}
@@ -1715,7 +1749,7 @@ function SpaceWorkspace({
       {!selectedBookId && panel === "members" && (
         <Dialog open onClose={() => closePanel()} returnFocusRef={manageButtonRef} title="Space members" size="lg">
           {directory.error && <ErrorBanner message={directory.error} onRetry={() => void directory.refresh()} />}
-          <MembersPanel spaceId={space.id} members={memberList} currentUserId={profile.id}
+          <MembersPanel spaceId={space.id} members={memberList} maxMembers={maxMembers} currentUserId={profile.id}
             spaceRevision={snapshot?.revision ?? space.revision}
             readingStatsByUserId={memberReadingStats}
             onOpenPortfolio={onOpenPortfolio}
@@ -1745,6 +1779,8 @@ function SpaceWorkspace({
           <SpaceInvites
             spaceId={space.id}
             membersById={membersById}
+            memberCount={totalMembersCount}
+            maxMembers={maxMembers}
             canInvite={flags.can_invite}
             onChanged={invalidate}
             onInviteCreated={() => showToast("Invite link created")}
@@ -1779,49 +1815,108 @@ function SpaceWorkspace({
         </Dialog>
       )}
       <div hidden={!browsing}>
-        {books ? books.length ? (
-          indexView ? (
-            <BookIndex
-              books={books}
-              userId={profile.id}
-              membersById={membersById}
-              onSelect={selectBook}
-              onBookSound={onBookOpenSound}
-            />
-          ) : <Shelf3D books={books} membersById={membersById} selectedBookId={selectedBookId}
-            resetKey={`${query}|${statusFilter}|${readerFilter}|${noChaptersOnly}|${collectionFilter}|${tagFilter}|${sort}`}
-            onSelectBook={selectBook} onBookSound={onBookOpenSound} />
+        {!indexView ? (
+          <LiveLibraryView
+            space={space}
+            currentUserId={profile.id}
+            allBooks={snapshot?.books}
+            filteredBooks={books}
+            members={memberList}
+            membersById={membersById}
+            presence={presence}
+            browsing={browsing}
+            indexView={indexView}
+            onViewChange={onViewChange}
+            headingRef={heading}
+            searchInputRef={searchInputRef}
+            query={query}
+            onQueryChange={setQuery}
+            statusFilter={statusFilter}
+            onStatusFilterChange={setStatusFilter}
+            readerFilter={readerFilter}
+            onReaderFilterChange={setReaderFilter}
+            noChaptersOnly={noChaptersOnly}
+            onToggleNoChapters={() => setNoChaptersOnly((c) => !c)}
+            collectionFilter={activeCollection ? activeCollection.id : "all"}
+            onCollectionFilterChange={setCollectionFilter}
+            collections={collections}
+            tagFilter={tagFilter}
+            onTagFilterChange={setTagFilter}
+            availableTags={availableTags}
+            sort={sort}
+            onSortChange={onSortChange}
+            hasFilters={hasFilters}
+            resultSummary={resultSummary}
+            myProgressCounts={myProgressCounts}
+            onClearAllFilters={clearAllFilters}
+            canAddBooks={flags.can_add_books}
+            canSeeInvites={canSeeInvites}
+            canTransferCatalog={canTransferCatalog}
+            canExportCatalog={canExportCatalog}
+            canDeleteBooks={flags.can_delete_books}
+            isOwner={membership.is_owner}
+            trashCount={trashCount.count ?? 0}
+            hasActivityUnread={activityUnread.hasUnread}
+            studyElapsedSeconds={studyTimer.elapsedSeconds}
+            studyRunning={studyTimer.session?.status === "running"}
+            hasActiveStudySession={Boolean(studyTimer.session)}
+            sound={sound}
+            reducedMotion={reducedMotion}
+            continueReading={continueReading}
+            onToggleSound={onToggleSound}
+            onSelectBook={selectBook}
+            onBookOpenSound={onBookOpenSound}
+            onOpenAdd={() => openRoutePanel("add")}
+            onOpenMembers={() => openRoutePanel("members")}
+            onOpenInvites={() => openRoutePanel("invites")}
+            onOpenTrash={() => openRoutePanel("trash")}
+            onOpenActivity={() => {
+              activityUnread.markSeen();
+              setModalPanel("activity");
+            }}
+            onOpenStudy={() => setModalPanel("study-timer")}
+            onOpenCollections={() => setModalPanel("collections")}
+            onOpenTransfer={() => setModalPanel("transfer")}
+            onOpenRename={() => setModalPanel("rename")}
+            onOpenDeleteSpace={() => setModalPanel("delete-space")}
+            onOpenShortcuts={() => setShortcutsOpen(true)}
+            onOpenSpaceSwitcher={onOpenSpaceSwitcher}
+            onOpenPortfolio={onOpenPortfolio}
+            findOpenSignal={findOpenSignal}
+            lastClosedBookId={lastClosedBookId}
+          />
+        ) : books ? books.length ? (
+          <BookIndex
+            books={books}
+            userId={profile.id}
+            membersById={membersById}
+            onSelect={selectBook}
+            onBookSound={onBookOpenSound}
+          />
         ) : (
-          <div className="shelf3d" role="status">
-            <div className="shelf3d-bay">
-              <div className="shelf3d-row">
-                <div className="m-auto text-center font-serif text-xl text-[#f5e7cb] italic">
-                  {hasFilters ? (
-                    <div className="space-y-2 px-4">
-                      <div>
-                        No matching books{" "}
-                        <button
-                          className="underline underline-offset-4 hover:text-white"
-                          onClick={clearAllFilters}
-                        >
-                          {hasNonSearchFilters ? "Clear filters" : "Clear search"}
-                        </button>
-                      </div>
-                      {activeFilterLabels.length > 0 && (
-                        <p className="font-sans text-xs font-normal not-italic text-[#f5e7cb]/85">
-                          {activeFilterLabels.length === 1 ? "Active filter: " : "Active filters: "}
-                          {activeFilterLabels.join(", ")}
-                        </p>
-                      )}
-                    </div>
-                  ) : (
-                    "This shelf is empty"
+          <div className="rounded-2xl border border-line bg-surface/85 px-6 py-12 text-center" role="status">
+            <div className="font-serif text-xl text-ink italic">
+              {hasFilters ? (
+                <div className="space-y-2">
+                  <div>
+                    No matching books{" "}
+                    <button
+                      className="text-accent underline underline-offset-4 hover:opacity-80"
+                      onClick={clearAllFilters}
+                    >
+                      {hasNonSearchFilters ? "Clear filters" : "Clear search"}
+                    </button>
+                  </div>
+                  {activeFilterLabels.length > 0 && (
+                    <p className="font-sans text-xs font-normal not-italic text-muted">
+                      {activeFilterLabels.length === 1 ? "Active filter: " : "Active filters: "}
+                      {activeFilterLabels.join(", ")}
+                    </p>
                   )}
                 </div>
-              </div>
-              <div className="shelf3d-plank" aria-hidden="true">
-                <span className="shelf3d-plaque">Shelf 01 · 0 books</span>
-              </div>
+              ) : (
+                "No books yet"
+              )}
             </div>
           </div>
         ) : !error && <LoadingState label="Loading the shelf..." />}
@@ -1870,6 +1965,8 @@ function BookDetailEntrance({
 function SpaceInvites({
   spaceId,
   membersById,
+  memberCount,
+  maxMembers,
   canInvite,
   onChanged,
   onInviteCreated,
@@ -1877,6 +1974,8 @@ function SpaceInvites({
 }: {
   spaceId: string;
   membersById: Readonly<Record<string, components["schemas"]["Member"]>>;
+  memberCount: number;
+  maxMembers: number;
   canInvite: boolean;
   onChanged: () => void;
   onInviteCreated?: () => void;
@@ -1926,7 +2025,7 @@ function SpaceInvites({
   if (!invites && !error) return <LoadingState label="Loading invites..." />;
   return <>
     {error && <ErrorBanner message={error} onRetry={refresh} />}
-    {invites && <InvitesPanel spaceId={spaceId} invites={invites} membersById={membersById} canInvite={canInvite} hideHeading
+    {invites && <InvitesPanel spaceId={spaceId} invites={invites} membersById={membersById} memberCount={memberCount} maxMembers={maxMembers} canInvite={canInvite} hideHeading
       onInviteCreated={() => {
         onInviteCreated?.();
         changed();

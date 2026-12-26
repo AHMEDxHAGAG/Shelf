@@ -4960,7 +4960,7 @@ components:
     Space:
       type: object
       additionalProperties: false
-      required: [id, name, revision, my_membership, member_count, max_members]
+      required: [id, name, revision, my_membership]
       properties:
         id:
           type: string
