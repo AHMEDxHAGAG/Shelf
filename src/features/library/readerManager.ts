@@ -139,6 +139,7 @@ export class LibraryReaderManager {
   private readers = new Map<string, ActiveReader>();
   private occupiedSeats = new Map<number, string>();
   private occupiedBayIds = new Set<string>();
+  private focusedBayId: string | null = null;
   private latestRoster: PresenceEntry[] = [];
   private latestMembersById: Readonly<Record<string, Member>> = {};
   private scopeKey = "";
@@ -171,9 +172,21 @@ export class LibraryReaderManager {
       opacity: 0.72,
     });
 
-    for (const seat of this.manifest.seats) {
-      this.seatBySlot.set(seat.slot, seat);
-    }
+    // Map slots 0..19 1-to-1 onto all 20 unique seats (16 Windsor + 4 wingbacks),
+    // prioritizing camera-facing seats (front-left desk sides & front wingbacks) for lower slots
+    // so members' real profile faces and open books are immediately recognizable from Home view.
+    const orderedSeats = [...this.manifest.seats].sort((a, b) => {
+      const aFront = a.facing_dir[0] * 0.72 + a.facing_dir[2] * 0.68 > 0.25 ? 0 : 1;
+      const bFront = b.facing_dir[0] * 0.72 + b.facing_dir[2] * 0.68 > 0.25 ? 0 : 1;
+      if (aFront !== bFront) return aFront - bFront;
+      const aKind = a.kind === "windsor" ? 0 : 1;
+      const bKind = b.kind === "windsor" ? 0 : 1;
+      if (aKind !== bKind) return aKind - bKind;
+      return a.slot - b.slot;
+    });
+    orderedSeats.forEach((seat, idx) => {
+      this.seatBySlot.set(idx, seat);
+    });
     for (const stand of this.manifest.stands) {
       this.standBySlot.set(stand.slot, stand);
     }
@@ -218,6 +231,19 @@ export class LibraryReaderManager {
     this.occupiedBayIds = new Set(bayIds);
   }
 
+  setFocusedBay(bayId: string | null) {
+    if (this.focusedBayId === bayId) return;
+    this.focusedBayId = bayId;
+    for (const reader of this.readers.values()) {
+      const stand = this.standBySlot.get(reader.slot);
+      const blocksFocusedBay = Boolean(
+        bayId && reader.state === "browsing" && stand && stand.bay_id === bayId,
+      );
+      reader.root.visible = !blocksFocusedBay;
+    }
+    this.onNeedsRender();
+  }
+
   syncPresence(params: {
     scopeKey: string;
     roster: PresenceEntry[];
@@ -233,23 +259,45 @@ export class LibraryReaderManager {
     this.reconcileRoster();
   }
 
-  /** Returns the world anchor position & facing direction for a present user (for Locate in room). */
+  /** Returns a guaranteed interior room camera position & target framing a present member cleanly. */
   getReaderFocusView(userId: string): { position: THREE.Vector3; target: THREE.Vector3 } | null {
     const reader = this.readers.get(userId);
     if (!reader) return null;
-    const target = reader.root.position.clone().add(new THREE.Vector3(0, 1.02, 0));
+    const isReading = reader.state === "reading";
+    const target = reader.root.position.clone().add(new THREE.Vector3(0, isReading ? 0.92 : 1.08, 0));
     const forward = new THREE.Vector3(
       Math.sin(reader.root.rotation.y),
       0,
       Math.cos(reader.root.rotation.y),
     ).normalize();
     const right = new THREE.Vector3(forward.z, 0, -forward.x);
-    // Front three-quarter view so the user clearly recognizes their friend's face and pose!
-    const position = target
+
+    // Prefer a front three-quarter portrait angle, but if that falls outside the dark room walls
+    // (e.g. a browser facing the north or west stacks), pull to an unobstructed room-interior 3/4 view.
+    let position = target
       .clone()
-      .addScaledVector(forward, 1.85)
-      .addScaledVector(right, 0.75)
-      .add(new THREE.Vector3(0, 0.58, 0));
+      .addScaledVector(forward, 1.95)
+      .addScaledVector(right, 0.72)
+      .add(new THREE.Vector3(0, 0.56, 0));
+
+    const outOfRoom =
+      position.x < 1.15 || position.x > 12.1 || position.z < 1.15 || position.z > 10.6;
+    if (outOfRoom) {
+      // Frame from the interior room side (+X/+Z diagonal toward reader & shelves)
+      const roomDir = new THREE.Vector3(
+        target.x < 3.0 ? 0.72 : -0.45,
+        0,
+        target.z < 2.4 ? 0.85 : 0.65,
+      ).normalize();
+      position = target
+        .clone()
+        .addScaledVector(roomDir, 2.25)
+        .add(new THREE.Vector3(0, 0.62, 0));
+    }
+
+    position.x = THREE.MathUtils.clamp(position.x, 1.25, 12.1);
+    position.y = THREE.MathUtils.clamp(position.y, 1.15, 4.8);
+    position.z = THREE.MathUtils.clamp(position.z, 1.2, 10.6);
     return { position, target };
   }
 
@@ -396,17 +444,21 @@ export class LibraryReaderManager {
       if (seat) {
         reader.root.position.set(seat.position[0], seat.position[1], seat.position[2]);
         reader.root.rotation.set(0, seat.facing_yaw, 0);
-        // On higher wingback cushions, subtly lift Coat/hips while keeping feet firmly planted on floor!
         if (reader.coatNode) {
           reader.model.position.y = seat.kind === "wingback" ? seat.hip_lift_y * 0.45 : 0;
         }
       }
+      reader.root.visible = true;
       this.setPoseTime(reader, READ_REST_S);
     } else {
       const stand = this.standBySlot.get(slot);
       if (stand) {
+        // Preserve validated >=0.90 m standing anchor separation while turning slightly in a
+        // relaxed browsing stance so adjacent readers never crowd or overlap.
+        const sideSign = slot % 2 === 0 ? 1 : -1;
         reader.root.position.set(stand.position[0], stand.position[1], stand.position[2]);
-        reader.root.rotation.set(0, stand.facing_yaw, 0);
+        reader.root.rotation.set(0, stand.facing_yaw + sideSign * 0.28, 0);
+        reader.root.visible = !(this.focusedBayId && stand.bay_id === this.focusedBayId);
       }
       reader.model.position.y = 0;
       this.setPoseTime(reader, BROWSE_REST_S);
@@ -420,6 +472,7 @@ export class LibraryReaderManager {
     const isTransparent = clamped < 0.99;
     for (const mat of reader.fadeMaterials) {
       mat.transparent = isTransparent;
+      mat.depthWrite = !isTransparent;
       mat.opacity = clamped;
       mat.needsUpdate = true;
     }
@@ -451,7 +504,11 @@ export class LibraryReaderManager {
       } else {
         this.applyMemberFace(existing);
         const stateChanged = existing.state !== entry.state || existing.slot !== entry.slot;
-        if (stateChanged) {
+        const alreadyTransitioningToTarget =
+          existing.transition !== null &&
+          existing.transition.targetState === entry.state &&
+          existing.transition.targetSlot === entry.slot;
+        if (stateChanged && !alreadyTransitioningToTarget) {
           if (this.reducedMotion) {
             existing.transition = null;
             this.applyReaderOpacity(existing, 1);
@@ -484,8 +541,8 @@ export class LibraryReaderManager {
   private syncChairPositionsAndDeskProps() {
     const hiddenProps = new Set<string>();
 
-    for (const seat of this.manifest.seats) {
-      const isOccupied = this.occupiedSeats.has(seat.slot);
+    for (const [slot, seat] of this.seatBySlot) {
+      const isOccupied = this.occupiedSeats.has(slot);
       if (seat.kind === "windsor") {
         const chairInfo = this.chairNodes.get(seat.node_name);
         if (chairInfo) {

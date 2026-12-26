@@ -1,12 +1,14 @@
 import "@testing-library/jest-dom/vitest";
-import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { components } from "@/api/generated/schema";
+import { api } from "@/api/client";
 import { buildLibraryCatalogLayout } from "@/features/library/layout";
 import { validateRoomManifest, type RoomManifest } from "@/features/library/manifest";
 import { LiveLibraryView } from "@/features/library/LiveLibraryView";
+import { useRoomPresence } from "@/features/library/useRoomPresence";
 
 type Card = components["schemas"]["Card"];
 type Space = components["schemas"]["Space"];
@@ -139,6 +141,10 @@ describe("buildLibraryCatalogLayout", () => {
 });
 
 describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
   beforeEach(() => {
     vi.stubGlobal(
       "fetch",
@@ -299,5 +305,200 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     const openButtons = screen.getAllByRole("button", { name: "Open" });
     fireEvent.click(openButtons[0]!);
     expect(onSelectBook).toHaveBeenCalledWith("b1", undefined, false, null);
+  });
+
+  it("shows empty-room fallback when WebGL is unavailable and keeps saved view preference on Open Index", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => rawManifest,
+    } as Response);
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+
+    const onViewChange = vi.fn();
+    render(
+      <LiveLibraryView
+        space={{
+          id: "sp-1",
+          name: "Hagag",
+          revision: "1",
+          member_count: 1,
+          max_members: 20,
+          my_membership: {
+            profile: { id: "u1", display_name: "Ahmed", avatar_url: null },
+            is_owner: true,
+            joined_at: "2026-01-01T00:00:00Z",
+            flags: {
+              can_add_books: true,
+              can_edit_books: true,
+              can_delete_books: true,
+              can_invite: true,
+              can_track_progress: true,
+            },
+            version: "1",
+            room_slot: 0,
+          },
+        }}
+        currentUserId="u1"
+        allBooks={[]}
+        filteredBooks={[]}
+        members={[]}
+        membersById={{}}
+        presence={{
+          roster: [],
+          onlineCount: 0,
+          status: "live",
+          myState: "browsing",
+          manualReading: false,
+          pdfReading: false,
+          serverTime: "2026-12-26T00:00:00Z",
+          startManualReading: vi.fn(),
+          stopManualReading: vi.fn(),
+          setPdfReadingActive: vi.fn(),
+          retry: vi.fn(),
+        }}
+        browsing
+        indexView={false}
+        onViewChange={onViewChange}
+        headingRef={{ current: null }}
+        searchInputRef={{ current: null }}
+        query=""
+        onQueryChange={vi.fn()}
+        statusFilter="all"
+        onStatusFilterChange={vi.fn()}
+        readerFilter="all"
+        onReaderFilterChange={vi.fn()}
+        noChaptersOnly={false}
+        onToggleNoChapters={vi.fn()}
+        collectionFilter="all"
+        onCollectionFilterChange={vi.fn()}
+        collections={[]}
+        tagFilter="all"
+        onTagFilterChange={vi.fn()}
+        availableTags={[]}
+        sort="recently_added"
+        onSortChange={vi.fn()}
+        hasFilters={false}
+        resultSummary="0 books"
+        myProgressCounts={{ all: 0, inProgress: 0, finished: 0 }}
+        onClearAllFilters={vi.fn()}
+        canAddBooks
+        canSeeInvites
+        canTransferCatalog
+        canExportCatalog
+        canDeleteBooks
+        isOwner
+        trashCount={0}
+        hasActivityUnread={false}
+        studyElapsedSeconds={0}
+        studyRunning={false}
+        hasActiveStudySession={false}
+        sound={false}
+        reducedMotion
+        continueReading={null}
+        onSelectBook={vi.fn()}
+        onBookOpenSound={vi.fn()}
+        onOpenAdd={vi.fn()}
+        onOpenMembers={vi.fn()}
+        onOpenInvites={vi.fn()}
+        onOpenActivity={vi.fn()}
+        onOpenStudy={vi.fn()}
+        onOpenTrash={vi.fn()}
+        onOpenCollections={vi.fn()}
+        onOpenTransfer={vi.fn()}
+        onOpenRename={vi.fn()}
+        onOpenDeleteSpace={vi.fn()}
+        onOpenShortcuts={vi.fn()}
+        onOpenSpaceSwitcher={vi.fn()}
+        onOpenPortfolio={vi.fn()}
+        onToggleSound={vi.fn()}
+        findOpenSignal={0}
+        lastClosedBookId={null}
+      />,
+    );
+
+    await waitFor(
+      () => {
+        expect(screen.getByText(/Interactive 3D room unavailable/i)).toBeInTheDocument();
+      },
+      { timeout: 5000 },
+    );
+    expect(screen.getByRole("button", { name: /Retry library/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Open Index/i }));
+    expect(onViewChange).toHaveBeenCalledWith("index", { persist: false });
+  });
+});
+
+describe("useRoomPresence", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  function PresenceHarness({ spaceId }: { spaceId: string }) {
+    const p = useRoomPresence({ spaceId, enabled: true });
+    return (
+      <div>
+        <span data-testid="state">{p.myState}</span>
+        <span data-testid="count">{p.onlineCount}</span>
+        <button type="button" onClick={p.startManualReading}>start</button>
+        <button type="button" onClick={p.stopManualReading}>stop</button>
+      </div>
+    );
+  }
+
+  it("heartbeats browsing on join, transitions to reading with monotonic seq, and releases on unmount", async () => {
+    const seqs: number[] = [];
+    const states: string[] = [];
+    const putSpy = vi.spyOn(api, "PUT").mockImplementation(async (_path, init) => {
+      const body = (init as { body?: { state: string; seq: number } } | undefined)?.body;
+      if (body) {
+        seqs.push(body.seq);
+        states.push(body.state);
+      }
+      return {
+        data: {
+          server_time: "2026-12-26T00:00:00Z",
+          ttl_seconds: 45,
+          members: [
+            {
+              user_id: "u1",
+              state: (body?.state ?? "browsing") as "browsing" | "reading",
+              slot: 0,
+            },
+          ],
+        },
+        response: new Response(null, { status: 200 }),
+      } as never;
+    });
+    const deleteSpy = vi.spyOn(api, "DELETE").mockResolvedValue({
+      response: new Response(null, { status: 204 }),
+    } as never);
+    vi.spyOn(api, "GET").mockResolvedValue({
+      data: { server_time: "2026-12-26T00:00:00Z", ttl_seconds: 45, members: [] },
+      response: new Response(null, { status: 200 }),
+    } as never);
+
+    const { unmount } = render(<PresenceHarness spaceId="sp-pres" />);
+    await waitFor(() => {
+      expect(putSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(states[0]).toBe("browsing");
+
+    fireEvent.click(screen.getByRole("button", { name: "start" }));
+    await waitFor(() => {
+      expect(putSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(states[1]).toBe("reading");
+    expect(seqs[1]!).toBeGreaterThan(seqs[0]!);
+
+    fireEvent.click(screen.getByRole("button", { name: "stop" }));
+    await waitFor(() => {
+      expect(putSpy).toHaveBeenCalledTimes(3);
+    });
+    expect(states[2]).toBe("browsing");
+    expect(seqs[2]!).toBeGreaterThan(seqs[1]!);
+
+    unmount();
+    expect(deleteSpy).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,0 +1,130 @@
+# Shelf Live 3D Library — Architecture & Operations Guide
+
+Shelf's space workspace renders an interactive, live 3D reading room derived directly from the Blender library master (`art/library/out/final/library.blend`) and the shared reader character (`art/reader/reader.glb`). Real shelves are populated strictly from the active space's authorized catalog, and online members appear in real time wearing their own flat 2D profile image (or initials fallback).
+
+---
+
+## 1. Rebuilding the 3D Assets
+
+Source artwork is preserved unmodified under `art/`:
+- `art/library/out/final/library.blend` — Master room scene (not bundled for production; excluded via `.vercelignore`).
+- `art/reader/reader.blend` & `art/reader/reader.glb` — Shared `ShelfReader` character rig & animations.
+
+### Rebuild optimized web room, manifest, and clean empty-room poster
+
+Run from the repository root with Blender 5.3+ installed (requires zero external Python packages — uses only Blender's built-in `bpy` and `numpy`):
+
+```bash
+blender -b --factory-startup -P art/library/web/export_web_library.py
+```
+
+Outputs produced deterministically:
+- `public/library/room.glb` — Optimized glTF 2.0 room mesh (all 3,328 decorative shelf books stripped; materials converted to glTF Principled BSDF with compact procedural wood/leather textures and baked rug/portrait adjustments; movable Windsor chairs, conflicting desk props, and upper gallery rail preserved as named nodes; ~4.65 MiB gzipped).
+- `public/library/manifest.json` — Typed room spatial manifest (schema v1).
+- `public/library/poster.webp` — Clean empty-room Cycles fallback/loading poster (zero fake shelf books).
+- `public/library/reader.glb` — Runtime copy of `art/reader/reader.glb` (~110 KiB gzipped).
+- `art/library/web/export-report.json` — Export audit (byte sizes, draw calls, triangle counts, stripped decorative book count, seat/stand validation).
+
+### Rebuild the shared character model (if ever adjusted)
+
+```bash
+blender -b --factory-startup -P art/reader/build.py
+cp art/reader/reader.glb public/library/reader.glb
+```
+
+Animation frame ranges authored in `art/reader/build.py` (30 FPS):
+- `0..45`: Standing browse rest (`0`) -> reach (`24`) -> standing rest (`45`).
+- `60..105`: Seated reading with `OpenBook` (`60`) -> gentle look down (`84`) -> seated rest (`105`). Runtime clamps seated playback strictly to `[60, 104.5]` so it never wraps to frame `0`.
+
+---
+
+## 2. Manifest Schema (`public/library/manifest.json`)
+
+Validated at runtime by `src/features/library/manifest.ts` (`schema_version: 1`, coordinate system: `gltf_y_up`, right-handed Y-up converted once from Blender Z-up via `(x, y, z) -> (x, z, -y)`):
+
+- `assets`: Paths to `room_glb`, `reader_glb`, `poster`, plus byte-size metadata.
+- `bays` (20 bays, 100 usable rows, nominal capacity **1,780 books**):
+  - `fill_order`: Lower rear bays (`rear_bay_1..6`), lower west bays (`west_bay_1..2`), upper rear gallery (`upper_rear_bay_1..6`), upper east gallery (`upper_east_bay_1..6`).
+  - Each row carries exact `start`, `end`, `front_normal`, `run_dir`, `usable_width`, `usable_depth`, `clear_height`, `base_elevation`, and `nominal_capacity`.
+  - `obstructed_by_rail`: Flags upper gallery bays so the camera controller temporarily hides the foreground gallery rail during close bay inspection.
+- `rejected_spans` (17 spans): Explicitly excludes non-catalog props (desk book stacks, lectern books, vitrine curios, portraits) from catalog placement.
+- `seats` (20 unique seats):
+  - 16 Windsor desk chairs (`R1..R8`, `chair_L`/`chair_R`) with `rest_position`, `occupied_chair_position` (pulled back `0.19 m`), `position`, `facing_yaw`, `facing_dir`, `floor_y`, `seat_surface_y`, `knee_clearance`, `book_hold_point`, and `conflicting_props` (decorative desk items temporarily hidden while that chair is occupied).
+  - 4 leather wingbacks (`H1..H4`) with `hip_lift_y` so feet remain grounded on the floor/rug.
+- `stands` (20 unique standing anchors): Spread across lower north, west wall, and upper gallery bays, validated at export time for `>= 0.90 m` pairwise spacing.
+- `cameras`: Authored `home` (`W`), `detail` (`D`), `eye_level` (`P`), and quick viewpoints (`Home`, `Stacks`, `Gallery`, `Desks`, `Lounge`) plus room pan bounds.
+- `interactives`: Pick volumes for the Globe (opens space switcher), Lecterns (opens Find/Search), and Lit Reading Desks (opens Study Timer).
+
+---
+
+## 3. 20-Member Capacity Limit & Slot Allocation
+
+Every Shelf space enforces a hard limit of **20 total current members (including the owner)**, independent of how many members are currently online:
+
+- **Database (`db/migrations/0018_live_library_presence.{up,down}.sql`)**:
+  - Adds `shelf.members.room_slot smallint CHECK (room_slot BETWEEN 0 AND 19)`.
+  - Partial unique index `shelf_members_active_room_slot_idx` on `(space_id, room_slot) WHERE left_at IS NULL AND room_slot IS NOT NULL` enforces strict 1-to-1 seat/stand uniqueness per active member.
+  - Deterministic backfill assigns slots `0..19` to existing active members (owner first, then earliest `joined_at`, then `user_id`). Any pre-existing legacy space with `> 20` active members keeps all members intact with overflow members receiving `room_slot = NULL` (no deletion or demotion; overflow members appear in the People list without double seating; new joins are blocked until active count `< 20`).
+- **Concurrency-safe invite acceptance (`internal/invites/invites.go`)**:
+  - Runs inside `WithSpaceLock` (`SELECT ... FOR UPDATE` on `shelf.spaces`).
+  - Counts active members (`left_at IS NULL`); if `>= 20`, returns `409 Conflict` with error code `space_full`, without consuming invite uses, bumping revision, or writing activity events.
+  - Current active members retrying an invite remain idempotent (`200 OK`); former members (`left_at IS NOT NULL`) cannot bypass a full space.
+  - Leaving a space (`left_at = now()`) clears `room_slot = NULL` and deletes that member's presence leases, freeing their chair/stand for the next joiner.
+- **Seat ordering (`src/features/library/readerManager.ts`)**:
+  - Maps `room_slot 0..19` bijectively across all 20 seats (16 Windsor + 4 wingbacks), prioritizing camera-facing front-left desk seats for lower slots so small spaces immediately showcase members' profile faces and open books in the Home overview.
+
+---
+
+## 4. Live Room Presence & Privacy
+
+Implemented in `internal/presence/presence.go` and `src/features/library/useRoomPresence.ts`:
+
+- **Endpoints** (member-authenticated, rate-limited at `180/min` under `Presence`):
+  - `GET /api/v1/spaces/{spaceId}/presence`
+  - `PUT /api/v1/spaces/{spaceId}/presence/{sessionId}` (`{ state: "browsing" | "reading", seq: <int64> }`)
+  - `DELETE /api/v1/spaces/{spaceId}/presence/{sessionId}`
+- **Timing & Lifecycle**:
+  - Lease TTL: **45 seconds** (`expires_at`).
+  - Client heartbeat: every **15 seconds** while visible, plus immediate `PUT` on join and on `browsing <-> reading` state changes.
+  - Roster polling: every **4.5 seconds** (with jitter) while visible.
+  - Hidden tab / `pagehide` / unmount: immediately pauses polling and sends best-effort `DELETE` (via `fetch(..., { keepalive: true })`) so departed members disappear promptly.
+  - Multi-tab aggregation: up to 8 concurrent `session_id` leases per `(space_id, user_id)`; if any live session is `"reading"`, the member's effective state is `"reading"`.
+  - Monotonic `seq` prevents out-of-order network responses from reverting a newer state.
+  - `membership_joined_at` binds leases to the active membership period so removed/rejoined members never inherit stale leases.
+- **Privacy & Isolation**:
+  - Responses expose only `{ user_id, state, slot, updated_at }` — never `session_id`, never PDF titles/pages/highlights/notes, never private study logs.
+  - Presence writes never bump `shelf.spaces.revision` or invalidate catalog ETags.
+- **Reading Triggers**:
+  - Automatic `"reading"` when the private PDF reader (`PrivatePdfReaderModal`) is loaded and active (`!loading && !error`), returning to `"browsing"` on close, error, or unmount.
+  - Optional manual `"Read here"` / `"End reading"` toggle in Book Detail (`SelectedBook`) and the People sheet (`LiveLibraryView`) for physical or external books, without modifying reading progress.
+
+---
+
+## 5. Fallback, Accessibility, and Catalog Integrity
+
+- **Zero Fake Books**: Every spine in the 3D room is built from the authorized `getShelfSnapshot` catalog via `buildLibraryCatalogLayout` (`src/features/library/layout.ts`). Empty spaces show empty shelves and a clear `"Add first book"` prompt.
+- **Overflow Beyond 1,780 Books**: Catalogs exceeding 1,780 volumes partition into numbered room sections (`Section 1/N`) with previous/next controls; every volume remains searchable in Find and Index.
+- **WebGL Fallback**: If WebGL is unavailable, context is permanently lost, or `room.glb`/`manifest.json` fails to load, the view falls back gracefully to the clean empty-room `poster.webp` with `"Retry library"`, `"Open Index"`, and `"Browse catalog"`. Clicking `"Open Index"` switches to Index for the current session only (`persist: false`) without overwriting the user's saved `shelf.view` preference.
+- **Keyboard & Screen Readers**: Includes a `"Skip 3D room to catalog search"` link, semantic `<h1>` space heading, accessible Find/Bay/People/More sheets, and full preservation of existing shortcuts (`/` search, `v` view toggle, `Escape` close).
+
+---
+
+## 6. Migration Rollback Notes (`0018_live_library_presence`)
+
+The schema change is fully reversible:
+- Up: `db/migrations/0018_live_library_presence.up.sql`
+- Down: `db/migrations/0018_live_library_presence.down.sql` (drops `shelf.presence_leases`, drops `shelf_members_active_room_slot_idx`, and drops `shelf.members.room_slot`).
+
+Rolling back `0018` preserves all existing spaces, members, books, reading progress, PDFs, notes, reviews, and activity history without data loss.
+
+---
+
+## 7. Safely Adjusting the Room in the Future
+
+1. Edit a working copy of `art/library/out/final/library.blend` (keep the master backed up and never commit raw `.blend` assets to deployed bundles — `.vercelignore` excludes `/art/`).
+2. Keep named chair (`R*.chair_L`, `R*.chair_R`), wingback (`H1..H4`), conflicting desk prop, and upper gallery rail (`GalleryRail_*`) naming conventions intact so `export_web_library.py` can measure them accurately.
+3. Re-run `blender -b --factory-startup -P art/library/web/export_web_library.py` and inspect `art/library/web/export-report.json` to confirm:
+   - `gzip_bytes` stays under 8 MiB,
+   - `stripped_decorative_books` removes all shelf placeholders,
+   - all 20 seats and 20 stands pass clearance and `>= 0.90 m` spacing checks.
+4. Run `npm test && npm run build && go test -race -p 1 ./...` and visually inspect screenshots across Empty, Small (2 books), Full (20 online), and Mobile (`390×844`) views.

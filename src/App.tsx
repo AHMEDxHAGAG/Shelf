@@ -579,9 +579,11 @@ function AuthenticatedShelf({
             }
           }}
           indexView={shelfView === "index"}
-          onViewChange={(next) => {
+          onViewChange={(next, options) => {
             setShelfView(next);
-            writePreference("shelf.view", next);
+            if (options?.persist !== false) {
+              writePreference("shelf.view", next);
+            }
           }}
           sort={shelfSort}
           onSortChange={(next) => {
@@ -639,7 +641,7 @@ interface SpaceWorkspaceProps {
   selectedBookId: string | null;
   onSelectBook: (id: string | null, fromShelf?: boolean, replace?: boolean) => void;
   indexView: boolean;
-  onViewChange: (next: ShelfView) => void;
+  onViewChange: (next: ShelfView, options?: { persist?: boolean }) => void;
   sort: ShelfSort;
   onSortChange: (next: ShelfSort) => void;
   sound: boolean;

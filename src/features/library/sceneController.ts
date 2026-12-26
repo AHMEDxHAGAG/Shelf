@@ -89,6 +89,12 @@ export class LibrarySceneController {
   private readonly debugGroup = new THREE.Group();
   private readonly bookRenderer = new LibraryBookRenderer();
   private readerManager: LibraryReaderManager | null = null;
+  private lastOccupiedBays: ReadonlySet<string> = new Set();
+  private lastPresence: {
+    scopeKey: string;
+    roster: PresenceEntry[];
+    membersById: Readonly<Record<string, Member>>;
+  } | null = null;
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
@@ -212,7 +218,8 @@ export class LibrarySceneController {
     key.shadow.camera.right = 14;
     key.shadow.camera.top = 12;
     key.shadow.camera.bottom = -12;
-    key.shadow.bias = -0.0005;
+    key.shadow.bias = -0.0003;
+    key.shadow.normalBias = 0.032;
     this.scene.add(key, key.target);
 
     // Gentle east/stack fill keeping rear walnut stacks & upper gallery readable
@@ -260,6 +267,11 @@ export class LibrarySceneController {
       this.scene.add(this.readerManager.group);
       await this.readerManager.init();
       if (this.disposed) return;
+
+      this.readerManager.setOccupiedBays(this.lastOccupiedBays);
+      if (this.lastPresence) {
+        this.readerManager.syncPresence(this.lastPresence);
+      }
 
       this.needsRender = true;
       this.callbacks.onReady();
@@ -332,6 +344,11 @@ export class LibrarySceneController {
   setDebugVisible(visible: boolean) {
     this.debugVisible = visible;
     this.debugGroup.visible = visible;
+    if (visible) {
+      this.container.dataset.metrics = JSON.stringify(this.getMetrics());
+    } else {
+      delete this.container.dataset.metrics;
+    }
     this.needsRender = true;
   }
 
@@ -362,12 +379,14 @@ export class LibrarySceneController {
     this.bookRenderer.setPlacements(placements, matchingIds);
     const occupiedBays = new Set<string>();
     for (const p of placements) occupiedBays.add(p.address.bayId);
+    this.lastOccupiedBays = occupiedBays;
     this.readerManager?.setOccupiedBays(occupiedBays);
     this.needsRender = true;
   }
 
   updatePresence(scopeKey: string, roster: PresenceEntry[], membersById: Readonly<Record<string, Member>>) {
-    this.readerManager?.syncPresence({ scopeKey, roster, membersById });
+    this.lastPresence = { scopeKey, roster, membersById };
+    this.readerManager?.syncPresence(this.lastPresence);
     this.needsRender = true;
   }
 
@@ -414,6 +433,7 @@ export class LibrarySceneController {
     this.activeViewId = preset.id;
     this.focusedBayId = null;
     this.setRailObscuringHidden(false);
+    this.readerManager?.setFocusedBay(null);
     this.bookRenderer.setHighlightState({
       hoveredBookId: this.hoveredBookId,
       focusedBookId: this.focusedBookId,
@@ -428,6 +448,7 @@ export class LibrarySceneController {
     this.activeViewId = `bay:${bay.id}`;
     this.focusedBayId = bay.id;
     this.setRailObscuringHidden(bay.obstructed_by_rail);
+    this.readerManager?.setFocusedBay(bay.id);
     this.bookRenderer.setHighlightState({
       hoveredBookId: this.hoveredBookId,
       focusedBookId: this.focusedBookId,
@@ -454,6 +475,7 @@ export class LibrarySceneController {
     this.activeViewId = `reader:${userId}`;
     this.focusedBayId = null;
     this.setRailObscuringHidden(false);
+    this.readerManager?.setFocusedBay(null);
     this.transitionToCamera({
       id: `reader:${userId}`,
       label: "Reader",
@@ -540,8 +562,14 @@ export class LibrarySceneController {
     // On portrait mobile screens in home view, zoom slightly closer toward first occupied bay
     // while keeping full room easy to pan so targets are never microscopic!
     const portraitScale = aspect < 0.85 && this.activeViewId === "home" ? 0.78 : 1.0;
-    const halfW = (this.currentOrthoWidth * portraitScale) * 0.5;
-    const halfH = halfW / aspect;
+    const baseHalfW = (this.currentOrthoWidth * portraitScale) * 0.5;
+    // On widescreen displays (> 4:3) in home view, preserve the authored 4:3 vertical room framing
+    // so all four leather wingbacks and the full foreground floor stay comfortably visible.
+    const minHomeHalfH = this.activeViewId === "home" && aspect > 1.3333
+      ? (this.currentOrthoWidth / 1.3333) * 0.5
+      : 0;
+    const halfH = Math.max(baseHalfW / aspect, minHomeHalfH);
+    const halfW = halfH * aspect;
 
     this.orthoCamera.left = -halfW;
     this.orthoCamera.right = halfW;
@@ -815,6 +843,9 @@ export class LibrarySceneController {
         const frameMs = Math.max(0.5, performance.now() - t0);
         this.frameTimes.push(frameMs);
         if (this.frameTimes.length > 30) this.frameTimes.shift();
+        if (this.debugVisible) {
+          this.container.dataset.metrics = JSON.stringify(this.getMetrics());
+        }
         this.needsRender = false;
       }
     };

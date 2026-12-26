@@ -81,7 +81,7 @@ export interface LiveLibraryViewProps {
   presence: RoomPresenceValue;
   browsing: boolean;
   indexView: boolean;
-  onViewChange: (next: "shelf" | "index") => void;
+  onViewChange: (next: "shelf" | "index", options?: { persist?: boolean }) => void;
   headingRef: RefObject<HTMLHeadingElement | null>;
   searchInputRef: RefObject<HTMLInputElement | null>;
   // Filters & sorting
@@ -547,31 +547,27 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       {/* Top HUD Bar */}
       <div className="library-hud-top">
         <div className="library-plaque library-title-card">
+          <h1 ref={headingRef} tabIndex={-1} dir="auto" className="sr-only">
+            {space.name}
+          </h1>
           <div className="library-title-row">
-            <h1 ref={headingRef} tabIndex={-1} dir="auto" className="library-space-name truncate">
-              {space.name}
-            </h1>
+            {activeBayEntry ? (
+              <button
+                type="button"
+                onClick={() => handleFocusBay(activeBayEntry.bay.id, true)}
+                className="library-location-btn text-left font-medium text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                aria-label={`Focus ${activeBayEntry.bay.label}`}
+              >
+                <MapPin size={13} className="shrink-0 text-accent" aria-hidden="true" />
+                <span className="truncate">{activeBayEntry.bay.label}</span>
+              </button>
+            ) : (
+              <span className="text-xs font-medium text-ink">Library overview</span>
+            )}
             <span className="shrink-0 text-xs font-medium text-muted tabular-nums">
               {allBooks ? `${totalBooksCount} ${totalBooksCount === 1 ? "book" : "books"}` : "Loading…"}
             </span>
           </div>
-
-          {activeBayEntry && (
-            <button
-              type="button"
-              onClick={() => handleFocusBay(activeBayEntry.bay.id, true)}
-              className="library-location-btn text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-              aria-label={`Focus ${activeBayEntry.bay.label}`}
-            >
-              <MapPin size={12} className="shrink-0 text-accent" aria-hidden="true" />
-              <span className="truncate">
-                {activeBayEntry.bay.label} ·{" "}
-                {activeBayEntry.bookIds.length === 0
-                  ? "Empty bay"
-                  : `${activeBayEntry.bookIds.length} ${activeBayEntry.bookIds.length === 1 ? "book" : "books"}`}
-              </span>
-            </button>
-          )}
         </div>
 
         <div className="library-actions-cluster">
@@ -640,9 +636,18 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             aria-label="Find a book"
             aria-keyshortcuts="/ Control+k Meta+k"
             aria-pressed={activeSheet === "find"}
-            onClick={() => {
-              setActiveSheet((cur) => (cur === "find" ? null : "find"));
-              requestAnimationFrame(() => searchInputRef.current?.focus());
+            onClick={(event) => {
+              const trigger = event.currentTarget;
+              const opening = activeSheet !== "find";
+              setActiveSheet(opening ? "find" : null);
+              if (opening) {
+                requestAnimationFrame(() => {
+                  const active = document.activeElement;
+                  if (active === document.body || active === trigger) {
+                    searchInputRef.current?.focus();
+                  }
+                });
+              }
             }}
             className="library-plaque library-pill-btn library-desktop-only focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           >
@@ -702,7 +707,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             <Button size="sm" variant="primary" onClick={handleRetryLibrary}>
               <RefreshCw size={13} aria-hidden="true" /> Retry library
             </Button>
-            <Button size="sm" variant="secondary" onClick={() => onViewChange("index")}>
+            <Button size="sm" variant="secondary" onClick={() => onViewChange("index", { persist: false })}>
               <List size={13} aria-hidden="true" /> Open Index
             </Button>
             <Button
