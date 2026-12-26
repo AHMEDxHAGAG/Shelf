@@ -73,7 +73,12 @@ type decision struct {
 	Digest         string `json:"digest"`
 }
 
+var validShelfBay = regexp.MustCompile(`^((rear|upper_r1)_bay_[1-8]|west_bay_[1-4])$`)
+var validShelfRow = regexp.MustCompile(`_r[0-4]$`)
+
 type bookDraft struct {
+	ShelfBayID   *string            `json:"shelf_bay_id,omitempty"`
+	ShelfRowID   *string            `json:"shelf_row_id,omitempty"`
 	Title        string             `json:"title"`
 	Author       string             `json:"author"`
 	Description  nullable[string]   `json:"description"`
@@ -154,6 +159,13 @@ func isbn13Digit(first12 string) int {
 
 func (b *bookDraft) validateMetadata() error {
 	var fields []string
+	if b.ShelfBayID != nil && !validShelfBay.MatchString(*b.ShelfBayID) {
+		fields = append(fields, "shelf_bay_id")
+	}
+	if b.ShelfRowID != nil && (b.ShelfBayID == nil || !validShelfRow.MatchString(*b.ShelfRowID) ||
+		validShelfRow.ReplaceAllString(*b.ShelfRowID, "") != *b.ShelfBayID) {
+		fields = append(fields, "shelf_row_id")
+	}
 	b.normTitle, b.normAuthor = identityKey(b.Title), identityKey(b.Author)
 	if !httpx.ValidText(b.Title, 300) || !httpx.ValidText(b.normTitle, 300) {
 		fields = append(fields, "title")
@@ -317,10 +329,10 @@ func (r routes) create(w http.ResponseWriter, req *http.Request) {
 			slot = id
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO shelf.books
-			(id, space_id, title, author, norm_title, norm_author, description, ol_work_id, cover_id, distinct_slot, created_by)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, id, spaceID, strings.TrimSpace(draft.Title),
+			(id, space_id, title, author, norm_title, norm_author, description, ol_work_id, cover_id, distinct_slot, created_by, shelf_bay_id, shelf_row_id)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, id, spaceID, strings.TrimSpace(draft.Title),
 			strings.TrimSpace(draft.Author), draft.normTitle, draft.normAuthor, draft.Description.value,
-			draft.OLWorkID.value, draft.coverID, slot, auth.Subject(ctx))
+			draft.OLWorkID.value, draft.coverID, slot, auth.Subject(ctx), draft.ShelfBayID, draft.ShelfRowID)
 		if err != nil {
 			return err
 		}

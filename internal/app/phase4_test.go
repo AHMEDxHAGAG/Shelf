@@ -671,3 +671,19 @@ func TestPhase4ProviderAndCoverHooksSharePolicy(t *testing.T) {
 		p.expect(route.method, path+route.suffix, "editor", 204, "")
 	}
 }
+
+func TestShelfPlacementSharedAcrossMembers(t *testing.T) {
+	p := setupPhase4(t)
+	p.profiles("owner", "reader")
+	_, path := p.createSpace("owner")
+	p.joinReader(path, "owner", "reader")
+	body := strings.Replace(draft("Bay book", "", "", "", ""), "{", `{"shelf_bay_id":"rear_bay_4","shelf_row_id":"rear_bay_4_r2",`, 1)
+	p.expect("POST", path+"/books", "owner", 422, strings.Replace(body, "rear_bay_4_r2", "rear_bay_1_r2", 1))
+	p.expect("POST", path+"/books", "owner", 201, body)
+	snapshot := readJSON[struct {
+		Books []books.Card `json:"books"`
+	}](t, p.expect("GET", path+"/shelf", "reader", 200, ""))
+	if len(snapshot.Books) != 1 || snapshot.Books[0].ShelfBayID == nil || *snapshot.Books[0].ShelfBayID != "rear_bay_4" || snapshot.Books[0].ShelfRowID == nil || *snapshot.Books[0].ShelfRowID != "rear_bay_4_r2" {
+		t.Fatalf("missing placement: %+v", snapshot.Books)
+	}
+}

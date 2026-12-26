@@ -736,6 +736,8 @@ function SpaceWorkspace({
     },
   });
   const [findOpenSignal, setFindOpenSignal] = useState(0);
+  const [shelfTarget, setShelfTarget] = useState<import("@/features/library/layout").ShelfTarget>();
+  const [placedBookId, setPlacedBookId] = useState<string>();
   const [roomBook, setRoomBook] = useState<string | null>(null);
   const [lastClosedBookId, setLastClosedBookId] = useState<string | null>(null);
   const studyTimer = useStudyTimer({ enabled: !lostAccess, spaceId: space.id });
@@ -745,6 +747,9 @@ function SpaceWorkspace({
   const canTransferCatalog = canExportCatalog || flags.can_add_books;
 
   const addOpen = !selectedBookId && !modalPanel && routePanel === "add" && flags.can_add_books;
+  useEffect(() => {
+    if (!addOpen) setShelfTarget(undefined);
+  }, [addOpen, space.id]);
   const urlPanel =
     !selectedBookId &&
     routePanel &&
@@ -1591,12 +1596,14 @@ function SpaceWorkspace({
       )}
       {addOpen && !selectedBookId && flags.can_add_books && (
         <AddBookDialog
+          shelfTarget={shelfTarget}
           open
           spaceId={space.id}
           canEditBooks={flags.can_edit_books}
           canTrackProgress={flags.can_track_progress}
           onClose={() => closePanel()}
-          onCreated={() => {
+          onCreated={(book) => {
+            if (shelfTarget) setPlacedBookId(book.id);
             showToast("Book added to shelf");
             afterBookMutation();
           }}
@@ -1892,7 +1899,12 @@ function SpaceWorkspace({
             onToggleSound={onToggleSound}
             onSelectBook={selectBook}
             onBookOpenSound={onBookOpenSound}
-            onOpenAdd={() => openRoutePanel("add")}
+            placedBookId={placedBookId}
+            onPlacementShown={() => setPlacedBookId(undefined)}
+            onOpenAdd={(target) => {
+              setShelfTarget(target);
+              openRoutePanel("add");
+            }}
             onOpenMembers={() => openRoutePanel("members")}
             onOpenInvites={() => openRoutePanel("invites")}
             onOpenTrash={() => openRoutePanel("trash")}

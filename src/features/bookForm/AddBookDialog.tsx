@@ -43,6 +43,7 @@ export interface AddBookCoverPickerHelpers {
 }
 
 export interface AddBookDialogProps {
+  shelfTarget?: import("@/features/library/layout").ShelfTarget;
   open: boolean;
   onClose: () => void;
   spaceId: string;
@@ -109,6 +110,7 @@ function describeMatchField(field: "ol_work_id" | "isbn13" | "ol_edition_id" | "
 }
 
 export function AddBookDialog({
+  shelfTarget,
   open,
   onClose,
   spaceId,
@@ -332,7 +334,11 @@ export function AddBookDialog({
     try {
       const { data } = await api.POST("/spaces/{spaceId}/books", {
         params: { path: { spaceId } },
-        body: draft,
+        body: shelfTarget ? {
+          ...draft,
+          shelf_bay_id: shelfTarget.id,
+          shelf_row_id: shelfTarget.rowId,
+        } : draft,
       });
       if (!data) throw new Error("Could not add book.");
       setConflict(null);
@@ -421,6 +427,7 @@ export function AddBookDialog({
       open={open}
       onClose={mode === "manual" && renderSearchStep && !conflict ? () => setMode("search") : onClose}
       title="Add a book"
+      description={shelfTarget ? `Placing in ${shelfTarget.label}` : undefined}
       size="xl"
       initialFocusRef={mode === "manual" ? titleInputRef : undefined}
       dismissible={!submitting && !pendingEditionBookId}

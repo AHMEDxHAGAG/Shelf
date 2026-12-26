@@ -1958,6 +1958,9 @@ export interface components {
             digest: string;
         };
         BookDraft: {
+            shelf_bay_id?: string | null;
+            /** @description Optional row of the requested bay, e.g. rear_bay_4_r3. */
+            shelf_row_id?: string | null;
             title: components["schemas"]["Metadata"]["title"];
             author: components["schemas"]["Metadata"]["author"];
             description: components["schemas"]["Metadata"]["description"];
@@ -2253,6 +2256,9 @@ export interface components {
             version?: string;
         };
         Card: {
+            shelf_bay_id?: string | null;
+            /** @description Optional row of the requested bay, e.g. rear_bay_4_r3. */
+            shelf_row_id?: string | null;
             /** Format: uuid */
             id: string;
             title: string;
@@ -2266,6 +2272,9 @@ export interface components {
             series_number?: number | null;
         };
         DeletedCard: {
+            shelf_bay_id?: string | null;
+            /** @description Optional row of the requested bay, e.g. rear_bay_4_r3. */
+            shelf_row_id?: string | null;
             /** Format: uuid */
             id: string;
             title: string;
@@ -2282,6 +2291,9 @@ export interface components {
             deleted_by: string;
         };
         Book: {
+            shelf_bay_id?: string | null;
+            /** @description Optional row of the requested bay, e.g. rear_bay_4_r3. */
+            shelf_row_id?: string | null;
             /** Format: uuid */
             id: string;
             title: string;

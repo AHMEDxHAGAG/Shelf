@@ -5215,6 +5215,13 @@ components:
       additionalProperties: false
       required: [title, author, description, ol_work_id, cover_id, edition]
       properties:
+        shelf_bay_id:
+          type: [string, 'null']
+          pattern: '^((rear|upper_r1)_bay_[1-8]|west_bay_[1-4])$'
+        shelf_row_id:
+          description: Optional row of the requested bay, e.g. rear_bay_4_r3.
+          type: [string, 'null']
+          pattern: '^((rear|upper_r1)_bay_[1-8]|west_bay_[1-4])_r[0-4]$'
         title:
           $ref: '#/components/schemas/Metadata/properties/title'
         author:
@@ -5946,6 +5953,13 @@ components:
       additionalProperties: false
       required: [id, title, author, cover, version, readers]
       properties:
+        shelf_bay_id:
+          type: [string, 'null']
+          pattern: '^((rear|upper_r1)_bay_[1-8]|west_bay_[1-4])$'
+        shelf_row_id:
+          description: Optional row of the requested bay, e.g. rear_bay_4_r3.
+          type: [string, 'null']
+          pattern: '^((rear|upper_r1)_bay_[1-8]|west_bay_[1-4])_r[0-4]$'
         id:
           type: string
           format: uuid
@@ -5984,6 +5998,13 @@ components:
       additionalProperties: false
       required: [id, title, author, cover, version, readers, deleted_at, deleted_by]
       properties:
+        shelf_bay_id:
+          type: [string, 'null']
+          pattern: '^((rear|upper_r1)_bay_[1-8]|west_bay_[1-4])$'
+        shelf_row_id:
+          description: Optional row of the requested bay, e.g. rear_bay_4_r3.
+          type: [string, 'null']
+          pattern: '^((rear|upper_r1)_bay_[1-8]|west_bay_[1-4])_r[0-4]$'
         id:
           type: string
           format: uuid
@@ -6029,6 +6050,13 @@ components:
       additionalProperties: false
       required: [id, title, author, cover, version, readers, description, ol_work_id, editions]
       properties:
+        shelf_bay_id:
+          type: [string, 'null']
+          pattern: '^((rear|upper_r1)_bay_[1-8]|west_bay_[1-4])$'
+        shelf_row_id:
+          description: Optional row of the requested bay, e.g. rear_bay_4_r3.
+          type: [string, 'null']
+          pattern: '^((rear|upper_r1)_bay_[1-8]|west_bay_[1-4])_r[0-4]$'
         id:
           type: string
           format: uuid

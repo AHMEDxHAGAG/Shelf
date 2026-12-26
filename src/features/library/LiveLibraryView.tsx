@@ -139,7 +139,9 @@ export interface LiveLibraryViewProps {
     resumeTarget?: { bookId: string; chapterId: string | null } | null,
   ) => void;
   onBookOpenSound: () => void;
-  onOpenAdd: () => void;
+  onOpenAdd: (target?: import("./layout").ShelfTarget) => void;
+  placedBookId?: string;
+  onPlacementShown?: () => void;
   onOpenMembers: () => void;
   onOpenInvites: () => void;
   onOpenTrash: () => void;
@@ -394,6 +396,11 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     return bayOccupancy.find((b) => b.bay.id === targetId) ?? primaryOccupiedBay ?? null;
   }, [bayOccupancy, focusedBayId, primaryOccupiedBay]);
 
+  function openAdd() {
+    const bay = activeBayEntry?.bay;
+    onOpenAdd(bay && bay.id === focusedBayId ? { id: bay.id, label: bay.label } : undefined);
+  }
+
   const cardsById = useMemo(() => {
     const map = new Map<string, Card>();
     for (const c of allBooks ?? []) map.set(c.id, c);
@@ -502,6 +509,13 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     },
     [layout],
   );
+
+  // The creation response can arrive before the refreshed shelf snapshot.
+  useEffect(() => {
+    if (!browsing || !props.placedBookId || !layout?.byBookId.has(props.placedBookId)) return;
+    handleLocateBook(props.placedBookId);
+    props.onPlacementShown?.();
+  }, [browsing, layout, props.placedBookId, props.onPlacementShown, handleLocateBook]);
 
   const handleLocateReader = useCallback((userId: string) => {
     setSelectedReaderId(userId);
@@ -774,7 +788,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               size="sm"
               variant="primary"
               aria-label="Add Book"
-              onClick={onOpenAdd}
+              onClick={openAdd}
               className="library-desktop-only min-h-[2.35rem] rounded-[0.65rem] px-3 text-xs font-semibold shadow-md"
             >
               <Plus size={14} aria-hidden="true" />
@@ -967,7 +981,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             No books yet in {space.name}. {canAddBooks ? "Add your first volume to place it on North Stacks · Bay 1." : "Books added by members will appear on the shelves."}
           </p>
           {canAddBooks && (
-            <Button size="sm" variant="primary" onClick={onOpenAdd}>
+            <Button size="sm" variant="primary" onClick={openAdd}>
               <Plus size={14} aria-hidden="true" /> Add first book
             </Button>
           )}
@@ -1042,7 +1056,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   <div className="rounded-xl border border-dashed border-line bg-canvas/55 p-4 text-center space-y-2.5">
                     <p className="font-serif text-sm text-ink">This bay is open for new volumes</p>
                     {canAddBooks && (
-                      <Button size="sm" variant="primary" onClick={onOpenAdd}>
+                      <Button size="sm" variant="primary" onClick={openAdd}>
                         <Plus size={14} aria-hidden="true" /> Add volume
                       </Button>
                     )}
@@ -1256,7 +1270,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                       </Button>
                     ) : (
                       canAddBooks && (
-                        <Button size="sm" variant="primary" onClick={onOpenAdd}>
+                        <Button size="sm" variant="primary" onClick={openAdd}>
                           <Plus size={14} aria-hidden="true" /> Add book
                         </Button>
                       )
@@ -1695,7 +1709,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           {canAddBooks ? (
             <button
               type="button"
-              onClick={onOpenAdd}
+              onClick={openAdd}
               className="library-mobile-dock-btn text-accent"
             >
               <Plus size={17} aria-hidden="true" />

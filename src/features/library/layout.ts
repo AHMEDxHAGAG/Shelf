@@ -63,6 +63,12 @@ export interface LibraryCatalogLayout {
   getBayOccupancy: (section: number) => BayOccupancy[];
 }
 
+export interface ShelfTarget {
+  id: string;
+  label: string;
+  rowId?: string;
+}
+
 interface RowSlotTemplate {
   bay: ShelfBayManifest;
   bayIndex: number;
@@ -89,7 +95,7 @@ function makeAddressKey(section: number, rowId: string, slotIndex: number): stri
  * Deterministic, pure catalog-to-shelf layout engine.
  * - Accepts the full authorized catalog in canonical order (creation time + ID from snapshot).
  * - Never depends on active filters, local sorting, online presence, edits, or arrival order.
- * - Appending a book never moves earlier volumes.
+ * - Explicit row and bay requests take priority over automatic placement.
  * - Overflow beyond a full room cleanly wraps into numbered stack sections (0, 1, 2...).
  */
 export function buildLibraryCatalogLayout(
@@ -132,9 +138,48 @@ export function buildLibraryCatalogLayout(
   const byBookId = new Map<string, BookPlacement>();
   const byAddress = new Map<string, BookPlacement>();
 
-  for (let idx = 0; idx < books.length; idx += 1) {
-    const card = books[idx]!;
+  // Reserve exact rows before bay-only requests. Resolve overflow only after
+  // every bay has had first choice of its own slots, then fill gaps in order.
+  const assigned = new Map<string, number>();
+  const taken = new Set<number>();
+  const reserve = (card: Card, slot: number) => {
+    assigned.set(card.id, slot);
+    taken.add(slot);
+  };
+  const bays = new Map<string, number[]>();
+  templates.forEach((template, index) => {
+    const slots = bays.get(template.bay.id) ?? [];
+    slots.push(index);
+    bays.set(template.bay.id, slots);
+  });
+  const requested = books.filter(card => card.shelf_bay_id && bays.has(card.shelf_bay_id));
+  for (const exact of [true, false]) {
+    for (const card of requested) {
+      if (assigned.has(card.id) || (exact && !card.shelf_row_id)) continue;
+      const slot = bays.get(card.shelf_bay_id!)!.find(i =>
+        !taken.has(i) && (!exact || templates[i]!.row.id === card.shelf_row_id));
+      if (slot !== undefined) reserve(card, slot);
+    }
+  }
+  const overflowCursor = new Map<string, number>();
+  for (const card of requested) {
+    if (assigned.has(card.id)) continue;
+    const bay = card.shelf_bay_id!;
+    const start = bays.get(bay)![0]!;
+    let cursor = overflowCursor.get(bay) ?? start;
+    // Wrap once inside this section before allocating a new section.
+    while (taken.has(cursor % slotsPerSection)) {
+      cursor++;
+      if (cursor >= start + slotsPerSection) break;
+    }
+    if (cursor < start + slotsPerSection) reserve(card, cursor % slotsPerSection);
+    overflowCursor.set(bay, cursor);
+  }
+  let free = 0;
+  for (const card of books) {
     if (byBookId.has(card.id)) continue;
+    while (taken.has(free)) free++;
+    const idx = assigned.get(card.id) ?? free++;
 
     const section = Math.floor(idx / slotsPerSection);
     const localIdx = idx % slotsPerSection;
@@ -223,6 +268,7 @@ export function buildLibraryCatalogLayout(
     byAddress.set(addressKey, placement);
   }
 
+  placements.sort((a, b) => a.address.globalSlot - b.address.globalSlot);
   const sectionsCount = Math.max(1, Math.ceil(placements.length / slotsPerSection));
   const firstOccupiedBayId = placements[0]?.address.bayId ?? orderedBays[0]?.id ?? null;
 

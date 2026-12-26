@@ -74,6 +74,19 @@ describe("Room manifest validation", () => {
 });
 
 describe("buildLibraryCatalogLayout", () => {
+  it("reserves rows, spills to the next bay and keeps automatic slots unique", () => {
+    const bay = realManifest.bays.find(b => b.id === "rear_bay_4")!;
+    const capacity = bay.rows.reduce((n, row) => n + row.nominal_capacity, 0);
+    const targeted = Array.from({ length: capacity }, (_, i) => ({
+      ...makeCard("target-" + i, "Volume"), shelf_bay_id: bay.id,
+    }));
+    const reserved = { ...makeCard("explicit", "Pinned"), shelf_bay_id: bay.id, shelf_row_id: bay.rows[0]!.id };
+    const layout = buildLibraryCatalogLayout([makeCard("legacy", "Legacy"), ...targeted, reserved], realManifest);
+    expect(layout.byBookId.get("explicit")?.address).toMatchObject({ rowId: reserved.shelf_row_id, slotIndex: 0 });
+    expect(layout.byBookId.get("legacy")?.address.bayId).toBe("rear_bay_1");
+    expect(layout.byBookId.get("target-" + (capacity - 1))?.address.bayId).toBe("rear_bay_5");
+    expect(layout.byAddress.size).toBe(capacity + 2);
+  });
   it("handles 0, 1, 2 books cleanly starting in the first lit lower bay at eye level", () => {
     const empty = buildLibraryCatalogLayout([], realManifest);
     expect(empty.totalBooks).toBe(0);
@@ -226,6 +239,7 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     const startManualReading = vi.fn();
     const stopManualReading = vi.fn();
     const onSelectBook = vi.fn();
+    const openAdd = vi.fn();
     const books = [makeCard("b1", "The Left Hand of Darkness", "Ursula K. Le Guin"), makeCard("b2", "Ficciones", "Jorge Luis Borges")];
 
     function Workspace({ catalog }: { catalog: Card[] }) {
@@ -302,7 +316,7 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
           onToggleSound={vi.fn()}
           onSelectBook={onSelectBook}
           onBookOpenSound={vi.fn()}
-          onOpenAdd={vi.fn()}
+          onOpenAdd={openAdd}
           onOpenMembers={vi.fn()}
           onOpenInvites={vi.fn()}
           onOpenTrash={vi.fn()}
@@ -332,6 +346,8 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     fireEvent.click(screen.getByText("Return from book"));
     fireEvent.click(focusFirst);
     fireEvent.click(screen.getByRole("button", { name: /Next bay/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Add volume" }));
+    expect(openAdd).toHaveBeenCalledWith({ id: "rear_bay_2", label: "North Stacks · Bay 2" });
     view.rerender(<Workspace catalog={[...books, makeCard("b3", "Remote addition")]} />);
     expect(screen.getByRole("button", { name: /Focus North Stacks.*Bay 2/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Home" }));
