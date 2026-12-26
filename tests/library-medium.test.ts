@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { CarriedBook } from "@/features/library/carriedBook";
 import { roomLoader } from "@/features/library/roomLoader";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -239,4 +240,21 @@ it("anchors pinch zoom on the touched book, recovers from a third finger and nev
   controller["handlePointerDown"](finger(4, 90));
   controller["handlePointerUp"](finger(4, 90));
   expect(handleTap).toHaveBeenCalledOnce();
+});
+
+it("uses the last held cover position when sitting hides the walking camera", () => {
+  const camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.05, 4);
+  const viewport = { left: 0, top: 48, width: 1280, height: 720 } as DOMRect;
+  const held = new CarriedBook(true);
+  held.setCover(buildLibraryCatalogLayout([card], manifest).placements[0]!, () => {});
+  expect(held.coverRect(camera, viewport)).toBeNull();
+  held.placeInView(camera.aspect, -0.21);
+  const walking = held.coverRect(camera, viewport);
+  expect(walking?.width).toBeGreaterThan(0);
+  expect(walking?.left).toBeGreaterThan(viewport.width / 2);
+  held.visible = false;
+  expect(held.coverRect(camera, viewport)).toEqual(walking);
+  held.setCover(undefined, () => {});
+  expect(held.coverRect(camera, viewport)).toBeNull();
+  held.dispose();
 });

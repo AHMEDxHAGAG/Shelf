@@ -776,6 +776,8 @@ describe("BookLaunchOverlay FLIP target waiting and responsive fallbacks (#18)",
         <BookLaunchOverlay origin={{ ...makeOrigin(), fromHands: true }} reducedMotion={false} onDone={done} />,
       );
       act(() => vi.advanceTimersByTime(250));
+      expect(done).not.toHaveBeenCalled();
+      act(() => vi.advanceTimersByTime(1000));
       expect(done).toHaveBeenCalledOnce();
       expect(container.firstElementChild).toBeNull();
     } finally {

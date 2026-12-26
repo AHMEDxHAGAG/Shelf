@@ -58,7 +58,9 @@ export class CarriedBook extends THREE.Group {
   }
 
   coverRect(camera: THREE.Camera, viewport: DOMRect) {
-    if (!this.visible || !this.artwork.visible || !viewport.width || !viewport.height) return null;
+    // The sitting camera may have already hidden the group. Project its last
+    // walking pose until the cover is released, even on a slow render frame.
+    if (!this.artwork.visible || this.position.z >= 0 || !viewport.width || !viewport.height) return null;
     this.artwork.updateWorldMatrix(true, false);
     const bounds = new THREE.Box2();
     for (const x of [-.5, .5]) for (const y of [-.5, .5]) {

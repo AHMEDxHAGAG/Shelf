@@ -137,7 +137,9 @@ export function BookLaunchOverlay({ origin, reducedMotion, onDone }: BookLaunchO
       cleanup();
       onDone();
     };
-    const deadline = performance.now() + TARGET_WAIT_CAP_MS;
+    // Opening a desk for the first time loads the details chunk and book data.
+    const wait = origin.fromHands ? 1200 : TARGET_WAIT_CAP_MS;
+    const deadline = performance.now() + wait;
     const tick = () => {
       if (settled) return;
       if (check()) return;
@@ -149,7 +151,7 @@ export function BookLaunchOverlay({ origin, reducedMotion, onDone }: BookLaunchO
     };
     rafId = window.requestAnimationFrame(tick);
 
-    timerId = window.setTimeout(finishWaiting, TARGET_WAIT_CAP_MS);
+    timerId = window.setTimeout(finishWaiting, wait);
 
     return () => {
       settled = true;
