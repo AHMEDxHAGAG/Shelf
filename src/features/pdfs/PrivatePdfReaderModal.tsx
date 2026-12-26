@@ -1157,35 +1157,35 @@ export default function PrivatePdfReaderModal({
     };
   }, []);
 
-  // Warm walnut-espresso chrome unified with the seated 3D library reading desk.
+  // Warm walnut-espresso smoked-glass chrome unified with the seated 3D library reading desk.
   const chrome = {
-    shell: "bg-[#1b1916] text-[#f5efe6]",
-    bar: "border-white/10 bg-[#1b1916]/88 backdrop-blur-md",
-    muted: "text-white/60",
-    subtle: "text-white/50",
-    divider: "bg-white/12",
-    btnIdle: "text-white/65 hover:bg-white/10 hover:text-white",
-    btnActive: "bg-white/18 text-white ring-1 ring-white/20",
-    btnAccent: "bg-amber-200/20 text-amber-100 ring-1 ring-amber-200/35",
-    btnText: "text-white/85 hover:bg-white/10 hover:text-white",
+    shell: "bg-[#1a130e] text-[#f5efe6]",
+    bar: "border-[rgba(245,222,184,0.14)] bg-[#19130f]/78 backdrop-blur-xl",
+    muted: "text-[#d5cab9]/75",
+    subtle: "text-[#c7b9a4]/60",
+    divider: "bg-[rgba(245,222,184,0.16)]",
+    btnIdle: "text-[#e9dfd0]/75 hover:bg-amber-100/10 hover:text-[#faf4ea]",
+    btnActive: "bg-amber-100/18 text-[#faf4ea] ring-1 ring-amber-200/25",
+    btnAccent: "bg-amber-200/20 text-amber-100 ring-1 ring-amber-200/38",
+    btnText: "text-[#f2e9dc]/88 hover:bg-amber-100/10 hover:text-white",
     swatchIdle: "border-white/30",
     swatchActive: "scale-110 border-white",
-    popover: "border-white/12 bg-[#23201c]/95 text-[#f5efe6] shadow-2xl",
-    popoverLabel: "text-white/50",
-    popoverChipIdle: "bg-white/6 text-white/75 hover:bg-white/12",
+    popover: "border-[rgba(245,222,184,0.16)] bg-[#1e1712]/88 text-[#f5efe6] shadow-[0_24px_56px_-14px_rgba(0,0,0,0.72)]",
+    popoverLabel: "text-[#d5cab9]/65",
+    popoverChipIdle: "bg-white/6 text-[#e9dfd0]/80 hover:bg-amber-100/12",
     popoverChipActive: "bg-amber-200/20 font-medium text-amber-100 ring-1 ring-amber-200/40",
-    swatchRingOffset: "ring-white ring-offset-2 ring-offset-[#23201c]",
+    swatchRingOffset: "ring-white ring-offset-2 ring-offset-[#1e1712]",
     swatchRingIdle: "ring-1 ring-white/25 hover:scale-110",
     slider: "accent-amber-200",
-    hint: "border border-white/10 bg-[#1b1916]/60 text-white/75 backdrop-blur-sm",
-    loadingOverlay: "bg-[#1b1916]/85 text-white/75",
-    sidePanel: "border-white/10 bg-[#211e1a] text-[#f5efe6]",
-    sideHeading: "text-white",
-    input: "border-white/15 bg-black/25 text-white placeholder:text-white/45 focus:border-amber-200/60 focus:outline-none",
-    listItemIdle: "bg-black/20 text-white/75 hover:bg-white/10",
-    listItemActive: "bg-white/15 text-white",
+    hint: "border border-[rgba(245,222,184,0.14)] bg-[#19130f]/68 text-[#f2e9dc]/80 backdrop-blur-md",
+    loadingOverlay: "bg-[#1a130e]/82 text-[#e9dfd0]/80",
+    sidePanel: "border-[rgba(245,222,184,0.14)] bg-[#1c1611]/92 text-[#f5efe6] backdrop-blur-xl",
+    sideHeading: "text-[#faf4ea]",
+    input: "border-[rgba(245,222,184,0.18)] bg-black/25 text-white placeholder:text-white/45 focus:border-amber-200/60 focus:outline-none",
+    listItemIdle: "bg-black/20 text-[#e9dfd0]/80 hover:bg-amber-100/10",
+    listItemActive: "bg-amber-100/15 text-white",
     matchPage: "text-amber-200",
-    outlineBtn: "text-white/80 hover:bg-white/10",
+    outlineBtn: "text-[#f2e9dc]/85 hover:bg-amber-100/10",
     statusChip: "bg-amber-950/85 text-amber-100 border border-amber-400/30",
     linkHover: "underline hover:text-white",
     bannerWarn: "border-amber-400/35 bg-amber-950/60 text-amber-100",
@@ -1482,9 +1482,12 @@ export default function PrivatePdfReaderModal({
             disabled={closingFlush}
             onClick={() => requestClose()}
             aria-label="Close reader"
-            className={`rounded-lg p-1.5 transition disabled:opacity-40 ${chrome.btnText}`}
+            title="Return to reading desk"
+            className={`inline-flex items-center gap-1.5 rounded-lg border border-[rgba(245,222,184,0.16)] bg-amber-100/8 px-2 py-1 text-xs font-medium transition disabled:opacity-40 ${chrome.btnText}`}
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <X className="h-3.5 w-3.5 sm:hidden" aria-hidden="true" />
+            <ChevronLeft className="hidden h-3.5 w-3.5 sm:block" aria-hidden="true" />
+            <span className="hidden sm:inline">Desk</span>
           </button>
         </div>
       </header>
@@ -1504,7 +1507,7 @@ export default function PrivatePdfReaderModal({
                 className="h-full w-full touch-none"
               />
               {!loading && hintVisible ? (
-                <div className={`pointer-events-none pointer-coarse:hidden max-w-[95%] truncate absolute bottom-16 left-1/2 -translate-x-1/2 rounded-full px-3 py-1 text-[11px] whitespace-nowrap ${chrome.hint}`}>
+                <div className={`pointer-events-none pointer-coarse:hidden max-w-[95%] truncate absolute top-3 left-1/2 -translate-x-1/2 rounded-full px-3.5 py-1 text-[11px] whitespace-nowrap ${chrome.hint}`}>
                   {tool !== "read"
                     ? "Drag on page to mark · Shift+drag to tilt · Scroll to zoom · Press 0 to reset"
                     : "Drag corners to turn · Shift+drag to tilt · Scroll or double-click to zoom · Press 0 to reset"}

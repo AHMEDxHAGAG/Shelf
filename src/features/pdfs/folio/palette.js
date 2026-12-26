@@ -8,6 +8,7 @@ import { themePalette } from './textures.js';
 /** What a wall can be painted: plaster, black, or the colour of the book you are at (its cloth, deepened). */
 export const WALLS = [
   { key: 'light', label: 'Plaster', bg: '#e6e3db', fg: '#1a1917' },
+  { key: 'desk', label: 'Library desk', bg: '#7d5b3c', fg: '#f5efe6' },
   { key: 'dark', label: 'Black', bg: '#000000', fg: '#f4f4f0' },
   { key: 'color', label: 'The colour of the book', bg: null },
 ];

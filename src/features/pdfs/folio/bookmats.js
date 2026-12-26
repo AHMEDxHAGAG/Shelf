@@ -924,7 +924,13 @@ void main() {
   float soft = shadeOf(vP.xy, -keyDir.xy / keyDir.z * up, 5.5);
   // (the window's light is a little warm, the room's a little cool: together the wall's own colour)
   vec3 day = (vec3(0.48, 0.5, 0.526) * gets.x * domeK * (1.0 - 0.16 * soft) + vec3(0.52, 0.5, 0.474) * gets.w * s.x * nearer(vP * 1.5) * keyK * (1.0 - 0.42 * soft)) * ring;
-  vec3 want = folioEase(mix(paint * (day + lamps), vec3(0.03, 0.027, 0.023) * lamps, black));
+  // Subtle warm walnut wood-grain variation when painting the library reading desk
+  float isWood = smoothstep(0.05, 0.18, paint.r - paint.b) * (1.0 - black);
+  float grainWave = sin(vP.y * 1.65 + sin(vP.x * 0.18) * 2.2) * 0.5 + 0.5;
+  float fineGrain = sin(vP.y * 6.8 + cos(vP.x * 0.42 + vP.y * 0.3) * 1.4) * 0.5 + 0.5;
+  float woodTone = mix(1.0, 0.91 + 0.09 * grainWave + 0.04 * fineGrain, isWood);
+  vec3 deskPaint = paint * woodTone;
+  vec3 want = folioEase(mix(deskPaint * (day + lamps), vec3(0.03, 0.027, 0.023) * lamps, black));
   want = mix(want * 12.92, 1.055 * pow(max(want, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, want));
   vec3 r = mix(vec3(1.0), want / max(under, vec3(1e-3)), step(1e-3, under));
   float m = min(1.0, min(r.r, min(r.g, r.b)));

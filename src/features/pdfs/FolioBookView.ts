@@ -1195,9 +1195,9 @@ export class FolioBookView {
             : preset === "rain"
               ? 0.52
               : preset === "lamp"
-                ? 0.28
-                : 0.2;
-      this.app.palette.set("light", this.look, immediate);
+                ? 0.34
+                : 0.24;
+      this.app.palette.set(preset === "lamp" ? "desk" : "light", this.look, immediate);
     }
 
     l.at = 1;
