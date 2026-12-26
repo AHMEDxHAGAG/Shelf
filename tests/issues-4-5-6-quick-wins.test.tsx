@@ -237,6 +237,9 @@ describe("Issue #4 — quick progress filters and active filter empty state", ()
 
     // Open Find sheet in Library view to access quick progress filters
     fireEvent.click(screen.getByRole("button", { name: "Find a book" }));
+    // The header can appear while the first shelf request is still in flight.
+    const results = await screen.findByRole("list", { name: "Matching books" });
+    expect(within(results).getAllByRole("listitem")).toHaveLength(3);
     const group = screen.getByRole("group", { name: "My reading progress" });
     const allBtn = within(group).getByRole("button", { name: /All/ });
     const inProgressBtn = within(group).getByRole("button", { name: /In progress/ });
