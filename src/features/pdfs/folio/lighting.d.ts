@@ -1,4 +1,5 @@
   export class Lighting {
+    dispose(): void;
     at: number;
     evening: import("three").Color;
     pagesRead: number;

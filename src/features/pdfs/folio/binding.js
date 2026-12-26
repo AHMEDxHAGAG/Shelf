@@ -54,13 +54,14 @@ for (const [k, B] of Object.entries(BINDINGS)) maps[k] = { map: { value: LEVEL }
 export const bindingMaps = (look) => maps[bindingKind(look)];
 
 /** Load the surfaces and work out their slopes; `ready` when each is there. */
-export async function loadBindings(renderer, ready) {
+export async function loadBindings(renderer, ready, signal) {
   const cam = new THREE.Camera();
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
   quad.frustumCulled = false;
   await Promise.all(
     Object.entries(BINDINGS).map(async ([k, B]) => {
       const src = await new THREE.TextureLoader().loadAsync(`/folio/assets/bindings/${k}.webp`).catch(() => null);
+      if (signal.aborted) return src?.dispose();
       if (!src) return; // (they stay smooth)
       src.minFilter = src.magFilter = THREE.NearestFilter;
       src.generateMipmaps = false;
@@ -88,9 +89,14 @@ void main() {
       quad.material.dispose();
       src.dispose();
       maps[k].map.value = to.texture;
+      signal.addEventListener('abort', () => {
+        if (maps[k].map.value === to.texture) maps[k].map.value = LEVEL;
+        to.dispose();
+      }, { once: true });
       if (ready) ready();
     }),
   );
+  quad.geometry.dispose();
 }
 
 // ------------------------------------------------------------------ the shader

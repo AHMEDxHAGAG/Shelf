@@ -466,6 +466,18 @@ export class Years {
   }
 
   /** The clouds everything here is made from. */
+  dispose() {
+    if (scuffs.value === this.scuffed?.texture) scuffs.value = CLEAN;
+    this.scuffed?.dispose();
+    this.clouds.dispose();
+    this.stain.dispose();
+    this.shape.dispose();
+    for (const sheet of this.sheets.splice(0)) {
+      sheet.stain.dispose();
+      sheet.bend.dispose();
+    }
+  }
+
   prepare() {
     if (this.fresh) return;
     const m = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: CLOUDS, depthTest: false, depthWrite: false });

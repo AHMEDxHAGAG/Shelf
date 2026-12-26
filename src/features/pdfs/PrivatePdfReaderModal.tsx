@@ -329,16 +329,15 @@ export default function PrivatePdfReaderModal({
   const [syncError, setSyncError] = useState<string | null>(null);
   const [sceneReady, setSceneReady] = useState(0);
 
-  // Report live reading state to Shelf's 3D room ONLY while the private PDF is successfully displayed.
+  // Suspend the room throughout loading, reading and recovery.
   const onReaderActiveChangeRef = useRef(onReaderActiveChange);
   onReaderActiveChangeRef.current = onReaderActiveChange;
   useEffect(() => {
-    const active = !loading && !error;
-    onReaderActiveChangeRef.current?.(active);
+    onReaderActiveChangeRef.current?.(true);
     return () => {
       onReaderActiveChangeRef.current?.(false);
     };
-  }, [loading, error]);
+  }, []);
 
   // Side panels
   const [panel, setPanel] = useState<SidePanel>("none");

@@ -47,6 +47,7 @@ void main() {
 export class Beams {
   constructor(app) {
     this.app = app;
+    this.targets = [];
     this.layers = {}; // light id → its layers' texture, or 'loading'
     this.target = new THREE.WebGLRenderTarget(512, 512, { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     this.cam = new THREE.Camera();
@@ -74,7 +75,16 @@ export class Beams {
   }
 
   /** The graphics were reset: what was drawn is gone. */
+  dispose() {
+    this.disposed = true;
+    this.restore();
+    if (roomLight.beamT.value === this.target.texture) roomLight.beamT.value = null;
+    this.target.dispose();
+    this.quad.geometry.dispose();
+  }
+
   restore() {
+    for (const target of this.targets.splice(0)) target.dispose();
     this.layers = {};
     for (const m of Object.values(this.mats)) m.dispose();
     this.mats = {};
@@ -93,6 +103,7 @@ export class Beams {
   async load(renderer, id) {
     this.layers[id] = 'loading';
     const src = await new THREE.TextureLoader().loadAsync(`/folio/assets/light/${id}.webp`).catch(() => null);
+    if (this.disposed) return src?.dispose();
     if (!src) return; // (no light through it, then: the room's own is left)
     src.minFilter = src.magFilter = THREE.NearestFilter;
     src.generateMipmaps = false;
@@ -105,6 +116,7 @@ export class Beams {
       depthTest: false,
       depthWrite: false,
     });
+    this.targets.push(to);
     this.draw(renderer, m, to);
     m.dispose();
     src.dispose();

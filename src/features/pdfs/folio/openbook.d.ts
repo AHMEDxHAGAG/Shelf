@@ -1,4 +1,5 @@
 export class OpenBook {
+    dispose(): void;
   mats: Record<string, import("three").ShaderMaterial>;
   group: import("three").Group;
   rest: { key: string };

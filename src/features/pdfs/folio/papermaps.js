@@ -156,7 +156,19 @@ export class PaperMaps {
     this.pass(COCKLE, {}, this.cockle);
   }
 
+  dispose() {
+    this.disposed = true;
+    this.pictures.clear();
+    this.skin.value?.dispose();
+    this.years.dispose();
+    this.quad.geometry.dispose();
+    this.near.dispose();
+    this.far.dispose();
+    this.cockle.dispose();
+  }
+
   make(type, img) {
+    if (this.disposed) return;
     const src = new THREE.Texture(img);
     src.flipY = false;
     src.generateMipmaps = false;

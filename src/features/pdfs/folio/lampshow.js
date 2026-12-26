@@ -335,6 +335,7 @@ class Card {
     new THREE.TextureLoader()
       .loadAsync(`/folio/assets/light/${this.name}.webp`)
       .then((t) => {
+        if (this.disposed) return t.dispose();
         t.colorSpace = THREE.SRGBColorSpace;
         t.anisotropy = 4;
         this.map = this.u.map.value = t;
@@ -389,8 +390,12 @@ class Card {
   }
 
   dispose() {
+    this.disposed = true;
     if (this.map && this.map.dispose) this.map.dispose();
-    this.group.traverse((o) => o.geometry && o.geometry.dispose());
+    this.group.traverse((o) => {
+      o.geometry?.dispose();
+      o.material?.dispose();
+    });
   }
 }
 
@@ -409,6 +414,12 @@ export class LampShow {
     this.app = app;
     this.group = new THREE.Group();
     this.cards = {};
+  }
+
+  dispose() {
+    for (const card of Object.values(this.cards)) card.dispose();
+    this.cards = {};
+    this.group.clear();
   }
 
   card(id, view) {

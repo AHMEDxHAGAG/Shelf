@@ -129,7 +129,7 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
 
     useEffect(() => {
       controllerRef.current?.setPaused(props.paused);
-    }, [props.paused]);
+    }, [props.paused, props.manifest]);
 
     useEffect(() => {
       controllerRef.current?.setReducedMotion(props.reducedMotion);

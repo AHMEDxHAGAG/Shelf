@@ -62,12 +62,18 @@ export class Lighting {
     this.evening = new THREE.Color(1, 1, 1); // what's left of the day's light on the walls
     this.beams = new Beams(app);
     this.load();
-    document.addEventListener('visibilitychange', () => {
+    this.visibilityChanged = () => {
       // a sitting keeps time while the app is in the background
       const c = this.sources.candle;
       if (document.hidden) this.hiddenAt = performance.now();
       else if (this.hiddenAt && c && c.isBurning) c.elapsed += (performance.now() - this.hiddenAt) / 1000;
-    });
+    };
+    document.addEventListener('visibilitychange', this.visibilityChanged);
+  }
+
+  dispose() {
+    document.removeEventListener('visibilitychange', this.visibilityChanged);
+    this.beams.dispose();
   }
 
   load() {

@@ -579,7 +579,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             roster={presence.roster}
             membersById={membersById}
             focusedBookId={focusedBookId}
-            paused={!browsing}
+            paused={!browsing || presence.pdfReading}
             reducedMotion={reducedMotion}
             debugVisible={debugVisible}
             bottomInsetPx={sheetHeightPx}

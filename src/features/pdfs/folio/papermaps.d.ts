@@ -1,4 +1,5 @@
   export class PaperMaps {
+    dispose(): void;
     u: Record<string, { value: unknown }>;
     years: {
       scuff(): void;

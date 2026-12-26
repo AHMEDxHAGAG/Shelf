@@ -377,6 +377,7 @@ export class FolioBookView {
   private dirty = 8;
   private lastTime = 0;
   private disposed = false;
+  private lifetime = new AbortController();
 
   // Native 3D ink / pencil / highlighter / eraser overlays fed directly into Folio's
   // `written()` paper-fibre shader (inkFront / inkBack) — mirrors folio/js/ink.js & gestures.js.
@@ -583,7 +584,12 @@ export class FolioBookView {
 
     void loadBindings(renderer, () => {
       if (!this.disposed) this.invalidate();
-    });
+    }, this.lifetime.signal);
+    renderer.domElement.addEventListener("webglcontextlost", (event) => {
+      event.preventDefault();
+      this.dispose();
+      opts.onWebGLUnavailable?.();
+    }, { signal: this.lifetime.signal });
     void paper.use("wove");
 
     this.container.innerHTML = "";
@@ -2208,6 +2214,8 @@ export class FolioBookView {
     this.disposed = true;
     this.active = false;
     window.cancelAnimationFrame(this.rafId);
+    this.lifetime.abort();
+    this.doc = null;
     this.unbindEvents();
     this.renderQueue = [];
     this.clearInkLayers();
@@ -2223,9 +2231,15 @@ export class FolioBookView {
     this.placeholder.dispose();
     this.blankPaper.dispose();
     this.edges.dispose();
-    this.paper.near.dispose();
-    this.paper.far.dispose();
-    this.paper.cockle.dispose();
+    this.model.dispose();
+    this.lamps.dispose();
+    this.app.lighting.dispose();
+    this.paper.dispose();
+    for (const { mesh } of this.pool.splice(0)) {
+      mesh.removeFromParent();
+      mesh.geometry.dispose();
+      for (const material of [mesh.material].flat()) material.dispose();
+    }
     this.model.group.traverse((obj: THREE.Object3D) => {
       if (obj instanceof THREE.Mesh && !obj.userData?.flag) {
         obj.geometry?.dispose();
