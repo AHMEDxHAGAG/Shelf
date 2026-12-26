@@ -16,9 +16,9 @@ import (
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/books"
 	"github.com/AHMEDxHAGAG/Shelf/internal/covers"
+	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/discussions"
 	"github.com/AHMEDxHAGAG/Shelf/internal/goals"
-	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/AHMEDxHAGAG/Shelf/internal/invites"
 	"github.com/AHMEDxHAGAG/Shelf/internal/pdfs"
@@ -46,6 +46,7 @@ type RateLimitConfig struct {
 	ProviderSearch httpx.RateLimitRule
 	HeavyMutation  httpx.RateLimitRule
 	Presence       httpx.RateLimitRule
+	PresenceIP     httpx.RateLimitRule
 }
 
 func DefaultRateLimitConfig() RateLimitConfig {
@@ -58,6 +59,7 @@ func DefaultRateLimitConfig() RateLimitConfig {
 		ProviderSearch: httpx.RateLimitRule{Name: "provider_search", Limit: 60, Window: time.Minute},
 		HeavyMutation:  httpx.RateLimitRule{Name: "heavy_mutation", Limit: 60, Window: time.Minute},
 		Presence:       httpx.RateLimitRule{Name: "presence", Limit: 180, Window: time.Minute},
+		PresenceIP:     httpx.RateLimitRule{Name: "presence_ip", Limit: 6000, Window: time.Minute},
 	}
 }
 
@@ -236,7 +238,7 @@ func isHeavyMutation(method, p string) bool {
 func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerifier, handlers Handlers) http.Handler {
 	publicAPI := publicRoutes(database)
 	api := protectedRoutes(database, proxy, handlers)
-	protected := auth.Authenticate(verifier, api)
+
 	rlConfig := DefaultRateLimitConfig()
 	if handlers.RateLimits != nil {
 		rlConfig = *handlers.RateLimits
@@ -245,6 +247,7 @@ func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerif
 	if limiter == nil {
 		limiter = httpx.NewRateLimiter()
 	}
+	protected := auth.Authenticate(verifier, presenceMemberRateLimit(rlConfig, limiter, api))
 	return httpx.RequestID(recoverMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -278,6 +281,9 @@ func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerif
 			writeReadyStatus(w, r.Method, http.StatusOK, "ok")
 		default:
 			if rule, ok := matchRateLimitRule(rlConfig, r); ok {
+				if rule == rlConfig.Presence {
+					rule = rlConfig.PresenceIP
+				}
 				if allowed, retryAfter := limiter.Allow(rule, httpx.ClientIP(r)); !allowed {
 					httpx.WriteRateLimited(w, r, retryAfter)
 					return
@@ -421,4 +427,19 @@ func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *htt
 		httpx.WriteError(w, r, httpx.Unavailable)
 	})
 	return api
+}
+
+// Verified identities get independent budgets, so a shared Wi-Fi does not throttle a room.
+// The outer IP budget still bounds unauthenticated traffic and aggregate abuse.
+func presenceMemberRateLimit(cfg RateLimitConfig, limiter *httpx.RateLimiter, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rule, ok := matchRateLimitRule(cfg, r); ok && rule == cfg.Presence {
+			space, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/api/v1/spaces/"), "/")
+			if allowed, retry := limiter.Allow(rule, space+"\x00"+auth.Subject(r.Context())); !allowed {
+				httpx.WriteRateLimited(w, r, retry)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
