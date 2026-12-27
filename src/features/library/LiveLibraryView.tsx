@@ -1027,10 +1027,6 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             </button>
           </div>
         </div>
-        {sceneReady && !roomFailed && (
-          <RoomChat key={space.id} presence={presence} members={membersById} currentUserId={currentUserId}
-            hidden={Boolean(readingBookId) || player.reading} />
-        )}
       </div>
 
       <div className="library-actions-cluster">
@@ -1487,26 +1483,30 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
         )}
 
         {sceneReady && !roomFailed && (
-          <div className={`library-plaque library-walk-controls ${!walking || activeSheet ? "library-desktop-only" : ""}`} aria-label="Room controls">
-            {!walking && (
-              <button type="button" className="library-pill-btn" onClick={() => canvasRef.current?.walkAround(true)}>
-                <Footprints size={15} aria-hidden="true" /> Walk
-              </button>
-            )}
-            {walking && !activeSheet && (
-              <div className="library-walk-help">
-                <button className="library-icon" aria-label={upstairs ? "Walk downstairs" : "Walk upstairs"} title={upstairs ? "Walk downstairs" : "Walk upstairs"} onClick={() => canvasRef.current?.goToStairs()}><ArrowUpDown size={15}/>{upstairs ? "Downstairs" : "Upstairs"}</button>
-                {!upstairs && localSeat==null && <button className="library-icon" aria-label="Find globe radio" title="Find globe radio" onClick={()=>canvasRef.current?.goRadio()}><Radio size={15}/>Radio</button>}
-                <button className="library-icon" aria-label="Open whiteboard" title="Open whiteboard" onClick={()=>canvasRef.current?.goWhiteboard()}><PenTool size={15}/>Board</button>
-                <span className="library-desktop-only whitespace-nowrap">WASD / arrows · Drag to look</span>
-                <span className="library-touch-tip">Tap the floor to walk · Drag to look</span>
-              </div>
-            )}
-            <button type="button" className="library-icon" aria-label="Open library guide" title="Library guide" onClick={() => { startPosition.current = null; setMoved(false); setGuide(true); }}><CircleHelp size={16}/>Guide</button>
-            {import.meta.env.DEV && (
-              <button type="button" className="library-pill-btn" aria-pressed={debugVisible}
-                onClick={() => setDebugVisible(value => !value)}>Debug</button>
-            )}
+          <div className="library-bottom-left-row">
+            <RoomChat key={space.id} presence={presence} members={membersById} currentUserId={currentUserId}
+              hidden={Boolean(readingBookId) || player.reading} />
+            <div className={`library-plaque library-walk-controls ${!walking || activeSheet ? "library-desktop-only" : ""}`} aria-label="Room controls">
+              {!walking && (
+                <button type="button" className="library-pill-btn" onClick={() => canvasRef.current?.walkAround(true)}>
+                  <Footprints size={15} aria-hidden="true" /> Walk
+                </button>
+              )}
+              {walking && !activeSheet && (
+                <div className="library-walk-help">
+                  <button className="library-icon" aria-label={upstairs ? "Walk downstairs" : "Walk upstairs"} title={upstairs ? "Walk downstairs" : "Walk upstairs"} onClick={() => canvasRef.current?.goToStairs()}><ArrowUpDown size={15}/>{upstairs ? "Downstairs" : "Upstairs"}</button>
+                  {!upstairs && localSeat==null && <button className="library-icon" aria-label="Find globe radio" title="Find globe radio" onClick={()=>canvasRef.current?.goRadio()}><Radio size={15}/>Radio</button>}
+                  <button className="library-icon" aria-label="Open whiteboard" title="Open whiteboard" onClick={()=>canvasRef.current?.goWhiteboard()}><PenTool size={15}/>Board</button>
+                  <span className="library-desktop-only whitespace-nowrap">WASD / arrows · Drag to look</span>
+                  <span className="library-touch-tip">Tap the floor to walk · Drag to look</span>
+                </div>
+              )}
+              <button type="button" className="library-icon" aria-label="Open library guide" title="Library guide" onClick={() => { startPosition.current = null; setMoved(false); setGuide(true); }}><CircleHelp size={16}/>Guide</button>
+              {import.meta.env.DEV && (
+                <button type="button" className="library-pill-btn" aria-pressed={debugVisible}
+                  onClick={() => setDebugVisible(value => !value)}>Debug</button>
+              )}
+            </div>
           </div>
         )}
       </div>

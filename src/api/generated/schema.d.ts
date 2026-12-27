@@ -2083,6 +2083,8 @@ export interface components {
             pose?: components["schemas"]["RoomPose"];
             /** @description One plain text bubble while browsing. At most one every 3 seconds per member. */
             message?: string;
+            /** @description Ephemeral typing indicator while browsing. Never carries typed content and expires automatically. */
+            typing?: boolean;
         };
         PresenceEntry: {
             user_id: string;
@@ -2092,6 +2094,8 @@ export interface components {
             message?: string;
             /** Format: date-time */
             message_until?: string;
+            /** Format: date-time */
+            typing_until?: string;
             link?: components["schemas"]["VoiceLink"];
         };
         PresenceSnapshot: {

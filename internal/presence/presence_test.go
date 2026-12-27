@@ -136,3 +136,26 @@ func TestHandoffRequestValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestTypingValidationAndEntryPrivacy(t *testing.T) {
+	tr, fa := true, false
+	if !validTyping(nil, "browsing") || !validTyping(nil, "reading") {
+		t.Fatal("nil typing should be accepted in all states")
+	}
+	if !validTyping(&fa, "browsing") || !validTyping(&fa, "reading") {
+		t.Fatal("clearing typing should be accepted in all states")
+	}
+	if !validTyping(&tr, "browsing") {
+		t.Fatal("typing while browsing rejected")
+	}
+	if validTyping(&tr, "reading") {
+		t.Fatal("typing while reading accepted")
+	}
+	raw, err := json.Marshal(Entry{UserID: "u1", State: "browsing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "typing_until") {
+		t.Fatalf("empty typing_until should be omitted: %s", raw)
+	}
+}
