@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.10.0
+
+### On stage
+
+- Retrying a cover now works for older Open Library books that redirect to numbered Internet Archive collections. ([#225](https://github.com/AHMEDxHAGAG/Shelf/pull/225))
+
+### Pending review
+
+These changes are planned for 0.10.0. Each is still on a separate branch.
+
+#### Books and PDFs
+
+- Import up to 50 private PDFs at once. Review detected titles, ISBNs, first-page covers and chapter outlines before uploading. Resolve duplicates and retry failed files individually. Scans without embedded text may need manual details. ([#230](https://github.com/AHMEDxHAGAG/Shelf/pull/230))
+- Optionally compress a PDF in your browser before uploading. Compare sizes and keep the original if compression does not help. The 50 MiB upload limit still applies. ([#226](https://github.com/AHMEDxHAGAG/Shelf/pull/226))
+- Retry failed cover downloads at a smaller size, see which identifier caused a duplicate-book warning and load whiteboard fonts locally. ([#227](https://github.com/AHMEDxHAGAG/Shelf/pull/227))
+
+#### Live library
+
+- Offer a book to another reader. They can accept or decline without changing access to private files. ([#228](https://github.com/AHMEDxHAGAG/Shelf/pull/228))
+- Press Enter to open the lower-left chat or send a message and Escape to close it. Other readers see a temporary typing indicator above your avatar. Draft text stays private. ([#229](https://github.com/AHMEDxHAGAG/Shelf/pull/229))
+- Recover voice chat after browser playback restrictions and interrupted connections. Opening another tab no longer hides the active voice session. ([#231](https://github.com/AHMEDxHAGAG/Shelf/pull/231))
+- Wave, cheer, shush or give a nearby friend a playful book bonk. Readers can disable targeted bonks. ([#232](https://github.com/AHMEDxHAGAG/Shelf/pull/232))
+- Search Openverse and Wikimedia Commons for music and listen in a personal mini-player while browsing. Music stays out of voice chat. YouTube Music searches open separately. ([#233](https://github.com/AHMEDxHAGAG/Shelf/pull/233))
+
+#### Upgrade notes
+
+Apply `0031_presence_typing` before `0032_room_emotes` when both features are included. Roll back in reverse order. See the [release guide](docs/RELEASING.md).
+
 ## 0.9.2
 
 - Added public privacy and terms pages to the sign-in screen, including contact details, Google Drive permissions and instructions for managing shared files and deleting an account.
