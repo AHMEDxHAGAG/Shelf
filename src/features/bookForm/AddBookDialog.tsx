@@ -1,4 +1,6 @@
 import { inspectPdfPageCount, MAX_PDF_BYTES } from "../pdfs/api";
+import { PdfCompressionControls } from "../pdfs/PdfCompressionControls";
+import { formatPdfSize } from "../pdfs/pdfCompress";
 import { pdfUploadManager } from "../pdfs/uploadManager";
 import { Textarea } from "@/ui/Fields";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -147,7 +149,10 @@ export function AddBookDialog({
   const [olEditionId, setOlEditionId] = useState("");
   const pdfPageCount = useRef(0);
   const [pdf, setPdf] = useState<File | null>(null);
+  const [compressedPdf, setCompressedPdf] = useState<File | null>(null);
+  const [compressingPdf, setCompressingPdf] = useState(false);
   const [attested, setAttested] = useState(false);
+  const effectivePdf = compressedPdf ?? pdf;
   const [pages, setPages] = useState("");
   const [chapterRows, setChapterRows] = useState<ChapterEditorRow[]>(createInitialRows);
   const [tocSource, setTocSource] = useState<EditionDraft["toc_source"]>("manual");
@@ -182,6 +187,8 @@ export function AddBookDialog({
     setIsbn13("");
     setOlEditionId("");
     setPdf(null);
+    setCompressedPdf(null);
+    setCompressingPdf(false);
     setAttested(false);
     setPages("");
     setChapterRows(createInitialRows());
@@ -336,7 +343,7 @@ export function AddBookDialog({
   }, [conflict]);
 
   async function submitDraft(decision?: Decision) {
-    if (submittingRef.current || coverBusy || (conflict && !decision)) return;
+    if (submittingRef.current || coverBusy || compressingPdf || (conflict && !decision)) return;
     const draft = buildBookDraft(decision);
     if (typeof draft === "string") {
       setError(draft);
@@ -348,17 +355,17 @@ export function AddBookDialog({
     setSubmitting(true);
     try {
       pdfPageCount.current = 0;
-      if (pdf) {
+      if (effectivePdf) {
         if (!attested || !currentUserId) {
           setError("Confirm you have permission to share this PDF.");
           return;
         }
-        if (!/\.pdf$/i.test(pdf.name) || pdf.size < 5 || pdf.size > MAX_PDF_BYTES || pdf.name.length > 255) {
+        if (!/\.pdf$/i.test(effectivePdf.name) || effectivePdf.size < 5 || effectivePdf.size > MAX_PDF_BYTES || effectivePdf.name.length > 255) {
           setError("Choose a PDF up to 50 MiB with a filename under 256 characters.");
           return;
         }
-        const header = await pdf.slice(0, 5).text().catch(() => "");
-        pdfPageCount.current = header === "%PDF-" ? await inspectPdfPageCount(pdf) ?? 0 : 0;
+        const header = await effectivePdf.slice(0, 5).text().catch(() => "");
+        pdfPageCount.current = header === "%PDF-" ? await inspectPdfPageCount(effectivePdf) ?? 0 : 0;
         if (!pdfPageCount.current) {
           setError("Couldn’t read this PDF. Choose an unlocked PDF or remove the attachment.");
           return;
@@ -382,10 +389,10 @@ export function AddBookDialog({
       });
       if (!data) throw new Error("Could not add book.");
       setConflict(null);
-      if (pdf && currentUserId && data.editions[0]) {
+      if (effectivePdf && currentUserId && data.editions[0]) {
         void pdfUploadManager.startUpload({
           userId: currentUserId, spaceId, bookId: data.id, editionId: data.editions[0].id,
-          bookTitle: data.title, file: pdf, legalAttestation: attested, pageCount: pdfPageCount.current,
+          bookTitle: data.title, file: effectivePdf, legalAttestation: attested, pageCount: pdfPageCount.current,
         });
       }
       onCreated?.(data);
@@ -437,7 +444,7 @@ export function AddBookDialog({
   }
 
   async function handleAddEditionToExisting(bookId: string) {
-    if (pendingEditionBookId) return;
+    if (pendingEditionBookId || compressingPdf) return;
     const edition = buildEditionDraft();
     if (typeof edition === "string") {
       setError(edition);
@@ -453,10 +460,10 @@ export function AddBookDialog({
       });
       if (!data) throw new Error("Could not add edition.");
       setConflict(null);
-      if (pdf && currentUserId && attested) {
+      if (effectivePdf && currentUserId && attested && effectivePdf.size <= MAX_PDF_BYTES) {
         void pdfUploadManager.startUpload({
           userId: currentUserId, spaceId, bookId, editionId: data.id, bookTitle: title,
-          file: pdf, legalAttestation: true, pageCount: pdfPageCount.current,
+          file: effectivePdf, legalAttestation: true, pageCount: pdfPageCount.current,
         });
       }
       onEditionAdded?.(bookId, data);
@@ -576,7 +583,7 @@ export function AddBookDialog({
                         <Button
                           size="sm"
                           variant="secondary"
-                          disabled={submitting || pendingEditionBookId !== null}
+                          disabled={submitting || compressingPdf || pendingEditionBookId !== null}
                           onClick={() => void handleAddEditionToExisting(candidate.book.id)}
                         >
                           {pendingEditionBookId === candidate.book.id
@@ -742,14 +749,42 @@ export function AddBookDialog({
               <fieldset disabled={submitting} className="min-w-0 space-y-3 rounded-xl border border-line p-4">
                 <legend className="px-1 text-sm font-medium">Private PDF · optional</legend>
                 {pdf ? (
-                  <div className="flex items-center gap-3 text-sm">
-                    <span className="min-w-0 flex-1 truncate" title={pdf.name}>{pdf.name}</span>
-                    <button type="button" className="min-h-11 text-accent" onClick={() => { setPdf(null); setAttested(false); setError(null); }}>Remove PDF</button>
+                  <div className="space-y-2.5">
+                    <div className="flex items-center gap-3 text-sm">
+                      <span className="min-w-0 flex-1 truncate" title={pdf.name}>{pdf.name}</span>
+                      <span className="shrink-0 tabular-nums text-xs text-muted">
+                        {formatPdfSize(effectivePdf?.size ?? pdf.size)}
+                      </span>
+                      <button
+                        type="button"
+                        className="min-h-11 shrink-0 text-accent"
+                        onClick={() => {
+                          setPdf(null);
+                          setCompressedPdf(null);
+                          setCompressingPdf(false);
+                          setAttested(false);
+                          setError(null);
+                        }}
+                      >
+                        Remove PDF
+                      </button>
+                    </div>
+                    <PdfCompressionControls
+                      file={pdf}
+                      disabled={submitting}
+                      onEffectiveFileChange={(next) => setCompressedPdf(next === pdf ? null : next)}
+                      onBusyChange={setCompressingPdf}
+                    />
                   </div>
                 ) : (
                   <input type="file" aria-label="Attach PDF" accept=".pdf,application/pdf"
                     className="block w-full min-w-0 text-sm file:mr-3 file:min-h-11 file:rounded-lg file:bg-accent file:px-4 file:text-canvas"
-                    onChange={event => { setPdf(event.target.files?.[0] ?? null); setAttested(false); }} />
+                    onChange={event => {
+                      setPdf(event.target.files?.[0] ?? null);
+                      setCompressedPdf(null);
+                      setCompressingPdf(false);
+                      setAttested(false);
+                    }} />
                 )}
                 <p className="text-xs text-muted">Up to 50 MiB. Upload starts after the book is added and continues while you browse.</p>
                 {pdf && <label className="flex items-start gap-3 text-sm">
@@ -925,8 +960,18 @@ export function AddBookDialog({
               <Button variant="secondary" onClick={onClose} disabled={submitting}>
                 Cancel
               </Button>
-              <Button type="submit" variant="primary" disabled={submitting || coverBusy || Boolean(conflict) || (!!pdf && !attested)}>
-                {submitting ? "Adding book..." : "Add book"}
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={
+                  submitting ||
+                  coverBusy ||
+                  compressingPdf ||
+                  Boolean(conflict) ||
+                  (!!effectivePdf && (!attested || effectivePdf.size > MAX_PDF_BYTES))
+                }
+              >
+                {submitting ? "Adding book..." : compressingPdf ? "Compressing PDF..." : "Add book"}
               </Button>
             </div>
           </form>

@@ -8,6 +8,7 @@ import { BookOpen, FileUp, Lock, Trash2 } from "lucide-react";
 import { ApiError } from "@/api/client";
 import { Button } from "@/ui";
 import {
+  MAX_PDF_BYTES,
   deleteEditionPdf,
   getEditionPdf,
   savePdfPosition,
@@ -15,6 +16,8 @@ import {
   type Edition,
   type EditionPDF,
 } from "./api";
+import { PdfCompressionControls } from "./PdfCompressionControls";
+import { formatPdfSize } from "./pdfCompress";
 import { pdfUploadManager, useEditionPdfUpload } from "./uploadManager";
 
 import type { PageSyncOptions, PageSyncResult } from "./PrivatePdfReaderModal";
@@ -42,11 +45,6 @@ export interface PrivatePdfPanelProps {
   ) => Promise<PageSyncResult> | PageSyncResult;
   onEditionUpdated?: (edition: Edition) => void;
   onReaderActiveChange?: (active: boolean) => void;
-}
-
-function formatSize(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
-  return `${Math.max(1, Math.round(bytes / 1024))} KiB`;
 }
 
 export function PrivatePdfPanel({
@@ -82,10 +80,13 @@ export function PrivatePdfPanel({
   }, [desk, loading, pdf, editionId]);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
+  const [compressedFile, setCompressedFile] = useState<File | null>(null);
+  const [compressing, setCompressing] = useState(false);
   const [pageCount, setPageCount] = useState("1");
   const [attested, setAttested] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const effectiveFile = compressedFile ?? file;
 
   const uploadJob = useEditionPdfUpload(spaceId, bookId, editionId, currentUserId);
   const uploading = uploadJob?.status === "uploading";
@@ -113,6 +114,8 @@ export function PrivatePdfPanel({
     setReaderOpen(false);
     setUploadOpen(false);
     setFile(null);
+    setCompressedFile(null);
+    setCompressing(false);
     setAttested(false);
     setPageCount("1");
     setBusy(false);
@@ -174,6 +177,8 @@ export function PrivatePdfPanel({
       setPdf(uploadJob.pdf);
       setUploadOpen(false);
       setFile(null);
+      setCompressedFile(null);
+      setCompressing(false);
       setAttested(false);
       setError(null);
     } else if (uploadJob.status === "error" && uploadJob.error) {
@@ -193,6 +198,8 @@ export function PrivatePdfPanel({
     const gen = scopeGenRef.current;
 
     setFile(selected);
+    setCompressedFile(null);
+    setCompressing(false);
     setError(null);
     if (!selected) return;
 
@@ -205,7 +212,11 @@ export function PrivatePdfPanel({
 
   function handleUpload(event: FormEvent) {
     event.preventDefault();
-    if (!file || !attested || busy || uploading || !currentUserId) return;
+    if (!effectiveFile || !attested || busy || uploading || compressing || !currentUserId) return;
+    if (effectiveFile.size > MAX_PDF_BYTES) {
+      setError("PDF files must be between 5 bytes and 50 MiB.");
+      return;
+    }
 
     setError(null);
     void pdfUploadManager.startUpload({
@@ -214,7 +225,7 @@ export function PrivatePdfPanel({
       bookId,
       editionId,
       bookTitle,
-      file,
+      file: effectiveFile,
       legalAttestation: attested,
       pageCount: Number.parseInt(pageCount, 10) || 1,
     });
@@ -292,7 +303,7 @@ export function PrivatePdfPanel({
                 {pdf.original_filename}
               </span>
               <span className="shrink-0 tabular-nums text-muted">
-                · {pdf.page_count} pp · {formatSize(pdf.byte_size)}
+                · {pdf.page_count} pp · {formatPdfSize(pdf.byte_size)}
               </span>
             </div>
 
@@ -354,6 +365,14 @@ export function PrivatePdfPanel({
             onChange={(e) => void handleFileSelect(e.target.files?.[0] ?? null)}
             className="block w-full text-xs text-ink file:mr-2 file:rounded-lg file:border-0 file:bg-ink/10 file:px-2.5 file:py-1 file:text-xs file:font-medium"
           />
+          {file ? (
+            <PdfCompressionControls
+              file={file}
+              disabled={busy || uploading}
+              onEffectiveFileChange={(next) => setCompressedFile(next === file ? null : next)}
+              onBusyChange={setCompressing}
+            />
+          ) : null}
           <div className="flex items-center gap-2 text-xs">
             <label htmlFor={`${attestationId}-pages`} className="text-muted">
               Pages
@@ -381,8 +400,19 @@ export function PrivatePdfPanel({
             </span>
           </label>
           <div className="flex items-center gap-2">
-            <Button size="sm" type="submit" disabled={busy || uploading || !file || !attested}>
-              {uploading ? "Uploading…" : "Upload private PDF"}
+            <Button
+              size="sm"
+              type="submit"
+              disabled={
+                busy ||
+                uploading ||
+                compressing ||
+                !effectiveFile ||
+                !attested ||
+                effectiveFile.size > MAX_PDF_BYTES
+              }
+            >
+              {uploading ? "Uploading…" : compressing ? "Compressing…" : "Upload private PDF"}
             </Button>
             {uploading && uploadJob ? (
               <Button
@@ -394,7 +424,16 @@ export function PrivatePdfPanel({
                 Cancel upload
               </Button>
             ) : (
-              <Button size="sm" variant="ghost" type="button" onClick={() => setUploadOpen(false)}>
+              <Button
+                size="sm"
+                variant="ghost"
+                type="button"
+                onClick={() => {
+                  setUploadOpen(false);
+                  setCompressedFile(null);
+                  setCompressing(false);
+                }}
+              >
                 Cancel
               </Button>
             )}
