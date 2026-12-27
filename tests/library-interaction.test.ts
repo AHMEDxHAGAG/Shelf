@@ -492,6 +492,26 @@ describe("room interactions", () => {
     } finally { controls.dispose(); }
   });
 
+  it("changes speed mid-stride without leaving a movement key held", () => {
+    const { controls, advance } = setup();
+    try {
+      controls.spawnAtShelf({ x: 5, z: 5 }, 0);
+      const step = () => {
+        const z = controls.pose!.z;
+        advance(1);
+        return Math.abs(controls.pose!.z - z);
+      };
+      key("ArrowDown");
+      const walking = step();
+      key("ShiftLeft");
+      expect(step()).toBeGreaterThan(walking * 1.5);
+      key("ShiftLeft", true);
+      expect(step()).toBeCloseTo(walking);
+      key("ArrowDown", true);
+      expect(step()).toBe(0);
+    } finally { controls.dispose(); }
+  });
+
   it("releases S even if keyup stops propagation, lacks code, or a modifier/context menu interrupts it", () => {
     const { controls, advance } = setup();
     const button = document.createElement("button");

@@ -1109,6 +1109,7 @@ function SpaceWorkspace({
       {addOpen && !selectedBookId && flags.can_add_books && (
         <Suspense fallback={null}>
           <LazyAddBookDialog
+            currentUserId={profile.id}
             shelfTarget={shelfTarget}
             open
             spaceId={space.id}

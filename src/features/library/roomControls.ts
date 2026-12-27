@@ -64,6 +64,7 @@ export class RoomControls {
   private stairTarget?: number;
   private approachingRadio = false;
   private approachingWhiteboard = false;
+  private fast = false;
   private stride = 0;
   private autoSeat?: SeatAnchor;
   private flight?: { axis: number; progress: number; ascending: boolean; start: Point };
@@ -87,6 +88,7 @@ export class RoomControls {
   }
 
   private clear = () => {
+    this.fast = false;
     this.keys.clear();
     this.approachingRadio = false;
     this.approachingWhiteboard = false;
@@ -99,6 +101,7 @@ export class RoomControls {
     if (isEditableTarget(e.target)) this.clear();
   };
   private up = (e: KeyboardEvent) => {
+    if (e.key === "Shift" || e.code.startsWith("Shift")) this.fast = false;
     if (isModifierKey(e.key)) {
       this.keys.clear();
       return;
@@ -110,6 +113,7 @@ export class RoomControls {
     if (e.key.length === 1) this.keys.delete("Key" + e.key.toUpperCase());
   };
   private down = (e: KeyboardEvent) => {
+    if (e.key === "Shift" || e.code.startsWith("Shift")) this.fast = true;
     if (isModifierKey(e.key) && this.keys.size) {
       this.keys.clear();
       return;
@@ -132,6 +136,7 @@ export class RoomControls {
     if (code.startsWith("Arrow") && this.actions.bayFocused?.() &&
       e.target instanceof Element && e.target.closest("[data-bay-book], [data-row]")) return;
     if (movementKeys.has(code)) {
+      if (e.shiftKey) this.fast = true;
       e.preventDefault();
       // Repeats from a held movement key must not pop us out of a chair
       // after E, or restart walking after closing chat or switching tabs.
@@ -549,7 +554,7 @@ export class RoomControls {
         this.walk.spawnNear(landing(f.axis, upper), p.yaw, upper);
       } else this.walk.pose = p;
       this.actions.orientView?.(p.yaw, f.ascending ? -.15 : -.47);
-    } else if (!this.walk.advance(this.keys, Math.atan2(-forward.x, -forward.z), dt)) return;
+    } else if (!this.walk.advance(this.keys, Math.atan2(-forward.x, -forward.z), dt, this.fast)) return;
     const { x, z, zone } = this.walk.pose;
     this.stride += Math.hypot(x - before.x, z - before.z);
     if (this.stride >= .72) {

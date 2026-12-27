@@ -1,3 +1,5 @@
+import { inspectPdfPageCount, MAX_PDF_BYTES } from "../pdfs/api";
+import { pdfUploadManager } from "../pdfs/uploadManager";
 import { Textarea } from "@/ui/Fields";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
@@ -45,6 +47,7 @@ export interface AddBookCoverPickerHelpers {
 }
 
 export interface AddBookDialogProps {
+  currentUserId?: string;
   shelfTarget?: import("@/features/library/layout").ShelfTarget;
   open: boolean;
   onClose: () => void;
@@ -112,6 +115,7 @@ function describeMatchField(field: "ol_work_id" | "isbn13" | "ol_edition_id" | "
 }
 
 export function AddBookDialog({
+  currentUserId,
   shelfTarget,
   open,
   onClose,
@@ -141,6 +145,9 @@ export function AddBookDialog({
   const [editionLabel, setEditionLabel] = useState(DEFAULT_EDITION_LABEL);
   const [isbn13, setIsbn13] = useState("");
   const [olEditionId, setOlEditionId] = useState("");
+  const pdfPageCount = useRef(0);
+  const [pdf, setPdf] = useState<File | null>(null);
+  const [attested, setAttested] = useState(false);
   const [pages, setPages] = useState("");
   const [chapterRows, setChapterRows] = useState<ChapterEditorRow[]>(createInitialRows);
   const [tocSource, setTocSource] = useState<EditionDraft["toc_source"]>("manual");
@@ -174,6 +181,8 @@ export function AddBookDialog({
     setEditionLabel(DEFAULT_EDITION_LABEL);
     setIsbn13("");
     setOlEditionId("");
+    setPdf(null);
+    setAttested(false);
     setPages("");
     setChapterRows(createInitialRows());
     setTocSource("manual");
@@ -338,6 +347,23 @@ export function AddBookDialog({
     submittingRef.current = true;
     setSubmitting(true);
     try {
+      pdfPageCount.current = 0;
+      if (pdf) {
+        if (!attested || !currentUserId) {
+          setError("Confirm you have permission to share this PDF.");
+          return;
+        }
+        if (!/\.pdf$/i.test(pdf.name) || pdf.size < 5 || pdf.size > MAX_PDF_BYTES || pdf.name.length > 255) {
+          setError("Choose a PDF up to 50 MiB with a filename under 256 characters.");
+          return;
+        }
+        const header = await pdf.slice(0, 5).text().catch(() => "");
+        pdfPageCount.current = header === "%PDF-" ? await inspectPdfPageCount(pdf) ?? 0 : 0;
+        if (!pdfPageCount.current) {
+          setError("Couldn’t read this PDF. Choose an unlocked PDF or remove the attachment.");
+          return;
+        }
+      }
       if (!size && cover?.public_url) {
         const image = new Image();
         image.src = cover.public_url;
@@ -356,6 +382,12 @@ export function AddBookDialog({
       });
       if (!data) throw new Error("Could not add book.");
       setConflict(null);
+      if (pdf && currentUserId && data.editions[0]) {
+        void pdfUploadManager.startUpload({
+          userId: currentUserId, spaceId, bookId: data.id, editionId: data.editions[0].id,
+          bookTitle: data.title, file: pdf, legalAttestation: attested, pageCount: pdfPageCount.current,
+        });
+      }
       onCreated?.(data);
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 409) {
@@ -421,6 +453,12 @@ export function AddBookDialog({
       });
       if (!data) throw new Error("Could not add edition.");
       setConflict(null);
+      if (pdf && currentUserId && attested) {
+        void pdfUploadManager.startUpload({
+          userId: currentUserId, spaceId, bookId, editionId: data.id, bookTitle: title,
+          file: pdf, legalAttestation: true, pageCount: pdfPageCount.current,
+        });
+      }
       onEditionAdded?.(bookId, data);
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : "Could not add another edition.");
@@ -700,6 +738,27 @@ export function AddBookDialog({
               />
             </div>
 
+            {currentUserId && (
+              <fieldset disabled={submitting} className="min-w-0 space-y-3 rounded-xl border border-line p-4">
+                <legend className="px-1 text-sm font-medium">Private PDF · optional</legend>
+                {pdf ? (
+                  <div className="flex items-center gap-3 text-sm">
+                    <span className="min-w-0 flex-1 truncate" title={pdf.name}>{pdf.name}</span>
+                    <button type="button" className="min-h-11 text-accent" onClick={() => { setPdf(null); setAttested(false); setError(null); }}>Remove PDF</button>
+                  </div>
+                ) : (
+                  <input type="file" aria-label="Attach PDF" accept=".pdf,application/pdf"
+                    className="block w-full min-w-0 text-sm file:mr-3 file:min-h-11 file:rounded-lg file:bg-accent file:px-4 file:text-canvas"
+                    onChange={event => { setPdf(event.target.files?.[0] ?? null); setAttested(false); }} />
+                )}
+                <p className="text-xs text-muted">Up to 50 MiB. Upload starts after the book is added and continues while you browse.</p>
+                {pdf && <label className="flex items-start gap-3 text-sm">
+                  <input type="checkbox" className="mt-1 size-4 shrink-0" checked={attested} onChange={e => setAttested(e.target.checked)} />
+                  I confirm I have the legal right to upload this PDF for private reading with members of this space.
+                </label>}
+              </fieldset>
+            )}
+
             <fieldset>
               <legend className="text-sm font-medium">Shelf format</legend>
               <div className="mt-2 grid grid-cols-5 gap-1">
@@ -866,7 +925,7 @@ export function AddBookDialog({
               <Button variant="secondary" onClick={onClose} disabled={submitting}>
                 Cancel
               </Button>
-              <Button type="submit" variant="primary" disabled={submitting || coverBusy || Boolean(conflict)}>
+              <Button type="submit" variant="primary" disabled={submitting || coverBusy || Boolean(conflict) || (!!pdf && !attested)}>
                 {submitting ? "Adding book..." : "Add book"}
               </Button>
             </div>

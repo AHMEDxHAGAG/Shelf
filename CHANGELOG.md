@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0
+
+- Attach a private PDF when adding a book. Navigate one page at a time when zoomed and switch between 2× and a full spread on mobile.
+- Hold Shift to walk faster. Merged #212 for the shared lounge whiteboard and stuck-key fixes. Apply `0028_whiteboard` before deployment.
+
 ## 0.4.0
 
 - Share a looping local audio file across the room with independent volume and microphone controls. Direct links remain private. Apply migration `0027_room_stream` before deployment.

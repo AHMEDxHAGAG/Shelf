@@ -30,6 +30,11 @@
     touch("pointermove", 3, 190);
     result.panning = view.zoomed && view.panTarget.x !== 0 && view.pointerState?.mode === "pan";
     touch("pointerup", 3, 190);
+    result.gestureTurns = result.turns.slice();
+    view.goToPage(2);
+    const left = view.panTarget.x;
+    view.goToPage(3);
+    result.zoomNavigation = left < 0 && view.panTarget.x > 0 && view.zoomed;
     canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
     view.dispose();
     const reopened = open();

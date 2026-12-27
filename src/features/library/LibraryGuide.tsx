@@ -50,7 +50,7 @@ export function LibraryGuide(props: GuideProps) {
       name: "Walk",
       icon: Footprints,
       title: "Look around the room",
-      hint: "Drag to turn. Pinch with two fingers to zoom. Tap the floor or use WASD or the arrows to move. Walk a few steps to find the chairs.",
+      hint: "Drag to turn. Pinch with two fingers to zoom. Tap the floor or use WASD or the arrows to move. Hold Shift to walk faster.",
       label: !walking && !seated ? "Start walking" : "",
       action: props.walk,
     },
