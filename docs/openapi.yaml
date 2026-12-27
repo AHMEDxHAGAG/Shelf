@@ -5479,6 +5479,10 @@ components:
           $ref: '#/components/schemas/Version'
         my_membership:
           $ref: '#/components/schemas/Member'
+        book_count:
+          type: integer
+          minimum: 0
+          description: Number of active books, included on the space list.
         member_count:
           type: integer
           minimum: 0

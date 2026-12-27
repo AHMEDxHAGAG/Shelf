@@ -2060,6 +2060,8 @@ export interface components {
             name: string;
             revision: components["schemas"]["Version"];
             my_membership: components["schemas"]["Member"];
+            /** @description Number of active books, included on the space list. */
+            book_count?: number;
             /** @description Current active member count, including the owner and offline members. */
             member_count?: number;
             /** @description Maximum allowed current members in the space (36). */

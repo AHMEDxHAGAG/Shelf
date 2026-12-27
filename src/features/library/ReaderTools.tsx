@@ -87,7 +87,7 @@ export function DeskBookPicker({ books: catalog, userId, bookId, onDismiss, onPi
               onPick(books[0]!.id);
             }
           }} />
-        <span>{books.length}</span>
+        <span role="status" aria-atomic="true">{books.length}<span className="sr-only"> matching books</span></span>
       </label>
       <div className="desk-results" key={term}>
         {books.map(book => {

@@ -21,6 +21,7 @@ type Space struct {
 	Name        string        `json:"name"`
 	Revision    string        `json:"revision"`
 	Membership  policy.Member `json:"my_membership"`
+	BookCount   *int          `json:"book_count,omitempty"`
 	MemberCount int           `json:"member_count"`
 	MaxMembers  int           `json:"max_members"`
 }
@@ -72,6 +73,7 @@ func (r routes) list(w http.ResponseWriter, req *http.Request) {
 	}
 	rows, err := r.database.Query(ctx, `SELECT s.id, s.name, s.revision::text, `+policy.MemberColumns+`,
 			(SELECT count(*) FROM shelf.members cm WHERE cm.space_id = s.id AND cm.left_at IS NULL),
+			(SELECT count(*) FROM shelf.books b WHERE b.space_id = s.id AND b.active),
 			s.created_at
 		FROM shelf.spaces s JOIN shelf.members m ON m.space_id = s.id
 		JOIN shelf.profiles p ON p.id = m.user_id
@@ -90,7 +92,7 @@ func (r routes) list(w http.ResponseWriter, req *http.Request) {
 	collected, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (spaceRow, error) {
 		var entry spaceRow
 		targets := append([]any{&entry.space.ID, &entry.space.Name, &entry.space.Revision}, entry.space.Membership.ScanTargets()...)
-		targets = append(targets, &entry.space.MemberCount, &entry.createdAt)
+		targets = append(targets, &entry.space.MemberCount, &entry.space.BookCount, &entry.createdAt)
 		err := row.Scan(targets...)
 		entry.space.MaxMembers = MaxSpaceMembers
 		entry.space.Membership.JoinedAt = entry.space.Membership.JoinedAt.UTC()

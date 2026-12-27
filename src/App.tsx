@@ -437,10 +437,18 @@ function AuthenticatedShelf({
     spacesRequest.current?.abort();
     const controller = new AbortController();
     spacesRequest.current = controller;
-    void api.GET("/spaces", { signal: controller.signal }).then(({ data }) => {
+    void api.GET("/spaces", { signal: controller.signal }).then(async ({ data, response }) => {
       if (controller.signal.aborted) return;
       if (!data) throw new Error("Could not load your spaces.");
       const merged = new Map(data.map((space) => [space.id, space]));
+      let cursor = response?.headers.get("X-Next-Cursor");
+      while (cursor) {
+        const page = await api.GET("/spaces", { params: { query: { cursor } }, signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (!page.data) throw new Error("Could not load your spaces.");
+        for (const item of page.data) merged.set(item.id, item);
+        cursor = page.response.headers.get("X-Next-Cursor");
+      }
       for (const [id, local] of localSpaces.current) {
         const remote = merged.get(id);
         if (!remote || isRevisionNewer(local.revision, remote.revision)) {
@@ -496,10 +504,18 @@ function AuthenticatedShelf({
     audio.current?.push();
   }, []);
 
+  // Refresh counts when returning from a room, including via browser Back.
+  const inCatalog = !route.spaceId && !route.profile;
+  const wasInCatalog = useRef(inCatalog);
+  useEffect(() => {
+    if (inCatalog && !wasInCatalog.current) refreshSpaces();
+    wasInCatalog.current = inCatalog;
+  }, [inCatalog, refreshSpaces]);
+
   const activeSpaceId = route.spaceId ?? (route.profile ? lastSpaceId : undefined);
   const space = activeSpaceId
     ? spaces?.find((item) => item.id === activeSpaceId) ?? (route.profile ? spaces?.[0] : undefined)
-    : spaces?.[0];
+    : route.profile ? spaces?.[0] : undefined;
   const showWelcome = !route.profile && spaces?.length === 0 && !error && !route.spaceId;
 
   useDocumentTitle(
@@ -550,13 +566,13 @@ function AuthenticatedShelf({
 
   const handleNavigateHome = useCallback(() => {
     setPanelResetTick((tick) => tick + 1);
-    navigate(space?.id);
-  }, [navigate, space?.id]);
+    navigate(undefined);
+  }, [navigate]);
 
   return (
     <ShelfBrandNavigationProvider
       value={{
-        href: buildSpaceHref(space?.id),
+        href: buildSpaceHref(),
         onNavigateHome: handleNavigateHome,
       }}
     >
@@ -579,6 +595,7 @@ function AuthenticatedShelf({
         profileActive={route.profile}
         onSignOut={onSignOut}
         isSigningOut={isSigningOut}
+        catalog={inCatalog && !!spaces && !error}
         showWelcome={showWelcome}
         openMenuSignal={spaceSwitcherSignal}
       />

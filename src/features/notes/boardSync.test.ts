@@ -166,3 +166,30 @@ it("keeps a conflicting board for resolution without blocking another book's syn
     stop();
   }
 });
+
+it("round-trips 12,000 private notes and sends just the edited element on the next save", async () => {
+  const items = Array.from({ length: 12000 }, (_, i) => item(String(i).padStart(5, "0")));
+  let revision = 0;
+  const saved = new Map<string, typeof items[number]>();
+  patch.mockImplementation(async (_, { body }) => {
+    expect(body.revision).toBe(String(revision));
+    for (const el of body.elements) saved.set(el.id, el);
+    return { data: { revision: String(++revision) } };
+  });
+  await saveBoard(scope, { ...snapshot("0", []), scene: items });
+  expect(saved.size).toBe(items.length);
+  const pages = [...saved.values()];
+  get.mockImplementation(async (_, { params }) => {
+    const offset = Number(params.query.after || 0);
+    return { data: { revision: String(revision), elements: pages.slice(offset, offset + 200),
+      next: offset + 200 < pages.length ? String(offset + 200) : undefined } };
+  });
+  const restored = await fetchBoard(scope);
+  expect(restored.scene).toEqual(items);
+  const modified = [...restored.scene];
+  modified[6000] = item("06000", 2);
+  patch.mockClear();
+  await saveBoard(scope, { ...restored, scene: modified });
+  expect(patch).toHaveBeenCalledTimes(1);
+  expect(patch.mock.calls[0]![1].body.elements).toEqual([modified[6000]]);
+});

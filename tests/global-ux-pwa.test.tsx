@@ -163,7 +163,7 @@ describe("ShelfBrand navigation", () => {
     expect(onNavigateHome).toHaveBeenCalledTimes(1);
   });
 
-  it("navigates to the active shelf and closes open panels/books when clicked in App", async () => {
+  it("navigates to the space catalog and closes open panels/books when clicked in App", async () => {
     const profile = { id: "u1", display_name: "Ada", avatar_url: null };
     const space = makeSpace("s1", "Reading Group");
     window.history.replaceState(null, "", "/spaces/s1?panel=members");
@@ -194,7 +194,8 @@ describe("ShelfBrand navigation", () => {
     fireEvent.click(screen.getByRole("link", { name: "Shelf home" }));
 
     await waitFor(() => {
-      expect(window.location.pathname).toBe("/spaces/s1");
+      expect(window.location.pathname).toBe("/");
+      expect(screen.getByRole("heading", {name:"Your spaces"})).toBeInTheDocument();
       expect(window.location.search).toBe("");
       expect(screen.queryAllByRole("dialog", { name: "Space members" })).toHaveLength(0);
     });

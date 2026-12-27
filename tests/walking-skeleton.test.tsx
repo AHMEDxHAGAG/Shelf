@@ -241,6 +241,7 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
 }, 15000);
 
 it("refreshes invites on focus/online/visibilitychange and retries without re-polling the shelf", async () => {
+  window.history.replaceState(null, "", "/spaces/s1");
   const profile = { id: "owner", display_name: "Ada", avatar_url: null };
   const token = `header.${btoa(JSON.stringify({ sub: profile.id, exp: Date.now() / 1000 + 600 })).replace(/=+$/, "")}.signature`;
   const space: Schemas["Space"] = {

@@ -24,7 +24,10 @@
     for (const zoom of [1, 2]) {
       await new Promise((resolve, reject) => {
         root.render(createElement(FlatPdfPage, { doc, page: 1, zoom, strokes, tool: "pen", color: "#000000", toolWidth: 0.004,
-          onCommitStroke: (_, stroke) => result.taps.push(stroke.width),
+          onCommitStroke: (_, stroke) => {
+            result.taps.push(stroke.width);
+            result.samples = stroke.points.length;
+          },
           onError: message => message ? reject(new Error(message)) : resolve() }));
       });
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -38,6 +41,15 @@
       tap("pointerdown");
       if (zoom === 2) await new Promise(resolve => setTimeout(resolve, 400));
       tap("pointerup");
+      if (zoom === 2) {
+        tap("pointerdown");
+        const move = new PointerEvent("pointermove", { bubbles:true, pointerId:2, pointerType:"touch" });
+        move.getCoalescedEvents = () => [45, 65, 85].map(x => new PointerEvent("pointermove", {
+          pointerType:"touch", clientX:rect.left + x, clientY:rect.top + x,
+        }));
+        ink.dispatchEvent(move);
+        tap("pointerup");
+      }
       const center = canvas => [...canvas.getContext("2d").getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data];
       result[zoom] = { page: center(page), ink: center(ink), width: page.clientWidth, inkWidth: ink.clientWidth };
     }

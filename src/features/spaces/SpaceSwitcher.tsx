@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { SpaceCatalog, JoinLink } from "./SpaceCatalog";
 import { DriveSetup } from "./DriveSetup";
 import { driveEnabled } from "../pdfs/drive";
 import { HardDrive, Check, ChevronDown, LogOut, Plus } from "lucide-react";
@@ -24,6 +25,7 @@ export interface SpaceSwitcherProps {
   onSignOut: () => void | Promise<void>;
   isSigningOut?: boolean;
   showWelcome?: boolean;
+  catalog?: boolean;
   openMenuSignal?: number;
   className?: string;
 }
@@ -40,6 +42,7 @@ export function SpaceSwitcher({
   profileActive = false,
   onSignOut,
   isSigningOut = false,
+  catalog = false,
   showWelcome = false,
   openMenuSignal = 0,
   className,
@@ -63,6 +66,10 @@ export function SpaceSwitcher({
   const formId = useId();
   const listboxId = useId();
 
+  useEffect(() => {
+    if (!currentSpaceId || !profile || profileActive) return;
+    try { localStorage.setItem("shelf.recent." + profile.id, currentSpaceId); } catch { /* Storage disabled */ }
+  }, [currentSpaceId, profile, profileActive]);
   const currentSpace = spaces.find((space) => space.id === currentSpaceId) ?? spaces[0] ?? null;
 
   const canConnect = driveEnabled && currentSpace?.my_membership.is_owner;
@@ -179,7 +186,7 @@ export function SpaceSwitcher({
       >
         <div className="shelf-masthead">
           <ShelfBrand className="max-sm:[&>span]:hidden" />
-          {spaces.length > 0 ? (
+          {catalog ? null : spaces.length > 0 ? (
             <div className="shelf-space-tools">
               <div ref={menuContainerRef} className="relative min-w-0">
                 <button
@@ -310,6 +317,7 @@ export function SpaceSwitcher({
         </div>
       </header>
 
+      {catalog && !showWelcome && <SpaceCatalog user={profile?.id} spaces={spaces} onSelect={onSelectSpace} onCreate={openCreation} />}
       {!showWelcome && isCreateOpen ? (
         <div id={formId}>
           <CreateSpaceDialog
@@ -335,6 +343,7 @@ export function SpaceSwitcher({
               <p className="mt-4 max-w-sm text-base leading-relaxed text-muted">
                 Give your first space a name to start collecting books and reading together.
               </p>
+              {catalog && <div className="mt-4"><JoinLink /></div>}
               {isCreateOpen ? (
                 <div id={formId} className="mt-7">
                   <CreateSpaceDialog

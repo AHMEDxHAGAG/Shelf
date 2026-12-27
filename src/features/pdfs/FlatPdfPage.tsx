@@ -193,6 +193,14 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
     const active = gesture.current;
     if (!active || active.pointer !== e.pointerId) return;
     const rect = e.currentTarget.getBoundingClientRect();
+    const samples = e.type === "pointermove" ? e.nativeEvent.getCoalescedEvents?.() : undefined;
+    if (samples?.length) {
+      for (const point of samples) addPoint(point, rect, active);
+    } else addPoint(e, rect, active);
+  }
+
+  function addPoint(e: Pick<globalThis.PointerEvent, "clientX" | "clientY" | "pointerType" | "pressure" | "timeStamp">,
+    rect: DOMRect, active: NonNullable<typeof gesture.current>) {
     const x = (e.clientX - rect.left) / rect.width;
     const y = (e.clientY - rect.top) / rect.height;
     if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return;

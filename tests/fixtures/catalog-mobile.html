@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Space and desk navigation</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import "/src/styles.css";
+      import axe from "axe-core";
+      const audit = async () =>
+        (
+          await axe.run(document, {
+            runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"],
+          })
+        ).violations.map((v) => [v.id, v.nodes[0].target]);
+      import { createElement as h } from "react";
+      import { createRoot } from "react-dom/client";
+      import { SpaceCatalog } from "/src/features/spaces/SpaceCatalog.tsx";
+      const root = createRoot(document.getElementById("root"));
+      const result = document.createElement("pre");
+      result.id = "browser-result";
+      const tick = () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        );
+      try {
+        const spaces = [
+          "The reading room",
+          "مكتبة الأصدقاء",
+          "Engineering" + "x".repeat(95),
+        ].map((name, i) => ({
+          name,
+          id: "room" + i,
+          book_count: i + 1,
+          member_count: 3,
+          max_members: 36,
+          my_membership: { is_owner: true },
+        }));
+        let selected;
+        root.render(
+          h(SpaceCatalog, {
+            spaces,
+            onSelect: (id) => (selected = id),
+            onCreate: () => {},
+          }),
+        );
+        await tick();
+        const links = [...document.querySelectorAll("main a")];
+        const controls = [...document.querySelectorAll("main button, main a")];
+        const report = {
+          cards: links.length,
+          catalogAudit: await audit(),
+          fits: document.documentElement.scrollWidth <= innerWidth,
+          targets: controls.every(
+            (el) => el.offsetHeight >= 44 && el.offsetWidth >= 44,
+          ),
+          names: controls.every((el) => el.innerText.trim()),
+          lazy: !performance
+            .getEntriesByType("resource")
+            .some((r) =>
+              /LiveLibraryCanvas|three\.js|library\/manifest/.test(r.name),
+            ),
+        };
+        links[1].focus();
+        report.focus = document.activeElement === links[1];
+        links[1].click();
+        report.selected = selected;
+        const { DeskBookPicker } = await import(
+          "/src/features/library/ReaderTools.tsx"
+        );
+        root.render(
+          h(DeskBookPicker, {
+            books: spaces.map((s) => ({
+              id: s.id,
+              title: s.name,
+              readers: [],
+              author: "Author",
+              cover: null,
+            })),
+            userId: "u",
+            bookId: "room1",
+            onDismiss: () => {},
+            onPick: (id) => (selected = id),
+          }),
+        );
+        await tick();
+        const popup = document.querySelector("dialog");
+        report.search = document.activeElement?.type === "search";
+        report.dialogAudit = await audit();
+        report.popupFits =
+          popup.scrollWidth <= popup.clientWidth &&
+          popup.getBoundingClientRect().right <= innerWidth;
+        report.locked = popup.querySelector("[aria-current=true]").disabled;
+        popup.querySelector(".desk-results button").click();
+        report.switched = selected;
+        result.textContent = JSON.stringify(report);
+      } catch (e) {
+        result.textContent = JSON.stringify({ error: String(e) });
+      }
+      document.body.append(result);
+    </script>
+  </body>
+</html>
