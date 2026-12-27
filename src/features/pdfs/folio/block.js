@@ -149,7 +149,9 @@ export class BlockShape {
    * over onto the right). Returns true when the shape changed.
    */
   solve(hL, hR, open = 1) {
-    const key = `${hL.toFixed(4)}|${hR.toFixed(4)}|${open.toFixed(4)}|${this.d.dive ?? 1}`;
+    // The leaves and endpapers reuse this key across the placeholder and
+    // measured PDF. Equal stack heights can still describe different page sizes.
+    const key = `${this.d.Wp}|${this.d.Hp}|${hL.toFixed(4)}|${hR.toFixed(4)}|${open.toFixed(4)}|${this.d.dive ?? 1}`;
     if (key === this.key) return false;
     this.key = key;
     this.hL = hL;

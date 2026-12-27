@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>First spread geometry</title>
+<div id="reader" style="width:480px;height:320px"></div>
+<script type="module">
+import { PDFDocument } from "pdf-lib";
+import { pdfjsLib } from "/src/features/pdfs/pdfRuntime.ts";
+import { sampleBookMetrics } from "/src/features/pdfs/folioAnalysis.ts";
+import { FolioBookView } from "/src/features/pdfs/FolioBookView.ts";
+
+const result = {};
+let view, task;
+try {
+  const pdf = await PDFDocument.create();
+  for (let i = 0; i < 8; i++) pdf.addPage([800, 600]);
+  task = pdfjsLib.getDocument({ data: await pdf.save() });
+  const doc = await task.promise;
+  view = new FolioBookView({
+    container: document.querySelector("#reader"), bookId: "slides", bookTitle: "Slides",
+    pageCount: doc.numPages, initialPage: 1, lighting: "lamp", zoom: 1,
+    maxCanvasDim: 2048, maxCanvasPixels: 4194304, onPageChange() {},
+  });
+  await new Promise(requestAnimationFrame);
+  const { aspect } = await sampleBookMetrics(doc);
+  view.setDocument(doc, doc.numPages, aspect, 1);
+  // Inspect the very first layout, before a turn or gutter adjustment can repair it.
+  const height = leaf => {
+    leaf.geometry.computeBoundingBox();
+    const { min, max } = leaf.geometry.boundingBox;
+    return max.y - min.y;
+  };
+  result.aspect = aspect;
+  result.page = height(view.leafOf.get(0));
+  result.expected = view.d.Hp;
+  result.endpaper = height(view.ends[1]);
+  result.cover = view.d.Hc;
+} catch (error) { result.error = String(error); }
+finally { view?.dispose(); await task?.destroy(); }
+const output = document.createElement("pre");
+output.id = "browser-result";
+output.textContent = JSON.stringify(result);
+document.body.appendChild(output);
+</script>
