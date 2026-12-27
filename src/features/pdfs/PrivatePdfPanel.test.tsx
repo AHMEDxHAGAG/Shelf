@@ -9,7 +9,16 @@ const panelApiMocks = vi.hoisted(() => ({
   inspectPdfPageCount: vi.fn(),
   uploadEditionPdf: vi.fn(),
   deleteEditionPdf: vi.fn(),
+  compressPdfFile: vi.fn(),
 }));
+
+vi.mock("./pdfCompress", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./pdfCompress")>();
+  return {
+    ...actual,
+    compressPdfFile: panelApiMocks.compressPdfFile,
+  };
+});
 
 vi.mock("./api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./api")>();
@@ -23,8 +32,10 @@ vi.mock("./api", async (importOriginal) => {
   };
 });
 
+import { MAX_PDF_BYTES } from "./api";
 import { ReaderDeskContext, type ReaderDesk } from "../library/deskTransition";
 import { PrivatePdfPanel } from "./PrivatePdfPanel";
+import { pdfUploadManager } from "./uploadManager";
 
 const samplePdf: EditionPDF = {
   id: "11111111-1111-1111-1111-111111111111",
@@ -156,5 +167,69 @@ describe("PrivatePdfPanel", () => {
       expect(screen.getByText("book.pdf")).toBeInTheDocument();
       expect(screen.getByText(/42 pp/i)).toBeInTheDocument();
     });
+  });
+
+  it("uploads the locally compressed PDF when compression is enabled and respects the 50 MiB limit", async () => {
+    panelApiMocks.getEditionPdf.mockResolvedValue(null);
+    panelApiMocks.inspectPdfPageCount.mockResolvedValue(12);
+    const oversized = new File(["%PDF-1.7 big"], "atlas.pdf", { type: "application/pdf" });
+    Object.defineProperty(oversized, "size", { value: MAX_PDF_BYTES + 8 * 1024 * 1024 });
+    const compressed = new File(["%PDF-1.7 small"], "atlas.pdf", { type: "application/pdf" });
+    Object.defineProperty(compressed, "size", { value: 20 * 1024 * 1024 });
+
+    panelApiMocks.compressPdfFile.mockResolvedValueOnce({
+      file: compressed,
+      originalBytes: oversized.size,
+      finalBytes: compressed.size,
+      savedBytes: oversized.size - compressed.size,
+      savedPercent: 66,
+      preset: "balanced",
+      imagesOptimized: 6,
+      imagesSkipped: 0,
+      streamsCompressed: 1,
+      usedOriginal: false,
+      message: "Compressed locally: 58.0 MiB → 20.0 MiB (−66%).",
+      exceedsLimit: false,
+    });
+
+    const startSpy = vi.spyOn(pdfUploadManager, "startUpload").mockResolvedValue(null);
+    try {
+      render(
+        <PrivatePdfPanel
+          spaceId="s1"
+          bookId="b1"
+          editionId="e1"
+          bookTitle="Atlas"
+          currentUserId="u1"
+          canUpload
+          canManageAnyPdf
+        />,
+      );
+
+      fireEvent.click(await screen.findByRole("button", { name: /attach pdf/i }));
+      fireEvent.change(screen.getByLabelText(/choose pdf file/i), { target: { files: [oversized] } });
+      fireEvent.click(screen.getByRole("checkbox"));
+
+      const submitBtn = screen.getByRole("button", { name: /upload private pdf/i });
+      expect(submitBtn).toBeDisabled();
+      expect(screen.getByRole("alert")).toHaveTextContent(/50 MiB/i);
+
+      fireEvent.click(screen.getByRole("switch", { name: /compress pdf locally/i }));
+      await waitFor(() => expect(submitBtn).not.toBeDisabled());
+      expect(screen.getByText(/58\.0 MiB → 20\.0 MiB/)).toBeInTheDocument();
+
+      fireEvent.click(submitBtn);
+      await waitFor(() => {
+        expect(startSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            file: compressed,
+            legalAttestation: true,
+            pageCount: 12,
+          }),
+        );
+      });
+    } finally {
+      startSpy.mockRestore();
+    }
   });
 });
