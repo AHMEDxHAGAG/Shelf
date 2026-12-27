@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0
+
+- Prefer a built-in microphone when a Bluetooth headset would lower playback quality. Choose and remember a microphone from the library or reader.
+- Swipe and tap to turn 2D pages, pinch or double-tap to zoom, pan and choose paper tones. No new dependencies or database changes.
+
 ## 0.7.0
 
 - Save each reader’s PDF page and show shared positions in book details and Bookmarks. Apply migration `0029_pdf_positions` before deployment.
