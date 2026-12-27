@@ -1370,7 +1370,7 @@ export default function PrivatePdfReaderModal({
             aria-label="Book settings"
             ref={bookMenuTriggerRef}
             aria-expanded={bookMenuOpen}
-            title={flat ? "Reading direction" : "Book binding, paper & view angle"}
+            title={flat ? "Paper and reading direction" : "Book binding, paper & view angle"}
             className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs whitespace-nowrap transition ${
               bookMenuOpen ? chrome.btnActive : chrome.btnText
             }`}
@@ -1478,6 +1478,7 @@ export default function PrivatePdfReaderModal({
                       ))}
                     </div>
                   </div>
+                  </>}
                   <div className="space-y-1.5">
                     <div className={`text-[10px] font-semibold uppercase tracking-[0.12em] ${chrome.popoverLabel}`}>
                       Paper feel
@@ -1500,7 +1501,6 @@ export default function PrivatePdfReaderModal({
                       ))}
                     </div>
                   </div>
-                  </>}
                 </div>
           ) : null}
           <ReaderAudio />
@@ -1529,8 +1529,16 @@ export default function PrivatePdfReaderModal({
         >
           {!error && flat && !loading && docRef.current && (
             <FlatPdfPage key={page} cache={flatPages.current} doc={docRef.current} page={page} zoom={zoom}
+              direction={readingSign(appearance.readingDirection)} mood={appearance.paper}
+              bookmarked={isCurrentPageBookmarked} onStep={navigate} onZoom={setZoom}
               strokes={annotations.pages[page]} tool={canEditAnnotations ? tool : "read"}
               color={inkColor} toolWidth={toolWidth} onError={setRenderError} {...inkHandlers} />
+          )}
+          {flat && !error && !loading && hintVisible && tool === "read" && (
+            <div className={`pointer-events-none absolute top-3 left-1/2 max-w-[96%] -translate-x-1/2 truncate rounded-full px-3 py-1 text-[11px] whitespace-nowrap ${chrome.hint}`}>
+              <span className="pointer-coarse:hidden">Click edges or drag to turn · Scroll or double-click to zoom</span>
+              <span className="hidden pointer-coarse:inline">Swipe to turn · Pinch or double-tap to zoom</span>
+            </div>
           )}
           {!error && !flat && !webglUnavailable ? (
             <>

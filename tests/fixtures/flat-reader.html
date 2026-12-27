@@ -41,6 +41,48 @@
       const center = canvas => [...canvas.getContext("2d").getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data];
       result[zoom] = { page: center(page), ink: center(ink), width: page.clientWidth, inkWidth: ink.clientWidth };
     }
+    const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    result.steps = [];
+    let tool = "read", direction = 1;
+    function display(zoom) {
+      result.zoom = zoom;
+      root.render(createElement(FlatPdfPage, { doc, page: 1, zoom, strokes, tool, direction,
+        color: "#000000", toolWidth: 0.004, onZoom: display, onStep: n => result.steps.push(n),
+        onCommitStroke: () => result.stray = true, onError: () => {} }));
+    }
+    display(1);
+    await frame();
+    const layer = document.querySelector('canvas[aria-label="PDF page 1"]');
+    const pointer = (type, x, pointerId = 1) => layer.dispatchEvent(new PointerEvent("pointer" + type, {
+      bubbles: true, pointerId, pointerType: "touch", button: 0, clientX: x, clientY: 300,
+    }));
+    pointer("down", 240); pointer("up", 100);
+    direction = -1;
+    display(1);
+    await frame();
+    pointer("down", 240); pointer("up", 100);
+    pointer("down", 300); pointer("up", 300);
+    await new Promise(resolve => setTimeout(resolve, 330));
+    for (let i = 0; i < 2; i++) { pointer("down", 180); pointer("up", 180); }
+    await frame();
+    result.doubleTap = result.zoom;
+    const viewport = document.querySelector('[data-testid="pdf-reader-2d"]');
+    const before = viewport.scrollLeft;
+    pointer("down", 200); pointer("move", 140); pointer("up", 140);
+    result.pan = viewport.scrollLeft - before;
+    tool = "pen";
+    display(1);
+    await frame();
+    pointer("down", 130); pointer("down", 230, 2);
+    pointer("move", 80); pointer("move", 280, 2);
+    pointer("up", 80); pointer("up", 280, 2);
+    await frame();
+    result.pinch = result.zoom;
+    result.center = layer.getBoundingClientRect().left + layer.clientWidth / 2;
+    layer.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true,
+      clientX: 180, clientY: 300, deltaY: -80 }));
+    await frame();
+    result.wheel = result.zoom;
     root.unmount();
     await task.destroy();
 
