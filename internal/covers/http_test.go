@@ -29,6 +29,10 @@ func TestCoverRedirectAllowlist(t *testing.T) {
 	for _, target := range []string{
 		"https://archive.org/download/l_covers_0000/l_covers_0000_00.zip/0000000009-L.jpg",
 		"https://ia800000.us.archive.org/view_archive.php?archive=/1/items/l_covers_0000/l_covers_0000_00.zip&file=0000000009-L.jpg",
+		"https://archive.org/download/olcovers24/olcovers24-L.zip/245260-L.jpg",
+		"https://ia600603.us.archive.org/view_archive.php?archive=/35/items/olcovers24/olcovers24-L.zip&file=245260-L.jpg",
+		"https://archive.org/download/olcovers8/olcovers8-M.zip/86758-M.jpg",
+		"https://ia800508.us.archive.org/view_archive.php?archive=/16/items/olcovers8/olcovers8-S.zip&file=86758-S.jpg",
 	} {
 		req := httptest.NewRequest("GET", target, nil)
 		req.Header.Set("Cookie", "unneeded")
@@ -47,8 +51,11 @@ func TestCoverRedirectAllowlist(t *testing.T) {
 		"https://fakearchive.org/download/l_covers_0000/0000000009-L.jpg",
 		"https://archive.org.untrusted.test/download/l_covers_0000/0000000009-L.jpg",
 		"https://archive.org/download/another_item/0000000009-L.jpg", "https://archive.org:444/download/l_covers_0000/0000000009-L.jpg",
+		"https://archive.org/download/olcovers/245260-L.jpg",
+		"https://archive.org/download/olcovers24_extra/245260-L.jpg",
 		"http://covers.openlibrary.org/b/id/9-L.jpg", "https://user:secret@covers.openlibrary.org/b/id/9-L.jpg",
 		"https://archive.org/view_archive.php?archive=/other/file.zip&file=0000000009-L.jpg",
+		"https://archive.org/view_archive.php?archive=/35/items/olcovers24/olcovers24-X.zip&file=245260-L.jpg",
 	} {
 		req := httptest.NewRequest("GET", target, nil)
 		if err := checkCoverRedirect(req, []*http.Request{original}); err == nil {
