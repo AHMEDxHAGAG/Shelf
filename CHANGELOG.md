@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0
+
+- Space owners can connect Google Drive for new PDFs and copy existing books with verification. Readers use their own Google account for access. Apply `0030_space_drive` and follow [Google Drive setup](docs/GOOGLE-DRIVE.md) before rollout. Keep legacy storage available during testing.
+- Save pending ink, bookmarks and reading positions on this device. Shelf batches updates, sends changed pages and retries after reconnecting. Signing out clears unsynced drafts.
+- Added `idb` for browser storage and `fake-indexeddb` for tests.
+
 ## 0.8.0
 
 - Prefer a built-in microphone when a Bluetooth headset would lower playback quality. Choose and remember a microphone from the library or reader.
