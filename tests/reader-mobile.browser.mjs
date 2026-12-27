@@ -38,3 +38,16 @@ test("portrait Folio pinch pans without turning, releases context and reopens", 
     assert.equal(result.cleaned, true);
   } finally { await server.stop(); }
 });
+
+test("private PDF ranges render without native Map upserts in the browser or worker", { timeout: 90_000 }, async () => {
+  const server = await startVite();
+  try {
+    const result = browserResult(await renderBrowser({
+      url: server.url + "/tests/fixtures/pdf-compat.html", width: 800, height: 600,
+    }));
+    assert.equal(result.error, undefined);
+    assert.ok(result.requests > 1, "the reader must exercise multiple range requests");
+    assert.equal(result.pages, 172);
+    assert.equal(result.rendered, 172);
+  } finally { await server.stop(); }
+});

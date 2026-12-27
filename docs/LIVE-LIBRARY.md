@@ -120,7 +120,7 @@ The GLBs contain embedded images. Three.js uses fetch on blob URLs to decode tho
 
 ## 6. Migration order and rollback
 
-Apply migrations through `0024_study_room` before deploying the new API. Roll back in reverse order. Reverting `0019` removes the reassignment triggers and functions and leaves assigned slots in place.
+Apply migrations through `0025_radio_xsong` before deploying the new API. Roll back in reverse order. Reverting `0019` removes the reassignment triggers and functions and leaves assigned slots in place.
 
 The original migration files are listed below.
 - Up: `db/migrations/0018_live_library_presence.up.sql`
@@ -142,7 +142,7 @@ Rolling back `0018` preserves all existing spaces, members, books, reading progr
 
 ### Room audio and book formats
 
-Choose Join voice in the top bar to listen. Microphone capture starts only on unmute, and muting stops the local track. Opening a book or PDF keeps the voice session and microphone state. Leaving the tab disconnects voice. Individual mute, library mute, and radio volume are saved in the browser for each member and room. Library mute includes the radio. Voice uses direct WebRTC audio with STUN and no TURN relay, so some network configurations can prevent a connection. Peers may learn one another’s network addresses. The presence API delivers session descriptions only to the intended member for 25 seconds. It does not carry or store microphone audio.
+Members join voice automatically with their mic muted. Choose Leave voice in People to opt out until selecting Join voice in the header. The choice is saved per member and space on this browser. Microphone capture starts only on unmute, and muting stops the local track. Opening a book or PDF keeps the voice session and microphone state. Switching tabs keeps a call active. Closing the page or losing access stops capture. New sessions always start muted. Individual mute, library mute, and radio volume are saved in the browser for each member and room. Library mute includes the radio. Voice uses direct WebRTC audio with STUN and no TURN relay, so some network configurations can prevent a connection. Peers may learn one another’s network addresses. The presence API delivers session descriptions only to the intended member for 25 seconds. It does not carry or store microphone audio.
 
 The radio is on the globe table in the lounge. Nearby members can change the shared station. Each browser follows the server tuning time and plays the original piano or lo-fi program from `public/library/radio`. Volume is local. Distance and floor height affect both voices and music.
 

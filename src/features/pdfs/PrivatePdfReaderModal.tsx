@@ -31,8 +31,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import * as pdfjsLib from "pdfjs-dist";
-import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { pdfjsLib } from "./pdfRuntime";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { ApiError, onSessionInvalidated } from "@/api/client";
 import { Button } from "@/ui";
@@ -84,8 +83,6 @@ import {
   type PdfOutlineEntry,
   type PdfSearchMatch,
 } from "./searchAndOutline";
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 // Locked to the single warm desk banker's lamp matching the seated 3D library desk.
 const DESK_LIGHTING: FolioLightingPreset = "lamp";

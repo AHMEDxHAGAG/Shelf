@@ -105,7 +105,7 @@ func pdfIntegrationDB(t *testing.T) pdfTestFixture {
 	bookID := uuid.New()
 	editionID := uuid.New()
 	if err := database.Transaction(t.Context(), pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
-		for _, id := range []string{"owner", "reader", "outsider"} {
+		for _, id := range []string{"owner", "reader", "outsider", "late_reader"} {
 			if _, err := tx.Exec(ctx, "INSERT INTO shelf.profiles(id,display_name) VALUES ($1,$1)", id); err != nil {
 				return err
 			}
@@ -152,6 +152,12 @@ func TestPostgresPDFLifecycleRevocationReplacementAndCleanup(t *testing.T) {
 	f := pdfIntegrationDB(t)
 	ctx := t.Context()
 
+	if _, err := f.store.GetLivePDF(ctx, f.spaceID, f.bookID, f.editionID, "reader"); !errors.Is(err, errNoAttachment) {
+		t.Fatalf("empty edition: %v", err)
+	}
+	if _, err := f.store.GetLivePDF(ctx, f.spaceID, f.bookID, uuid.New(), "reader"); !errors.Is(err, httpx.Unavailable) || errors.Is(err, errNoAttachment) {
+		t.Fatalf("missing edition: %v", err)
+	}
 	input1 := makeTestUploadInput("first.pdf", 2<<20)
 
 	// Permission enforcement on admission.
@@ -177,6 +183,17 @@ func TestPostgresPDFLifecycleRevocationReplacementAndCleanup(t *testing.T) {
 	pdf1, err := f.store.CommitUpload(ctx, loaded1, `"etag-1"`, 120, 0)
 	if err != nil {
 		t.Fatalf("commit 1: %v", err)
+	}
+
+	// Membership begins after the upload. The same PDF is immediately readable.
+	if _, err := f.database.Exec(ctx, `INSERT INTO shelf.members
+		(space_id,user_id,is_owner,can_add_books,can_edit_books,can_delete_books,can_invite,can_track_progress)
+		VALUES ($1,'late_reader',false,false,false,false,false,true)`, f.spaceID); err != nil {
+		t.Fatal(err)
+	}
+	late, err := f.store.GetLivePDF(ctx, f.spaceID, f.bookID, f.editionID, "late_reader")
+	if err != nil || late.ID != pdf1.ID || late.StorageKey == "" {
+		t.Fatalf("late member access = %v, %v", late.ID, err)
 	}
 
 	// Active member reads live PDF; outsider is blocked.

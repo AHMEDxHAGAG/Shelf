@@ -140,8 +140,10 @@ export function useRoomPresence({
     let putAfter = 0;
     let pollAfter = 0;
 
+    // Keep the membership lease alive across brief tab/program switches;
+    // release only on pagehide/unmount or terminal access loss.
     const startVisibleLoop = () => {
-      if (disposed || active.current || !isDocumentVisible()) return;
+      if (disposed || active.current) return;
       const sessionId = createTabSessionId();
       const controller = new AbortController();
       const current = () => !disposed && !controller.signal.aborted;
@@ -151,6 +153,10 @@ export function useRoomPresence({
       let poseTimer: number | undefined;
       let pollFailures = 0;
       let lastPutAt = 0;
+      let leaseUntil = 0;
+      // A transient failed heartbeat need not tear down an established call.
+      // Explicit access loss is handled immediately by terminal().
+      const voiceLeaseActive = () => Boolean(extras.current.voice) && Date.now() < leaseUntil;
       let lastSnapshotAt = 0;
       let seq = 0;
       let chain = Promise.resolve(false);
@@ -236,7 +242,7 @@ export function useRoomPresence({
 
       function publish(message?: string, command?: Command): Promise<boolean> {
         const run = async () => {
-          if (!current() || !isDocumentVisible()) return false;
+          if (!current()) return false;
           if (Date.now() < putAfter) {
             scheduleHeartbeat();
             return false;
@@ -253,6 +259,7 @@ export function useRoomPresence({
             });
             if (!current() || !data) return false;
             lastPutAt = Date.now();
+            leaseUntil = lastPutAt + data.lease_ttl_seconds * 1000;
             accept(data, true);
             return true;
           } catch (cause) {
@@ -262,7 +269,7 @@ export function useRoomPresence({
               putAfter = Date.now() + retryDelay(cause);
             } else if (cause instanceof ApiError && cause.status === 409) {
               // Stale fenced chat PUT — preserve draft and keep room live.
-            } else {
+            } else if (!voiceLeaseActive()) {
               setStatus("unavailable");
             }
             return false;
@@ -289,7 +296,13 @@ export function useRoomPresence({
         const base = Math.min(MAX_BACKOFF_MS, ROSTER_POLL_BASE_MS * 2 ** Math.min(pollFailures, 3));
         const delay = Math.max(pollAfter - Date.now(), base + Math.random() * ROSTER_POLL_JITTER_MS);
         pollTimer = window.setTimeout(async () => {
-          if (!current() || !isDocumentVisible()) return;
+          if (!current()) return;
+          // Pause rapid roster polling in hidden tabs unless voice signaling is active;
+          // heartbeats still renew the lease so switching tabs/apps never disconnects you.
+          if (!isDocumentVisible() && !extras.current.voice) {
+            schedulePoll();
+            return;
+          }
           const pollSeq = seq;
           try {
             const now = Date.now();
@@ -304,7 +317,7 @@ export function useRoomPresence({
             if (!current() || terminal(cause)) return;
             if (cause instanceof ApiError && cause.status === 429) {
               pollAfter = Date.now() + retryDelay(cause);
-            } else if (pollSeq === seq && ++pollFailures >= 2) {
+            } else if (pollSeq === seq && ++pollFailures >= 2 && !voiceLeaseActive()) {
               setStatus("unavailable");
             }
           } finally {
@@ -319,8 +332,11 @@ export function useRoomPresence({
 
     const onPageHide = () => active.current?.stop(true);
     const onVisibilityChange = () => {
-      if (isDocumentVisible()) startVisibleLoop();
-      else onPageHide();
+      // Keep the presence lease alive across brief tab/program switches.
+      // Refresh immediately when returning so throttled background timers catch up.
+      if (!isDocumentVisible()) return;
+      if (!active.current) startVisibleLoop();
+      else void active.current.publish();
     };
     const onOnline = () => {
       if (!active.current) startVisibleLoop();

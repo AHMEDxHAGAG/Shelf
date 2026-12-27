@@ -3,7 +3,7 @@ import { floorY, type RoomPose } from "./navigation";
 import type { PresenceEntry, RoomPresenceValue, RoomRadio, VoiceLink } from "./useRoomPresence";
 
 export const radioPoint = { x: 8.55, z: 7.81, zone: "lounge", yaw: 0 } satisfies RoomPose;
-export const stations = { quiet: "Stillwater · felt piano", lofi: "After Hours · lo-fi", off: "Off" };
+export const stations = { quiet: "Stillwater · felt piano", lofi: "After Hours · lo-fi", xsong: "X song", off: "Off" };
 export function distance(a: RoomPose, b: RoomPose) {
   return Math.hypot(a.x - b.x, a.z - b.z, 1.7 * (floorY(a) - floorY(b)));
 }
@@ -114,21 +114,20 @@ class VoiceRoom {
     for (const p of this.peers.values()) this.drop(p);
   }
 
-  mix(pose: RoomPose, roster: PresenceEntry[], muted: Set<string>, silent: boolean) {
+  mix(pose: RoomPose | null, roster: PresenceEntry[], muted: Set<string>, silent: boolean) {
     for (const [uid, p] of this.peers) {
       const other = roster.find((m) => m.user_id === uid)?.pose;
-      p.source?.mix(
-        other ? distance(pose, other) : Infinity,
-        silent || muted.has(uid) || !other?.mic ? 0 : 1,
-      );
+      // Speakers default on: keep every unmuted speaker clearly audible across the room.
+      const audible = !silent && !muted.has(uid) && Boolean(other?.mic);
+      p.source?.mix(0, audible ? 1 : 0);
     }
   }
 
-  sync(pose: RoomPose, roster: PresenceEntry[]) {
+  sync(_pose: RoomPose | null, roster: PresenceEntry[]) {
     const keep = new Set<string>();
     for (const { user_id: uid, pose: other, link } of roster) {
       const target = other?.voice;
-      if (uid === this.self || !other || !target || (!other.mic && !this.track) || distance(pose, other) > 14)
+      if (uid === this.self || !other || !target || (!other.mic && !this.track))
         continue;
       keep.add(uid);
       const caller = this.self < uid;
@@ -161,6 +160,7 @@ class VoiceRoom {
           sink.muted = true;
           sink.srcObject = stream;
           void sink.play().catch(() => {});
+          void this.ctx.resume?.().catch(() => {});
           created.source = new Source(this.ctx, this.ctx.createMediaStreamSource(stream));
         };
         pc.onconnectionstatechange = () => {
@@ -219,11 +219,12 @@ class VoiceRoom {
 }
 
 function readAudioPreferences(key: string) {
-  const defaults = { muted: new Set<string>(), silent: false, volume: 0.38 };
+  const defaults = { joined: true, muted: new Set<string>(), silent: false, volume: 0.38 };
   try {
     const saved = JSON.parse(localStorage.getItem(key) ?? "null");
     if (!saved) return defaults;
     return {
+      joined: saved.joined !== false,
       muted: new Set<string>(
         Array.isArray(saved.muted) ? saved.muted.filter((id: unknown) => typeof id === "string") : [],
       ),
@@ -238,7 +239,7 @@ function readAudioPreferences(key: string) {
   }
 }
 
-export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: string) {
+export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: string, hasSlot = true) {
   const ctx = useRef<AudioContext | null>(null);
   const voice = useRef<VoiceRoom | null>(null);
   const pose = useRef<RoomPose | null>(null);
@@ -249,7 +250,8 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   const [connected, setConnected] = useState(0);
   const preferencesKey = `shelf.room.audio.${uid}.${space}`;
   const [preferences, setPreferences] = useState(() => readAudioPreferences(preferencesKey));
-  const { muted, silent, volume } = preferences;
+  const { joined, muted, silent, volume } = preferences;
+  const [pageActive, setPageActive] = useState(true);
   const [error, setError] = useState("");
   const [enabled, setEnabled] = useState(false);
   const [near, setNear] = useState(false);
@@ -258,11 +260,11 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   const offset = useRef(0);
   useEffect(() => {
     try {
-      localStorage.setItem(preferencesKey, JSON.stringify({ muted: [...muted], silent, volume }));
+      localStorage.setItem(preferencesKey, JSON.stringify({ joined, muted: [...muted], silent, volume }));
     } catch {
       /* Storage may be unavailable. */
     }
-  }, [preferencesKey, muted, silent, volume]);
+  }, [preferencesKey, joined, muted, silent, volume]);
 
   useEffect(() => {
     if (presence.serverTime) offset.current = Date.parse(presence.serverTime) - Date.now();
@@ -281,7 +283,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
       .then(() => setEnabled(true))
       .catch(() => setError("Tap again to enable audio."));
   }, []);
-  const leave = useCallback(() => {
+  const disconnect = useCallback(() => {
     voice.current?.close();
     voice.current = null;
     setVoiceId(undefined);
@@ -291,38 +293,70 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   }, []);
   useEffect(() => {
     const hide = () => {
-      if (document.hidden) {
-        leave();
-        void ctx.current?.suspend();
-      } else if (ctx.current) unlock();
+      setPageActive(false);
+      disconnect();
+      void ctx.current?.suspend();
+      setEnabled(false);
     };
-    document.addEventListener("visibilitychange", hide);
-    window.addEventListener("pagehide", leave);
+    const show = () => setPageActive(true);
+    const resumeIfVisible = () => {
+      // Do not tear down voice or suspend audio when switching tabs or programs.
+      if (!document.hidden && ctx.current && ctx.current.state === "suspended") {
+        unlock();
+      }
+    };
+    document.addEventListener("visibilitychange", resumeIfVisible);
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", show);
     return () => {
-      document.removeEventListener("visibilitychange", hide);
-      window.removeEventListener("pagehide", leave);
-      leave();
+      document.removeEventListener("visibilitychange", resumeIfVisible);
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("pageshow", show);
+      disconnect();
       void ctx.current?.close();
       ctx.current = null;
       setEnabled(false);
       setDial(false);
       setNear(false);
     };
-  }, [uid, space, leave, unlock]);
+  }, [uid, space, disconnect, unlock]);
+
+  // Save the choice to listen, never permission or intent to transmit.
   useEffect(() => {
-    if (presence.status !== "live") leave();
-    else if (pose.current) voice.current?.sync(pose.current, presence.roster);
-  }, [presence.status, presence.roster, voiceId, mic, leave]);
-  function join() {
-    if (voice.current || presence.status !== "live") return;
-    if (!presence.command || !window.RTCPeerConnection || !window.AudioContext || !crypto.randomUUID) {
+    if (!pageActive || !joined || !hasSlot) {
+      if (voice.current) disconnect();
+      return;
+    }
+    if (presence.status !== "live") return;
+    if (voice.current || !presence.command) return;
+    if (!window.RTCPeerConnection || !window.AudioContext || !crypto.randomUUID) {
       setError("Voice requires a secure browser with WebRTC support.");
       return;
     }
-    unlock();
+    try {
+      unlock();
+      const room = new VoiceRoom(ctx.current!, uid, presence.command, setError, setConnected);
+      voice.current = room;
+      setVoiceId(room.id);
+    } catch {
+      setError("Voice unavailable. Check your audio settings and try again.");
+    }
+  }, [pageActive, joined, hasSlot, presence.status, presence.command, uid, space, disconnect, unlock]);
+
+  useEffect(() => {
+    if (voiceId && presence.status === "live") voice.current?.sync(pose.current, presence.roster);
+  }, [presence.status, presence.roster, voiceId, mic]);
+
+  function leave() {
+    setPreferences(old => ({ ...old, joined: false }));
     setError("");
-    const room = (voice.current = new VoiceRoom(ctx.current!, uid, presence.command, setError, setConnected));
-    setVoiceId(room.id);
+    disconnect();
+  }
+  function join() {
+    if (!hasSlot || presence.status !== "live") return;
+    setError("");
+    setPreferences(old => ({ ...old, joined: true }));
+    unlock();
   }
   async function toggleMic() {
     const room = voice.current;
@@ -359,14 +393,14 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     }
   }
   useEffect(() => {
-    if (station === "off" || enabled) return;
+    if ((!voiceId && station === "off") || enabled) return;
     window.addEventListener("pointerdown", unlock, { once: true });
     window.addEventListener("keydown", unlock, { once: true });
     return () => {
       window.removeEventListener("pointerdown", unlock);
       window.removeEventListener("keydown", unlock);
     };
-  }, [station, enabled, unlock]);
+  }, [station, voiceId, enabled, unlock]);
   const tuned = presence.radio?.tuned_at;
   useEffect(() => {
     if (station === "off" || !ctx.current || !enabled || !tuned) return;
@@ -394,9 +428,8 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   useEffect(() => {
     if (!voiceId && station === "off") return;
     const mix = () => {
-      if (!pose.current) return;
       voice.current?.mix(pose.current, presence.roster, muted, silent);
-      radio.current?.source.mix(distance(pose.current, radioPoint), silent ? 0 : volume);
+      if (pose.current) radio.current?.source.mix(distance(pose.current, radioPoint), silent ? 0 : volume);
     };
     mix();
     const timer = window.setInterval(mix, 100);

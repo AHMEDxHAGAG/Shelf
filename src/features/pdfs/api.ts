@@ -1,4 +1,4 @@
-import { ApiError, api } from "@/api/client";
+import { api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 
 export type EditionPDF = components["schemas"]["EditionPDF"];
@@ -78,12 +78,8 @@ export async function inspectPdfPageCount(
   };
   signal?.addEventListener("abort", onAbort, { once: true });
   try {
-    const [pdfjsLib, workerMod] = await Promise.all([
-      import("pdfjs-dist"),
-      import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
-    ]);
+    const { pdfjsLib } = await import("./pdfRuntime");
     if (signal?.aborted) return null;
-    pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
     const data = new Uint8Array(await file.arrayBuffer());
     if (signal?.aborted) return null;
     task = pdfjsLib.getDocument({
@@ -109,21 +105,11 @@ export async function getEditionPdf(
   editionId: string,
   signal?: AbortSignal,
 ): Promise<EditionPDF | null> {
-  try {
-    const { data } = await api.GET(
-      "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf",
-      {
-        params: { path: { spaceId, bookId, editionId } },
-        signal,
-      },
-    );
-    return data ?? null;
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 404) {
-      return null;
-    }
-    throw error;
-  }
+  const { data } = await api.GET(
+    "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf",
+    { params: { path: { spaceId, bookId, editionId } }, signal },
+  );
+  return data ?? null;
 }
 
 export async function uploadEditionPdf(params: {

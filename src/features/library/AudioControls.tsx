@@ -40,7 +40,7 @@ export function RoomMic({
         onClick={audio.voiceId ? audio.toggleMic : audio.join}
         aria-label={label}
         data-mic-live={audio.mic}
-        title={audio.voiceId ? label : "Join voice with microphone muted"}
+        title={audio.voiceId ? label : "Join voice (speakers on, mic off)"}
       >
         {audio.pending ? (
           <LoaderCircle size={17} className="animate-spin" aria-hidden="true" />
@@ -55,6 +55,18 @@ export function RoomMic({
           </>
         )}
       </button>
+      {audio.voiceId && !compact && (
+        <button
+          type="button"
+          className="library-icon"
+          onClick={() => audio.setSilent(!audio.silent)}
+          aria-pressed={audio.silent}
+          aria-label={audio.silent ? "Unmute speakers" : "Mute speakers"}
+          title={audio.silent ? "Unmute speakers" : "Mute speakers"}
+        >
+          {audio.silent ? <VolumeX size={16} aria-hidden="true" /> : <Volume2 size={16} aria-hidden="true" />}
+        </button>
+      )}
       {audio.error && showError && (
         <p role="status" className="room-mic-error">
           {audio.error}
@@ -70,7 +82,7 @@ export function RoomSoundPanel({ audio }: { audio: Audio }) {
     <section className="room-sound" aria-label="Library audio">
       <div className="room-sound-heading">
         <h3 className="flex min-w-0 items-center gap-2 text-sm font-semibold">
-          <Headphones size={16} className="shrink-0" aria-hidden="true" /> Proximity voice
+          <Headphones size={16} className="shrink-0" aria-hidden="true" /> Room voice
         </h3>
         {audio.voiceId && (
           <button type="button" className="room-voice-join" onClick={audio.leave}>
@@ -80,8 +92,8 @@ export function RoomSoundPanel({ audio }: { audio: Audio }) {
       </div>
       <p role="status" className="mt-1 text-xs leading-relaxed text-muted">
         {audio.voiceId
-          ? `${audio.connected} connected nearby · ${audio.mic ? "Mic on" : "Mic muted"}. Use the mic in the top bar.`
-          : "Join from the top bar. Your mic starts muted. Direct connections can share your network address."}
+          ? `${audio.connected} connected · Speakers ${audio.silent ? "muted" : "on"} · ${audio.mic ? "Mic on, even in other tabs" : "Mic muted"}. Direct connections can share your network address.`
+          : "Speakers are on by default so you hear everyone when you join. Your mic starts muted. Direct connections can share your network address."}
       </p>
       {audio.error && (
         <p role="status" className="mt-2 text-xs text-ink">
@@ -134,7 +146,7 @@ export function RadioDial({ audio }: { audio: Audio }) {
         </button>
       </div>
       <p className="mb-3 text-xs text-muted">Changes the station for everyone in this room.</p>
-      {(["quiet", "lofi", "off"] as const).map((key, i) => (
+      {(["quiet", "lofi", "xsong", "off"] as const).map((key, i) => (
         <button
           key={key}
           type="button"

@@ -143,7 +143,7 @@ describe("Edit edition dialog", () => {
       const req = input as Request;
       const pathname = new URL(req.url).pathname;
       if (req.method === "GET" && pathname.endsWith("/pdf")) {
-        return new Response(null, { status: 404 });
+        return new Response(null, { status: 204 });
       }
       if (req.method === "GET" && pathname.endsWith("/reviews")) {
         return Response.json({ average_rating: null, rating_count: 0, mine: null, reviews: [] });
@@ -219,7 +219,7 @@ describe("Edit edition dialog", () => {
         const req = input as Request;
         const pathname = new URL(req.url).pathname;
         if (req.method === "GET" && pathname.endsWith("/pdf")) {
-          return new Response(null, { status: 404 });
+          return new Response(null, { status: 204 });
         }
         if (req.method === "GET" && pathname.endsWith("/reviews")) {
           return Response.json({ average_rating: null, rating_count: 0, mine: null, reviews: [] });
@@ -287,7 +287,7 @@ describe("Edit edition dialog", () => {
       const req = input as Request;
       const pathname = new URL(req.url).pathname;
       if (req.method === "GET" && pathname.endsWith("/pdf")) {
-        return new Response(null, { status: 404 });
+        return new Response(null, { status: 204 });
       }
       if (req.method === "GET" && pathname.endsWith("/reviews")) {
         return Response.json({ average_rating: null, rating_count: 0, mine: null, reviews: [] });
@@ -385,7 +385,7 @@ describe("Delete edition dialog", () => {
       const req = input as Request;
       const url = new URL(req.url);
       if (req.method === "GET" && url.pathname.endsWith("/pdf")) {
-        return new Response(null, { status: 404 });
+        return new Response(null, { status: 204 });
       }
       if (req.method === "GET" && url.pathname.endsWith("/reviews")) {
         return Response.json({ average_rating: null, rating_count: 0, mine: null, reviews: [] });
@@ -466,7 +466,7 @@ describe("SelectedBook edition lifecycle", () => {
           return Response.json(ed2);
         }
         if (req.method === "GET" && url.pathname.endsWith("/pdf")) {
-          return new Response(null, { status: 404 });
+          return new Response(null, { status: 204 });
         }
         if (req.method === "GET" && url.pathname.endsWith("/reviews")) {
           return Response.json({ average_rating: null, rating_count: 0, mine: null, reviews: [] });

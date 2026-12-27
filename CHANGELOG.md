@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- Open private PDFs on browsers without native Map upsert methods. Empty accessible editions now return 204 for metadata.
+- Join proximity voice muted by default. Keep the microphone state while reading or switching tabs and remember an explicit exit per space.
+
 ## 0.2.0
 
 - Added visible seated controls, clearer walking prompts, touch zoom, and better chair navigation. Improved book lighting, the hand-to-desk transition and WebGL recovery.

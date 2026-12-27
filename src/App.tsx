@@ -753,7 +753,7 @@ function SpaceWorkspace({
       void directory.refresh();
     },
   });
-  const audio = useRoomAudio(presence, profile.id, space.id);
+  const audio = useRoomAudio(presence, profile.id, space.id, !lostAccess && membership.room_slot != null);
   const canJoinVoice = presence.status === "live" && membership.room_slot != null;
   const [findOpenSignal, setFindOpenSignal] = useState(0);
   const [shelfTarget, setShelfTarget] = useState<import("@/features/library/layout").ShelfTarget>();

@@ -42,6 +42,15 @@ afterEach(() => {
 });
 
 describe("PrivatePdfPanel", () => {
+  it("lets a read-only member retry failed metadata without offering an upload", async () => {
+    panelApiMocks.getEditionPdf.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(samplePdf);
+    render(<PrivatePdfPanel spaceId="s1" bookId="b1" editionId="e2" bookTitle="Dune"
+      currentUserId="late-reader" canUpload={false} canManageAnyPdf={false} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Retry PDF" }));
+    expect(await screen.findByRole("button", { name: "Read PDF" })).toBeInTheDocument();
+    expect(screen.queryByText("Replace")).toBeNull();
+  });
+
   it("requires explicit legal attestation before enabling upload and aborts stale inspection on edition switch", async () => {
     panelApiMocks.getEditionPdf.mockResolvedValue(null);
 

@@ -1893,7 +1893,7 @@ export interface components {
         };
         PutPresenceRequest: {
             /** @enum {string} */
-            station?: "quiet" | "lofi" | "off";
+            station?: "quiet" | "lofi" | "xsong" | "off";
             links?: {
                 [key: string]: components["schemas"]["VoiceLink"];
             };
@@ -1916,7 +1916,7 @@ export interface components {
         PresenceSnapshot: {
             radio?: {
                 /** @enum {string} */
-                station: "quiet" | "lofi" | "off";
+                station: "quiet" | "lofi" | "xsong" | "off";
                 /** Format: date-time */
                 tuned_at: string;
             };
@@ -6449,6 +6449,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["EditionPDF"];
                 };
+            };
+            /** @description The active edition is accessible and has no attached PDF. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];

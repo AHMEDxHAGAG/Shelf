@@ -3,6 +3,7 @@ package pdfs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"time"
 
@@ -93,6 +94,9 @@ type pgStore struct {
 	database *db.DB
 }
 
+// Only metadata distinguishes an empty edition. Content requests retain a 404.
+var errNoAttachment = fmt.Errorf("edition has no live PDF: %w", httpx.Unavailable)
+
 func (s *pgStore) GetLivePDF(ctx context.Context, spaceID, bookID, editionID uuid.UUID, sub string) (storedPDF, error) {
 	var result storedPDF
 	err := s.database.Snapshot(ctx, func(ctx context.Context, tx pgx.Tx) error {
@@ -112,6 +116,17 @@ func (s *pgStore) GetLivePDF(ctx context.Context, spaceID, bookID, editionID uui
 			&result.PageCount, &result.PrintedPageOffset, &result.SHA256, &result.UploadedBy,
 			&result.CreatedAt, &result.StorageKey, &result.StorageETag,
 		)
+		if errors.Is(err, pgx.ErrNoRows) {
+			var active bool
+			if e := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM shelf.editions
+				WHERE space_id=$1 AND book_id=$2 AND id=$3 AND book_active)`,
+				spaceID, bookID, editionID).Scan(&active); e != nil {
+				return e
+			}
+			if active {
+				return errNoAttachment
+			}
+		}
 		return err
 	})
 	if err != nil {

@@ -80,6 +80,7 @@ it("uses the same visibility and depth checks for book hover and reader/book cli
   Object.assign(controller, {
     renderer: { domElement: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }), style: {} } },
     callbacks, bookRenderer: books, readerManager: manager, roomRoot: room,
+    whiteboard: { group: new THREE.Group() },
     activeCamera: camera, raycaster: new THREE.Raycaster(), pointerNdc: new THREE.Vector2(),
     focusedBayId: p.address.bayId, hoveredBookId: null, focusedBookId: null, activePointerId: null,
     fingers: new Map(), pickVolumesGroup: new THREE.Group(),
