@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Private reader draft recovery</title>
+<script type="module">
+  import { createAnnotationPersistenceController } from "/src/features/pdfs/annotationPersistence.ts";
+  import { pendingFor } from "/src/features/pdfs/readerDrafts.ts";
+
+  const scope = { userId: "reader", spaceId: "space", bookId: "book", editionId: "edition", pdfId: "pdf" };
+  const stroke = { id: "ink", tool: "pen", color: "#000000", width: 0.005, opacity: 1, points: [[0,0],[1,1]] };
+  const original = { pdf_id: scope.pdfId, version: "1", pages: { "2": [stroke] }, bookmarks: [] };
+  const result = document.createElement("pre");
+  result.id = "browser-result";
+  let loaded, saved;
+  const controller = createAnnotationPersistenceController({
+    pdfId: scope.pdfId, scope,
+    loadAnnotations: async () => original,
+    saveAnnotations: async body => {
+      saved = body;
+      return { ...original, version: "2" };
+    },
+    onStateChange() {},
+    onLoaded(data) { loaded = data; },
+  });
+  try {
+    if (!await controller.load()) throw Error("Could not open marks");
+    if (!location.search) {
+      controller.enqueueEdit({ ...loaded, pages: { ...loaded.pages, "5": [stroke] } });
+      if (!await controller.stored() || saved) throw Error("Expected a local checkpoint before any PUT");
+      location.replace("?reopen");
+    } else {
+      if (!await controller.flush()) throw Error("Could not flush recovered data");
+      await controller.stored();
+      result.textContent = JSON.stringify({
+        pages: Object.keys(loaded.pages), sent: Object.keys(saved.pages), version: saved.version,
+        pending: (await pendingFor(scope.userId)).length,
+      });
+    }
+  } catch (error) {
+    result.textContent = JSON.stringify({error: String(error)});
+  }
+  if (result.textContent) document.body.append(result);
+</script>

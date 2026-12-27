@@ -171,6 +171,7 @@ export async function buildAnnotatedPdfBytes(
 }
 
 export async function exportAnnotatedPrivatePdf(params: {
+  source?: Uint8Array;
   spaceId: string;
   bookId: string;
   editionId: string;
@@ -179,8 +180,8 @@ export async function exportAnnotatedPrivatePdf(params: {
   signal: AbortSignal;
   onProgress?: (stage: string) => void;
 }): Promise<Uint8Array> {
-  params.onProgress?.("Downloading private PDF…");
-  const sourceBytes = await downloadPrivatePdfBytes({
+  if (!params.source) params.onProgress?.("Downloading private PDF…");
+  const sourceBytes = params.source ?? await downloadPrivatePdfBytes({
     spaceId: params.spaceId,
     bookId: params.bookId,
     editionId: params.editionId,

@@ -241,13 +241,28 @@ func isHeavyMutation(method, p string) bool {
 	if method != http.MethodPost || !strings.HasPrefix(p, "/api/v1/spaces/") {
 		return false
 	}
-	return strings.HasSuffix(p, "/covers/upload") ||
+	return strings.Contains(p, "/drive/") || strings.HasSuffix(p, "/covers/upload") ||
 		strings.HasSuffix(p, "/covers/copy") ||
 		strings.HasSuffix(p, "/books") ||
 		strings.HasSuffix(p, "/books/import") ||
 		strings.HasSuffix(p, "/invites") ||
 		strings.HasSuffix(p, "/pdf/upload-intent") ||
 		strings.HasSuffix(p, "/pdf/complete")
+}
+
+// These are the authenticated ServeMux patterns that can remove membership
+// or retire a PDF. Presence heartbeats and unrelated requests do no Drive work.
+func affectsDrivePermissions(pattern string) bool {
+	const space = "/api/v1/spaces/{spaceId}"
+	const book = space + "/books/{bookId}"
+	const edition = book + "/editions/{editionId}"
+	switch pattern {
+	case "DELETE /api/v1/me", "DELETE " + space, "DELETE " + space + "/members/{userId}",
+		"PATCH " + space + "/members/{userId}", "POST " + space + "/leave", "POST " + space + "/transfer-ownership",
+		"POST " + book + "/delete", "DELETE " + edition, "DELETE " + edition + "/pdf", "POST " + edition + "/pdf/complete":
+		return true
+	}
+	return false
 }
 
 func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerifier, handlers Handlers) http.Handler {
@@ -262,7 +277,16 @@ func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerif
 	if limiter == nil {
 		limiter = httpx.NewRateLimiter()
 	}
-	protected := auth.Authenticate(verifier, presenceMemberRateLimit(rlConfig, limiter, api))
+	protected := auth.Authenticate(verifier, presenceMemberRateLimit(rlConfig, limiter, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		api.ServeHTTP(w, r)
+		if affectsDrivePermissions(r.Pattern) {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 4*time.Second)
+			defer cancel()
+			if err := pdfs.RevokeDrive(ctx, database, 8); err != nil {
+				slog.Warn("Drive access cleanup queued for retry")
+			}
+		}
+	})))
 	return httpx.RequestID(recoverMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")

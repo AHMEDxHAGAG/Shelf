@@ -23,7 +23,7 @@ import (
 )
 
 // lifecycleDB opens an empty local PostgreSQL database and applies all
-// migrations through 0029_pdf_positions, cleaning up on test exit.
+// migrations through 0030_space_drive, cleaning up on test exit.
 func lifecycleDB(t *testing.T) *db.DB {
 	t.Helper()
 	dsn := os.Getenv("SHELF_TEST_DATABASE_URL")
@@ -90,6 +90,7 @@ func lifecycleDB(t *testing.T) *db.DB {
 		"0027_room_stream",
 		"0028_whiteboard",
 		"0029_pdf_positions",
+		"0030_space_drive",
 	} {
 		execSQL(version + ".up.sql")
 	}
@@ -97,6 +98,7 @@ func lifecycleDB(t *testing.T) *db.DB {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		for _, version := range []string{
+			"0030_space_drive",
 			"0029_pdf_positions",
 			"0028_whiteboard",
 			"0027_room_stream",

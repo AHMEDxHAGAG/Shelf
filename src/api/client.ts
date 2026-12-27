@@ -113,6 +113,10 @@ let session: Session = {
 };
 const sessionEvents = new EventTarget();
 
+export function isCurrentSubject(subject: string) {
+  return session.synchronized && session.subject === subject;
+}
+
 export function onSessionInvalidated(listener: (reason: "unauthorized" | "subject_changed") => void) {
   const handle = (event: Event) => listener(event.type === "subject_changed" ? "subject_changed" : "unauthorized");
   sessionEvents.addEventListener("unauthorized", handle);

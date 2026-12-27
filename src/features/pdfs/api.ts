@@ -248,7 +248,7 @@ export async function putEditionPdfAnnotations(
     {
       params: { path: { spaceId, bookId, editionId } },
       body,
-      signal,
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
     },
   );
   if (!data) {
@@ -292,11 +292,11 @@ export async function replaceEditionChapters(params: {
 }
 
 export async function savePdfPosition(
-  spaceId: string, bookId: string, editionId: string, pdfId: string, page: number,
+  spaceId: string, bookId: string, editionId: string, pdfId: string, page: number, previousPage?: number,
 ): Promise<void> {
   await api.PUT("/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/position", {
     params: { path: { spaceId, bookId, editionId } },
-    body: { pdf_id: pdfId, page },
+    body: { pdf_id: pdfId, page, previous_page: previousPage },
     keepalive: true,
     signal: AbortSignal.timeout(8000),
   });

@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
-import { Check, ChevronDown, LogOut, Plus } from "lucide-react";
+import { DriveSetup } from "./DriveSetup";
+import { driveEnabled } from "../pdfs/drive";
+import { HardDrive, Check, ChevronDown, LogOut, Plus } from "lucide-react";
 import type { components } from "@/api/generated/schema";
 import { LoginShelfWall } from "@/auth/LoginShelfWall";
 import { Avatar, Button, cx } from "@/ui";
@@ -43,6 +45,12 @@ export function SpaceSwitcher({
   className,
 }: SpaceSwitcherProps) {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [driveSpace, setDriveSpace] = useState<Space | null>(null);
+  const driveOptionRef = useRef<HTMLButtonElement>(null);
+  function created(space: Space) {
+    onSpaceCreated?.(space);
+    if (driveEnabled) setDriveSpace(space);
+  }
   const [menuOpen, setMenuOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
 
@@ -57,6 +65,7 @@ export function SpaceSwitcher({
 
   const currentSpace = spaces.find((space) => space.id === currentSpaceId) ?? spaces[0] ?? null;
 
+  const canConnect = driveEnabled && currentSpace?.my_membership.is_owner;
   const [prevResetState, setPrevResetState] = useState({ showWelcome, profileActive });
   if (
     prevResetState.showWelcome !== showWelcome ||
@@ -119,7 +128,7 @@ export function SpaceSwitcher({
 
   function handleOptionKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const canCreate = !showWelcome;
-    const total = spaces.length + (canCreate ? 1 : 0);
+    const total = spaces.length + (canCreate ? 1 : 0) + (canConnect ? 1 : 0);
     if (total === 0) return;
 
     const focusAt = (target: number) => {
@@ -127,6 +136,8 @@ export function SpaceSwitcher({
       setActiveIndex(target);
       if (target < spaces.length) {
         optionRefs.current[target]?.focus();
+      } else if (target > spaces.length) {
+        driveOptionRef.current?.focus();
       } else {
         createOptionRef.current?.focus();
       }
@@ -159,6 +170,7 @@ export function SpaceSwitcher({
 
   return (
     <>
+      {driveSpace && <DriveSetup spaceId={driveSpace.id} name={driveSpace.name} close={() => setDriveSpace(null)} />}
       <header
         className={cx(
           "shelf-topbar sticky top-0 z-[var(--z-header)] shrink-0",
@@ -259,6 +271,12 @@ export function SpaceSwitcher({
                           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>Create new space</span>
                         </button>
+                        {canConnect && <button type="button" ref={driveOptionRef}
+                          onKeyDown={event => handleOptionKeyDown(event, spaces.length + 1)}
+                          onClick={() => { setMenuOpen(false); setDriveSpace(currentSpace); }}
+                          className="flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 text-xs font-medium hover:bg-accent/10">
+                          <HardDrive size={14} aria-hidden="true" /> Google Drive storage
+                        </button>}
                       </div>
                     ) : null}
                   </div>
@@ -299,7 +317,7 @@ export function SpaceSwitcher({
             variant="modal"
             onClose={closeCreation}
             onCreate={onCreateSpace}
-            onCreated={onSpaceCreated}
+            onCreated={created}
           />
         </div>
       ) : null}
@@ -324,7 +342,7 @@ export function SpaceSwitcher({
                     variant="inline"
                     onClose={closeCreation}
                     onCreate={onCreateSpace}
-                    onCreated={onSpaceCreated}
+                    onCreated={created}
                   />
                 </div>
               ) : null}
