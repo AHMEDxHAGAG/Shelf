@@ -11,12 +11,13 @@ type Harness = {
   liveStroke: { page: number; stroke: PDFAnnotationStroke } | null;
   inkLayers: Map<number, { canvas: HTMLCanvasElement; tex: CanvasTexture }>;
   leafOf: Map<number, { k: number; setInk: ReturnType<typeof vi.fn> }>;
+  markInkDirty(page: number): void;
   inkTexture(page: number): CanvasTexture;
   evictInkLayers(): void; flushInkLayers(): void;
 };
 let ctx: CanvasRenderingContext2D;
 beforeEach(() => {
-  ctx = { clearRect: vi.fn(), save: vi.fn(), restore: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(), setLineDash: vi.fn() } as unknown as CanvasRenderingContext2D;
+  ctx = { drawImage: vi.fn(), clearRect: vi.fn(), save: vi.fn(), restore: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(), setLineDash: vi.fn() } as unknown as CanvasRenderingContext2D;
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx);
 });
 afterEach(() => vi.restoreAllMocks());
@@ -24,11 +25,27 @@ function reader(): Harness {
   return Object.assign(Object.create(FolioBookView.prototype), {
     d: { from: 1, pages: 500, Wp: 14, Hp: 20 }, s: 0, annotations: { "1": [stroke] },
     app: { maxAniso: 4 }, maxCanvasDim: 2048, flights: [], lifted: null, fan: null, liveStroke: null, erasedStrokes: new Map(),
-    inkLayers: new Map(), leafOf: new Map(),
+    invalidate: vi.fn(), inkLayers: new Map(), leafOf: new Map(),
   }) as Harness;
 }
 
 describe("Folio ink texture cache", () => {
+  it("reuses the saved ink snapshot while a stroke moves and releases it on cancel", () => {
+    const view = reader();
+    view.annotations["1"] = Array.from({ length: 50 }, (_, i) => ({ ...stroke, id: String(i) }));
+    view.liveStroke = { page: 1, stroke };
+    view.inkTexture(1);
+    for (let frame = 0; frame < 10; frame++) {
+      view.markInkDirty(1);
+      view.flushInkLayers();
+    }
+    expect(ctx.stroke).toHaveBeenCalledTimes(50 + 10);
+    view.liveStroke = null;
+    view.markInkDirty(1);
+    view.flushInkLayers();
+    expect(ctx.stroke).toHaveBeenCalledTimes(50 + 10 + 50);
+  });
+
   it("disposes offscreen GPU/canvas storage and recreates saved ink when revisiting the page", () => {
     const view = reader();
     const original = view.inkTexture(1);

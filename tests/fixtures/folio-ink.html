@@ -1,0 +1,60 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Folio corner gestures</title>
+<div id="reader" style="width:480px;height:320px"></div>
+<script type="module">
+  import { FolioBookView } from "/src/features/pdfs/FolioBookView.ts";
+  const container = document.querySelector("#reader");
+  const result = { turns: [], strokes: [], gestures: [] };
+  let view;
+  try {
+    view = new FolioBookView({
+      container, bookId: "corners", bookTitle: "Test", pageCount: 8, initialPage: 3,
+      lighting: "lamp", zoom: 1, maxCanvasDim: 2048, maxCanvasPixels: 4194304,
+      onPageChange: page => result.turns.push(page),
+      onCommitStroke: (page, stroke) => {
+        result.strokes.push([page, stroke.tool]);
+        view.setAnnotations({ [page]: [stroke] });
+      },
+      onEraseStrokes: erased => result.erased = erased.get(3)?.size,
+    });
+    await new Promise(requestAnimationFrame);
+    const canvas = container.querySelector("canvas");
+    const rect = canvas.getBoundingClientRect();
+    const point = (x, y) => {
+      const p = view.model.group.position.clone().set(x, y, view.model.shape.hR);
+      view.model.group.localToWorld(p).project(view.camera);
+      return { clientX: rect.left + (p.x + 1) * rect.width / 2, clientY: rect.top + (1 - p.y) * rect.height / 2 };
+    };
+    const mouse = (type, coords) => canvas.dispatchEvent(new PointerEvent(type, {
+      pointerId: 1, pointerType: "mouse", button: 0, ...coords,
+    }));
+
+    // A near miss outside the paper still lies within the forgiving page-turn region.
+    const outside = point(view.d.Wp + 0.8, view.d.Hp * 0.45);
+    const corner = point(view.d.Wp * 0.9, view.d.Hp * 0.45);
+    const inside = point(view.d.Wp * 0.8, view.d.Hp * 0.4);
+    for (const tool of ["pen", "pencil", "highlighter", "eraser", "read"]) {
+      view.setTool(tool, "#000000");
+      mouse("pointermove", outside);
+      mouse("pointerdown", outside);
+      result.gestures.push([tool, view.hover.target, view.pointerState?.mode ?? null]);
+      if (tool === "read") {
+        mouse("pointercancel", outside);
+        break;
+      }
+      mouse("pointerup", outside);
+      mouse("pointerdown", corner);
+      mouse("pointermove", inside);
+      mouse("pointerup", inside);
+    }
+  } catch (error) {
+    result.error = String(error);
+  } finally {
+    view?.dispose();
+  }
+  const output = document.createElement("pre");
+  output.id = "browser-result";
+  output.textContent = JSON.stringify(result);
+  document.body.appendChild(output);
+</script>

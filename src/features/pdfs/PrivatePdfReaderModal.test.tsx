@@ -455,6 +455,54 @@ describe("PrivatePdfReaderModal", () => {
     expect(screen.getByTestId("pdf-reader-3d-mount").querySelector("canvas")).not.toBeNull();
   });
 
+  it("switches views without losing the current page, zoom or ink", async () => {
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} onClose={vi.fn()} />);
+    await waitFor(() => expect(pdfMock.renderedPages).toEqual([1, 2]));
+    fireEvent.click(screen.getByRole("button", { name: /switch to 2d/i }));
+    await screen.findByLabelText("PDF page 1");
+    expect(folioMock.disposed).toBe(1);
+    expect(localStorage.getItem("shelf.pdf.view")).toBe("2d");
+    fireEvent.keyDown(window, { key: "PageDown" });
+    await screen.findByLabelText("PDF page 2");
+    fireEvent.keyDown(window, { key: "PageDown" });
+    const ink = await screen.findByLabelText("PDF page 3");
+    expect(pdfMock.renderedPages.slice(2)).toEqual([1, 2, 3]);
+    ink.setPointerCapture = vi.fn();
+    vi.spyOn(ink, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 400));
+    fireEvent.click(screen.getByRole("button", { name: /pen tool/i }));
+    fireEvent.pointerDown(ink, { pointerId: 1, button: 0, clientX: 298, clientY: 2 });
+    fireEvent.pointerMove(ink, { pointerId: 1, clientX: 250, clientY: 40 });
+    fireEvent.pointerUp(ink, { pointerId: 1 });
+    fireEvent.click(screen.getByRole("button", { name: /zoom in/i }));
+    fireEvent.click(screen.getByRole("button", { name: /switch to 3d/i }));
+    await waitFor(() => expect(folioMock.instances).toBe(2));
+    expect(folioMock.lastPage).toBe(3);
+    expect(folioMock.lastZoom).toBe(1.25);
+    expect(folioMock.lastAnnotationsCount).toBe(1);
+    expect(folioMock.lastTool).toBe("pen");
+  });
+
+  it("opens directly in remembered 2D mode and cancels stale page renders", async () => {
+    localStorage.setItem("shelf.pdf.view", "2d");
+    pdfMock.deferRender = true;
+    const modal = render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} onClose={vi.fn()} />);
+    await waitFor(() => expect(pdfMock.renderedPages).toEqual([1]));
+    fireEvent.keyDown(window, { key: "PageDown" });
+    await waitFor(() => expect(pdfMock.renderedPages).toEqual([1, 2]));
+    expect(folioMock.instances).toBe(0);
+    modal.unmount();
+    expect(pdfMock.cancelledTasks).toBe(2);
+  });
+
+  it("offers the same document in 2D when WebGL fails", async () => {
+    folioMock.throwWebGL = true;
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Read in 2D" }));
+    await screen.findByLabelText("PDF page 1");
+    expect(screen.queryByTestId("pdf-reader-webgl-fallback")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /pen tool/i })).toBeEnabled();
+  });
+
   it("opens and closes secondary reader controls without adding header rows", async () => {
     render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} onClose={vi.fn()} />);
     await waitFor(() => expect(screen.queryByText(/streaming private pdf/i)).not.toBeInTheDocument());
@@ -467,7 +515,7 @@ describe("PrivatePdfReaderModal", () => {
     expect(controls).not.toHaveClass("hidden");
     expect(controls).toContainElement(screen.getByRole("button", { name: /zoom in/i }));
     expect(controls).toContainElement(screen.getByRole("button", { name: /export annotated pdf/i }));
-    expect(screen.queryByRole("button", { name: /2d mode/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /switch to 2d pdf/i })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /daylight/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /dark pages/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /candle/i })).not.toBeInTheDocument();

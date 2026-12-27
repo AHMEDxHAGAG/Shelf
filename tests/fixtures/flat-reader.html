@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Flat PDF page and ink</title>
+<div id="root"></div>
+<script type="module">
+  import { createRoot } from "react-dom/client";
+  import { createElement } from "react";
+  import { PDFDocument, rgb } from "pdf-lib";
+  import { pdfjsLib } from "/src/features/pdfs/pdfRuntime.ts";
+  import { FlatPdfPage } from "/src/features/pdfs/FlatPdfPage.tsx";
+  import "/src/styles.css";
+
+  const result = {};
+  const root = createRoot(document.querySelector("#root"));
+  try {
+    const source = await PDFDocument.create();
+    source.addPage([300, 400]).drawRectangle({ x: 130, y: 180, width: 40, height: 40, color: rgb(1, 0, 0) });
+    const task = pdfjsLib.getDocument({ data: await source.save() });
+    const doc = await task.promise;
+    const strokes = [{ id: "test", tool: "pen", color: "#0000ff", opacity: 1, width: 0.01, points: [[0, 0.5], [1, 0.5]] }];
+    for (const zoom of [1, 2]) {
+      await new Promise((resolve, reject) => {
+        root.render(createElement(FlatPdfPage, { doc, page: 1, zoom, strokes, tool: "read",
+          onError: message => message ? reject(new Error(message)) : resolve() }));
+      });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const page = document.querySelector("canvas");
+      const ink = document.querySelector('canvas[aria-label="PDF page 1"]');
+      const center = canvas => [...canvas.getContext("2d").getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data];
+      result[zoom] = { page: center(page), ink: center(ink), width: page.clientWidth, inkWidth: ink.clientWidth };
+    }
+    root.unmount();
+    await task.destroy();
+  } catch (error) {
+    result.error = String(error);
+  }
+  const output = document.createElement("pre");
+  output.id = "browser-result";
+  output.textContent = JSON.stringify(result);
+  document.body.appendChild(output);
+</script>

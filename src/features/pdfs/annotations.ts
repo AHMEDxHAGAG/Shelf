@@ -148,14 +148,19 @@ export function hitTestStroke(
   normX: number,
   normY: number,
   baseTolerance = 0.018,
+  excluded?: ReadonlySet<string>,
 ): string | null {
   for (let i = strokes.length - 1; i >= 0; i -= 1) {
     const stroke = strokes[i]!;
+    if (excluded?.has(stroke.id)) continue;
     const threshold = Math.max(baseTolerance, stroke.width * 0.75);
     const pts = stroke.points;
     for (let j = 1; j < pts.length; j += 1) {
       const a = pts[j - 1]!;
       const b = pts[j]!;
+      // Reject distant segments before computing the nearest point.
+      if (normX < Math.min(a[0]!, b[0]!) - threshold || normX > Math.max(a[0]!, b[0]!) + threshold ||
+          normY < Math.min(a[1]!, b[1]!) - threshold || normY > Math.max(a[1]!, b[1]!) + threshold) continue;
       if (distancePointToSegment(normX, normY, a[0]!, a[1]!, b[0]!, b[1]!) <= threshold) {
         return stroke.id;
       }

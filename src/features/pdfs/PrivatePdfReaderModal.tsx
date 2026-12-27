@@ -44,9 +44,13 @@ import {
   type FolioBindingMaterial,
   type FolioBookAppearance,
   type FolioBookView,
+  type FolioBookOptions,
   type FolioLightingPreset,
   type FolioPaperMood,
 } from "./FolioBookView";
+import { FlatPdfPage } from "./FlatPdfPage";
+import { MAX_CANVAS_DIM, MAX_CANVAS_PIXELS } from "./pageScale";
+export { computeCappedScale } from "./pageScale";
 import { sampleBookMetrics } from "./folioAnalysis";
 import { readingSign } from "./readingDirection";
 import {
@@ -173,8 +177,7 @@ export interface PrivatePdfReaderModalProps {
   onClose: () => void;
 }
 
-const MAX_CANVAS_DIM = 2048;
-const MAX_CANVAS_PIXELS = 4_000_000;
+const VIEW_KEY = "shelf.pdf.view";
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 6;
 const ZOOM_STEP = 0.25;
@@ -184,30 +187,6 @@ function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
-}
-
-export function computeCappedScale(
-  baseWidth: number,
-  baseHeight: number,
-  desiredScale: number,
-): number | null {
-  if (
-    !Number.isFinite(baseWidth) ||
-    !Number.isFinite(baseHeight) ||
-    !Number.isFinite(desiredScale) ||
-    baseWidth <= 0 ||
-    baseHeight <= 0 ||
-    desiredScale <= 0
-  ) {
-    return null;
-  }
-  const maxDimScale = Math.min(MAX_CANVAS_DIM / baseWidth, MAX_CANVAS_DIM / baseHeight);
-  const maxAreaScale = Math.sqrt(MAX_CANVAS_PIXELS / (baseWidth * baseHeight));
-  const scale = Math.min(desiredScale, maxDimScale, maxAreaScale);
-  if (!Number.isFinite(scale) || scale <= 0) {
-    return null;
-  }
-  return scale;
 }
 
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
@@ -260,6 +239,9 @@ export default function PrivatePdfReaderModal({
 
   const [page, setPage] = useState(startPage);
   const [numPages, setNumPages] = useState(pdf.page_count);
+  const [flat, setFlat] = useState(() => {
+    try { return localStorage.getItem(VIEW_KEY) === "2d"; } catch { return false; }
+  });
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [webglRetryTick, setWebglRetryTick] = useState(0);
   const [appearance, setAppearance] = useState<FolioBookAppearance>(() => loadSavedAppearance(bookId));
@@ -387,7 +369,7 @@ export default function PrivatePdfReaderModal({
   activeChapterRef.current = activeChapter;
   const spread = spreadOf(1, page);
   const { left, right } = pagesAt(1, numPages, spread);
-  const isOpenPage = (n: number) => n === left || n === right;
+  const isOpenPage = (n: number) => flat ? n === page : n === left || n === right;
   const isCurrentPageBookmarked = annotations.bookmarks.some(bm => isOpenPage(bm.page));
 
   const purgeVisualResources = useCallback(() => {
@@ -671,7 +653,7 @@ export default function PrivatePdfReaderModal({
     };
   }, [page, pdf.id, pdf.printed_page_offset, loading, error]);
 
-  const singlePage = zoom > 1.01;
+  const singlePage = flat || zoom > 1.01;
   const step = singlePage ? 1 : 2;
 
   const navigate = useCallback(
@@ -773,9 +755,41 @@ export default function PrivatePdfReaderModal({
     }
   };
 
+  function toggleView() {
+    setFlat(!flat);
+    setWebglUnavailable(false);
+    setRenderError(null);
+    setMoreOpen(false);
+    setBookMenuOpen(false);
+    try { localStorage.setItem(VIEW_KEY, flat ? "3d" : "2d"); } catch { /* Session only. */ }
+  }
+
+  const inkHandlers = useMemo<Required<Pick<FolioBookOptions, "onCommitStroke" | "onEraseStrokes">>>(() => ({
+    onCommitStroke: (strokePage, stroke) => {
+      applyAnnotationMutationRef.current?.((prev) => {
+        const key = String(strokePage);
+        const list = prev.pages[key] ?? [];
+        return {
+          ...prev,
+          pages: {
+            ...prev.pages,
+            [key]: [...list, stroke],
+          },
+        };
+      });
+    },
+    onEraseStrokes: (erased) => {
+      applyAnnotationMutationRef.current?.((prev) => {
+        const pages = eraseStrokesFromPages(prev.pages, erased);
+        if (pages === prev.pages) return prev;
+        return { ...prev, pages };
+      });
+    },
+  }), []);
+
   // Mount & explicitly dispose the real Folio 3D open-book engine locked to the seated warm desk lamp.
   useEffect(() => {
-    if (!entranceRevealed || error || webglUnavailable || !mount3DRef.current) return;
+    if (flat || !entranceRevealed || error || webglUnavailable || !mount3DRef.current) return;
     const container = mount3DRef.current;
     folioSyncedPageRef.current = null;
     folioSyncedZoomRef.current = null;
@@ -803,26 +817,7 @@ export default function PrivatePdfReaderModal({
         setZoom(nextZoom);
       },
       onTiltChange: (tiltDeg) => setAppearance((prev) => ({ ...prev, tiltDeg })),
-      onCommitStroke: (strokePage, stroke) => {
-        applyAnnotationMutationRef.current?.((prev) => {
-          const key = String(strokePage);
-          const list = prev.pages[key] ?? [];
-          return {
-            ...prev,
-            pages: {
-              ...prev.pages,
-              [key]: [...list, stroke],
-            },
-          };
-        });
-      },
-      onEraseStrokes: (erased) => {
-        applyAnnotationMutationRef.current?.((prev) => {
-          const pages = eraseStrokesFromPages(prev.pages, erased);
-          if (pages === prev.pages) return prev;
-          return { ...prev, pages };
-        });
-      },
+      ...inkHandlers,
       onRenderError: (msg) => setRenderError(msg),
       onWebGLUnavailable: () => setWebglUnavailable(true),
     });
@@ -838,7 +833,7 @@ export default function PrivatePdfReaderModal({
       folioViewRef.current = null;
       view.dispose();
     };
-  }, [deskSurface, entranceRevealed, error, webglUnavailable, webglRetryTick, bookId, bookTitle]);
+  }, [flat, inkHandlers, deskSurface, entranceRevealed, error, webglUnavailable, webglRetryTick, bookId, bookTitle]);
 
   // Attach Shelf's authenticated Range PDFDocumentProxy once loaded, sampling median aspect across interior pages.
   useEffect(() => {
@@ -900,7 +895,7 @@ export default function PrivatePdfReaderModal({
     view.goToPage(page);
   }, [page, sceneReady]);
 
-  // In-book annotation tool selection (operates directly on the curved 3D pages).
+  // Shared tool selection and history across both renderers.
   const selectTool = (nextTool: AnnotationTool) => {
     setTool(nextTool);
     if (nextTool === "pen" || nextTool === "pencil" || nextTool === "highlighter") {
@@ -1239,6 +1234,12 @@ export default function PrivatePdfReaderModal({
           >
             <Search className="h-4 w-4" aria-hidden="true" />
           </button>
+          <button type="button" onClick={toggleView}
+            aria-label={flat ? "Switch to 3D book" : "Switch to 2D PDF"}
+            title={flat ? "Switch to 3D book" : "Switch to lightweight 2D PDF"}
+            className={`min-w-10 rounded-lg border px-2 py-1 text-xs font-semibold ${chrome.btnIdle}`}>
+            {flat ? "3D" : "2D"}
+          </button>
           <button ref={moreTrigger} type="button" aria-label="More reader controls" aria-controls="reader-more-controls" aria-expanded={moreOpen} onClick={() => { setMoreOpen((open) => !open); setBookMenuOpen(false); }} className={`rounded-lg px-2 lg:hidden ${chrome.btnIdle}`}><MoreHorizontal size={18} aria-hidden="true" /></button>
           <div id="reader-more-controls" aria-label="Additional reader controls" className={`${moreOpen ? "flex" : "hidden"} absolute inset-x-2 top-full z-30 max-h-[65dvh] flex-wrap items-center justify-center gap-1 max-lg:[&_button]:min-h-11 max-lg:[&_button]:min-w-11 overflow-y-auto rounded-xl border p-2 shadow-xl lg:static lg:flex lg:max-h-none lg:flex-nowrap lg:overflow-visible lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none ${chrome.bar}`}>
           <button
@@ -1331,6 +1332,7 @@ export default function PrivatePdfReaderModal({
 
           <span className={`mx-0.5 h-4 w-px ${chrome.divider}`} aria-hidden="true" />
 
+          {!flat && (
           <button
             type="button"
             onClick={() =>
@@ -1348,13 +1350,14 @@ export default function PrivatePdfReaderModal({
           >
             {appearance.tiltDeg <= 4 ? "Angled view" : "Top view"}
           </button>
+          )}
           <button
             type="button"
             onClick={() => { setMoreOpen(false); setBookMenuOpen((open) => !open); }}
             aria-label="Book settings"
             ref={bookMenuTriggerRef}
             aria-expanded={bookMenuOpen}
-            title="Book binding, paper & view angle"
+            title={flat ? "Reading direction" : "Book binding, paper & view angle"}
             className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs whitespace-nowrap transition ${
               bookMenuOpen ? chrome.btnActive : chrome.btnText
             }`}
@@ -1381,6 +1384,7 @@ export default function PrivatePdfReaderModal({
                         ...prev, readingDirection: value === "rtl" ? "rtl" : "ltr",
                       }))} />
                   </div>
+                  {!flat && <>
                   <div className="space-y-1.5">
                     <div className={`flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.12em] ${chrome.popoverLabel}`}>
                       <span>View angle</span>
@@ -1483,6 +1487,7 @@ export default function PrivatePdfReaderModal({
                       ))}
                     </div>
                   </div>
+                  </>}
                 </div>
           ) : null}
           <ReaderVoiceControl.Consumer>{control => control}</ReaderVoiceControl.Consumer>
@@ -1503,13 +1508,18 @@ export default function PrivatePdfReaderModal({
       </header>
 
       <div className="relative flex flex-1 overflow-hidden">
-        {/* Main 3D table reader stage */}
+        {/* PDF reader stage */}
         <div
           className="relative flex flex-1 items-center justify-center overflow-hidden"
           onPointerDownCapture={() => setHintVisible(false)}
           onWheelCapture={() => setHintVisible(false)}
         >
-          {!error && !webglUnavailable ? (
+          {!error && flat && !loading && docRef.current && (
+            <FlatPdfPage key={page} doc={docRef.current} page={page} zoom={zoom}
+              strokes={annotations.pages[page]} tool={canEditAnnotations ? tool : "read"}
+              color={inkColor} onError={setRenderError} {...inkHandlers} />
+          )}
+          {!error && !flat && !webglUnavailable ? (
             <>
               <div
                 ref={mount3DRef}
@@ -1526,7 +1536,7 @@ export default function PrivatePdfReaderModal({
             </>
           ) : null}
 
-          {/* Floating in-book ink tray (operates natively on the curved 3D pages) */}
+          {/* Shared ink tray */}
           {!error && !webglUnavailable ? (
             <div
               role="toolbar"
@@ -1616,9 +1626,10 @@ export default function PrivatePdfReaderModal({
                 This browser or device could not create a WebGL graphics context for the interactive 3D reading table.
               </p>
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <Button size="sm" variant="primary" onClick={toggleView}>Read in 2D</Button>
                 <Button
                   size="sm"
-                  variant="primary"
+                  variant="secondary"
                   onClick={() => {
                     setWebglUnavailable(false);
                     setWebglRetryTick((n) => n + 1);
@@ -1956,10 +1967,10 @@ export default function PrivatePdfReaderModal({
           <span className="max-sm:sr-only">Previous</span>
         </Button>
         <button type="button" className={`min-h-11 min-w-14 rounded-lg px-2 font-medium lg:hidden ${chrome.btnIdle}`}
-          aria-label={singlePage ? "Fit spread" : "Zoom to page"}
+          aria-label={zoom > 1.01 ? (flat ? "Fit page" : "Fit spread") : "Zoom to page"}
           disabled={Boolean(error) || webglUnavailable}
           onClick={() => {
-            if (singlePage) {
+            if (zoom > 1.01) {
               setZoom(1);
               folioViewRef.current?.resetView();
             } else {
@@ -1967,7 +1978,7 @@ export default function PrivatePdfReaderModal({
               folioViewRef.current?.setZoom(2);
               folioViewRef.current?.focusPage(page);
             }
-          }}>{singlePage ? "Fit" : "2×"}</button>
+          }}>{zoom > 1.01 ? "Fit" : "2×"}</button>
         <span dir="ltr" aria-live="polite" className={`whitespace-nowrap tabular-nums ${chrome.muted}`}>
           {!singlePage && left && right
             ? `Pages ${left}–${right} of ${numPages}`
