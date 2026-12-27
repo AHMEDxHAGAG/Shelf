@@ -47,6 +47,7 @@ import {
   type FolioPaperMood,
 } from "./FolioBookView";
 import { ReaderRails } from "./ReaderRails";
+import { InkSize, useInkSizes } from "./InkSize";
 import { FlatPdfPage } from "./FlatPdfPage";
 import { MAX_CANVAS_DIM, MAX_CANVAS_PIXELS } from "./pageScale";
 export { computeCappedScale } from "./pageScale";
@@ -268,6 +269,8 @@ export default function PrivatePdfReaderModal({
 
   // Personal annotations, highlights & bookmarks
   const [tool, setTool] = useState<AnnotationTool>("read");
+  const { sizes, resize } = useInkSizes();
+  const toolWidth = tool === "read" ? 0 : sizes[tool] / 1000;
   const [inkColor, setInkColor] = useState<string>(TOOL_DEFAULTS.pen.color);
   const [annHistory, setAnnHistory] = useState<AnnotationHistory>(() => createAnnotationHistory());
   const [annPersist, setAnnPersist] = useState<AnnotationPersistenceState>({
@@ -706,6 +709,8 @@ export default function PrivatePdfReaderModal({
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent) => {
       if (document.querySelector(".desk-popup[open]")) return;
+      if (event.key === "Escape" && event.target instanceof Element &&
+          event.target.closest("[data-ink-size]")?.querySelector('[aria-expanded="true"]')) return;
       if (event.key === "Escape") {
         if (event.target instanceof HTMLInputElement && event.target.matches(".reader-pages input[type=text]")) return;
         event.preventDefault();
@@ -894,8 +899,8 @@ export default function PrivatePdfReaderModal({
   }, [annotations.pages, sceneReady]);
 
   useEffect(() => {
-    folioViewRef.current?.setTool(canEditAnnotations ? tool : "read", inkColor);
-  }, [tool, inkColor, canEditAnnotations, sceneReady]);
+    folioViewRef.current?.setTool(canEditAnnotations ? tool : "read", inkColor, toolWidth);
+  }, [tool, inkColor, toolWidth, canEditAnnotations, sceneReady]);
 
   useEffect(() => {
     const view = folioViewRef.current;
@@ -1499,7 +1504,7 @@ export default function PrivatePdfReaderModal({
           {!error && flat && !loading && docRef.current && (
             <FlatPdfPage key={page} doc={docRef.current} page={page} zoom={zoom}
               strokes={annotations.pages[page]} tool={canEditAnnotations ? tool : "read"}
-              color={inkColor} onError={setRenderError} {...inkHandlers} />
+              color={inkColor} toolWidth={toolWidth} onError={setRenderError} {...inkHandlers} />
           )}
           {!error && !flat && !webglUnavailable ? (
             <>
@@ -1542,7 +1547,7 @@ export default function PrivatePdfReaderModal({
             <div
               role="toolbar"
               aria-label="In-book marking tools"
-              className={`absolute bottom-[max(.75rem,env(safe-area-inset-bottom))] left-1/2 z-20 flex max-w-[98%] -translate-x-1/2 items-center gap-1 overflow-x-auto [&>*]:shrink-0 rounded-full border px-2 py-1 shadow-[var(--shelf-shadow-popover)] backdrop-blur-md ${chrome.popover}`}
+              className={`absolute bottom-[max(.75rem,env(safe-area-inset-bottom))] left-1/2 z-20 flex w-max max-w-[98%] -translate-x-1/2 flex-wrap items-center justify-center gap-1 [&>*]:shrink-0 rounded-3xl border px-2 py-1 shadow-[var(--shelf-shadow-popover)] backdrop-blur-md ${chrome.popover}`}
             >
               {(
                 [
@@ -1568,10 +1573,13 @@ export default function PrivatePdfReaderModal({
                 </button>
               ))}
 
+              {tool !== "read" && <InkSize key={tool} tool={tool} value={sizes[tool]} color={inkColor}
+                onChange={size => resize(tool, size)} />}
+
               {tool === "pen" || tool === "pencil" || tool === "highlighter" ? (
                 <>
-                  <span className={`mx-0.5 h-4 w-px ${chrome.divider}`} aria-hidden="true" />
-                  <div className="flex items-center gap-1 px-0.5" role="group" aria-label="Ink color">
+                  <span className={`mx-0.5 h-4 w-px max-[480px]:hidden ${chrome.divider}`} aria-hidden="true" />
+                  <div className="flex items-center justify-center gap-2 px-0.5 max-[480px]:order-last max-[480px]:w-full max-[480px]:py-1" role="group" aria-label="Ink color">
                     {INK_COLORS.map((swatch) => (
                       <button
                         key={swatch.value}

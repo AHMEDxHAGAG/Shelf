@@ -8,6 +8,8 @@
   import { PDFDocument, rgb } from "pdf-lib";
   import { pdfjsLib } from "/src/features/pdfs/pdfRuntime.ts";
   import { FlatPdfPage } from "/src/features/pdfs/FlatPdfPage.tsx";
+  import { buildAnnotatedPdfBytes } from "/src/features/pdfs/exportPdf.ts";
+  import { INK_COLORS, TOOL_DEFAULTS } from "/src/features/pdfs/annotations.ts";
   import "/src/styles.css";
 
   const result = {};
@@ -31,6 +33,28 @@
     }
     root.unmount();
     await task.destroy();
+
+    // Compare dense and sparse samples of the same continuous highlight.
+    const sample = await PDFDocument.create();
+    sample.addPage([300, 400]).drawRectangle({ x: 148, y: 0, width: 4, height: 400 });
+    const markers = INK_COLORS.map(({ value }, index) => ({
+      ...TOOL_DEFAULTS.highlighter, tool: "highlighter", color: value, id: String(index),
+      points: [30, 60, 90, 120, 180, 182, 184, 186, 188, 190, 270].map(x => [x / 300, (40 + index * 60) / 400]),
+    }));
+    const bytes = await buildAnnotatedPdfBytes(await sample.save(), { 1: markers });
+    const exported = pdfjsLib.getDocument({ data: bytes });
+    const pdf = await exported.promise;
+    const sheet = await pdf.getPage(1);
+    const canvas = document.createElement("canvas");
+    canvas.width = 300;
+    canvas.height = 400;
+    await sheet.render({ canvas, viewport: sheet.getViewport({ scale: 1 }) }).promise;
+    const ctx = canvas.getContext("2d");
+    result.markers = markers.map((_, index) => {
+      const pixel = x => [...ctx.getImageData(x, 40 + index * 60, 1, 1).data];
+      return { sparse: pixel(75), dense: pixel(185), print: pixel(150) };
+    });
+    await exported.destroy();
   } catch (error) {
     result.error = String(error);
   }

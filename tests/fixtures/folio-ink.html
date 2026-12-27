@@ -13,7 +13,7 @@
       lighting: "lamp", zoom: 1, maxCanvasDim: 2048, maxCanvasPixels: 4194304,
       onPageChange: page => result.turns.push(page),
       onCommitStroke: (page, stroke) => {
-        result.strokes.push([page, stroke.tool]);
+        result.strokes.push([page, stroke.tool, stroke.width]);
         view.setAnnotations({ [page]: [stroke] });
       },
       onEraseStrokes: erased => result.erased = erased.get(3)?.size,
@@ -35,7 +35,7 @@
     const corner = point(view.d.Wp * 0.9, view.d.Hp * 0.45);
     const inside = point(view.d.Wp * 0.8, view.d.Hp * 0.4);
     for (const tool of ["pen", "pencil", "highlighter", "eraser", "read"]) {
-      view.setTool(tool, "#000000");
+      view.setTool(tool, "#15803d", {pen:0.0005, pencil:0.005, highlighter:0.08, eraser:0.12}[tool]);
       mouse("pointermove", outside);
       mouse("pointerdown", outside);
       result.gestures.push([tool, view.hover.target, view.pointerState?.mode ?? null]);

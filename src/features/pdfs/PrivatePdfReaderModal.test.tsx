@@ -17,6 +17,7 @@ const folioMock = vi.hoisted(() => ({
   lastAppearance: { material: "cloth", cloth: "#5c1f22", paper: "wove", tiltDeg: 0, readingDirection: "ltr" },
   onEraseStrokes: null as null | ((erased: ReadonlyMap<number, ReadonlySet<string>>) => void),
   lastTool: "read",
+  lastWidth: 0,
   lastInkColor: "#1d4ed8",
   resetCalls: 0,
   onPageChange: null as null | ((page: number) => void),
@@ -127,7 +128,8 @@ vi.mock("./FolioBookView", () => ({
       setAppearance: (a: { material?: string; cloth?: string; paper?: string; tiltDeg?: number }) => {
         folioMock.lastAppearance = { ...folioMock.lastAppearance, ...a };
       },
-      setTool: (tool: string, color: string) => {
+      setTool: (tool: string, color: string, width: number) => {
+        folioMock.lastWidth = width;
         folioMock.lastTool = tool;
         folioMock.lastInkColor = color;
       },
@@ -598,6 +600,45 @@ describe("PrivatePdfReaderModal", () => {
       expect(pdfMock.renderedPages).toEqual([1, 2]);
     });
     expect(screen.getByTestId("pdf-reader-3d-mount").querySelector("canvas")).not.toBeNull();
+  });
+
+  it("remembers independent tool widths and applies them in 3D and saved flat strokes", async () => {
+    const modal = <PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} onClose={vi.fn()} />;
+    const view = render(modal);
+    await waitFor(() => expect(screen.getByLabelText("Pen tool")).toBeEnabled());
+    for (const [tool, size] of [["Pen", 0.5], ["Pencil", 2.3], ["Eraser", 120], ["Highlighter", 43.7]] as const) {
+      fireEvent.click(screen.getByLabelText(tool + " tool"));
+      fireEvent.click(screen.getByRole("button", { name: tool + " size" }));
+      const slider = screen.getByRole("slider", { name: tool + " size" });
+      fireEvent.change(slider, { target: { value: String(size) } });
+      expect(folioMock.lastWidth).toBe(size / 1000);
+      fireEvent.keyDown(slider, { key: "Escape" });
+      expect(screen.getByLabelText(tool + " tool")).toHaveAttribute("aria-pressed", "true");
+    }
+    fireEvent.click(screen.getByRole("button", { name: /switch to 2d/i }));
+    const ink = await screen.findByLabelText("PDF page 1");
+    ink.setPointerCapture = vi.fn();
+    vi.spyOn(ink, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 400));
+    fireEvent.pointerDown(ink, { pointerId: 1, button: 0, clientX: 45, clientY: 55 });
+    fireEvent.pointerMove(ink, { pointerId: 1, clientX: 250, clientY: 55 });
+    fireEvent.pointerUp(ink, { pointerId: 1 });
+    fireEvent.click(screen.getByLabelText("Close reader"));
+    await waitFor(() => expect(apiMock.putAnnotations).toHaveBeenCalledOnce());
+    expect(apiMock.putAnnotations.mock.calls[0]![3].pages["1"][0].width).toBe(43.7 / 1000);
+    view.unmount();
+    render(modal);
+    await waitFor(() => expect(screen.getByLabelText("Pencil tool")).toBeEnabled());
+    fireEvent.click(screen.getByLabelText("Pencil tool"));
+    const button = screen.getByRole("button", { name: "Pencil size" });
+    expect(button).toHaveTextContent("2.3");
+    fireEvent.click(button);
+    const field = screen.getByRole("spinbutton", { name: "Pencil size value" });
+    fireEvent.change(field, { target: { value: "150" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(button).toHaveTextContent("80");
+    fireEvent.click(button);
+    fireEvent.click(screen.getByLabelText("Reset size"));
+    expect(button).toHaveTextContent("2.8");
   });
 
   it("switches views without losing the current page, zoom or ink", async () => {

@@ -445,27 +445,6 @@ vec3 printed(sampler2D map, vec2 uv, vec3 fibres, float pulp, out vec2 press) {
   float least = inkBlack.x * exp(-inkBlack.z * lay) + inkBlack.y * smoothstep(0.34, 0.2, fibres.b);
   return least + (1.0 - least) * m;
 }
-// What was written at uv, as this paper takes it: its colour, and how much of it there is.
-//  - A pencil's lead stays on the fibres that stand up and misses the pits: the layer says how much of the paper it
-//    touches, the fibres which.
-//  - Ink from a pen fills the pits, lies thicker here than there and creeps a little along the fibres at its edge.
-//  - A highlighter's dye soaks in, a little unevenly, and dries darker at its edge.
-vec4 written(sampler2D map, vec2 uv, vec3 fibres, float pulp, float seen) {
-  vec4 a = texture2D(map, uv + (fibres.xy - 0.5) * (0.0015 + 0.009 * inkK) / pageSize);
-  vec2 up1 = dFdx(uv) * dFdx(a.a) + dFdy(uv) * dFdy(a.a); // toward the middle of the stroke
-  if (a.a < 0.004) return a;
-  vec2 px = vec2(textureSize(map, 0));
-  float core = max(a.a, textureLod(map, uv + up1 * 2.4 / (px * max(1e-9, length(up1))), 0.0).a);
-  float lay = 2.0 * (pulp + fibres.b - 1.0);
-  float edge = a.a - textureLod(map, uv, log2(max(1.0, 0.045 * px.y / pageSize.y))).a;
-  float dye = smoothstep(0.2, 0.38, dot(a.rgb, vec3(0.2126, 0.7152, 0.0722)));
-  float up = clamp(0.5 + 2.7 * (fibres.b - 0.5) + 0.5 * (pulp - 0.5), 0.0, 1.0);
-  float soft = mix(0.66, 0.16, a.a);
-  float dry = seen * (1.0 - smoothstep(0.88, 0.94, core)); // (lead never lies as thick as ink)
-  float lead = mix(a.a * (1.0 + 0.035 * lay), smoothstep(1.0 - a.a - soft, 1.0 - a.a + soft, up), 0.8 * dry);
-  float soaked = a.a * (1.0 + 0.3 * edge + 0.15 * lay);
-  return vec4(a.rgb, clamp(mix(lead, soaked, dye), 0.0, 1.0));
-}
 // The same page on dark paper: what was light is dark, what was dark light, each colour staying the colour it was.
 ${NIGHT_INK_GLSL}
 vec3 turned(vec3 c) {
@@ -548,8 +527,9 @@ void main() {
   }
   float inked = 1.0 - dot(pg, vec3(0.2126, 0.7152, 0.0722));
   pg *= pagePaper;
-  float seen = smoothstep(0.032, 0.016, length(fwidth(pcm))); // (from far off the fibres can't be told apart)
-  vec4 ink = front ? written(inkFront, puv, fibres, pulp.b, seen) : written(inkBack, puv, vec3(1.0 - fibres.x, fibres.yz), pulp.b, seen);
+  // Tool textures are baked into the canvas before compositing. The flattened
+  // colour and alpha cannot distinguish pencil from overlapping highlights.
+  vec4 ink = front ? texture2D(inkFront, puv) : texture2D(inkBack, puv);
   // (four looks around the spot: what light makes of the print on its way through)
   float dot2 = max(length(dFdx(pcm)), length(dFdy(pcm)));
   float ro = max(throughK.x, 0.5 * dot2);

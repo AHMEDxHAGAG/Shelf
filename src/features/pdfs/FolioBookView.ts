@@ -360,9 +360,9 @@ export class FolioBookView {
   private disposed = false;
   private lifetime = new AbortController();
 
-  // Native 3D ink / pencil / highlighter / eraser overlays fed directly into Folio's
-  // `written()` paper-fibre shader (inkFront / inkBack) — mirrors folio/js/ink.js & gestures.js.
+  // Native 3D ink overlays for the front and back of each leaf.
   private tool: AnnotationTool = "read";
+  private toolWidth?: number;
   private inkColor: string = TOOL_DEFAULTS.pen.color;
   private inkLayers = new Map<number, InkLayerRecord>();
   private liveStroke: { page: number; stroke: PDFAnnotationStroke } | null = null;
@@ -743,7 +743,7 @@ export class FolioBookView {
     this.invalidate(1);
   }
 
-  setTool(tool: AnnotationTool, color: string) {
+  setTool(tool: AnnotationTool, color: string, width?: number) {
     if (this.disposed) return;
     this.tool = tool;
     if (tool !== "read") {
@@ -752,6 +752,7 @@ export class FolioBookView {
       if (this.pointerState?.mode === "turn-drag") this.releaseDrag(true);
       if (this.pointerState?.mode.startsWith("turn-")) this.pointerState = null;
     }
+    this.toolWidth = width;
     this.inkColor = color;
     this.renderer.domElement.style.cursor =
       tool !== "read" ? "crosshair" : this.zoomed ? "grab" : "default";
@@ -1642,7 +1643,7 @@ export class FolioBookView {
   private tryEraseAt(page: number, u: number, v: number) {
     const list = this.annotations[String(page)];
     if (!list || list.length === 0) return;
-    const id = hitTestStroke(list, u, v, undefined, this.erasedStrokes.get(page));
+    const id = hitTestStroke(list, u, v, (this.toolWidth ?? 0.036) / 2, this.erasedStrokes.get(page), this.d.Wp / this.d.Hp);
     if (id && id !== this.lastErasedId) {
       this.lastErasedId = id;
       const erased = this.erasedStrokes.get(page) ?? new Set<string>();
@@ -1917,7 +1918,7 @@ export class FolioBookView {
             id: generateStrokeId(),
             tool: this.tool,
             color: this.inkColor || defaults.color,
-            width: defaults.width,
+            width: this.toolWidth ?? defaults.width,
             opacity: defaults.opacity,
             points: [[hit.u, hit.v]],
           };

@@ -120,7 +120,7 @@ export async function buildAnnotatedPdfBytes(
   if (signal?.aborted) {
     throw new DOMException("Export cancelled", "AbortError");
   }
-  const { PDFDocument, LineCapStyle, rgb } = await import("pdf-lib");
+  const { PDFDocument, LineCapStyle, LineJoinStyle, BlendMode, pushGraphicsState, popGraphicsState, setLineJoin, rgb } = await import("pdf-lib");
   if (signal?.aborted) {
     throw new DOMException("Export cancelled", "AbortError");
   }
@@ -146,26 +146,24 @@ export async function buildAnnotatedPdfBytes(
     for (const stroke of strokes) {
       if (stroke.points.length < 2) continue;
       const { r, g, b } = parseHexRgb(stroke.color);
-      const color = rgb(r, g, b);
-      const thickness = Math.max(0.5, stroke.width * scaleRef);
-      const opacity = Math.max(0.05, Math.min(1, stroke.opacity));
-      const lineCap =
-        stroke.tool === "highlighter" ? LineCapStyle.Projecting : LineCapStyle.Round;
-
-      for (let i = 1; i < stroke.points.length; i += 1) {
-        const p0 = stroke.points[i - 1]!;
-        const p1 = stroke.points[i]!;
-        const start = mapNormalizedToPdfPoint(p0[0]!, p0[1]!, box, rotation);
-        const end = mapNormalizedToPdfPoint(p1[0]!, p1[1]!, box, rotation);
-        pdfPage.drawLine({
-          start,
-          end,
-          thickness,
-          color,
-          opacity,
-          lineCap,
-        });
-      }
+      // Stroke the entire path once. Painting translucent segments separately
+      // compounds their opacity wherever the pointer samples overlap.
+      const path = stroke.points.map(([x, y], index) => {
+        const point = mapNormalizedToPdfPoint(x!, y!, box, rotation);
+        // drawSvgPath inverts the SVG y axis.
+        return `${index ? "L" : "M"} ${point.x} ${-point.y}`;
+      }).join(" ");
+      const marker = stroke.tool === "highlighter";
+      pdfPage.pushOperators(pushGraphicsState(), setLineJoin(LineJoinStyle.Round));
+      pdfPage.drawSvgPath(path, {
+        x: 0, y: 0,
+        borderWidth: stroke.width * scaleRef,
+        borderColor: rgb(r, g, b),
+        borderOpacity: Math.max(0.05, Math.min(1, stroke.opacity)),
+        borderLineCap: marker ? LineCapStyle.Projecting : LineCapStyle.Round,
+        blendMode: marker ? BlendMode.Multiply : BlendMode.Normal,
+      });
+      pdfPage.pushOperators(popGraphicsState());
     }
   }
 

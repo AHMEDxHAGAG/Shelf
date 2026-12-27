@@ -15,6 +15,7 @@ interface Props {
   strokes?: PDFAnnotationStroke[];
   tool: AnnotationTool;
   color: string;
+  toolWidth: number;
   onCommitStroke(page: number, stroke: PDFAnnotationStroke): void;
   onEraseStrokes(erased: ReadonlyMap<number, ReadonlySet<string>>): void;
   onError(message: string | null): void;
@@ -22,7 +23,7 @@ interface Props {
 
 type Gesture = { pointer: number; stroke?: PDFAnnotationStroke; erased: Set<string> };
 
-export function FlatPdfPage({ doc, page, zoom, strokes, tool, color, onCommitStroke, onEraseStrokes, onError }: Props) {
+export function FlatPdfPage({ doc, page, zoom, strokes, tool, color, toolWidth, onCommitStroke, onEraseStrokes, onError }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const paper = useRef<HTMLDivElement>(null);
   const ink = useRef<HTMLCanvasElement>(null);
@@ -126,7 +127,7 @@ export function FlatPdfPage({ doc, page, zoom, strokes, tool, color, onCommitStr
       if (points.length >= MAX_STROKE_POINTS * 2) active.stroke.points = boundStrokePoints(points);
       paintPreview(active.stroke);
     } else {
-      const id = hitTestStroke(strokes ?? [], x, y, undefined, active.erased);
+      const id = hitTestStroke(strokes ?? [], x, y, toolWidth / 2, active.erased, rect.width / rect.height);
       if (!id) return;
       active.erased.add(id);
       paintSavedInk();
@@ -137,7 +138,7 @@ export function FlatPdfPage({ doc, page, zoom, strokes, tool, color, onCommitStr
     if (tool === "read" || gesture.current || e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     gesture.current = { pointer: e.pointerId, erased: new Set(),
-      stroke: tool === "eraser" ? undefined : { ...TOOL_DEFAULTS[tool], color, tool, id: generateStrokeId(), points: [] } };
+      stroke: tool === "eraser" ? undefined : { ...TOOL_DEFAULTS[tool], width: toolWidth, color, tool, id: generateStrokeId(), points: [] } };
     sample(e);
   }
 
@@ -158,12 +159,12 @@ export function FlatPdfPage({ doc, page, zoom, strokes, tool, color, onCommitStr
     <div ref={host} data-testid="pdf-reader-2d" className="absolute inset-0 overflow-auto overscroll-contain bg-black/20">
       {!raster && !failed && <div role="status" className="absolute inset-0 grid place-items-center text-sm">Loading page…</div>}
       <div className="flex min-h-full min-w-full w-max px-12 pt-3 pb-16 sm:px-16">
-        <div className="relative m-auto bg-white shadow-xl">
+        <div className="relative isolate m-auto bg-white shadow-xl">
           <div ref={paper} className="relative" />
           {raster && <canvas ref={preview} width={raster.width} height={raster.height}
-            className="pointer-events-none absolute inset-0 z-10 h-full w-full" />}
+            className="pointer-events-none absolute inset-0 z-10 h-full w-full mix-blend-multiply" />}
           {raster && <canvas ref={ink} width={raster.width} height={raster.height} aria-label={`PDF page ${page}`}
-            className={`absolute inset-0 h-full w-full ${tool === "read" ? "" : "touch-none cursor-crosshair"}`}
+            className={`absolute inset-0 h-full w-full mix-blend-multiply ${tool === "read" ? "" : "touch-none cursor-crosshair"}`}
             onPointerDown={begin} onPointerMove={sample} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish} />}
         </div>
       </div>

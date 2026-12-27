@@ -71,5 +71,11 @@ test("2D PDF and saved ink remain aligned at page fit and 2× zoom", { timeout: 
     }
     assert.ok(result[1].width > 0 && result[1].width <= 360);
     assert.equal(result[2].width, 2 * result[1].width);
+    assert.equal(result.markers.length, 6);
+    for (const { sparse, dense, print } of result.markers) {
+      assert.deepEqual(sparse, dense);
+      assert.ok(Math.min(...dense) < 240 && Math.min(...dense) > 140);
+      assert.deepEqual(print, [0, 0, 0, 255]);
+    }
   } finally { await server.stop(); }
 });
