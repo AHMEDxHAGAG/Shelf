@@ -174,6 +174,10 @@ export class LibrarySceneController {
     else this.whiteboard.updateFromCanvas(canvas, backgroundColor);
   }
 
+  applyWhiteboardSnapshot(spaceId: string, snapshot: import("./whiteboardApi").WhiteboardSnapshot) {
+    void this.whiteboard.applySnapshot(spaceId, snapshot);
+  }
+
   goToStairs() {
     this.walkAround();
     const x = this.controls?.pose?.x ?? 0;

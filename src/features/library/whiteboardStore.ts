@@ -19,14 +19,15 @@ export interface WhiteboardPlacementConfig {
 
 /**
  * Shared Winter Garden placement for the rolling whiteboard (public/library/whiteboard.glb).
- * Placed on the open parquet floor between the reading desks (x <= 11.7),
- * stair landing (z <= 3.04), circular salon (x >= 15.8), and south vitrine (z >= 7.99).
- * Facing north (yaw = Math.PI) greets readers walking down either staircase head-on.
+ * Placed in the open south lounge study nook between wingback H2 (x <= 10.0),
+ * the south vitrine (z <= 9.53), the south-east planter (x >= 13.67), and the
+ * south wall between the two windows (x in [6.57, 12.22]).
+ * Facing north (yaw = Math.PI) opens onto the lounge and keeps the stair walkway clear.
  */
 export const WHITEBOARD_PLACEMENT: WhiteboardPlacementConfig = {
-  x: 13.85,
+  x: 11.35,
   y: 0.012,
-  z: 5.4,
+  z: 12.25,
   yaw: Math.PI,
   scale: 1.15,
   baseWidth: 1.457,
@@ -228,6 +229,216 @@ export function saveWhiteboardPreferences(prefs: WhiteboardPreferences): void {
   } catch {
     // Ignore storage failures.
   }
+}
+
+export interface SharedElementRecord {
+  id: string;
+  created_by: string;
+  version: number;
+  version_nonce: number;
+  is_deleted: boolean;
+  data: Record<string, unknown>;
+}
+
+export interface SharedElementInput {
+  id: string;
+  version: number;
+  version_nonce: number;
+  is_deleted: boolean;
+  data: Record<string, unknown>;
+}
+
+interface RawElementLike {
+  id?: unknown;
+  version?: unknown;
+  versionNonce?: unknown;
+  isDeleted?: unknown;
+  text?: unknown;
+  originalText?: unknown;
+}
+
+export function toElementInput(raw: unknown): SharedElementInput | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const el = raw as RawElementLike;
+  if (typeof el.id !== "string" || !el.id.trim() || el.id.length > 128) return null;
+  const version =
+    typeof el.version === "number" && Number.isFinite(el.version) && el.version >= 0
+      ? Math.floor(el.version)
+      : 0;
+  const versionNonce =
+    typeof el.versionNonce === "number" && Number.isFinite(el.versionNonce)
+      ? Math.trunc(el.versionNonce)
+      : 0;
+  const isDeleted = el.isDeleted === true;
+  return {
+    id: el.id,
+    version,
+    version_nonce: versionNonce,
+    is_deleted: isDeleted,
+    data: {
+      ...(raw as Record<string, unknown>),
+      id: el.id,
+      version,
+      versionNonce,
+      isDeleted,
+    },
+  };
+}
+
+export function isNewerRemoteElement(
+  remote: Pick<SharedElementRecord, "version" | "version_nonce" | "is_deleted">,
+  local: Pick<SharedElementInput, "version" | "version_nonce" | "is_deleted">,
+): boolean {
+  if (remote.version > local.version) return true;
+  if (remote.version < local.version) return false;
+  if (remote.is_deleted && !local.is_deleted) return true;
+  if (!remote.is_deleted && local.is_deleted) return false;
+  return remote.version_nonce < local.version_nonce;
+}
+
+export function elementsDiffer(
+  local: SharedElementInput,
+  known: SharedElementRecord,
+): boolean {
+  if (local.is_deleted !== known.is_deleted) return true;
+  if (local.version !== known.version || local.version_nonce !== known.version_nonce) return true;
+  // Catch in-place text edits before Excalidraw bumps versionNonce.
+  if (local.data.text !== known.data.text || local.data.originalText !== known.data.originalText) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Prevents non-editor+ users from deleting, removing, resurrecting, or modifying
+ * elements created by other members. Returns reverted elements and blocked IDs.
+ */
+export function guardUnauthorizedElementChanges<T extends Record<string, unknown>>(
+  currentElements: readonly T[],
+  knownRecords: ReadonlyMap<string, SharedElementRecord>,
+  currentUserId: string,
+  canDeleteAny: boolean,
+): { unauthorizedIds: string[]; sanitizedElements: T[] } {
+  if (canDeleteAny) {
+    return { unauthorizedIds: [], sanitizedElements: [...currentElements] };
+  }
+
+  const unauthorizedIds: string[] = [];
+  const seen = new Set<string>();
+  const sanitizedElements: T[] = [];
+
+  for (const el of currentElements) {
+    const input = toElementInput(el);
+    if (!input) {
+      sanitizedElements.push(el);
+      continue;
+    }
+    seen.add(input.id);
+    const known = knownRecords.get(input.id);
+    if (!known || known.created_by === currentUserId) {
+      sanitizedElements.push(el);
+      continue;
+    }
+
+    const attemptedDelete = input.is_deleted && !known.is_deleted;
+    const attemptedResurrect = !input.is_deleted && known.is_deleted;
+    const attemptedEdit =
+      input.version > known.version ||
+      input.data.text !== known.data.text ||
+      input.data.originalText !== known.data.originalText;
+
+    if (attemptedDelete || attemptedResurrect || attemptedEdit) {
+      unauthorizedIds.push(input.id);
+      sanitizedElements.push(known.data as T);
+      continue;
+    }
+
+    sanitizedElements.push(el);
+  }
+
+  // Restore any protected element hard-dropped from the scene array.
+  for (const [id, known] of knownRecords) {
+    if (seen.has(id) || known.created_by === currentUserId || known.is_deleted) continue;
+    unauthorizedIds.push(id);
+    sanitizedElements.push(known.data as T);
+  }
+
+  return { unauthorizedIds, sanitizedElements };
+}
+
+/**
+ * Collects elements created, edited, or deleted locally relative to known server records.
+ * Skips unauthorized changes to other members' items when canDeleteAny is false.
+ */
+export function collectDirtyUpserts(
+  currentElements: readonly unknown[],
+  knownRecords: ReadonlyMap<string, SharedElementRecord>,
+  currentUserId: string,
+  canDeleteAny: boolean,
+): SharedElementInput[] {
+  const upserts: SharedElementInput[] = [];
+  for (const raw of currentElements) {
+    const input = toElementInput(raw);
+    if (!input) continue;
+    const known = knownRecords.get(input.id);
+    if (!known) {
+      if (!input.is_deleted) upserts.push(input);
+      continue;
+    }
+    if (!canDeleteAny && known.created_by !== currentUserId) continue;
+    if (elementsDiffer(input, known)) {
+      upserts.push(input);
+    }
+  }
+  return upserts;
+}
+
+/**
+ * Merges authoritative server elements into the current local scene without
+ * clobbering the element currently being typed/drawn or newer unsynced own edits.
+ */
+export function mergeRemoteWhiteboardElements<T extends Record<string, unknown>>(
+  localElements: readonly T[],
+  remoteRecords: readonly SharedElementRecord[],
+  protectedIds: ReadonlySet<string>,
+  currentUserId: string,
+  canDeleteAny: boolean,
+  reset = false,
+): T[] {
+  if (reset) {
+    return remoteRecords.map((rec) => rec.data as T);
+  }
+
+  const byId = new Map<string, T>();
+  const order: string[] = [];
+  for (const el of localElements) {
+    const input = toElementInput(el);
+    if (!input) continue;
+    if (!byId.has(input.id)) order.push(input.id);
+    byId.set(input.id, el);
+  }
+
+  for (const remote of remoteRecords) {
+    if (protectedIds.has(remote.id)) continue;
+    const existing = byId.get(remote.id);
+    if (!existing) {
+      order.push(remote.id);
+      byId.set(remote.id, remote.data as T);
+      continue;
+    }
+    const localInput = toElementInput(existing);
+    if (!localInput) {
+      byId.set(remote.id, remote.data as T);
+      continue;
+    }
+    // Non-editors always converge to authoritative server versions of other users' items.
+    const lockedToServer = !canDeleteAny && remote.created_by !== currentUserId;
+    if (lockedToServer || isNewerRemoteElement(remote, localInput)) {
+      byId.set(remote.id, remote.data as T);
+    }
+  }
+
+  return order.map((id) => byId.get(id)!).filter(Boolean);
 }
 
 /** Draws an inviting clean board texture when a space has no sketches yet. */

@@ -492,6 +492,44 @@ describe("room interactions", () => {
     } finally { controls.dispose(); }
   });
 
+  it("releases S even if keyup stops propagation, lacks code, or a modifier/context menu interrupts it", () => {
+    const { controls, advance } = setup();
+    const button = document.createElement("button");
+    document.body.append(button);
+    const stopBubble = (e: Event) => e.stopPropagation();
+    button.addEventListener("keyup", stopBubble);
+    try {
+      controls.spawnAtShelf({ x: 5, z: 5 }, 0);
+      // 1. keyup stopped from bubbling by a focused control
+      button.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyS", key: "s", bubbles: true, cancelable: true }));
+      advance(5);
+      const afterHold = controls.pose;
+      button.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyS", key: "s", bubbles: true }));
+      advance(20);
+      expect(controls.pose).toEqual(afterHold);
+
+      // 2. keyup missing code (key-only fallback)
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyS", key: "s", bubbles: true, cancelable: true }));
+      advance(5);
+      const afterKeyOnly = controls.pose;
+      window.dispatchEvent(new KeyboardEvent("keyup", { code: "", key: "s", bubbles: true }));
+      advance(20);
+      expect(controls.pose).toEqual(afterKeyOnly);
+
+      // 3. modifier key or contextmenu clears held S
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyS", key: "s", bubbles: true, cancelable: true }));
+      advance(5);
+      const afterContext = controls.pose;
+      window.dispatchEvent(new Event("contextmenu"));
+      advance(20);
+      expect(controls.pose).toEqual(afterContext);
+    } finally {
+      button.removeEventListener("keyup", stopBubble);
+      button.remove();
+      controls.dispose();
+    }
+  });
+
   it("sits at the marked chair on arrival and cancels when another reader gets there first", () => {
     const {controls, actions, advance, player} = setup();
     try {

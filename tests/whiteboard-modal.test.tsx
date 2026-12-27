@@ -1,23 +1,49 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+let mockElements: Array<Record<string, unknown>> = [];
+let mockOnChange: ((elements: readonly Record<string, unknown>[], appState: Record<string, unknown>) => void) | undefined;
+
 const mockApi = {
-  getSceneElements: vi.fn(() => []),
+  getSceneElements: vi.fn(() => mockElements.filter((el) => el.isDeleted !== true)),
+  getSceneElementsIncludingDeleted: vi.fn(() => mockElements),
   getAppState: vi.fn(() => ({
     viewBackgroundColor: "#fcfaf5",
     activeTool: { type: "freedraw" },
     openDialog: null,
     openMenu: null,
     openPopup: null,
+    editingTextElement: null,
+    newElement: null,
   })),
   getFiles: vi.fn(() => ({})),
-  updateScene: vi.fn(),
-  resetScene: vi.fn(),
+  updateScene: vi.fn((scene: { elements?: Array<Record<string, unknown>> }) => {
+    if (scene.elements) mockElements = scene.elements;
+  }),
+  resetScene: vi.fn(() => {
+    mockElements = [];
+  }),
 };
 
+const apiMocks = vi.hoisted(() => ({
+  fetchSpaceWhiteboard: vi.fn(),
+  patchSpaceWhiteboard: vi.fn(),
+  clearSpaceWhiteboard: vi.fn(),
+}));
+
+vi.mock("@/features/library/whiteboardApi", () => apiMocks);
+
 vi.mock("@excalidraw/excalidraw", () => ({
-  Excalidraw: ({ excalidrawAPI }: { excalidrawAPI?: (api: typeof mockApi) => void }) => {
+  CaptureUpdateAction: { NEVER: "NEVER", IMMEDIATELY: "IMMEDIATELY" },
+  Excalidraw: ({
+    excalidrawAPI,
+    onChange,
+  }: {
+    excalidrawAPI?: (api: typeof mockApi) => void;
+    onChange?: typeof mockOnChange;
+  }) => {
+    mockOnChange = onChange;
     excalidrawAPI?.(mockApi);
     return <div data-testid="mock-excalidraw-canvas" />;
   },
@@ -35,15 +61,44 @@ describe("WhiteboardModal", () => {
   beforeEach(() => {
     localStorage.clear();
     vi.clearAllMocks();
+    mockElements = [];
+    mockOnChange = undefined;
+    apiMocks.fetchSpaceWhiteboard.mockResolvedValue({
+      revision: "1",
+      reset_revision: "0",
+      background_color: "#fcfaf5",
+      can_delete_any: false,
+      elements: [],
+    });
+    apiMocks.patchSpaceWhiteboard.mockImplementation(async (_spaceId, body) => ({
+      revision: "2",
+      reset_revision: "0",
+      background_color: body.background_color ?? "#fcfaf5",
+      can_delete_any: false,
+      elements: (body.upserts ?? []).map((u: Record<string, unknown>) => ({
+        ...u,
+        created_by: "user-reader",
+      })),
+    }));
+    apiMocks.clearSpaceWhiteboard.mockResolvedValue({
+      revision: "3",
+      reset_revision: "3",
+      background_color: "#fcfaf5",
+      can_delete_any: true,
+      reset: true,
+      elements: [],
+    });
   });
 
-  it("renders Excalidraw dialog with stylus pressure controls and closes on Escape / Done", () => {
+  it("renders Excalidraw dialog with stylus pressure controls and closes on Escape / Done", async () => {
     const onClose = vi.fn();
     const onBoardUpdate = vi.fn();
     render(
       <WhiteboardModal
         spaceId="space-1"
         spaceName="Main Reading Room"
+        currentUserId="user-reader"
+        initialCanDeleteAny={false}
         onClose={onClose}
         onBoardUpdate={onBoardUpdate}
       />,
@@ -52,6 +107,10 @@ describe("WhiteboardModal", () => {
     expect(screen.getByRole("dialog", { name: "Main Reading Room whiteboard" })).toBeInTheDocument();
     expect(screen.getByTestId("mock-excalidraw-canvas")).toBeInTheDocument();
     expect(screen.getByText("Stylus ready")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("Live for all")).toBeInTheDocument());
+
+    // Non-editor does not get the Clear button.
+    expect(screen.queryByRole("button", { name: /^Clear$/i })).not.toBeInTheDocument();
 
     // Toggle pressure curve
     const softBtn = screen.getByRole("button", { name: "Soft" });
@@ -83,5 +142,90 @@ describe("WhiteboardModal", () => {
     // Close via Done button
     fireEvent.click(screen.getByRole("button", { name: "Close whiteboard" }));
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("reverts unauthorized deletion attempts for non-editors and lets editors clear the board", async () => {
+    const ownerEl = {
+      id: "owner-note",
+      type: "text",
+      text: "Shared heading",
+      originalText: "Shared heading",
+      version: 1,
+      versionNonce: 10,
+      isDeleted: false,
+    };
+    apiMocks.fetchSpaceWhiteboard.mockResolvedValue({
+      revision: "1",
+      reset_revision: "0",
+      background_color: "#fcfaf5",
+      can_delete_any: false,
+      elements: [
+        {
+          id: ownerEl.id,
+          created_by: "user-owner",
+          version: 1,
+          version_nonce: 10,
+          is_deleted: false,
+          data: ownerEl,
+        },
+      ],
+    });
+
+    const { unmount } = render(
+      <WhiteboardModal
+        spaceId="space-1"
+        spaceName="Main Reading Room"
+        currentUserId="user-reader"
+        initialCanDeleteAny={false}
+        onClose={vi.fn()}
+        onBoardUpdate={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByText("Live for all")).toBeInTheDocument());
+
+    // Reader attempts to delete owner's text element -> reverted with notice.
+    act(() => {
+      mockElements = [{ ...ownerEl, version: 2, versionNonce: 20, isDeleted: true }];
+      mockOnChange?.(mockElements, mockApi.getAppState());
+    });
+    expect(mockElements[0]!.isDeleted).toBe(false);
+    expect(screen.getByText(/Only editors and owners can delete/i)).toBeInTheDocument();
+
+    unmount();
+
+    // Editor+ sees Clear and can clear for everyone.
+    apiMocks.fetchSpaceWhiteboard.mockResolvedValue({
+      revision: "1",
+      reset_revision: "0",
+      background_color: "#fcfaf5",
+      can_delete_any: true,
+      elements: [
+        {
+          id: ownerEl.id,
+          created_by: "user-owner",
+          version: 1,
+          version_nonce: 10,
+          is_deleted: false,
+          data: ownerEl,
+        },
+      ],
+    });
+
+    render(
+      <WhiteboardModal
+        spaceId="space-1"
+        spaceName="Main Reading Room"
+        currentUserId="user-editor"
+        initialCanDeleteAny={true}
+        onClose={vi.fn()}
+        onBoardUpdate={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Clear$/i })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: /^Clear$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Confirm clear/i }));
+    await waitFor(() => expect(apiMocks.clearSpaceWhiteboard).toHaveBeenCalledWith("space-1"));
   });
 });

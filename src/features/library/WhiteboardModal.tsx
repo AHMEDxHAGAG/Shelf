@@ -1,25 +1,36 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  CaptureUpdateAction,
   Excalidraw,
   exportToCanvas,
-  getSceneVersion,
   newElementWith,
 } from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
-import { Download, Hand, PenTool, Trash2, X } from "lucide-react";
+import { Download, Hand, PenTool, ShieldCheck, Trash2, X } from "lucide-react";
+import {
+  clearSpaceWhiteboard,
+  fetchSpaceWhiteboard,
+  patchSpaceWhiteboard,
+  type WhiteboardSnapshot,
+} from "./whiteboardApi";
 import {
   PRESSURE_CURVE_LABEL,
   WHITEBOARD_BOARD_COLOR,
   WHITEBOARD_CANVAS_WIDTH,
   applyPressureCurve,
   clearWhiteboardState,
+  collectDirtyUpserts,
+  guardUnauthorizedElementChanges,
   hasVariablePressure,
   loadWhiteboardPreferences,
   loadWhiteboardState,
+  mergeRemoteWhiteboardElements,
   resamplePressures,
   saveWhiteboardPreferences,
   saveWhiteboardState,
+  toElementInput,
   type PressureCurve,
+  type SharedElementRecord,
 } from "./whiteboardStore";
 import "./whiteboard.css";
 
@@ -51,17 +62,44 @@ interface FreeDrawElementLike {
 export interface WhiteboardModalProps {
   spaceId: string;
   spaceName: string;
+  currentUserId: string;
+  initialCanDeleteAny?: boolean;
   onClose: () => void;
   onBoardUpdate: (canvas: HTMLCanvasElement | null, backgroundColor: string) => void;
+  onSnapshot?: (snapshot: WhiteboardSnapshot) => void;
 }
 
+type SyncStatus = "loading" | "synced" | "syncing" | "offline";
+
 const PRESSURE_CURVES: readonly PressureCurve[] = ["soft", "natural", "firm"];
+const POLL_INTERVAL_MS = 1_400;
+const SYNC_DEBOUNCE_MS = 280;
+const PREVIEW_DEBOUNCE_MS = 650;
+
+function getAllElements(api: ExcalidrawAPI): readonly Record<string, unknown>[] {
+  const full =
+    typeof api.getSceneElementsIncludingDeleted === "function"
+      ? api.getSceneElementsIncludingDeleted()
+      : api.getSceneElements();
+  return full as unknown as readonly Record<string, unknown>[];
+}
+
+function recordMapFromSnapshot(snapshot: WhiteboardSnapshot): Map<string, SharedElementRecord> {
+  const map = new Map<string, SharedElementRecord>();
+  for (const rec of snapshot.elements) {
+    map.set(rec.id, rec);
+  }
+  return map;
+}
 
 export function WhiteboardModal({
   spaceId,
   spaceName,
+  currentUserId,
+  initialCanDeleteAny = false,
   onClose,
   onBoardUpdate,
+  onSnapshot,
 }: WhiteboardModalProps) {
   const apiRef = useRef<ExcalidrawAPI | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -72,6 +110,14 @@ export function WhiteboardModal({
   const [prefs, setPrefs] = useState(loadWhiteboardPreferences);
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
+
+  const [canDeleteAny, setCanDeleteAny] = useState(initialCanDeleteAny);
+  const canDeleteAnyRef = useRef(canDeleteAny);
+  canDeleteAnyRef.current = canDeleteAny;
+
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>("loading");
+  const [notice, setNotice] = useState<string | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
 
   const [confirmClear, setConfirmClear] = useState(false);
   const [penDetected, setPenDetected] = useState(false);
@@ -84,17 +130,36 @@ export function WhiteboardModal({
     );
   });
 
+  // Authoritative server tracking so edits merge safely and non-editor+ deletes revert cleanly.
+  const hydratedRef = useRef(false);
+  const serverRevisionRef = useRef<string | null>(null);
+  const serverBgRef = useRef<string>(WHITEBOARD_BOARD_COLOR);
+  const serverRecordsRef = useRef<Map<string, SharedElementRecord>>(new Map());
+  const isApplyingRemoteRef = useRef(false);
+  const syncChainRef = useRef<Promise<void>>(Promise.resolve());
+  const mountedRef = useRef(true);
+
   // Track raw hardware samples for the active freedraw stroke.
   const activeStrokeRef = useRef<{
     pointerType: string;
     samples: number[];
     preIds: Set<string>;
   } | null>(null);
-  const lastVersionRef = useRef<number>(-1);
-  const saveTimerRef = useRef<number | null>(null);
+  const syncTimerRef = useRef<number | null>(null);
   const previewTimerRef = useRef<number | null>(null);
   const onBoardUpdateRef = useRef(onBoardUpdate);
   onBoardUpdateRef.current = onBoardUpdate;
+  const onSnapshotRef = useRef(onSnapshot);
+  onSnapshotRef.current = onSnapshot;
+
+  const showNotice = useCallback((message: string) => {
+    setNotice(message);
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => {
+      noticeTimerRef.current = null;
+      setNotice(null);
+    }, 3_200);
+  }, []);
 
   const initialData = useMemo(() => {
     const saved = loadWhiteboardState(spaceId);
@@ -115,7 +180,7 @@ export function WhiteboardModal({
       files: (saved?.files ?? {}) as BinaryFiles,
       scrollToContent: liveElements.length > 0,
     };
-    // Intentionally loaded once per spaceId mount.
+    // Intentionally loaded once per spaceId mount; server hydration replaces via updateScene.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [spaceId]);
 
@@ -130,7 +195,9 @@ export function WhiteboardModal({
         if (pointerType === "pen") {
           const pct = Math.round(Math.max(0, Math.min(1, pressure)) * 100);
           const tilt =
-            Math.abs(tiltX) > 2 || Math.abs(tiltY) > 2 ? ` · ${Math.round(tiltX)}°/${Math.round(tiltY)}°` : "";
+            Math.abs(tiltX) > 2 || Math.abs(tiltY) > 2
+              ? ` · ${Math.round(tiltX)}°/${Math.round(tiltY)}°`
+              : "";
           label.textContent = `Pen · ${pct}%${tilt}`;
         } else if (pointerType === "touch") {
           label.textContent = "Touch";
@@ -171,55 +238,288 @@ export function WhiteboardModal({
     }
   }, []);
 
-  const flushSave = useCallback(() => {
-    const api = apiRef.current;
-    if (!api) return;
-    const liveElements = api.getSceneElements().filter((el) => !el.isDeleted);
-    const bg = api.getAppState().viewBackgroundColor || WHITEBOARD_BOARD_COLOR;
-    if (liveElements.length === 0) {
-      clearWhiteboardState(spaceId);
-      return;
-    }
-    saveWhiteboardState(spaceId, {
-      backgroundColor: bg,
-      elements: [...liveElements],
-      files: api.getFiles() as Record<string, unknown>,
-    });
-  }, [spaceId]);
+  const persistLocalCache = useCallback(
+    (snapshot: WhiteboardSnapshot) => {
+      const activeElements = snapshot.elements.filter((el) => !el.is_deleted).map((el) => el.data);
+      if (activeElements.length === 0) {
+        clearWhiteboardState(spaceId);
+      } else {
+        saveWhiteboardState(spaceId, {
+          backgroundColor: snapshot.background_color || WHITEBOARD_BOARD_COLOR,
+          elements: activeElements,
+          files: {},
+        });
+      }
+    },
+    [spaceId],
+  );
 
-  const handleClose = useCallback(() => {
-    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
-    if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current);
-    flushSave();
-    void flushPreview();
-    onClose();
-  }, [flushPreview, flushSave, onClose]);
+  const applyServerSnapshot = useCallback(
+    (snapshot: WhiteboardSnapshot, replaceAll = false) => {
+      if (!mountedRef.current || snapshot.unchanged) return;
+      serverRevisionRef.current = snapshot.revision;
+      serverBgRef.current = snapshot.background_color || WHITEBOARD_BOARD_COLOR;
+      serverRecordsRef.current = recordMapFromSnapshot(snapshot);
+      canDeleteAnyRef.current = snapshot.can_delete_any;
+      setCanDeleteAny(snapshot.can_delete_any);
+      persistLocalCache(snapshot);
+      onSnapshotRef.current?.(snapshot);
 
-  const handleChange = useCallback(
-    (elements: SceneElements, appState: AppState) => {
-      const version = getSceneVersion(elements);
-      if (version === lastVersionRef.current) return;
-      lastVersionRef.current = version;
+      const api = apiRef.current;
+      if (!api) return;
 
-      const count = elements.filter((el) => !el.isDeleted).length;
-      setElementCount(count);
+      const appState = api.getAppState();
+      const protectedIds = new Set<string>();
+      const editingId = (appState as { editingTextElement?: { id?: string } | null }).editingTextElement?.id;
+      const newId = (appState as { newElement?: { id?: string } | null }).newElement?.id;
+      if (!replaceAll && !snapshot.reset) {
+        if (editingId) protectedIds.add(editingId);
+        if (newId) protectedIds.add(newId);
+      }
 
-      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = window.setTimeout(() => {
-        saveTimerRef.current = null;
-        flushSave();
-      }, 380);
+      const localElements = replaceAll ? [] : getAllElements(api);
+      const merged = mergeRemoteWhiteboardElements(
+        localElements,
+        snapshot.elements as SharedElementRecord[],
+        protectedIds,
+        currentUserId,
+        snapshot.can_delete_any,
+        replaceAll || snapshot.reset === true,
+      );
+
+      const liveCount = merged.filter((el) => el.isDeleted !== true).length;
+      setElementCount(liveCount);
+
+      isApplyingRemoteRef.current = true;
+      try {
+        api.updateScene({
+          elements: merged as unknown as Parameters<ExcalidrawAPI["updateScene"]>[0]["elements"],
+          appState: {
+            viewBackgroundColor: serverBgRef.current,
+          },
+          captureUpdate: CaptureUpdateAction.NEVER,
+        });
+      } finally {
+        isApplyingRemoteRef.current = false;
+      }
 
       if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current);
       previewTimerRef.current = window.setTimeout(() => {
         previewTimerRef.current = null;
         void flushPreview();
-      }, 650);
+      }, 150);
+    },
+    [currentUserId, flushPreview, persistLocalCache],
+  );
+
+  const flushSync = useCallback((): Promise<void> => {
+    const run = async () => {
+      if (!mountedRef.current || !hydratedRef.current) return;
+      const api = apiRef.current;
+      if (!api) return;
+
+      const currentElements = getAllElements(api);
+      const { unauthorizedIds, sanitizedElements } = guardUnauthorizedElementChanges(
+        currentElements,
+        serverRecordsRef.current,
+        currentUserId,
+        canDeleteAnyRef.current,
+      );
+      if (unauthorizedIds.length > 0) {
+        isApplyingRemoteRef.current = true;
+        try {
+          api.updateScene({
+            elements: sanitizedElements as unknown as Parameters<ExcalidrawAPI["updateScene"]>[0]["elements"],
+            captureUpdate: CaptureUpdateAction.NEVER,
+          });
+        } finally {
+          isApplyingRemoteRef.current = false;
+        }
+        showNotice("Only editors and owners can delete or edit other members' items.");
+      }
+
+      const upserts = collectDirtyUpserts(
+        sanitizedElements,
+        serverRecordsRef.current,
+        currentUserId,
+        canDeleteAnyRef.current,
+      );
+      const bg = api.getAppState().viewBackgroundColor || WHITEBOARD_BOARD_COLOR;
+      const bgChanged =
+        canDeleteAnyRef.current && bg.toLowerCase() !== serverBgRef.current.toLowerCase();
+
+      if (upserts.length === 0 && !bgChanged) return;
+
+      setSyncStatus("syncing");
+      try {
+        const snapshot = await patchSpaceWhiteboard(spaceId, {
+          ...(bgChanged ? { background_color: bg } : {}),
+          ...(upserts.length > 0 ? { upserts } : {}),
+        });
+        if (!mountedRef.current || !snapshot) return;
+        applyServerSnapshot(snapshot, false);
+        setSyncStatus("synced");
+        if (snapshot.rejected_ids && snapshot.rejected_ids.length > 0) {
+          showNotice("Only editors and owners can delete or edit other members' items.");
+        }
+      } catch {
+        if (!mountedRef.current) return;
+        setSyncStatus("offline");
+      }
+    };
+    syncChainRef.current = syncChainRef.current.then(run, run);
+    return syncChainRef.current;
+  }, [applyServerSnapshot, currentUserId, showNotice, spaceId]);
+
+  const scheduleSync = useCallback(() => {
+    if (syncTimerRef.current !== null) window.clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = window.setTimeout(() => {
+      syncTimerRef.current = null;
+      void flushSync();
+    }, SYNC_DEBOUNCE_MS);
+  }, [flushSync]);
+
+  // Initial server hydration + live polling while modal is open.
+  useEffect(() => {
+    mountedRef.current = true;
+    hydratedRef.current = false;
+    const controller = new AbortController();
+    let pollTimer: number | null = null;
+    let cancelled = false;
+
+    const schedulePoll = () => {
+      if (cancelled) return;
+      pollTimer = window.setTimeout(async () => {
+        if (cancelled) return;
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+          schedulePoll();
+          return;
+        }
+        try {
+          const snapshot = await fetchSpaceWhiteboard(
+            spaceId,
+            serverRevisionRef.current ?? undefined,
+            controller.signal,
+          );
+          if (cancelled || !snapshot) return;
+          if (!snapshot.unchanged) {
+            if (snapshot.reset) showNotice("The board was cleared.");
+            applyServerSnapshot(snapshot, snapshot.reset === true);
+          }
+          setSyncStatus("synced");
+        } catch {
+          if (!cancelled) setSyncStatus("offline");
+        } finally {
+          schedulePoll();
+        }
+      }, POLL_INTERVAL_MS);
+    };
+
+    void (async () => {
+      try {
+        const snapshot = await fetchSpaceWhiteboard(spaceId, undefined, controller.signal);
+        if (cancelled) return;
+        hydratedRef.current = true;
+        if (snapshot) {
+          applyServerSnapshot(snapshot, true);
+          setSyncStatus("synced");
+        } else {
+          setSyncStatus("offline");
+        }
+      } catch {
+        if (cancelled) return;
+        hydratedRef.current = true;
+        setSyncStatus("offline");
+      } finally {
+        schedulePoll();
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      mountedRef.current = false;
+      controller.abort();
+      if (pollTimer !== null) window.clearTimeout(pollTimer);
+    };
+  }, [applyServerSnapshot, showNotice, spaceId]);
+
+  const handleClose = useCallback(() => {
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    if (previewTimerRef.current !== null) {
+      window.clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+    void flushSync();
+    void flushPreview();
+    onClose();
+  }, [flushPreview, flushSync, onClose]);
+
+  const handleChange = useCallback(
+    (elements: SceneElements, appState: AppState) => {
+      if (isApplyingRemoteRef.current) return;
+
+      const api = apiRef.current;
+      const fullElements = api ? getAllElements(api) : (elements as unknown as readonly Record<string, unknown>[]);
+
+      // Guard non-editor+ deletions/edits immediately in the UI so items stay visible.
+      if (hydratedRef.current && !canDeleteAnyRef.current && serverRecordsRef.current.size > 0) {
+        const { unauthorizedIds, sanitizedElements } = guardUnauthorizedElementChanges(
+          fullElements,
+          serverRecordsRef.current,
+          currentUserId,
+          false,
+        );
+        if (unauthorizedIds.length > 0 && api) {
+          isApplyingRemoteRef.current = true;
+          try {
+            api.updateScene({
+              elements: sanitizedElements as unknown as Parameters<ExcalidrawAPI["updateScene"]>[0]["elements"],
+              captureUpdate: CaptureUpdateAction.NEVER,
+            });
+          } finally {
+            isApplyingRemoteRef.current = false;
+          }
+          showNotice("Only editors and owners can delete or edit other members' items.");
+          return;
+        }
+      }
+
+      const count = fullElements.filter((el) => toElementInput(el)?.is_deleted !== true).length;
+      setElementCount(count);
+
+      if (hydratedRef.current) scheduleSync();
+
+      if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = window.setTimeout(() => {
+        previewTimerRef.current = null;
+        void flushPreview();
+      }, PREVIEW_DEBOUNCE_MS);
 
       if (appState.penDetected) setPenDetected(true);
     },
-    [flushPreview, flushSave],
+    [currentUserId, flushPreview, scheduleSync, showNotice],
   );
+
+  // Ensure live typing inside Excalidraw's WYSIWYG textarea syncs rapidly for everyone.
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const onInput = (event: Event) => {
+      const target = event.target;
+      if (
+        target instanceof HTMLTextAreaElement &&
+        target.classList.contains("excalidraw-wysiwyg") &&
+        hydratedRef.current
+      ) {
+        scheduleSync();
+      }
+    };
+    host.addEventListener("input", onInput, { capture: true });
+    return () => host.removeEventListener("input", onInput, { capture: true });
+  }, [scheduleSync]);
 
   // Capture raw stylus telemetry & samples without interfering with Excalidraw input handling.
   useEffect(() => {
@@ -279,7 +579,6 @@ export function WhiteboardModal({
       const variable = hasVariablePressure(stroke.samples);
       if (!variable && curve === "natural") return;
 
-      // Wait one microtask/frame so Excalidraw commits the finished freedraw element.
       window.setTimeout(() => {
         const currentApi = apiRef.current;
         if (!currentApi) return;
@@ -294,8 +593,6 @@ export function WhiteboardModal({
         }
         if (!newest || newest.points.length < 2) return;
 
-        // Rescues strokes whose initial pointerdown hit 0.5 (causing Excalidraw to set
-        // simulatePressure: true) and applies the selected Soft/Firm hardware curve.
         const needsRescue = newest.simulatePressure === true && variable;
         if (!needsRescue && curve === "natural") return;
 
@@ -344,8 +641,9 @@ export function WhiteboardModal({
 
   useEffect(() => {
     return () => {
-      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+      if (syncTimerRef.current !== null) window.clearTimeout(syncTimerRef.current);
       if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current);
+      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
     };
   }, []);
 
@@ -391,16 +689,35 @@ export function WhiteboardModal({
     link.click();
   };
 
-  const handleClear = () => {
+  const handleClear = async () => {
+    if (!canDeleteAnyRef.current) {
+      showNotice("Only editors and owners can clear the board.");
+      return;
+    }
     if (!confirmClear) {
       setConfirmClear(true);
       return;
     }
     setConfirmClear(false);
-    apiRef.current?.resetScene();
-    clearWhiteboardState(spaceId);
-    setElementCount(0);
-    onBoardUpdateRef.current(null, WHITEBOARD_BOARD_COLOR);
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    setSyncStatus("syncing");
+    try {
+      const snapshot = await clearSpaceWhiteboard(spaceId);
+      if (!mountedRef.current) return;
+      if (snapshot) {
+        applyServerSnapshot(snapshot, true);
+        onBoardUpdateRef.current(null, WHITEBOARD_BOARD_COLOR);
+        setSyncStatus("synced");
+        showNotice("Board cleared for everyone.");
+      }
+    } catch {
+      if (!mountedRef.current) return;
+      setSyncStatus("offline");
+      showNotice("Could not clear the board right now.");
+    }
   };
 
   return (
@@ -416,6 +733,19 @@ export function WhiteboardModal({
           <div className="whiteboard-title-group">
             <PenTool size={16} className="shrink-0 text-[#d8b878]" aria-hidden="true" />
             <h2 className="whiteboard-title truncate">Whiteboard</h2>
+            <span
+              className="whiteboard-sync-chip whiteboard-hide-mobile"
+              data-status={syncStatus}
+              aria-live="polite"
+            >
+              {syncStatus === "loading"
+                ? "Connecting…"
+                : syncStatus === "syncing"
+                  ? "Syncing…"
+                  : syncStatus === "offline"
+                    ? "Offline"
+                    : "Live for all"}
+            </span>
             <div
               ref={pressureChipRef}
               className="whiteboard-pressure-chip"
@@ -476,17 +806,19 @@ export function WhiteboardModal({
               <span className="whiteboard-hide-mobile">PNG</span>
             </button>
 
-            <button
-              type="button"
-              className="whiteboard-tool-btn"
-              onClick={handleClear}
-              onBlur={() => setConfirmClear(false)}
-              disabled={elementCount === 0}
-              title={confirmClear ? "Click again to erase the board" : "Clear board"}
-            >
-              <Trash2 size={14} aria-hidden="true" />
-              <span>{confirmClear ? "Confirm clear" : "Clear"}</span>
-            </button>
+            {canDeleteAny && (
+              <button
+                type="button"
+                className="whiteboard-tool-btn"
+                onClick={() => void handleClear()}
+                onBlur={() => setConfirmClear(false)}
+                disabled={elementCount === 0}
+                title={confirmClear ? "Click again to erase the board for everyone" : "Clear board for everyone"}
+              >
+                <Trash2 size={14} aria-hidden="true" />
+                <span>{confirmClear ? "Confirm clear" : "Clear"}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -502,6 +834,12 @@ export function WhiteboardModal({
         </header>
 
         <div ref={hostRef} className="whiteboard-canvas-host">
+          {notice && (
+            <div className="whiteboard-notice" role="status" aria-live="polite">
+              <ShieldCheck size={14} aria-hidden="true" />
+              <span>{notice}</span>
+            </div>
+          )}
           <Excalidraw
             excalidrawAPI={(api) => {
               apiRef.current = api;
@@ -513,8 +851,8 @@ export function WhiteboardModal({
               canvasActions: {
                 loadScene: false,
                 export: { saveFileToDisk: true },
-                clearCanvas: true,
-                changeViewBackgroundColor: true,
+                clearCanvas: false,
+                changeViewBackgroundColor: canDeleteAny,
                 saveToActiveFile: false,
                 toggleTheme: false,
               },
@@ -524,9 +862,13 @@ export function WhiteboardModal({
 
         <footer className="whiteboard-footer-note">
           <span>
-            Excalidraw · Freedraw uses hardware stylus pressure (Wacom, Huion, XP-Pen, Surface, Apple Pencil)
+            Excalidraw · Everything typed or drawn shows live for everyone in {spaceName}
           </span>
-          <span>Saved in this browser for {spaceName} · Mirrored onto the 3D room whiteboard</span>
+          <span>
+            {canDeleteAny
+              ? "Editor+ access · You can delete any item or clear the board"
+              : "You can edit or delete your own items · Editors & owners can delete anything"}
+          </span>
         </footer>
       </div>
     </div>
