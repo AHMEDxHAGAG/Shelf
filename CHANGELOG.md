@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Editors can move a book within a row or across rows and bays. See the neighboring covers before saving. Apply migration `0026_shelf_order` before deployment.
+- Replaced X Song with personal audio loops. Choose a local file or paste a direct HTTPS link to your own audio from a host that permits cross-origin playback. The two shared stations remain available.
+- Reduced rendering work during movement and idle time, shelf texture memory and book geometry complexity.
+
 ## 0.2.2
 
 - Added a rolling whiteboard with Excalidraw and stylus pressure controls. Open it in the library or from More. Drawings are saved locally in this browser for the current space.

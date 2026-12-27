@@ -3,7 +3,7 @@ import { floorY, type RoomPose } from "./navigation";
 import type { PresenceEntry, RoomPresenceValue, RoomRadio, VoiceLink } from "./useRoomPresence";
 
 export const radioPoint = { x: 8.55, z: 7.81, zone: "lounge", yaw: 0 } satisfies RoomPose;
-export const stations = { quiet: "Stillwater · felt piano", lofi: "After Hours · lo-fi", xsong: "X song", off: "Off" };
+export const stations = { quiet: "Stillwater · felt piano", lofi: "After Hours · lo-fi", off: "Off" };
 export function distance(a: RoomPose, b: RoomPose) {
   return Math.hypot(a.x - b.x, a.z - b.z, 1.7 * (floorY(a) - floorY(b)));
 }
@@ -256,7 +256,26 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   const [enabled, setEnabled] = useState(false);
   const [near, setNear] = useState(false);
   const [dial, setDial] = useState(false);
-  const station = presence.radio?.station ?? "off";
+  const [loop, setLoop] = useState<File | string | null>(null);
+  const shared = presence.radio?.station;
+  const station: keyof typeof stations = shared === "quiet" || shared === "lofi" ? shared : "off";
+  const playing = !!loop || station !== "off";
+  useEffect(() => { setLoop(null); }, [space, uid]);
+  function playLoop(input: File | string | null) {
+    setError("");
+    if (typeof input === "string") {
+      let url: URL;
+      try { url = new URL(input); } catch { setError("Paste a direct HTTPS audio link."); return; }
+      if (url.protocol !== "https:" || url.username || url.password ||
+          !/\.(mp3|wav|ogg|opus|aac|m4a|flac|webm)$/i.test(url.pathname)) {
+        setError("Use a direct HTTPS audio file link, such as an MP3, or choose a file.");
+        return;
+      }
+      input = url.href;
+    }
+    unlock();
+    setLoop(input);
+  }
   const offset = useRef(0);
   useEffect(() => {
     try {
@@ -393,48 +412,60 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     }
   }
   useEffect(() => {
-    if ((!voiceId && station === "off") || enabled) return;
+    if ((!voiceId && !playing) || enabled) return;
     window.addEventListener("pointerdown", unlock, { once: true });
     window.addEventListener("keydown", unlock, { once: true });
     return () => {
       window.removeEventListener("pointerdown", unlock);
       window.removeEventListener("keydown", unlock);
     };
-  }, [station, voiceId, enabled, unlock]);
-  const tuned = presence.radio?.tuned_at;
+  }, [playing, voiceId, enabled, unlock]);
+  const tuned = loop ? undefined : presence.radio?.tuned_at;
+  const channel = loop ? "personal" : station;
   useEffect(() => {
-    if (station === "off" || !ctx.current || !enabled || !tuned) return;
-    const element = new Audio("/library/radio/" + station + ".mp3");
+    if (!playing || !ctx.current || !enabled || (!loop && !tuned)) return;
+    const localURL = loop instanceof File ? URL.createObjectURL(loop) : null;
+    const element = new Audio();
+    if (typeof loop === "string") element.crossOrigin = "anonymous";
+    element.src = localURL ?? (typeof loop === "string" ? loop : "/library/radio/" + channel + ".mp3");
     const source = new Source(ctx.current, ctx.current.createMediaElementSource(element));
     radio.current = { element, source };
     element.loop = true;
     const align = () => {
+      if (!tuned) return;
       const elapsed = (Date.now() + offset.current - Date.parse(tuned)) / 1000;
       if (element.duration > 0) element.currentTime = Math.max(0, elapsed) % element.duration;
     };
     element.addEventListener("loadedmetadata", align);
-    void element.play().catch(() => {
-      if (radio.current?.element === element) setError("Radio paused. Tap the radio to reconnect.");
-    });
+    const failed = () => {
+      if (radio.current?.element !== element) return;
+      setError(loop ? "Can’t play that audio. Choose a file or a link that allows cross-origin playback." : "Radio paused. Try tuning again.");
+      if (loop) setLoop(null);
+    };
+    element.addEventListener("error", failed);
+    void element.play().catch(failed);
     return () => {
       radio.current = null;
       source.dispose();
       element.removeEventListener("loadedmetadata", align);
+      element.removeEventListener("error", failed);
       element.pause();
       element.removeAttribute("src");
       element.load();
+      if (localURL) URL.revokeObjectURL(localURL);
     };
-  }, [station, enabled, tuned, space]);
+  }, [playing, channel, loop, enabled, tuned, space]);
   useEffect(() => {
-    if (!voiceId && station === "off") return;
+    if (!voiceId && !playing) return;
     const mix = () => {
       voice.current?.mix(pose.current, presence.roster, muted, silent);
       if (pose.current) radio.current?.source.mix(distance(pose.current, radioPoint), silent ? 0 : volume);
     };
     mix();
+    if (!playing && !voice.current?.peers.size) return;
     const timer = window.setInterval(mix, 100);
     return () => clearInterval(timer);
-  }, [presence.roster, voiceId, muted, silent, volume, station]);
+  }, [presence.roster, voiceId, muted, silent, volume, playing, channel, loop, enabled, connected]);
 
   function toggleUser(id: string) {
     setPreferences((old) => {
@@ -446,6 +477,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   async function tune(next: RoomRadio["station"]) {
     unlock();
     setError("");
+    setLoop(null);
     if (!near || !(await presence.command?.({ station: next })))
       setError("Move closer to the radio and try again.");
   }
@@ -464,6 +496,8 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     error,
     locate,
     station,
+    loop,
+    playLoop,
     volume,
     setVolume: (volume: number) => setPreferences((old) => ({ ...old, volume })),
     near,

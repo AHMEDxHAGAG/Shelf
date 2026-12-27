@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { components } from "@/api/generated/schema";
 import { ApiError, api } from "@/api/client";
+import { MoveBookDialog } from "@/features/library/MoveBookDialog";
 import { buildLibraryCatalogLayout } from "@/features/library/layout";
 import { validateRoomManifest, type RoomManifest } from "@/features/library/manifest";
 import { LiveLibraryView as LibraryView, type LiveLibraryViewProps } from "@/features/library/LiveLibraryView";
@@ -67,6 +68,49 @@ function makeCard(id: string, title: string, author = "Test Author"): Card {
     series_number: null,
   };
 }
+
+describe("Manual shelf order", () => {
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+  it("saves row order, moves across bays and restores persisted positions after reload", async () => {
+    const cards = ["Alpha", "Beta", "Gamma"].map(title => makeCard(title, title));
+    const layout = buildLibraryCatalogLayout(cards, realManifest);
+    const put = vi.spyOn(api, "PUT").mockResolvedValue({ data: undefined } as never);
+    const moved = vi.fn();
+    const props = { layout, manifest: realManifest, book: layout.byBookId.get("Gamma")!,
+      spaceId: "space", revision: "7", close: vi.fn(), refresh: vi.fn(), moved };
+    const dialog = render(<MoveBookDialog {...props} />);
+    fireEvent.change(screen.getByLabelText("Position"), {target: {value: "0"}});
+    fireEvent.click(screen.getByRole("button", {name: "Move book"}));
+    await waitFor(() => expect(moved).toHaveBeenCalledOnce());
+    const row = props.book.address.rowId;
+    expect(put.mock.calls[0]?.[1]).toMatchObject({body: {revision: "7", section: 0,
+      rows: {[row]: ["Gamma","Alpha","Beta"]}}});
+    const saved = cards.map(c => ({ ...c, shelf_bay_id: props.book.address.bayId, shelf_row_id: row,
+      shelf_section: 0, shelf_position: ["Gamma","Alpha","Beta"].indexOf(c.id) }));
+    const restored = buildLibraryCatalogLayout([...saved, makeCard("New","New")], realManifest);
+    expect(restored.placements.map(p => p.bookId)).toEqual(["Gamma","Alpha","Beta","New"]);
+    dialog.unmount();
+    render(<MoveBookDialog {...props} />);
+    fireEvent.change(screen.getByLabelText("Bay"), {target: {value: "west_bay_2"}});
+    fireEvent.click(screen.getByRole("button", {name: /^Row 3, /}));
+    fireEvent.click(screen.getByRole("button", {name: "Move book"}));
+    await waitFor(() => expect(moved).toHaveBeenCalledTimes(2));
+    expect(put.mock.calls[1]?.[1]).toMatchObject({body: {rows: {
+      [row]: ["Alpha","Beta"], west_bay_2_r2: ["Gamma"],
+    }}});
+  });
+
+  it("allows reordering a full row but blocks adding a book to one", () => {
+    const cards = Array.from({length: 36}, (_, i) => makeCard(String(i), String(i)));
+    const layout = buildLibraryCatalogLayout(cards, realManifest);
+    render(<MoveBookDialog book={layout.placements[0]!} manifest={realManifest} layout={layout}
+      spaceId="s" revision="1" close={vi.fn()} refresh={vi.fn()} moved={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("Position"), {target: {value: "17"}});
+    expect(screen.getByRole("button", {name: "Move book"})).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", {name: "Row 2, full"}));
+    expect(screen.getByRole("button", {name: "Move book"})).toBeDisabled();
+  });
+});
 
 describe("Room manifest validation", () => {
   it("validates exported public/library/manifest.json with 36 seats, 36 stands, and 20 bays", () => {

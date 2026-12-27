@@ -113,10 +113,10 @@ function loadRoomModel(url: string, anisotropy: number): Promise<THREE.Group> {
   return inflightRoomScene.then((g) => g.clone(true));
 }
 
-// Limit multisampled buffers on high-DPI displays. Reading and inspecting a
+// Limit drawing buffers on high-DPI displays. Reading and inspecting a
 // shelf get a larger budget than continuous first-person movement.
 export function roomPixelRatio(width: number, height: number, dpr: number, moving: boolean) {
-  const budget = moving ? 1_600_000 : 3_200_000;
+  const budget = moving ? 1_000_000 : 2_100_000;
   return Math.min(dpr || 1, width < 768 ? 1.5 : 2, Math.sqrt(budget / Math.max(1, width * height)));
 }
 
@@ -252,9 +252,9 @@ export class LibrarySceneController {
     this.callbacks = callbacks;
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: false,
       alpha: true,
-      powerPreference: "high-performance",
+      powerPreference: "default",
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -339,7 +339,7 @@ export class LibrarySceneController {
     key.position.set(2.5, 9.5, 13.5);
     key.target.position.set(6.5, 0.4, 5.5);
     key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.mapSize.set(1536, 1536);
     key.shadow.camera.near = 1;
     key.shadow.camera.far = 36;
     key.shadow.camera.left = -12;
@@ -560,14 +560,21 @@ export class LibrarySceneController {
     this.needsRender = true;
   }
 
+  private catalogSection = -1;
+  private catalogMatches: ReadonlySet<string> | null = null;
+
   updateCatalog(layout: LibraryCatalogLayout, section: number, matchingIds: ReadonlySet<string> | null) {
+    const changed = this.catalog !== layout || this.catalogSection !== section;
+    if (!changed && this.catalogMatches === matchingIds) return;
+    this.catalogSection = section;
+    this.catalogMatches = matchingIds;
     this.catalog = layout;
     if (this.readerManager) this.readerManager.catalog = layout.byBookId;
-    const placements = layout.getSectionPlacements(section);
+    const placements = changed ? layout.getSectionPlacements(section) : this.lastBooks;
     this.bookRenderer.setPlacements(placements, matchingIds);
     if (this.lastBooks !== placements) this.renderer.shadowMap.needsUpdate = true;
     this.lastBooks = placements;
-    this.readerManager?.setBooks(placements);
+    if (changed) this.readerManager?.setBooks(placements);
     this.needsRender = true;
   }
 
@@ -1325,6 +1332,7 @@ export class LibrarySceneController {
   }
 
   private startLoop() {
+    let animated = true;
     const tick = (now: number) => {
       if (this.disposed) return;
       this.rafId = requestAnimationFrame(tick);
@@ -1335,6 +1343,11 @@ export class LibrarySceneController {
       }
 
       const frameInterval = this.lastFrameTs > 0 ? now - this.lastFrameTs : 0;
+      // Keep the input check cheap at display rate. Poll idle avatar timers
+      // at 12 Hz, waking immediately on input, asset loads and presence updates.
+      const idle = !animated && !this.needsRender && !this.cameraGoal && !this.walkingUntil &&
+        !this.controls?.hasMovementInput && this.activePointerId === null;
+      if (frameInterval > 0 && frameInterval < (idle ? 80 : 15)) return;
       const dt = frameInterval > 0 ? Math.min(.1, frameInterval / 1000) : .016;
       this.lastFrameTs = now;
 
@@ -1391,6 +1404,7 @@ export class LibrarySceneController {
         }
       }
 
+      animated = this.needsRender;
       if (this.needsRender) {
         this.lamps.update(this.activeCamera.position);
         this.scene.fog = this.fog;

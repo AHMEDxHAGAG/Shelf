@@ -443,6 +443,10 @@ export class RoomControls {
     this.actions.walkView();
   }
 
+  get hasMovementInput() {
+    return this.keys.size > 0 || !!this.walk?.moving;
+  }
+
   step(camera: THREE.Camera, dt: number) {
     if (!this.walk || !this.player || this.blocked || this.player.firstPerson) return;
     if (this.approachingRadio && !this.walk.moving) {

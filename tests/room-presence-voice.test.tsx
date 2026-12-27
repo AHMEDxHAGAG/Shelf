@@ -215,6 +215,7 @@ describe("tab/program switch resilience and speaker-default voice", () => {
       near: false,
       dial: false,
       setDial: vi.fn(),
+      loop: null, playLoop: vi.fn(),
       tune: vi.fn(),
       unlock: vi.fn(),
       enabled: false,
@@ -327,14 +328,44 @@ describe("tab/program switch resilience and speaker-default voice", () => {
     expect(await screen.findByText("Nadia joined the library")).toBeInTheDocument();
   });
 
-  it("includes X song as a selectable radio station", () => {
+  it("rejects page URLs, loops a direct audio source and releases it on stop", async () => {
+    const media = Object.assign(document.createElement("audio"), {
+      play: vi.fn(async () => {}), pause: vi.fn(), load: vi.fn(),
+    });
+    vi.stubGlobal("Audio", class { constructor() { return media; } });
+    const node = () => ({
+      connect: vi.fn(() => node()), disconnect: vi.fn(), gain: {value: 0},
+    });
+    vi.stubGlobal("AudioContext", class {
+      resume = vi.fn(async () => {});
+      close = vi.fn(async () => {});
+      createMediaElementSource = node;
+      createGain = node;
+      createBiquadFilter = node;
+    });
+    const presence = { roster: [], status: "live", command: vi.fn() } as unknown as RoomPresenceValue;
+    const hook = renderHook(() => useRoomAudio(presence, "local", "music", false));
+    act(() => hook.result.current.playLoop("https://example.org/watch?v=1"));
+    expect(hook.result.current.loop).toBeNull();
+    expect(hook.result.current.error).toMatch(/direct HTTPS/);
+    await act(async () => hook.result.current.playLoop("https://example.org/mine.mp3"));
+    expect(media.loop).toBe(true);
+    expect(media.crossOrigin).toBe("anonymous");
+    expect(media.play).toHaveBeenCalledOnce();
+    await act(async () => hook.result.current.playLoop(null));
+    expect(media.pause).toHaveBeenCalledOnce();
+    expect(media.hasAttribute("src")).toBe(false);
+    expect(presence.command).not.toHaveBeenCalled();
+  });
+
+  it("keeps personal loops separate from room stations", () => {
     const tune = vi.fn();
     const audio = {
       station: "off" as const,
       volume: 0.38,
       silent: false,
       error: "",
-      tune,
+      tune, playLoop: vi.fn(),
       setVolume: vi.fn(),
       setSilent: vi.fn(),
       setDial: vi.fn(),
@@ -342,8 +373,10 @@ describe("tab/program switch resilience and speaker-default voice", () => {
     } as unknown as ReturnType<typeof useRoomAudio>;
 
     render(<RadioDial audio={audio} />);
-    const xSongBtn = screen.getByRole("button", { name: /X song/i });
-    fireEvent.click(xSongBtn);
-    expect(tune).toHaveBeenCalledWith("xsong");
+    expect(screen.queryByText("X song")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Audio link"), {target:{value:"https://example.org/mine.mp3"}});
+    fireEvent.click(screen.getByRole("button",{name:"Loop"}));
+    expect(audio.playLoop).toHaveBeenCalledWith("https://example.org/mine.mp3");
+    expect(tune).not.toHaveBeenCalled();
   });
 });

@@ -7,7 +7,7 @@ const MAX_INSTANCES = 2048;
 const SWING_HOVER_TARGET = 0.92;
 const SWING_FOCUS_TARGET = 1.0;
 
-const ROW_COVER_HEIGHT = 320;
+const ROW_COVER_HEIGHT = 224;
 const SWING_YAW_RAD = THREE.MathUtils.degToRad(66);
 const SWING_TILT_X_RAD = THREE.MathUtils.degToRad(3.2);
 const SWING_LIFT_M = 0.016;
@@ -248,10 +248,12 @@ function createHardcoverArtTexture(
 
 function createSpineLabelTexture(placement: BookPlacement, anisotropy: number): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
-  canvas.width = SPINE_LABEL_WIDTH;
-  canvas.height = SPINE_LABEL_HEIGHT;
+  // Draw in design coordinates, with a smaller backing store per spine.
+  canvas.width = SPINE_LABEL_WIDTH * 0.625;
+  canvas.height = SPINE_LABEL_HEIGHT * 0.625;
   const ctx = canvas.getContext("2d");
   if (ctx) {
+    ctx.scale(0.625, 0.625);
     // Rich cloth base with subtle vertical hinge shading
     const grad = ctx.createLinearGradient(0, 0, SPINE_LABEL_WIDTH, 0);
     grad.addColorStop(0, "rgba(0,0,0,0.34)");
@@ -417,7 +419,7 @@ export class LibraryBookRenderer {
   constructor() {
     this.group.name = "LiveCatalogBooks";
 
-    const boards = [-.455,.455].map(x => new RoundedBoxGeometry(.09,1,1,1,.022).translate(x,0,0));
+    const boards = [-.455,.455].map(x => new THREE.BoxGeometry(.09,1,1).toNonIndexed().translate(x,0,0));
     const binding = new RoundedBoxGeometry(1,1,.08,1,.038).translate(0,0,.46);
     this.bodyGeo = mergeGeometries([...boards,binding])!;
     for (const part of [...boards,binding]) part.dispose();

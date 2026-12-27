@@ -1032,7 +1032,7 @@
   font-size: .75rem;
 }
 .room-radio-volume { width: 100%; min-width: 0; accent-color: var(--shelf-accent); }
-.room-dial { width:min(20rem,92%); left:50%; transform:translateX(-50%); padding:.95rem; bottom:4.6rem; }
+.room-dial { max-height:calc(100dvh - 10rem); overflow-y:auto; width:min(20rem,92%); left:50%; transform:translateX(-50%); padding:.95rem; bottom:4.6rem; }
 @media(max-width:700px) {
   .seat-return { bottom:4.5rem; }
   .library-desk-overlay .library-glass-bar { gap:.25rem; }
@@ -1106,3 +1106,34 @@ body:has(.library-guide[data-step="Together"]) [aria-label^="Chat in this librar
   }
   .library-hud-top[data-voice-only] .room-join-label { display: none; }
 }
+
+.move-volume-select, .move-volume-row {
+  min-width: 0;
+  border: 1px solid var(--shelf-line);
+  background: var(--shelf-canvas);
+  border-radius: 9px;
+  padding: .55rem;
+  color-scheme: dark;
+}
+.move-volume-select { display: block; width: 100%; margin-top: .4rem; text-overflow: ellipsis; }
+.move-volume-row { flex: 1; padding-inline: 0; font-weight: 500; }
+.move-volume-row[aria-pressed="true"] { color: var(--shelf-accent); border-color: currentColor; background: color-mix(in srgb, currentColor 10%, transparent); }
+.move-volume-row:hover, .move-volume-select:hover { border-color: var(--shelf-accent); }
+
+.move-meter { display:block; height:3px; margin:.35rem 16%; background:var(--shelf-line); border-radius:4px; overflow:hidden; }
+.move-meter span { display:block; height:100%; background:currentColor; }
+.move-preview {
+  display:grid;
+  grid-template-columns: 2.25rem repeat(3, minmax(0,1fr)) 2.25rem;
+  align-items:center;
+  gap:.25rem;
+  padding:.85rem .4rem .6rem;
+  border:1px solid var(--shelf-line);
+  border-radius:.75rem;
+  background:linear-gradient(180deg,#211a15,#39291f 65%,#765136 65%,#543723 69%,#211a15 70%);
+}
+.move-preview button { display:grid; place-items:center; height:2.5rem; border-radius:.65rem; background:#171512e0; }
+.move-preview button:hover:enabled { color:var(--shelf-accent); }
+.move-preview button:disabled { opacity:.25; }
+.move-preview div:nth-of-type(2) { color:var(--shelf-accent); }
+.move-preview div:nth-of-type(2) > :first-child { outline:2px solid currentColor; outline-color:var(--shelf-accent); outline-offset:2px; }

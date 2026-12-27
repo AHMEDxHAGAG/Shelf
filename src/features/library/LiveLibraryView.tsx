@@ -67,6 +67,7 @@ import type { BookLaunchOrigin } from "@/features/shelf/types";
 import { ContinueReadingCard } from "@/features/shelf/ContinueReadingCard";
 import { formatClock } from "@/features/study/format";
 import { Avatar, BookCover, Button, SelectMenu, useToast } from "@/ui";
+import { MoveBookDialog } from "./MoveBookDialog";
 import { buildLibraryCatalogLayout } from "./layout";
 import type { LiveLibraryCanvasHandle } from "./LiveLibraryCanvas";
 import type { SceneHoverHint } from "./sceneController";
@@ -133,6 +134,7 @@ export interface LiveLibraryViewProps {
   onClearAllFilters: () => void;
   // Actions & secondary tools
   canAddBooks: boolean;
+  shelfEditor?: { revision: string; refresh: () => void };
   canSeeInvites: boolean;
   canTransferCatalog: boolean;
   canExportCatalog: boolean;
@@ -574,6 +576,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       .filter((card): card is Card => Boolean(card))
   ), [rows, activeBayEntry, layout, cardsById]);
   const visibleBooks = rowBooks[rowIndex] ?? [];
+  const [movingId, setMovingId] = useState<string | null>(null);
+  const movingBook = movingId ? layout?.byBookId.get(movingId) : undefined;
 
   const hoveredBook = hoveredBookId ? cardsById.get(hoveredBookId) ?? null : null;
 
@@ -1560,7 +1564,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                       const mine = book.readers.find((r) => r.user_id === currentUserId);
                       const myStatus = mine ? resolveReadingStatus(mine) : null;
                       return (
-                        <li key={book.id}>
+                        <li key={book.id} className="flex items-center gap-1">
                           <button
                             type="button"
                             onMouseEnter={() => setHoveredBookId(book.id)}
@@ -1570,7 +1574,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                             onFocus={() => setFocusedBookId(book.id)}
                             title={`Pick up ${book.title}`}
                             onClick={(event) => openBookFromRoom(book.id, event.currentTarget.querySelector("img")?.getBoundingClientRect())}
-                            className={`flex w-full items-center gap-3 rounded-lg p-2 text-left transition-colors hover:bg-canvas focus-visible:outline-2 focus-visible:outline-accent ${
+                            className={`flex min-w-0 flex-1 items-center gap-3 rounded-lg p-2 text-left transition-colors hover:bg-canvas focus-visible:outline-2 focus-visible:outline-accent ${
                               dimmed ? "opacity-45" : ""
                             }`}
                           >
@@ -1599,6 +1603,9 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                             </span>
                             <span className="library-pickup">Pick up</span>
                           </button>
+                          {props.shelfEditor && <button type="button" aria-label={`Move ${book.title}`}
+                            className="flex shrink-0 items-center gap-1 rounded-lg px-2 py-3 text-xs font-medium text-muted hover:bg-canvas hover:text-ink"
+                            onClick={() => setMovingId(book.id)}><ArrowLeftRight size={14}/>Move</button>}
                         </li>
                       );
                     })}
@@ -2252,6 +2259,17 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
         </nav>
       )}
       </div>
+      {movingBook && layout && manifest && props.shelfEditor && (
+        <MoveBookDialog spaceId={space.id} layout={layout} manifest={manifest} book={movingBook}
+          revision={props.shelfEditor.revision} refresh={props.shelfEditor.refresh}
+          close={() => setMovingId(null)}
+          moved={(bay, destination, label) => {
+            setMovingId(null);
+            handleFocusBay(bay, true, destination);
+            setFocusedBookId(movingBook.bookId);
+            showToast(`Moved to ${label}`, { tone: "info" });
+          }} />
+      )}
       {whiteboardOpen && (
         <Suspense
           fallback={
