@@ -553,6 +553,9 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     if (!lastClosedBookId || !layout || !allBooks || !browsing) return;
     // Consume this navigation once. A later poll creates a new layout.
     onRestoreHandled();
+    // A return event can land while the reader is still seated. Restoring
+    // shelf focus would cancel the desk camera and reopen the bay sheet.
+    if (localSeat !== undefined) return;
     const placement = layout.byBookId.get(lastClosedBookId);
     if (placement) {
       setWalking(false);
@@ -566,7 +569,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       setFocusedBookId(null);
       setFocusedBayId(layout.firstOccupiedBayId);
     }
-  }, [lastClosedBookId, layout, allBooks, browsing, onRestoreHandled]);
+  }, [lastClosedBookId, layout, allBooks, browsing, localSeat, onRestoreHandled]);
 
   const matchingBookIds = useMemo<ReadonlySet<string> | null>(() => {
     if (!hasFilters || !filteredBooks) return null;
