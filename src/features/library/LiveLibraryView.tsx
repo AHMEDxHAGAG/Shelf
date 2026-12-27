@@ -10,8 +10,10 @@ import { formatEmoteAnnouncement, type EmoteEvent } from "./emotes";
 import type { RoomPose } from "./navigation";
 import type { useRoomAudio } from "./roomAudio";
 import { RoomMic, RoomSoundPanel, RadioDial } from "./AudioControls";
+import { MusicMiniPlayer, MusicPanel } from "./MusicPanel";
+import { usePersonalMusic } from "./usePersonalMusic";
 import { EmptyState, LoadingState } from "@/ui/Feedback";
-import { ScanEye, Mic, MicOff, PenTool, Radio } from "lucide-react";
+import { ScanEye, Mic, MicOff, Music2, PenTool, Radio } from "lucide-react";
 import { DeskControls, DeskReadyContext } from "./deskTransition";
 import { hasKeyboardOverlay, isEditableTarget } from "@/features/shortcuts/useGlobalShortcuts";
 import {
@@ -94,7 +96,7 @@ type Member = components["schemas"]["Member"];
 type Space = components["schemas"]["Space"];
 type Collection = components["schemas"]["Collection"];
 
-export type LibrarySheet = null | "bay" | "find" | "people" | "more";
+export type LibrarySheet = null | "bay" | "find" | "music" | "people" | "more";
 
 export interface LiveLibraryViewProps {
   roomToolbar?: HTMLDivElement | null;
@@ -258,6 +260,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const { readingBookId, onReadHere, onStandUp, panelResetTick, onRoomUnavailableChange } = props;
   const [heldBook, setHeldBook] = useState<{ id: string; resume: { bookId: string; chapterId: string | null } | null }>();
   const { audio, canJoinVoice } = props;
+  const music = usePersonalMusic(currentUserId);
   const { showToast } = useToast();
   const seenOnlineRef = useRef<{ spaceId: string; initialized: boolean; ids: Set<string> }>({
     spaceId: space.id,
@@ -496,6 +499,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   }, [space.id]);
 
   const shelfLauncherRef = useRef<HTMLButtonElement>(null);
+  const musicLauncherRef = useRef<HTMLButtonElement>(null);
   // Escape closes a sheet without moving the player or changing the selected row.
   useEffect(() => {
     if (!browsing || !activeSheet) return;
@@ -505,6 +509,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       setActiveSheet(null);
       setSelectedReaderId(null);
       if (activeSheet === "bay") shelfLauncherRef.current?.focus();
+      if (activeSheet === "music") musicLauncherRef.current?.focus();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -710,6 +715,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     setActiveSheet(null);
     setSelectedReaderId(null);
     if (activeSheet === "bay") shelfLauncherRef.current?.focus();
+    if (activeSheet === "music") musicLauncherRef.current?.focus();
   }, [activeSheet]);
 
   const openedAtSeat = useRef<number | undefined>(undefined);
@@ -1130,6 +1136,22 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           <span>{hasFilters && filteredBooks ? `Find (${filteredBooks.length})` : "Find"}</span>
         </button>
 
+        {/* Personal free music panel (never broadcast to voice or radio) */}
+        <button
+          type="button"
+          ref={musicLauncherRef}
+          aria-label={music.isPlaying && music.currentTrack ? `Personal music, playing ${music.currentTrack.title}` : "Personal music"}
+          aria-pressed={activeSheet === "music"}
+          onClick={() => setActiveSheet((cur) => (cur === "music" ? null : "music"))}
+          className="library-plaque library-pill-btn library-desktop-only relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          <Music2 size={14} aria-hidden="true" />
+          <span>Music</span>
+          {music.isPlaying && (
+            <span aria-hidden="true" className="h-2 w-2 rounded-full bg-accent animate-pulse" />
+          )}
+        </button>
+
         {/* Permission-aware Add book */}
         {canAddBooks && (
           <Button
@@ -1336,7 +1358,15 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           </button>
           <button className="library-pill-btn" onClick={readingBookId?leaveDesk:handleStandUpFromSeat}>Stand up</button>
         </div>}
-      {audio.near && audio.dial && !activeSheet && !readingBookId && <RadioDial audio={audio}/>}
+      {audio.near && audio.dial && !activeSheet && !readingBookId && (
+        <RadioDial
+          audio={audio}
+          onOpenMusic={() => {
+            audio.setDial(false);
+            setActiveSheet("music");
+          }}
+        />
+      )}
       {seatedWithoutBook && !looking && (
         <div
           className="library-seated-prompt"
@@ -1462,6 +1492,9 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       <div className="library-hud-bottom">
       {/* Resume, section navigation and walking controls */}
       <div className="library-hud-bottom-left">
+        {music.currentTrack && activeSheet !== "music" && !readingBookId && (
+          <MusicMiniPlayer music={music} onExpand={() => setActiveSheet("music")} />
+        )}
         {continueReading && !heldBook && !activeSheet && (
           <ContinueReadingCard
             className={walking ? "library-desktop-only" : undefined}
@@ -1622,7 +1655,10 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       )}
 
       {/* Contextual Side / Bottom Sheet */}
-      {activeSheet && (
+      {activeSheet === "music" && (
+        <MusicPanel music={music} onClose={closeActiveSheet} panelRef={sheetRef} />
+      )}
+      {activeSheet && activeSheet !== "music" && (
         <aside
           ref={sheetRef}
           id="library-accessible-catalog"
@@ -1998,7 +2034,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   )}
                 </div>
 
-                <RoomSoundPanel audio={audio}/>
+                <RoomSoundPanel audio={audio} onOpenMusic={() => setActiveSheet("music")} />
                 {isSpaceFull && (
                   <div className="rounded-xl border border-warning-border bg-warning-soft p-2.5 text-xs text-ink">
                     This space has all {maxMembers} members. A spot opens when someone leaves.
@@ -2164,6 +2200,19 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             {activeSheet === "more" && (
               <div className="library-tools-list">
                 <h3>Study</h3>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="min-h-10 w-full justify-start gap-2.5 text-sm"
+                  onClick={() => setActiveSheet("music")}
+                >
+                  <Music2 size={15} className="text-accent" aria-hidden="true" />
+                  <span className="truncate">
+                    {music.currentTrack
+                      ? `Personal music · ${music.currentTrack.title}`
+                      : "Personal music"}
+                  </span>
+                </Button>
                 <Button
                   size="sm"
                   variant="ghost"
@@ -2386,6 +2435,15 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           >
             <Search size={17} aria-hidden="true" />
             <span>Find</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSheet("music")}
+            aria-label={music.isPlaying && music.currentTrack ? `Personal music, playing ${music.currentTrack.title}` : "Personal music"}
+            className={`library-mobile-dock-btn ${music.isPlaying ? "text-accent" : ""}`}
+          >
+            <Music2 size={17} aria-hidden="true" />
+            <span>Music</span>
           </button>
           <button
             type="button"

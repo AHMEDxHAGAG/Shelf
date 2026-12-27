@@ -132,7 +132,7 @@ export class RoomControls {
       e.isComposing ||
       isEditableTarget(e.target) ||
       hasKeyboardOverlay(false) ||
-      (e.target instanceof Element && e.target.closest('.library-sheet:not([data-library-bay], [data-sheet="people"]), .library-chat-panel, .library-emote-panel'))
+      (e.target instanceof Element && e.target.closest('.library-sheet:not([data-library-bay], [data-sheet="people"]), .library-chat-panel, .library-emote-panel, .library-music-mini'))
     )
       return;
     if (code.startsWith("Arrow") && this.actions.bayFocused?.() &&
