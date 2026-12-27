@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.2
+
+- Added public privacy and terms pages to the sign-in screen, including contact details, Google Drive permissions and instructions for managing shared files and deleting an account.
+
 ## 0.9.1
 
 - Fixed the invalid key error when a reader first opens a shared PDF in Google Picker. Check both website restrictions in [Google Drive setup](docs/GOOGLE-DRIVE.md).

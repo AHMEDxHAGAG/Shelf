@@ -20,6 +20,12 @@ Shelf starts a [resumable upload](https://developers.google.com/workspace/drive/
 
 When a reader opens the book, Shelf checks current membership and uses the reader’s short-lived Google token to identify the account. The browser holds this token in memory. Shelf grants viewer access to that one file, preserving existing independent permissions. The browser downloads up to 50 MiB directly from Google and verifies the whole file against Shelf’s saved digest before rendering. First pages of large files can take longer to appear. Notes, bookmarks, progress, book metadata and membership stay in PostgreSQL.
 
+## Publishing Google OAuth
+
+Publishing the Drive OAuth app lets people outside the tester list authorize Shelf. Space membership and file permissions still apply. In Google Auth Platform, check that **Data Access** lists only `drive.file` for this integration. Under **Branding**, supply the public homepage, privacy policy and terms links on the authorized domain. See [Google’s branding requirements](https://support.google.com/cloud/answer/15549049).
+
+Before publishing, review the policies for your deployment and open all three pages signed out. The supplied pages at `/privacy.html` and `/terms.html` describe the Shelf deployment. Adapt the operator, contact details and data practices if you host your own instance. Once the links work, choose **Audience → Publish app** and confirm **In production** after reloading. Check **Verification Center** separately. If an existing test connection expires, have the creator reconnect Drive.
+
 ## Tester rollout and rollback
 
 1. Start with a disposable space, a creator and a second Google account. Verify folder ownership, browser PUT from the deployed origin, reader selection, both reader modes, annotated export and access revocation. Repeat with the creator signed out. Test the actual Google consent, browser CORS and Picker flows before moving tester content.

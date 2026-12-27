@@ -608,7 +608,10 @@ export function SignInScreen({ callbackURL, className }: SignInScreenProps) {
 
         <footer className="login-footer">
           <span className="login-footer-label">Make room for a good book.</span>
-          <span>Invite-only spaces <span aria-hidden="true">&nbsp;·&nbsp;</span> Chapter bookmarks</span>
+          <nav aria-label="Shelf policies" className="flex flex-wrap gap-x-4">
+            <a className="py-1 underline underline-offset-4" href="/privacy.html">Privacy policy</a>
+            <a className="py-1 underline underline-offset-4" href="/terms.html">Terms of service</a>
+          </nav>
         </footer>
       </div>
 
