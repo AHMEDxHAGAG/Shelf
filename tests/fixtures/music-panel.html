@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en" data-theme="dark" class="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Music Panel Fixture</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from "react";
+      import { createRoot } from "react-dom/client";
+      import "/src/styles.css";
+      import "/src/features/library/library.css";
+      import { MusicMiniPlayer, MusicPanel } from "/src/features/library/MusicPanel.tsx";
+      import { resetMusicCatalogCache } from "/src/features/library/musicCatalog.ts";
+      import { usePersonalMusic } from "/src/features/library/usePersonalMusic.ts";
+
+      const params = new URLSearchParams(location.search);
+      const mode = params.get("mode") ?? "panel";
+
+      resetMusicCatalogCache();
+      const origFetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const url = String(input);
+        if (url.startsWith("https://api.openverse.org/")) {
+          return new Response(
+            JSON.stringify({
+              result_count: 2,
+              results: [
+                {
+                  id: "demo-1",
+                  title: "Autumn Wind (LoFi Hiphop Music Beat)",
+                  creator: "Epikton",
+                  source: "jamendo",
+                  license: "by-nc-nd",
+                  license_version: "3.0",
+                  license_url: "https://creativecommons.org/licenses/by-nc-nd/3.0/",
+                  foreign_landing_url: "https://www.jamendo.com/track/2037895",
+                  url: "https://prod-1.storage.jamendo.com/?trackid=2037895&format=mp32",
+                  thumbnail: null,
+                  duration: 199000,
+                  filetype: "mp32",
+                },
+                {
+                  id: "demo-2",
+                  title: "Summer Breeze Whispers - Chill Lofi Hip Hop",
+                  creator: "Berool",
+                  source: "jamendo",
+                  license: "by-sa",
+                  license_version: "4.0",
+                  license_url: "https://creativecommons.org/licenses/by-sa/4.0/",
+                  foreign_landing_url: "https://www.jamendo.com/track/2183641",
+                  url: "https://prod-1.storage.jamendo.com/?trackid=2183641&format=mp32",
+                  thumbnail: null,
+                  duration: 149000,
+                  filetype: "mp32",
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return origFetch(input, init);
+      };
+
+      const fakeTrack = {
+        id: "openverse:demo-1",
+        title: "Autumn Wind (LoFi Hiphop Music Beat)",
+        artist: "Epikton",
+        sourceName: "Jamendo via Openverse",
+        sourceUrl: "https://www.jamendo.com/track/2037895",
+        licenseLabel: "CC BY-NC-ND 3.0",
+        licenseUrl: "https://creativecommons.org/licenses/by-nc-nd/3.0/",
+        audioUrl: "https://prod-1.storage.jamendo.com/?trackid=2037895&format=mp32",
+        thumbnailUrl: null,
+        durationSeconds: 199,
+        provider: "openverse",
+        mimeHint: "audio/mpeg",
+      };
+
+      function App() {
+        const music = usePersonalMusic("fixture-user");
+        const [open, setOpen] = React.useState(mode !== "mini");
+        React.useEffect(() => {
+          window.__musicFixture = { music, setOpen };
+        }, [music]);
+        return React.createElement(
+          "section",
+          {
+            className: "library-workspace-shell",
+            style: { height: "100dvh", width: "100vw" },
+          },
+          React.createElement(
+            "div",
+            { className: "library-hud-layer" },
+            open
+              ? React.createElement(MusicPanel, {
+                  music,
+                  onClose: () => setOpen(false),
+                })
+              : React.createElement(
+                  "div",
+                  { className: "library-hud-bottom" },
+                  React.createElement(
+                    "div",
+                    { className: "library-hud-bottom-left" },
+                    React.createElement(MusicMiniPlayer, {
+                      music,
+                      onExpand: () => setOpen(true),
+                    }),
+                  ),
+                ),
+          ),
+        );
+      }
+
+      const root = createRoot(document.getElementById("root"));
+      root.render(React.createElement(App));
+
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const report = (data) => {
+        const pre = document.createElement("pre");
+        pre.id = "browser-result";
+        pre.textContent = JSON.stringify(data);
+        document.body.append(pre);
+      };
+
+      (async () => {
+        try {
+          for (let i = 0; i < 40 && !document.querySelector('[data-sheet="music"]'); i += 1) {
+            await wait(50);
+          }
+          // Trigger Lo-fi shortcut to populate results (no autoplay).
+          const lofiBtn = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Lo-fi");
+          lofiBtn?.click();
+          for (let i = 0; i < 40 && !document.querySelector(".music-track-item"); i += 1) {
+            await wait(50);
+          }
+          await wait(120);
+          const sheet = document.querySelector('[data-sheet="music"]');
+          const sheetRect = sheet.getBoundingClientRect();
+          const playBtn = document.querySelector(".music-track-play");
+          const playRect = playBtn.getBoundingClientRect();
+          const extLink = document.querySelector(".music-external-link");
+          const sourceLink = document.querySelector('.music-meta-link[href*="jamendo.com"]');
+          const licLink = document.querySelector('.music-meta-link[href*="creativecommons.org"]');
+          const searchRect = document.querySelector('input[type="search"]').getBoundingClientRect();
+          const extRect = extLink.closest(".music-external-card").getBoundingClientRect();
+          const resultsRect = document.querySelector(".music-results-area").getBoundingClientRect();
+          const result = {
+            viewportWidth: window.innerWidth,
+            viewportHeight: window.innerHeight,
+            scrollWidth: document.documentElement.scrollWidth,
+            sheetLeft: Math.round(sheetRect.left),
+            sheetRight: Math.round(sheetRect.right),
+            sheetTop: Math.round(sheetRect.top),
+            sheetBottom: Math.round(sheetRect.bottom),
+            sheetWidth: Math.round(sheetRect.width),
+            sheetHeight: Math.round(sheetRect.height),
+            resultsBottom: Math.round(resultsRect.bottom),
+            externalTop: Math.round(extRect.top),
+            trackCount: document.querySelectorAll(".music-track-item").length,
+            playButtonMinSide: Math.round(Math.min(playRect.width, playRect.height)),
+            searchInputWidth: Math.round(searchRect.width),
+            hasSourceLink: Boolean(sourceLink),
+            hasLicenseLink: Boolean(licLink),
+            hasYoutubeLink: Boolean(extLink && extLink.getAttribute("href")?.startsWith("https://music.youtube.com/search?q=")),
+            externalRel: extLink?.getAttribute("rel"),
+            externalTarget: extLink?.getAttribute("target"),
+            autoplayFired: Boolean(window.__musicFixture?.music?.isPlaying),
+            fakeTrackTitle: fakeTrack.title,
+          };
+          report(result);
+        } catch (err) {
+          report({ error: String(err) });
+        }
+      })();
+    </script>
+  </body>
+</html>

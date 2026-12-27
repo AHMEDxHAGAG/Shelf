@@ -397,8 +397,8 @@
     grid-row: 4;
     grid-column: 1;
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0.3rem;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.2rem;
     border-radius: var(--library-radius-surface);
     padding: 0.3rem;
     pointer-events: auto;
@@ -808,6 +808,7 @@
 @media (max-width: 1099px) {
   .shelf-toolbar :is(.library-location-btn, .library-pill-btn) { padding-inline: .45rem; }
   .shelf-toolbar .library-actions-cluster > button[aria-label="More library tools"] > span:first-of-type { display: none; }
+  .shelf-toolbar .library-actions-cluster > button[aria-label^="Personal music"] > span:first-of-type { display: none; }
   .shelf-toolbar .library-room-chat > button > .library-desktop-only { display: none; }
 }
 @media (max-width: 767px) {
