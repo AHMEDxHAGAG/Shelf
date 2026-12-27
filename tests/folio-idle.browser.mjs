@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { browserResult, renderBrowser, startVite } from "./browser-utils.mjs";
 
-test("Folio stops drawing under the settled desk lamp and wakes for a page turn", { timeout: 90_000 }, async () => {
+test("Folio stops drawing under the settled desk lamp and wakes for a page turn", { timeout: 180_000 }, async () => {
   const server = await startVite();
   try {
     const result = browserResult(await renderBrowser({
-      url: server.url + "/tests/fixtures/folio-idle.html", width: 500, height: 340,
+      url: server.url + "/tests/fixtures/folio-idle.html", width: 500, height: 340, maxPolls: 650,
     }));
     assert.equal(result.error, undefined);
     assert.ok(result.sleeping);

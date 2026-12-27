@@ -113,7 +113,7 @@ jobs:
         run: npm run typecheck
 
       - name: Check shared audio and idle reader in Chromium
-        run: node --test tests/room-stream.browser.mjs tests/folio-idle.browser.mjs
+        run: node --test --test-concurrency=1 tests/room-stream.browser.mjs tests/folio-idle.browser.mjs
 
       - name: Check mobile reader header in Chromium
         run: npm run test:reader-mobile
