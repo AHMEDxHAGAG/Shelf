@@ -330,6 +330,9 @@ func (d *driveService) grant(ctx context.Context, s *driveSpace, sub string, in 
 // Revocation records survive member, book and space deletion. Never delete
 // owner files. Remove only viewer permissions assigned through Shelf.
 func RevokeDrive(ctx context.Context, database *db.DB, limit int) error {
+	if _, err := database.Exec(ctx, "DELETE FROM shelf.drive_transfers WHERE expires_at<=now()"); err != nil {
+		return err
+	}
 	d := newDrive(database)
 	if d.vault == nil {
 		return nil
@@ -338,6 +341,9 @@ func RevokeDrive(ctx context.Context, database *db.DB, limit int) error {
 }
 
 func (d *driveService) revoke(ctx context.Context, limit int) error {
+	return d.revokeFor(ctx, limit, nil)
+}
+func (d *driveService) revokeFor(ctx context.Context, limit int, scope *uuid.UUID) error {
 	// Lease one permission at a time so overlapping workers cannot remove a fresh grant.
 	var failure error
 	for i := 0; i < limit; i++ {
@@ -350,11 +356,11 @@ func (d *driveService) revoke(ctx context.Context, limit int) error {
 		var lease time.Time
 		err := d.db.QueryRow(ctx, `WITH candidates AS (
  SELECT file_id,permission_id FROM shelf.drive_grants
- WHERE (revoke OR pending_until IS NOT NULL) AND (pending_until IS NULL OR pending_until<now())
+ WHERE ($1::uuid IS NULL OR space_id=$1) AND (revoke OR pending_until IS NOT NULL) AND (pending_until IS NULL OR pending_until<now())
  ORDER BY pending_until NULLS FIRST LIMIT 1 FOR UPDATE SKIP LOCKED)
  UPDATE shelf.drive_grants g SET revoke=true,pending_until=now()+interval '1 minute'
  FROM candidates c WHERE g.file_id=c.file_id AND g.permission_id=c.permission_id
- RETURNING g.space_id,g.file_id,g.permission_id,g.managed,g.pending_until `).Scan(&space, &file, &permission, &managed, &lease)
+ RETURNING g.space_id,g.file_id,g.permission_id,g.managed,g.pending_until `, scope).Scan(&space, &file, &permission, &managed, &lease)
 		if errors.Is(err, pgx.ErrNoRows) {
 			break
 		}
@@ -379,6 +385,9 @@ func (d *driveService) revoke(ctx context.Context, limit int) error {
 		if _, err = d.db.Exec(ctx, `DELETE FROM shelf.drive_grants WHERE file_id=$1 AND permission_id=$2 AND revoke AND pending_until=$3`, file, permission, lease); err != nil {
 			return err
 		}
+	}
+	if scope != nil {
+		return failure
 	}
 	_, err := d.db.Exec(ctx, `UPDATE shelf.drive_spaces d SET credential=''::bytea WHERE suspended AND octet_length(credential)>0 AND NOT EXISTS(SELECT FROM shelf.drive_grants g WHERE g.space_id=d.space_id)`)
 	if err != nil {

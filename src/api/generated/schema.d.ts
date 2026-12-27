@@ -405,7 +405,7 @@ export interface paths {
         put?: never;
         /**
          * Transfer space ownership
-         * @description Atomically promotes an active recipient to owner, updates the active owner witness, bumps the space revision, and applies previous_owner_action to the actor.
+         * @description Only the current owner can initiate a transfer. Drive-backed spaces require acceptance by the recipient and verification of all PDF copies before the owner changes.
          */
         post: operations["transferSpaceOwnership"];
         delete?: never;
@@ -1427,6 +1427,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/spaces/{spaceId}/drive/transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        /** Check the signed-in member’s pending ownership transfer */
+        get: operations["getDriveTransfer"];
+        put?: never;
+        /** Accept, resume or cancel a named ownership transfer */
+        post: operations["continueDriveTransfer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spaces/{spaceId}/drive": {
         parameters: {
             query?: never;
@@ -2351,6 +2372,15 @@ export interface components {
             total: number;
             chapters: components["schemas"]["Chapter"][];
         };
+        DriveTransfer: {
+            /** Format: uuid */
+            id?: string;
+            target?: string;
+            connected: boolean;
+            copied: number;
+            total: number;
+            finished: boolean;
+        };
         DriveStorage: {
             connected: boolean;
             remaining: number;
@@ -2758,16 +2788,19 @@ export interface components {
             target_user_id: string;
             target_version: components["schemas"]["Version"];
             /** @enum {string} */
-            previous_owner_action: "reader" | "leave" | "stay_owner";
+            previous_owner_action: "reader" | "leave";
         };
         TransferOwnershipResult: {
+            /** @description The current owner stays in control while the target accepts and verifies Drive migration. */
+            pending?: boolean;
             space: components["schemas"]["Space"] | null;
             successor: components["schemas"]["Member"];
         };
-        /** @description An owner has all flags enabled. Demotion supplies explicit replacement flags. */
+        /** @description Only non-owner roles can be edited. Ownership changes require a dedicated transfer. */
         UpdateMember: {
             version: components["schemas"]["Version"];
-            is_owner: boolean;
+            /** @constant */
+            is_owner: false;
             flags: components["schemas"]["Flags"];
         };
         CreateInvite: {
@@ -4709,7 +4742,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Ownership transferred. space is null when previous_owner_action is leave. */
+            /** @description For Drive spaces pending is true until the recipient finishes copying. Otherwise space is null when the previous owner leaves. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6954,6 +6987,69 @@ export interface operations {
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getDriveTransfer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Private Drive operation result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DriveTransfer"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    continueDriveTransfer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    id: string;
+                    /** @enum {string} */
+                    action: "accept" | "next" | "cancel";
+                    code?: string;
+                    verifier?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Private Drive operation result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DriveTransfer"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
             default: components["responses"]["Error"];
         };
     };

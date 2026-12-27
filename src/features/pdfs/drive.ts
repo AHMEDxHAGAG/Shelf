@@ -13,7 +13,7 @@ function base64url(bytes: Uint8Array) {
     .replace(/=+$/, "");
 }
 
-export async function connectDrive(spaceId: string, signal: AbortSignal) {
+export async function authorizeDrive(signal: AbortSignal) {
   const popup = window.open("about:blank", "_blank", "popup,width=500,height=650");
   if (!popup) throw new Error("Allow pop-ups to connect Google Drive.");
   try {
@@ -47,18 +47,21 @@ export async function connectDrive(spaceId: string, signal: AbortSignal) {
       const code = url.searchParams.get("code");
       if (!code || url.searchParams.get("state") !== state) break;
       popup.close();
-      const { data } = await api.POST("/spaces/{spaceId}/drive/connect", {
-        params: { path: { spaceId } },
-        body: { code, verifier },
-        signal,
-      });
-      if (!data) throw new Error("Could not connect Drive.");
-      return data;
+      return { code, verifier };
     }
     throw new Error("Google Drive connection cancelled. You can try again.");
   } finally {
     popup.close();
   }
+}
+
+export async function connectDrive(spaceId: string, signal: AbortSignal) {
+  const body = await authorizeDrive(signal);
+  const { data } = await api.POST("/spaces/{spaceId}/drive/connect", {
+    params: { path: { spaceId } }, body, signal,
+  });
+  if (!data) throw new Error("Could not connect Drive.");
+  return data;
 }
 
 export async function migrateBook(spaceId: string, status: DriveStorage, signal: AbortSignal) {

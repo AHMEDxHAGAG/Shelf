@@ -113,6 +113,11 @@ let session: Session = {
 };
 const sessionEvents = new EventTarget();
 
+// Rotated on sign-out or account change, stable across access-token refreshes.
+export function sessionSignal() {
+  return session.controller.signal;
+}
+
 export function isCurrentSubject(subject: string) {
   return session.synchronized && session.subject === subject;
 }

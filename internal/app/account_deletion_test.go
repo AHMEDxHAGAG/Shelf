@@ -18,6 +18,7 @@ import (
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
+	"github.com/AHMEDxHAGAG/Shelf/internal/spaces"
 	"github.com/google/uuid"
 )
 
@@ -218,7 +219,8 @@ func TestDeleteAccountBlockedBySoleOwnerSpaces(t *testing.T) {
 	solo2, _ := p.createSpace("owner")
 	shared, sharedPath := p.createSpace("owner")
 	p.joinReader(sharedPath, "owner", "coowner")
-	p.expect("PATCH", sharedPath+"/members/coowner", "owner", 200, memberPatch("1", true, true, true, true, true, true))
+	current := readJSON[spaces.Space](t, p.expect("GET", sharedPath, "owner", 200, ""))
+	p.expect("POST", sharedPath+"/transfer-ownership", "owner", 200, transferBody(current.Revision, "coowner", "1", "reader"))
 
 	rec := callAccountEndpoint(handler, http.MethodDelete, "/api/v1/me", "owner", "tok-owner", "https://shelf.example")
 	if rec.Code != http.StatusConflict {
@@ -280,12 +282,13 @@ func TestDeleteAccountMultiMemberSurvivalPurgeAndSessionRevocation(t *testing.T)
 		t.Fatal(err)
 	}
 
-	// Departing user creates a space (so they are owner_witness), adds co-owner and reader.
+	// Departing user creates a space (so they are owner_witness), transfers ownership before leaving.
 	createdSpace, spacePath := p.createSpace("departing")
 	spaceID := createdSpace.ID
 	p.joinReader(spacePath, "departing", "coowner")
 	p.joinReader(spacePath, "departing", "reader")
-	p.expect("PATCH", spacePath+"/members/coowner", "departing", 200, memberPatch("1", true, true, true, true, true, true))
+	current := readJSON[spaces.Space](t, p.expect("GET", spacePath, "departing", 200, ""))
+	p.expect("POST", spacePath+"/transfer-ownership", "departing", 200, transferBody(current.Revision, "coowner", "1", "reader"))
 
 	// Departing user creates an outstanding invite.
 	var inviteID uuid.UUID

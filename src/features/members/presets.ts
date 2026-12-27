@@ -2,8 +2,8 @@ import type { components } from "@/api/generated/schema";
 
 type Flags = components["schemas"]["Flags"];
 
-export type MemberPresetName = "Owner" | "Editor" | "Reader" | "Viewer";
-export type MemberPresetLabel = MemberPresetName | "Custom";
+export type MemberPresetName = "Admin" | "Editor" | "Reader" | "Viewer";
+export type MemberPresetLabel = MemberPresetName | "Owner" | "Custom";
 
 export interface MemberPreset {
   name: MemberPresetName;
@@ -14,9 +14,9 @@ export interface MemberPreset {
 
 export const MEMBER_PRESETS: readonly MemberPreset[] = [
   {
-    name: "Owner",
-    description: "Full access including managing members and invites",
-    is_owner: true,
+    name: "Admin",
+    description: "Manage books and send invitations. Only the owner controls members and storage.",
+    is_owner: false,
     flags: {
       can_add_books: true,
       can_edit_books: true,
@@ -108,6 +108,7 @@ function flagsEqual(a: Flags, b: Flags): boolean {
 }
 
 export function derivePreset(isOwner: boolean, flags: Flags): MemberPresetLabel {
+  if (isOwner) return "Owner";
   for (const preset of MEMBER_PRESETS) {
     if (preset.is_owner === isOwner && flagsEqual(preset.flags, flags)) {
       return preset.name;

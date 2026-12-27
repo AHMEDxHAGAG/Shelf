@@ -3,8 +3,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { EditionPDF } from "./api";
 
-const { post, download, range } = vi.hoisted(() => ({ post: vi.fn(), download: vi.fn(), range: vi.fn() }));
-vi.mock("@/api/client", () => ({ api: { POST: post }, fetchPrivatePdfRange: range, ApiError: Error }));
+let session: AbortController;
+const { post, download, range, get } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), download: vi.fn(), range: vi.fn() }));
+vi.mock("@/api/client", () => ({ api: { POST: post, GET: get }, sessionSignal: () => session.signal, fetchPrivatePdfRange: range, ApiError: Error }));
 vi.mock("./exportPdf", () => ({ downloadPrivatePdfBytes: download }));
 
 const bytes = new Uint8Array(new TextEncoder().encode("%PDF-1.7"));
@@ -22,6 +23,7 @@ const pdf: EditionPDF = {
 };
 
 beforeEach(() => {
+  session = new AbortController();
   vi.stubEnv("VITE_DRIVE_CLIENT_ID", "123-test.apps.googleusercontent.com");
   vi.stubEnv("VITE_DRIVE_PICKER_KEY", "picker");
   vi.stubGlobal("crypto", webcrypto);
@@ -72,7 +74,7 @@ it("shows a failed download once and retries only on request", async () => {
   render(<DriveOpen spaceId="space" bookId="book" pdf={pdf} ready={ready} />);
   await screen.findByRole("alert");
   expect(range).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getByRole("button", { name: "Retry download" }));
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(ready).toHaveBeenCalledWith(bytes));
 });
 
@@ -123,4 +125,33 @@ it("copies one PDF and waits for verification before reporting success", async (
     "/spaces/{spaceId}/drive/verify",
   ]);
   expect(status.remaining).toBe(0);
+});
+
+it("reuses verified bytes after worker transfer, rechecks access and clears on sign-out", async () => {
+  const { DriveOpen } = await import("./DriveOpen");
+  const ready = vi.fn((input: Uint8Array) => {
+    expect(input).toEqual(bytes);
+    structuredClone(input.buffer, { transfer: [input.buffer] });
+  });
+  range.mockResolvedValue({ start: 0, end: 7, data: bytes });
+  const props = { spaceId: "space", bookId: "book", pdf: { ...pdf, drive: true }, ready };
+  get.mockResolvedValue({ data: props.pdf });
+  for (let count = 1; count <= 3; count++) {
+    const view = render(<DriveOpen {...props} />);
+    if (count > 1) expect(screen.queryByText(/Downloading/)).toBeNull();
+    await waitFor(() => expect(ready).toHaveBeenCalledTimes(count));
+    view.unmount();
+  }
+  expect(range).toHaveBeenCalledTimes(1);
+  expect(get).toHaveBeenCalledTimes(2);
+  session.abort();
+  session = new AbortController();
+  const view = render(<DriveOpen {...props} />);
+  await waitFor(() => expect(ready).toHaveBeenCalledTimes(4));
+  expect(range).toHaveBeenCalledTimes(2);
+  view.unmount();
+  get.mockResolvedValue({ data: null });
+  render(<DriveOpen {...props} />);
+  await screen.findByRole("alert");
+  expect(ready).toHaveBeenCalledTimes(4);
 });

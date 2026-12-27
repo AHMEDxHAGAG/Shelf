@@ -1,6 +1,24 @@
 import { useEffect, useState } from "react";
-import { ApiError, fetchPrivatePdfRange } from "@/api/client";
-import { MAX_PDF_BYTES, type EditionPDF } from "./api";
+import { ApiError, fetchPrivatePdfRange, sessionSignal } from "@/api/client";
+import { MAX_PDF_BYTES, getEditionPdf, type EditionPDF } from "./api";
+
+// Only verified files live here. PDF.js can detach its input buffer, so it
+// always receives a separate copy. Never persist private PDFs to disk.
+const files = new Map<string, Uint8Array<ArrayBuffer>>();
+const budget = 96 * 1024 * 1024;
+let owner: AbortSignal | undefined;
+
+function remember(key: string, bytes: Uint8Array<ArrayBuffer>) {
+  files.delete(key);
+  let total = bytes.length;
+  for (const entry of files.values()) total += entry.length;
+  for (const [old, entry] of files) {
+    if (total <= budget && files.size < 6) break;
+    files.delete(old);
+    total -= entry.length;
+  }
+  files.set(key, bytes);
+}
 
 const changed = "This PDF changed in Drive. Ask the space creator to restore the original.";
 
@@ -22,6 +40,7 @@ type Props = {
 // The creator already connected this space. Authorization stays on the
 // server. Neither Google Picker nor a reader Google session is needed.
 export function DriveOpen({ spaceId, bookId, pdf, ready }: Props) {
+  const [transferring, setTransferring] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState(0);
   const [error, setError] = useState("");
@@ -29,11 +48,33 @@ export function DriveOpen({ spaceId, bookId, pdf, ready }: Props) {
 
   useEffect(() => {
     const controller = new AbortController();
-    const { signal } = controller;
+    const session = sessionSignal();
+    if (owner !== session) {
+      files.clear();
+      owner = session;
+      session.addEventListener("abort", () => { if (session === owner) files.clear(); }, { once: true });
+    }
+    const signal = AbortSignal.any([controller.signal, session]);
+    const key = JSON.stringify([spaceId, bookId, edition_id, id, sha256, byte_size]);
+    setTransferring(false);
     setLoaded(0);
     setError("");
     async function open() {
       if (byte_size <= 0 || byte_size > MAX_PDF_BYTES || !(max_chunk_bytes > 0)) throw new Error(changed);
+      const cached = files.get(key);
+      if (cached) {
+        // A stale modal must not bypass membership or replacement checks.
+        const current = await getEditionPdf(spaceId, bookId, edition_id, signal);
+        signal.throwIfAborted();
+        if (!current?.drive || current.id !== id || current.sha256 !== sha256 || current.byte_size !== byte_size) {
+          files.delete(key);
+          throw new Error("This book changed. Close the reader and reopen it from the shelf.");
+        }
+        remember(key, cached);
+        ready(cached.slice());
+        return;
+      }
+      setTransferring(true);
       const bytes = new Uint8Array(byte_size);
       const limit = Math.min(max_chunk_bytes, 2 * 1024 * 1024);
       let next = 0;
@@ -59,13 +100,16 @@ export function DriveOpen({ spaceId, bookId, pdf, ready }: Props) {
       }
       await Promise.all([worker(), worker()]);
       await verifiedBytes(bytes, { byte_size, sha256 });
-      if (!signal.aborted) ready(bytes);
+      signal.throwIfAborted();
+      remember(key, bytes.slice());
+      ready(bytes);
     }
     void open().catch((reason: unknown) => {
       if (signal.aborted) return;
+      files.delete(key);
       controller.abort();
       if (reason instanceof ApiError) setError(reason.message);
-      else if (reason instanceof Error && reason.message === changed) setError(changed);
+      else if (reason instanceof Error && (reason.message === changed || reason.message.startsWith("This book changed."))) setError(changed);
       else setError("The download was interrupted. Check your connection and try again.");
     });
     return () => controller.abort();
@@ -79,8 +123,10 @@ export function DriveOpen({ spaceId, bookId, pdf, ready }: Props) {
         <>
           <p role="alert">{error}</p>
           <button type="button" className="rounded-lg border border-current px-4 py-2 hover:bg-white/10"
-            onClick={() => setAttempt(n => n + 1)}>Retry download</button>
+            onClick={() => setAttempt(n => n + 1)}>Try again</button>
         </>
+      ) : !transferring ? (
+        <p role="status">Opening book…</p>
       ) : (
         <>
           <p role="status">{loaded === byte_size ? "Checking PDF…" : "Downloading from Google Drive…"}</p>

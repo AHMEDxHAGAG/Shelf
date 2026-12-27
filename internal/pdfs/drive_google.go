@@ -194,6 +194,10 @@ func (d *driveService) start(ctx context.Context, s *driveSpace, attempt uuid.UU
 	if err != nil {
 		return SignedRequest{}, policy.Missing(err)
 	}
+	return d.uploadSession(ctx, s, token, id, in)
+}
+
+func (d *driveService) uploadSession(ctx context.Context, s *driveSpace, token, id string, in UploadInput) (SignedRequest, error) {
 	body, _ := json.Marshal(map[string]any{"id": id, "name": in.OriginalFilename, "parents": []string{s.Folder}, "mimeType": "application/pdf"})
 	req, _ := http.NewRequestWithContext(ctx, "POST", googleUpload, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json; charset=UTF-8")

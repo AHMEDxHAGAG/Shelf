@@ -1,3 +1,4 @@
+import { OwnershipRequest } from "./OwnershipRequest";
 import { useId, useState } from "react";
 import { ArrowRightLeft, ExternalLink, LogOut, Search, Trash2 } from "lucide-react";
 import { ApiError, api } from "@/api/client";
@@ -56,20 +57,9 @@ const PREVIOUS_OWNER_ACTIONS: readonly {
     label: "Leave the space",
     description: "You leave the space and the new owner keeps it.",
   },
-  {
-    value: "stay_owner",
-    label: "Stay as an Owner",
-    description: "You and the new owner are both owners.",
-  },
 ];
 
-interface PendingDemotion {
-  member: Member;
-  nextFlags: Flags;
-  label: string;
-}
-
-const LAST_OWNER_MESSAGE = "Promote another owner before leaving or demoting yourself.";
+const LAST_OWNER_MESSAGE = "Transfer ownership before leaving this space.";
 const STALE_VERSION_MESSAGE = "This member's permissions changed elsewhere. Please review the latest state and try again.";
 const STALE_TRANSFER_MESSAGE = "This space or member changed elsewhere. Please review the latest state and try again.";
 
@@ -77,6 +67,7 @@ function badgeClass(preset: MemberPresetLabel): string {
   switch (preset) {
     case "Owner":
       return "border-accent/40 bg-accent/15 text-accent";
+    case "Admin":
     case "Editor":
       return "border-[var(--shelf-reader-self-ring)]/40 bg-[var(--shelf-reader-self-soft)] text-[var(--shelf-reader-self-text)]";
     case "Reader":
@@ -136,7 +127,7 @@ export function MembersPanel({
   const [leaving, setLeaving] = useState(false);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
-  const [pendingDemotion, setPendingDemotion] = useState<PendingDemotion | null>(null);
+  const [requestVersion, setRequestVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [transferOpen, setTransferOpen] = useState(false);
   const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
@@ -148,8 +139,7 @@ export function MembersPanel({
 
   const currentMember = members.find((member) => member.profile.id === currentUserId);
   const currentIsOwner = currentMember?.is_owner === true;
-  const ownerCount = members.filter((member) => member.is_owner).length;
-  const isSoloOwner = currentIsOwner && ownerCount === 1;
+  const isSoloOwner = currentIsOwner;
   // The members list only contains active members, so anyone else is eligible.
   const eligibleMembers = members.filter((member) => member.profile.id !== currentUserId);
   const selectedTarget =
@@ -166,7 +156,6 @@ export function MembersPanel({
 
   function openTransfer(action: PreviousOwnerAction) {
     setError(null);
-    setPendingDemotion(null);
     setConfirmLeave(false);
     setConfirmRemoveId(null);
     setPreviousOwnerAction(action);
@@ -174,8 +163,8 @@ export function MembersPanel({
     setTransferOpen(true);
   }
 
-  async function updateMember(member: Member, nextIsOwner: boolean, nextFlags: Flags) {
-    if (!canManage || busyUserId || leaving || transferring) return;
+  async function updateMember(member: Member, nextFlags: Flags) {
+    if (!canManage || !currentIsOwner || member.is_owner || busyUserId || leaving || transferring) return;
     setError(null);
     setBusyUserId(member.profile.id);
     try {
@@ -183,12 +172,11 @@ export function MembersPanel({
         params: { path: { spaceId, userId: member.profile.id } },
         body: {
           version: member.version,
-          is_owner: nextIsOwner,
+          is_owner: false,
           flags: nextFlags,
         },
       });
       if (!data) throw new Error("Could not update member permissions.");
-      setPendingDemotion(null);
       onMemberUpdated?.(data);
     } catch (cause) {
       if (cause instanceof ApiError && cause.code === "last_owner") {
@@ -208,41 +196,16 @@ export function MembersPanel({
     if (actionsDisabled) return;
     const currentPreset = derivePreset(member.is_owner, member.flags);
     if (currentPreset === preset.name) return;
-    if (member.is_owner && !preset.is_owner) {
-      setError(null);
-      setPendingDemotion({
-        member,
-        nextFlags: { ...preset.flags },
-        label: `change role to ${preset.name}`,
-      });
-      return;
-    }
-    void updateMember(member, preset.is_owner, { ...preset.flags });
+    void updateMember(member, { ...preset.flags });
   }
 
   function handleToggleFlag(member: Member, key: keyof Flags) {
     if (actionsDisabled) return;
-    const nextFlags: Flags = {
-      ...member.flags,
-      [key]: !member.flags[key],
-    };
-    // Toggling off any flag on an owner demotes them with explicit replacement flags.
-    const nextIsOwner = member.is_owner && Object.values(nextFlags).every(Boolean);
-    if (member.is_owner && !nextIsOwner) {
-      const descriptor = FLAG_DESCRIPTORS.find((item) => item.key === key);
-      setError(null);
-      setPendingDemotion({
-        member,
-        nextFlags,
-        label: descriptor ? `remove "${descriptor.label}"` : "demote from Owner",
-      });
-      return;
-    }
-    void updateMember(member, nextIsOwner, nextFlags);
+    void updateMember(member, { ...member.flags, [key]: !member.flags[key] });
   }
 
   async function handleRemove(member: Member) {
-    if (!canManage || busyUserId || leaving || transferring) return;
+    if (!canManage || !currentIsOwner || member.is_owner || busyUserId || leaving || transferring) return;
     setError(null);
     setBusyUserId(member.profile.id);
     try {
@@ -309,6 +272,11 @@ export function MembersPanel({
           previous_owner_action: previousOwnerAction,
         },
       });
+      if (data?.pending) {
+        setRequestVersion(n => n + 1);
+        setTransferOpen(false);
+        return;
+      }
       if (!data?.successor) throw new Error("Could not transfer ownership.");
       const result: OwnershipTransferResult = {
         space: data.space ?? null,
@@ -438,43 +406,7 @@ export function MembersPanel({
         <ErrorBanner message={error} onDismiss={() => setError(null)} />
       ) : null}
 
-      {pendingDemotion ? (
-        <div
-          role="region"
-          aria-label="Confirm owner demotion"
-          className="space-y-3 rounded-xl border border-warning-border bg-warning-soft p-4"
-        >
-          <p className="text-sm font-semibold text-ink">
-            Demote {pendingDemotion.member.profile.display_name} from Owner?
-          </p>
-          <p className="text-sm text-ink/90">
-            {pendingDemotion.member.profile.id === currentUserId
-              ? "You are about to remove your own owner role"
-              : `This will remove ${pendingDemotion.member.profile.display_name}'s owner role`}{" "}
-            ({pendingDemotion.label}). Make sure another owner remains if needed.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="danger"
-              size="sm"
-              disabled={actionsDisabled}
-              onClick={() =>
-                void updateMember(pendingDemotion.member, false, pendingDemotion.nextFlags)
-              }
-            >
-              {busyUserId === pendingDemotion.member.profile.id ? "Demoting..." : "Confirm demote"}
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={actionsDisabled}
-              onClick={() => setPendingDemotion(null)}
-            >
-              Cancel
-            </Button>
-          </div>
-        </div>
-      ) : null}
+      <OwnershipRequest key={spaceId} spaceId={spaceId} userId={currentUserId} version={requestVersion} />
 
       {transferOpen && currentIsOwner ? (
         <div
@@ -487,10 +419,13 @@ export function MembersPanel({
             <p className="text-sm text-ink/90">
               {isSoloOwner && previousOwnerAction === "leave"
                 ? "You are the only owner, so you cannot leave until ownership is transferred. Choose a new owner to continue."
-                : "Choose the member who will become the new owner. The transfer happens in one step, together with what happens to your access."}
+                : "Choose the member who will take over the space and its storage."}
             </p>
           </div>
 
+          <p className="text-sm text-muted">
+            With Drive connected, the recipient has 24 hours to accept in Members and copy every PDF, including archived books, to their Drive. You remain owner until verification finishes. Original files stay in your Drive. Without Drive, an empty library transfers immediately.
+          </p>
           {eligibleMembers.length === 0 ? (
             <p className="text-sm text-ink/90">
               No other active members can take ownership yet. Invite someone to this
@@ -561,9 +496,7 @@ export function MembersPanel({
                   Transfer ownership to {selectedTarget.profile.display_name}?{" "}
                   {previousOwnerAction === "reader"
                     ? "You will stay in the space as a Reader."
-                    : previousOwnerAction === "leave"
-                      ? "You will leave the space."
-                      : "You will stay in the space as an Owner."}
+                    : "You will leave the space."}
                 </p>
               ) : null}
             </>
@@ -691,7 +624,7 @@ export function MembersPanel({
                   </div>
                 </div>
 
-                {canManage && !isYou ? (
+                {canManage && currentIsOwner && !isYou && !member.is_owner ? (
                   confirmRemoveId === userId ? (
                     <div className="flex items-center gap-2">
                       <Button
@@ -730,7 +663,7 @@ export function MembersPanel({
                 ) : null}
               </div>
 
-              {canManage ? (
+              {canManage && currentIsOwner && !member.is_owner ? (
                 <div className="mt-4 space-y-4 border-t border-line/70 pt-4">
                   <div>
                     <p className="mb-2 text-xs font-medium tracking-wide text-muted uppercase">
