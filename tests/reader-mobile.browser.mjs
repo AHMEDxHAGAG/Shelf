@@ -121,7 +121,7 @@ test("space cards and seated book selection fit phone, tablet and desktop", {tim
       screenshot:"test-results/catalog-desk-"+width+".png",
     })));
     for(const doc of docs) assert.deepEqual(browserResult(doc),{
-      catalogAudit:[],dialogAudit:[],cards:3,fits:true,targets:true,names:true,lazy:true,focus:true,selected:"room1",
+      catalogAudit:[],dialogAudit:[],cards:3,study:true,fits:true,targets:true,names:true,lazy:true,focus:true,selected:"room1",
       search:true,popupFits:true,locked:true,switched:"room0",
     });
   } finally {await server.stop();}
