@@ -1,5 +1,6 @@
 import { ConfirmDelete } from "@/ui/ConfirmDelete";
-import { lazy, Suspense, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { ReaderDeskContext } from "../library/deskTransition";
+import { lazy, Suspense, useContext, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { BookOpen, FileUp, Lock, Trash2 } from "lucide-react";
 import { ApiError } from "@/api/client";
@@ -66,6 +67,12 @@ export function PrivatePdfPanel({
   const [retry, setRetry] = useState(0);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [readerOpen, setReaderOpen] = useState(false);
+  const desk = useContext(ReaderDeskContext);
+  useEffect(() => {
+    if (!desk?.opening || loading) return;
+    if (pdf && pdf.edition_id === editionId) setReaderOpen(true);
+    else desk.finishSwitch();
+  }, [desk, loading, pdf, editionId]);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [pageCount, setPageCount] = useState("1");

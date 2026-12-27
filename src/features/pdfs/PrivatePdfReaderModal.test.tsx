@@ -262,6 +262,7 @@ vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => {
 });
 
 import { ApiError } from "@/api/client";
+import { ReaderDeskContext, type ReaderDesk } from "../library/deskTransition";
 import PrivatePdfReaderModal, { computeCappedScale } from "./PrivatePdfReaderModal";
 
 const samplePdf: EditionPDF = {
@@ -353,6 +354,102 @@ afterEach(() => {
 });
 
 describe("PrivatePdfReaderModal", () => {
+  function renderDesk() {
+    // jsdom lacks the platform dialog methods.
+    const original = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation(((tag: string) => {
+      const el = original(tag);
+      if (tag === "dialog") Object.assign(el, {
+        showModal: () => el.setAttribute("open", ""),
+        close: () => el.removeAttribute("open"),
+      });
+      return el;
+    }) as typeof document.createElement);
+    const onClose = vi.fn();
+    const onSyncPage = vi.fn<() => boolean | Promise<boolean>>(() => true);
+    const desk = {
+      books: [
+        { id: "b1", title: "Dune", author: "Herbert", readers: [] },
+        { id: "b2", title: "The Dispossessed", author: "Le Guin", readers: [] },
+      ],
+      switchBook: vi.fn(), userId: "me", canJoin: true,
+      members: { guest: { profile: { display_name: "Sam" } } },
+      roster: [{ user_id: "guest", pose: { voice: "v1", mic: true } }],
+      audio: { voiceId: "me", station: "quiet", unlock: vi.fn(), muted: new Set(), levels: new Map(),
+        voices: 1, volume: 0.4, setVoices: vi.fn(), setVolume: vi.fn(), setLevel: vi.fn(), toggleUser: vi.fn() },
+    } as unknown as ReaderDesk;
+    render(<ReaderDeskContext.Provider value={desk}>
+      <PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune"
+        pdf={samplePdf} onClose={onClose} onSyncPage={onSyncPage} />
+    </ReaderDeskContext.Provider>);
+    return { desk, onClose, onSyncPage };
+  }
+
+  it("mixes audio without changing pages and returns focus on Escape", async () => {
+    const { desk, onClose } = renderDesk();
+    const button = screen.getByRole("button", { name: "Room audio" });
+    button.focus();
+    fireEvent.click(button);
+    const mixer = screen.getByRole("dialog", { name: "Room audio" });
+    for (const [name, value] of [["Voice volume", "53"], ["Radio volume", "27"], ["Sam volume", "64"]]) {
+      fireEvent.change(within(mixer).getByLabelText(name!), { target: { value } });
+    }
+    expect(desk.audio.setVoices).toHaveBeenCalledWith(0.53);
+    expect(desk.audio.setVolume).toHaveBeenCalledWith(0.27);
+    expect(desk.audio.setLevel).toHaveBeenCalledWith("guest", 0.64);
+    fireEvent.click(within(mixer).getByLabelText("Mute Sam"));
+    expect(desk.audio.toggleUser).toHaveBeenCalledWith("guest");
+    fireEvent.keyDown(mixer, { key: "PageDown" });
+    fireEvent.keyDown(mixer, { key: "Escape" });
+    expect(button).toHaveFocus();
+    expect(screen.getByLabelText("Current page")).toHaveValue("1");
+    expect(onClose).not.toHaveBeenCalled();
+    await waitFor(() => expect(folioMock.instances).toBe(1));
+  });
+
+  it("saves marks and pending progress before switching books from the seat", async () => {
+    const { desk, onClose, onSyncPage } = renderDesk();
+    await waitFor(() => expect(screen.getByLabelText("Bookmark this page")).toBeEnabled());
+    fireEvent.click(screen.getByLabelText("Bookmark this page"));
+    fireEvent.click(screen.getByLabelText("Next"));
+    fireEvent.click(screen.getByRole("button", { name: "Switch book" }));
+    const picker = screen.getByRole("dialog", { name: "Switch book" });
+    expect(within(picker).getByRole("button", { name: /Dune/ })).toBeDisabled();
+    fireEvent.change(within(picker).getByRole("searchbox"), { target: { value: "guin" } });
+    expect(within(picker).queryByText("Dune")).toBeNull();
+    fireEvent.click(within(picker).getByText("The Dispossessed"));
+    await waitFor(() => expect(desk.switchBook).toHaveBeenCalledWith("b2"));
+    expect(apiMock.putAnnotations).toHaveBeenCalledOnce();
+    expect(onSyncPage).toHaveBeenCalledWith(2);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("keeps a new mark made while a book switch waits for progress", async () => {
+    const { desk, onSyncPage } = renderDesk();
+    let resolve!: (ok: boolean) => void;
+    onSyncPage.mockReturnValueOnce(new Promise<boolean>(done => { resolve = done; }));
+    await waitFor(() => expect(screen.getByLabelText("Bookmark this page")).toBeEnabled());
+    fireEvent.click(screen.getByLabelText("Next"));
+    fireEvent.click(screen.getByRole("button", { name: "Switch book" }));
+    fireEvent.click(screen.getByText("The Dispossessed"));
+    await waitFor(() => expect(onSyncPage).toHaveBeenCalled());
+    fireEvent.click(screen.getByLabelText("Bookmark this page"));
+    resolve(true);
+    await waitFor(() => expect(desk.switchBook).toHaveBeenCalledWith("b2"));
+    expect(apiMock.putAnnotations).toHaveBeenCalledOnce();
+  });
+
+  it("stays with the current book if its private marks cannot be flushed", async () => {
+    const { desk } = renderDesk();
+    apiMock.putAnnotations.mockRejectedValue(new Error("Offline"));
+    await waitFor(() => expect(screen.getByLabelText("Bookmark this page")).toBeEnabled());
+    fireEvent.click(screen.getByLabelText("Bookmark this page"));
+    fireEvent.click(screen.getByRole("button", { name: "Switch book" }));
+    fireEvent.click(screen.getByText("The Dispossessed"));
+    await screen.findByText(/Unsaved private marks/);
+    expect(desk.switchBook).not.toHaveBeenCalled();
+  });
+
   it("dismisses the top control first and recognizes a bookmark on the facing page", async () => {
     apiMock.getAnnotations.mockResolvedValueOnce({
       pdf_id: samplePdf.id, version: "1", pages: {},

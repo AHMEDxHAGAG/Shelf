@@ -148,6 +148,28 @@ describe("tab/program switch resilience and speaker-default voice", () => {
     }
   });
 
+  it("remembers the personal radio and voice mix independently for each space", () => {
+    const presence = { status: "unavailable", roster: [] } as unknown as RoomPresenceValue;
+    const open = (space: string) => renderHook(() => useRoomAudio(presence, "mixer", space));
+    const first = open("desk-a");
+    act(() => {
+      first.result.current.setVoices(0.7);
+      first.result.current.setLevel("peer", 0.3);
+      first.result.current.setVolume(0.15);
+    });
+    first.unmount();
+    const second = open("desk-b");
+    expect(second.result.current.voices).toBe(1);
+    expect(second.result.current.levels.size).toBe(0);
+    second.unmount();
+    const back = open("desk-a");
+    expect(back.result.current.voices).toBe(0.7);
+    expect(back.result.current.levels.get("peer")).toBe(0.3);
+    expect(back.result.current.volume).toBe(0.15);
+    back.unmount();
+    for (const id of ["desk-a", "desk-b"]) localStorage.removeItem("shelf.room.audio.mixer." + id);
+  });
+
   it("renders a speakers mute toggle next to the mic button once voice is joined", () => {
     const setSilent = vi.fn();
     const toggleMic = vi.fn();
@@ -210,6 +232,7 @@ describe("tab/program switch resilience and speaker-default voice", () => {
       error: "",
       locate: vi.fn(),
       station: "off" as const,
+      voices: 1, levels: new Map<string, number>(), setVoices: vi.fn(), setLevel: vi.fn(),
       volume: 0.38,
       setVolume: vi.fn(),
       near: false,

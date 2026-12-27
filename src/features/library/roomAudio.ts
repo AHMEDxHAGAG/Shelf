@@ -135,13 +135,13 @@ class VoiceRoom {
     for (const p of this.peers.values()) this.drop(p);
   }
 
-  mix(pose: RoomPose | null, roster: PresenceEntry[], muted: Set<string>, silent: boolean, listen: boolean, host: string | undefined, volume: number) {
+  mix(pose: RoomPose | null, roster: PresenceEntry[], muted: Set<string>, silent: boolean, listen: boolean, host: string | undefined, volume: number, voices: number, levels: ReadonlyMap<string, number>) {
     for (const [uid, p] of this.peers) {
       const other = roster.find((m) => m.user_id === uid)?.pose;
       // Keep the connection while walking. Distance changes the mix, not the mic.
       const audible = listen && !silent && !muted.has(uid) && Boolean(other?.mic);
       p.music?.mix(0, uid === host && !silent && !muted.has(uid) ? volume : 0);
-      p.source?.mix(pose && other ? distance(pose, other) : Infinity, audible ? 1 : 0);
+      p.source?.mix(pose && other ? distance(pose, other) : Infinity, audible ? voices * (levels.get(uid) ?? 1) : 0);
     }
   }
 
@@ -253,7 +253,10 @@ class VoiceRoom {
 }
 
 function readAudioPreferences(key: string) {
-  const defaults = { joined: true, muted: new Set<string>(), silent: false, volume: 0.38 };
+  const defaults = { joined: true, muted: new Set<string>(), silent: false, volume: 0.38,
+    voices: 1, levels: new Map<string, number>() };
+  const level = (value: unknown, fallback: number) =>
+    typeof value === "number" && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : fallback;
   try {
     const saved = JSON.parse(localStorage.getItem(key) ?? "null");
     if (!saved) return defaults;
@@ -263,10 +266,9 @@ function readAudioPreferences(key: string) {
         Array.isArray(saved.muted) ? saved.muted.filter((id: unknown) => typeof id === "string") : [],
       ),
       silent: saved.silent === true,
-      volume:
-        typeof saved.volume === "number" && Number.isFinite(saved.volume)
-          ? Math.min(1, Math.max(0, saved.volume))
-          : defaults.volume,
+      volume: level(saved.volume, defaults.volume),
+      voices: level(saved.voices, 1),
+      levels: new Map(Object.entries(saved.levels ?? {}).map(([id, value]) => [id, level(value, 1)])),
     };
   } catch {
     return defaults;
@@ -284,7 +286,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   const [connected, setConnected] = useState(0);
   const preferencesKey = `shelf.room.audio.${uid}.${space}`;
   const [preferences, setPreferences] = useState(() => readAudioPreferences(preferencesKey));
-  const { joined, muted, silent, volume } = preferences;
+  const { joined, muted, silent, volume, voices, levels } = preferences;
   const [pageActive, setPageActive] = useState(true);
   const [error, setError] = useState("");
   const [enabled, setEnabled] = useState(false);
@@ -324,11 +326,11 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   const offset = useRef(0);
   useEffect(() => {
     try {
-      localStorage.setItem(preferencesKey, JSON.stringify({ joined, muted: [...muted], silent, volume }));
+      localStorage.setItem(preferencesKey, JSON.stringify({ joined, muted: [...muted], silent, volume, voices, levels: Object.fromEntries(levels) }));
     } catch {
       /* Storage may be unavailable. */
     }
-  }, [preferencesKey, joined, muted, silent, volume]);
+  }, [preferencesKey, joined, muted, silent, volume, voices, levels]);
 
   useEffect(() => {
     if (presence.serverTime) offset.current = Date.parse(presence.serverTime) - Date.now();
@@ -524,14 +526,14 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   useEffect(() => {
     if (!voiceId && !playing) return;
     const mix = () => {
-      voice.current?.mix(pose.current, presence.roster, muted, silent, joined, host, loop ? 0 : volume);
+      voice.current?.mix(pose.current, presence.roster, muted, silent, joined, host, loop ? 0 : volume, voices, levels);
       if (pose.current) radio.current?.source.mix(loop instanceof File ? 0 : distance(pose.current, radioPoint), silent ? 0 : volume);
     };
     mix();
     if (!playing && !voice.current?.peers.size) return;
     const timer = window.setInterval(mix, 100);
     return () => clearInterval(timer);
-  }, [presence.roster, voiceId, muted, silent, volume, playing, channel, loop, enabled, connected, host, joined]);
+  }, [presence.roster, voiceId, muted, silent, volume, voices, levels, playing, channel, loop, enabled, connected, host, joined]);
 
   function toggleUser(id: string) {
     setPreferences((old) => {
@@ -566,6 +568,15 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     loop,
     playLoop,
     volume,
+    voices,
+    levels,
+    setVoices: (voices: number) => setPreferences(old => ({ ...old, voices })),
+    setLevel: (id: string, value: number) => setPreferences(old => {
+      const levels = new Map(old.levels);
+      if (value === 1) levels.delete(id);
+      else levels.set(id, value);
+      return { ...old, levels };
+    }),
     setVolume: (volume: number) => setPreferences((old) => ({ ...old, volume })),
     near,
     dial,

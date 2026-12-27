@@ -1,3 +1,4 @@
+import { ShelfPicker } from "@/features/library/ReaderTools";
 import { DeskControls } from "@/features/library/deskTransition";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
@@ -1855,6 +1856,7 @@ export function BookDetailDialog({
                   <ArrowLeft size={15} aria-hidden="true" /> Stand up
                 </Button>
                 <DeskControls.Consumer>{controls => controls}</DeskControls.Consumer>
+                {book && <ShelfPicker bookId={book.id} />}
                 {onOpenShelf ? (
                   <Button
                     variant="secondary"

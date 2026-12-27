@@ -331,6 +331,7 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
           readingPanel={reading && (
             <div className="library-desk-sheet">
               <button type="button" onClick={() => setReading(null)}>Stand up</button>
+              <button onClick={() => setReading("b2")}>Change book at desk</button>
               <span>Chapter controls for {reading}</span>
             </div>
           )}
@@ -519,6 +520,13 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     }));
     expect(screen.getByTestId("library-desk-overlay")).toBeInTheDocument();
     expect(screen.getByText("Chapter controls for b1")).toBeInTheDocument();
+    const seatedCanvas = screen.getByTestId("live-library-canvas-host");
+    standUpSpy.mockClear();
+    fireEvent.click(screen.getByText("Change book at desk"));
+    expect(screen.getByText("Chapter controls for b2")).toBeInTheDocument();
+    expect(screen.getByTestId("live-library-canvas-host")).toBe(seatedCanvas);
+    expect(standUpSpy).not.toHaveBeenCalled();
+    expect(stopManualReading).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /Book details/i })).toBeNull();
     expect(screen.getByTestId("live-library-canvas-host")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Chat in this library" })).toBeNull();

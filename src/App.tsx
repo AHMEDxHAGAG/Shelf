@@ -12,6 +12,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { animate } from "motion";
 import { ApiError, api, onSessionInvalidated } from "@/api/client";
 import type { components } from "@/api/generated/schema";
@@ -27,8 +28,7 @@ import { useActivityUnread } from "@/features/activity/useActivityUnread";
 import { ShortcutsDialog, useGlobalShortcuts } from "@/features/shortcuts";
 import { BookLaunchOverlay } from "@/features/shelf/BookLaunchOverlay";
 import { LiveLibraryView, useRoomPresence } from "@/features/library";
-import { RoomMic } from "@/features/library/AudioControls";
-import { ReaderVoiceControl } from "@/features/library/deskTransition";
+import { ReaderDeskContext } from "@/features/library/deskTransition";
 import { useRoomAudio } from "@/features/library/roomAudio";
 import { useContinueReading } from "@/features/shelf/continueReading";
 import {
@@ -772,6 +772,12 @@ function SpaceWorkspace({
   }, [space.id]);
 
   const inLibraryDesk = Boolean(selectedBookId && !roomUnavailable);
+  const [readerTarget, setReaderTarget] = useState<string | null>(null);
+  const openingReader = !!readerTarget && readerTarget === selectedBookId;
+  const finishSwitch = useCallback(() => setReaderTarget(null), []);
+  useEffect(() => {
+    if (readerTarget && readerTarget !== selectedBookId) setReaderTarget(null);
+  }, [readerTarget, selectedBookId]);
 
   const addOpen = !selectedBookId && routePanel === "add" && flags.can_add_books;
   useEffect(() => {
@@ -1058,7 +1064,23 @@ function SpaceWorkspace({
   const fullPageBookDetail = Boolean(selectedBookId && !inLibraryDesk);
 
   const selectedBookNode = selectedBookId ? (
-    <ReaderVoiceControl.Provider value={<RoomMic audio={audio} canJoin={canJoinVoice} compact />}>
+    <ReaderDeskContext.Provider value={{
+      audio, canJoin: canJoinVoice, userId: profile.id, roster: presence.roster,
+      members: membersById, books: snapshot?.books ?? [], opening: openingReader, finishSwitch,
+      switchBook: id => {
+        if (id === selectedBookId || !snapshot?.books.some(book => book.id === id)) return;
+        setReaderTarget(id);
+        selectBook(id, undefined, true);
+      },
+    }}>
+      {openingReader && createPortal(
+        <div role="status" className="fixed inset-0 z-[var(--z-reader)] grid place-items-center bg-[#241e14] px-6 text-center font-serif text-[#f5efe6]">
+          <div>
+            <p className="mb-2 font-sans text-xs text-[#dcd1bc]">Opening book…</p>
+            <p className="text-xl" dir="auto">{snapshotBookTitle}</p>
+          </div>
+        </div>, document.body,
+      )}
       <Suspense fallback={<LoadingState compact label="Opening book..." />}>
         <LazySelectedBook
           key={selectedBookId}
@@ -1090,13 +1112,16 @@ function SpaceWorkspace({
           onCollectionsChange={setCollections}
           initialChapterId={resumeTarget?.bookId === selectedBookId ? resumeTarget.chapterId : null}
           openToChapters={resumeTarget?.bookId === selectedBookId}
-          onPdfReadingChange={presence.setPdfReadingActive}
+          onPdfReadingChange={active => {
+            presence.setPdfReadingActive(active);
+            if (active && openingReader) finishSwitch();
+          }}
           manualReading={presence.manualReading}
           onStartManualReading={presence.startManualReading}
           onStopManualReading={presence.stopManualReading}
         />
       </Suspense>
-    </ReaderVoiceControl.Provider>
+    </ReaderDeskContext.Provider>
   ) : null;
 
   return (
@@ -1357,7 +1382,7 @@ function SpaceWorkspace({
           filteredBooks={books}
           members={memberList}
           membersById={membersById}
-          presence={presence}
+          presence={openingReader ? { ...presence, pdfReading: true } : presence}
           browsing={browsing && !shortcutsOpen}
           headingRef={heading}
           searchInputRef={searchInputRef}

@@ -344,6 +344,10 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     }
     setActiveSheet(null);
     setHoveredBookId(null);
+    if (prev && prev !== readingBookId) {
+      setHeldBook(held => held ? { id: readingBookId, resume: null } : held);
+      setFocusedBookId(readingBookId);
+    }
     presence.startManualReading();
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.repeat ||

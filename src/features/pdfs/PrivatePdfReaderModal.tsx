@@ -1,5 +1,6 @@
 import { SelectMenu } from "@/ui/SelectMenu";
-import { DeskReadyContext, ReaderVoiceControl } from "../library/deskTransition";
+import { ReaderAudio, ShelfPicker } from "../library/ReaderTools";
+import { DeskReadyContext, ReaderDeskContext } from "../library/deskTransition";
 import { pageOf, pagesAt, spreadOf } from "./folio/leaves.js";
 import {
   useCallback,
@@ -248,6 +249,7 @@ export default function PrivatePdfReaderModal({
   const [renderError, setRenderError] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [sceneReady, setSceneReady] = useState(0);
+  const desk = useContext(ReaderDeskContext);
   const deskReady = useContext(DeskReadyContext);
   const entranceRevealed = !cinematicEntrance || !!deskReady;
   const deskSurface = cinematicEntrance && typeof deskReady === "object" ? deskReady : undefined;
@@ -450,38 +452,49 @@ export default function PrivatePdfReaderModal({
     await persistenceRef.current?.load();
   }, []);
 
-  const requestClose = useCallback(() => {
+  const syncPending = useRef<(() => Promise<void>) | null>(null);
+  const retryDestination = useRef<string | undefined>(undefined);
+  const requestClose = useCallback(async (destination?: string) => {
+    if (closingFlush) return;
+    retryDestination.current = destination;
     const ctrl = persistenceRef.current;
-    if (!ctrl || error) {
-      ctrl?.purge();
-      onCloseRef.current();
-      return;
-    }
-    const st = ctrl.getState();
-    if (!st.dirty && !st.saving && !st.conflict) {
-      onCloseRef.current();
-      return;
-    }
-    if (st.conflict) {
-      setClosePrompt(true);
-      return;
-    }
-    setClosingFlush(true);
-    void ctrl
-      .flush()
-      .then((ok) => {
-        setClosingFlush(false);
-        if (ok) {
-          onCloseRef.current();
-        } else {
+    const sync = destination ? syncPending.current : null;
+    try {
+      if (sync) {
+        setClosingFlush(true);
+        await sync();
+        if (persistenceRef.current !== ctrl || syncPending.current !== sync) return;
+      }
+      // Check marks after progress sync so strokes made during a slow save are included.
+      if (ctrl && !error) {
+        const state = ctrl.getState();
+        if (state.conflict) {
           setClosePrompt(true);
+          return;
         }
-      })
-      .catch(() => {
-        setClosingFlush(false);
-        setClosePrompt(true);
-      });
-  }, [error]);
+        if (state.dirty || state.saving) {
+          setClosingFlush(true);
+          const saved = await ctrl.flush();
+          if (persistenceRef.current !== ctrl) return;
+          if (!saved || ctrl.getState().dirty) {
+            setClosePrompt(true);
+            return;
+          }
+        }
+      } else {
+        ctrl?.purge();
+      }
+      if (destination && desk) {
+        if (syncPending.current === sync) desk.switchBook(destination);
+      } else {
+        onCloseRef.current();
+      }
+    } catch {
+      if (persistenceRef.current === ctrl) setClosePrompt(true);
+    } finally {
+      if (persistenceRef.current === ctrl) setClosingFlush(false);
+    }
+  }, [error, desk, closingFlush]);
 
   const requestCloseRef = useRef(requestClose);
   requestCloseRef.current = requestClose;
@@ -600,14 +613,15 @@ export default function PrivatePdfReaderModal({
     }
 
     let cancelled = false;
-    const timer = window.setTimeout(() => {
+    let inFlight: Promise<void> | undefined;
+    const sync = () => {
+      if (inFlight) return inFlight;
       const activeSync = onSyncPageRef.current;
-      if (!activeSync || cancelled) return;
+      if (!activeSync || cancelled) return Promise.resolve();
       const chapter = activeChapterRef.current;
-      const call = chapter
+      inFlight = Promise.resolve().then(() => chapter
         ? activeSync(nextLogical, { targetChapterId: chapter.id })
-        : activeSync(nextLogical);
-      void Promise.resolve(call)
+        : activeSync(nextLogical))
         .then((result) => {
           if (cancelled) return;
           if (result === false) {
@@ -639,8 +653,12 @@ export default function PrivatePdfReaderModal({
             setSyncError("Could not save your reading page.");
           }
         });
-    }, 800);
+      return inFlight;
+    };
+    syncPending.current = sync;
+    const timer = window.setTimeout(sync, 800);
     return () => {
+      syncPending.current = null;
       cancelled = true;
       window.clearTimeout(timer);
     };
@@ -687,6 +705,7 @@ export default function PrivatePdfReaderModal({
   // Capture Escape and keyboard navigation at window level.
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (document.querySelector(".desk-popup[open]")) return;
       if (event.key === "Escape") {
         if (event.target instanceof HTMLInputElement && event.target.matches(".reader-pages input[type=text]")) return;
         event.preventDefault();
@@ -1204,14 +1223,18 @@ export default function PrivatePdfReaderModal({
       } ${chrome.shell}`}
     >
       <header className={`relative flex min-h-12 shrink-0 flex-nowrap items-center justify-between gap-2 border-b px-2 py-1.5 sm:px-4 max-lg:[&_button]:min-h-10 max-lg:[&_button]:min-w-10 ${chrome.bar}`}>
-        <div className="min-w-0 flex-1 lg:max-w-[170px] xl:max-w-[260px]">
-          <div dir="auto" className="truncate font-serif text-[15px] leading-tight font-medium tracking-[-0.01em]">
-            {bookTitle}
-          </div>
-          <div className={`truncate text-[11px] ${chrome.muted}`}>
-            {pdf.original_filename} · Private to this space
-            {activeChapter ? ` · ${activeChapter.title}` : ""}
-          </div>
+        <div className="min-w-0 flex-1">
+          <ShelfPicker bookId={bookId} onPick={requestClose} disabled={closingFlush}>
+            <span className="block min-w-0">
+              <span dir="auto" className="block truncate font-serif text-[15px] leading-tight font-medium tracking-[-0.01em]">
+                {bookTitle}
+              </span>
+              <span className={`block truncate text-[11px] ${chrome.muted}`} title={pdf.original_filename}>
+                {desk ? "Switch book" : pdf.original_filename}
+                <span className="hidden sm:inline"> · {activeChapter?.title ?? "Private to this space"}</span>
+              </span>
+            </span>
+          </ShelfPicker>
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
@@ -1449,7 +1472,7 @@ export default function PrivatePdfReaderModal({
                   </>}
                 </div>
           ) : null}
-          <ReaderVoiceControl.Consumer>{control => control}</ReaderVoiceControl.Consumer>
+          <ReaderAudio />
           <button
             ref={closeButtonRef}
             type="button"
@@ -1934,7 +1957,7 @@ export default function PrivatePdfReaderModal({
 
       <div className={`relative flex shrink-0 flex-wrap items-center justify-center gap-2 px-2 text-xs empty:hidden [&>span:not(.absolute)]:py-1 ${chrome.bar}`}>
         {closingFlush || annPersist.saving ? (
-          <span className={`absolute bottom-16 z-30 rounded px-2 py-1 ${chrome.bar}`}>Saving marks…</span>
+          <span className={`absolute bottom-16 z-30 rounded px-2 py-1 ${chrome.bar}`}>{closingFlush ? "Saving…" : "Saving marks…"}</span>
         ) : null}
         {annPersist.status === "load_error" && annPersist.error ? (
           <span role="alert" className={`flex items-center gap-2 ${chrome.matchPage}`}>
@@ -1976,7 +1999,7 @@ export default function PrivatePdfReaderModal({
             {!annPersist.conflict ? (
               <button
                 type="button"
-                onClick={() => requestClose()}
+                onClick={() => requestClose(retryDestination.current)}
                 className={chrome.linkHover}
               >
                 Retry save
