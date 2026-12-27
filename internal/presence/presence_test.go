@@ -159,3 +159,19 @@ func TestTypingValidationAndEntryPrivacy(t *testing.T) {
 		t.Fatalf("empty typing_until should be omitted: %s", raw)
 	}
 }
+
+func TestVoicePoseValidation(t *testing.T) {
+	x, z, yaw := 4.0, 5.0, 0.0
+	p := Pose{X: &x, Z: &z, Yaw: &yaw, Zone: "desks", Mic: true}
+	if p.valid() {
+		t.Fatal("mic without voice session accepted")
+	}
+	p.Voice = "short"
+	if p.valid() {
+		t.Fatal("invalid voice session ID accepted")
+	}
+	p.Voice = "voice_channel_0001"
+	if !p.valid() {
+		t.Fatal("valid voice+mic pose rejected")
+	}
+}

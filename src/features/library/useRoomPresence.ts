@@ -22,6 +22,7 @@ export interface RoomPresenceValue {
   onlineCount: number;
   status: PresenceConnectionStatus;
   voiceLeaseValid?: boolean;
+  hasPose?: boolean;
   myState: PresenceState;
   manualReading: boolean;
   pdfReading: boolean;
@@ -83,6 +84,7 @@ export function useRoomPresence({
   onUnauthorizedSpace?: () => void;
 }): RoomPresenceValue {
   const [voiceLeaseValid, setVoiceLeaseValid] = useState(false);
+  const [hasPose, setHasPose] = useState(false);
   const [roster, setRoster] = useState<PresenceEntry[]>([]);
   const [handoffs, setHandoffs] = useState<BookHandoff[]>([]);
   const [status, setStatus] = useState<PresenceConnectionStatus>("connecting");
@@ -132,13 +134,22 @@ export function useRoomPresence({
     setManualReading(false);
     setPdfReading(false);
     setRadio(undefined);
+    setHasPose(false);
     extras.current = {};
     pose.current = undefined;
     resetTypingLocal();
   }, [resetTypingLocal, spaceId]);
 
   const updatePose = useCallback((next: RoomPose) => {
+    const hadPose = pose.current !== undefined;
     pose.current = next;
+    if (!hadPose) {
+      setHasPose(true);
+      if (extras.current.voice) {
+        void active.current?.publish();
+        return;
+      }
+    }
     active.current?.queuePose();
   }, []);
 
@@ -200,6 +211,7 @@ export function useRoomPresence({
     let disposed = false;
     let putAfter = 0;
     let pollAfter = 0;
+    let staleRecoveries = 0;
 
     // Keep the membership lease alive across brief tab/program switches;
     // release only on pagehide/unmount or terminal access loss.
@@ -216,6 +228,7 @@ export function useRoomPresence({
       let pollFailures = 0;
       let lastPutAt = 0;
       let leaseUntil = 0;
+      let acceptedPutCount = 0;
       // A transient failed heartbeat need not tear down an established call.
       // Explicit access loss is handled immediately by terminal().
       const voiceLeaseActive = () => Boolean(extras.current.voice) && Date.now() < leaseUntil;
@@ -227,7 +240,7 @@ export function useRoomPresence({
         if (typeof BroadcastChannel !== "undefined") {
           channel = new BroadcastChannel(`shelf-presence:${spaceId}`);
           channel.onmessage = (event: MessageEvent) => {
-            if (!current()) return;
+            if (!current() || extras.current.voice) return;
             const payload = event.data as
               | { type?: string; sender?: string; snapshot?: PresenceSnapshot; at?: number }
               | null;
@@ -314,12 +327,23 @@ export function useRoomPresence({
             scheduleHeartbeat();
             return false;
           }
+          const voiceId = extras.current.voice;
+          let outgoingCommand = command;
+          if (command?.links) {
+            if (!pose.current || !voiceId) return false;
+            const matched = Object.fromEntries(
+              Object.entries(command.links).filter(([, link]) => link.from === voiceId),
+            );
+            if (!Object.keys(matched).length) return false;
+            outgoingCommand = { ...command, links: matched };
+          }
           try {
             const offering = command?.handoff?.status === "offer" ? command.handoff : undefined;
             const requestPose = pose.current
               ? {
                   ...pose.current,
                   ...extras.current,
+                  mic: voiceId ? extras.current.mic : undefined,
                   ...(offering ? { carrying: true, book_id: offering.book_id, study: undefined } : {}),
                   study:
                     offering || pose.current.seat == null || extras.current.book_id
@@ -330,7 +354,7 @@ export function useRoomPresence({
             const { data } = await api.PUT("/spaces/{spaceId}/presence/{sessionId}", {
               params: { path: { spaceId, sessionId } },
               body: {
-                state: myStateRef.current, seq: ++seq, ...command,
+                state: myStateRef.current, seq: ++seq, ...outgoingCommand,
                 ...(message !== undefined ? { message } : {}),
                 ...(typing !== undefined ? { typing } : {}),
                 pose: requestPose,
@@ -338,6 +362,8 @@ export function useRoomPresence({
               signal: signal(),
             });
             if (!current() || !data) return false;
+            staleRecoveries = 0;
+            acceptedPutCount += 1;
             lastPutAt = Date.now();
             leaseUntil = lastPutAt + data.lease_ttl_seconds * 1000;
             // Only this tab's own successful PUT renews its right to transmit.
@@ -352,10 +378,19 @@ export function useRoomPresence({
           } catch (cause) {
             if (!current() || terminal(cause)) return false;
             if (cause instanceof ApiError && cause.status === 429) {
-              // Retry state and the latest pose, never replay a chat message.
-              putAfter = Date.now() + retryDelay(cause);
+              // Chat cooldown (when sending a message) only limits messages;
+              // never stall heartbeats, pose updates, or voice signaling.
+              if (message === undefined) {
+                putAfter = Date.now() + retryDelay(cause);
+              }
             } else if (cause instanceof ApiError && cause.status === 409) {
-              // Stale fenced chat PUT — preserve draft and keep room live.
+              // A fenced/released session marker or rejoined membership cannot
+              // accept further writes; rotate once to a fresh session ID.
+              if (staleRecoveries < 2) {
+                staleRecoveries += 1;
+                stop(false);
+                startVisibleLoop();
+              }
             } else if (!voiceLeaseActive()) {
               setStatus("unavailable");
             }
@@ -390,21 +425,21 @@ export function useRoomPresence({
             schedulePoll();
             return;
           }
-          const pollSeq = seq;
+          const pollPutCount = acceptedPutCount;
           try {
             const now = Date.now();
             if (now - lastPutAt < 1000 || (!extras.current.voice && now - lastSnapshotAt < ROSTER_POLL_BASE_MS)) return;
             const { data } = await api.GET("/spaces/{spaceId}/presence", {
               params: { path: { spaceId } }, signal: signal(),
             });
-            if (!current() || pollSeq !== seq || !data) return;
+            if (!current() || pollPutCount !== acceptedPutCount || !data) return;
             pollFailures = 0;
             accept(data, true);
           } catch (cause) {
             if (!current() || terminal(cause)) return;
             if (cause instanceof ApiError && cause.status === 429) {
               pollAfter = Date.now() + retryDelay(cause);
-            } else if (pollSeq === seq && ++pollFailures >= 2 && !voiceLeaseActive()) {
+            } else if (pollPutCount === acceptedPutCount && ++pollFailures >= 2 && !voiceLeaseActive()) {
               setStatus("unavailable");
             }
           } finally {
@@ -467,6 +502,7 @@ export function useRoomPresence({
     onlineCount: roster.length,
     status,
     voiceLeaseValid,
+    hasPose,
     myState,
     manualReading,
     pdfReading,

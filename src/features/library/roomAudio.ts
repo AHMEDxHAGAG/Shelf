@@ -10,6 +10,7 @@ export function distance(a: RoomPose, b: RoomPose) {
 }
 
 export function attenuation(d: number) {
+  if (!Number.isFinite(d)) return 0;
   return Math.min(1, 2 / Math.max(2, d)) * Math.max(0, Math.min(1, (14 - d) / 6));
 }
 
@@ -54,29 +55,68 @@ type Peer = {
   pc: RTCPeerConnection;
   sender?: RTCRtpSender;
   musicSender?: RTCRtpSender;
+  senderChain?: Promise<void>;
   music?: Source;
   musicSink?: HTMLAudioElement;
   target: string;
   id: string;
+  caller: boolean;
   started: number;
+  everConnected?: boolean;
+  disconnectedSince?: number;
+  cancelGather?: () => void;
   source?: Source;
   sink?: HTMLAudioElement;
   answered?: boolean;
 };
 
-async function gather(pc: RTCPeerConnection) {
+type MixState = {
+  pose: RoomPose | null;
+  roster: PresenceEntry[];
+  muted: Set<string>;
+  silent: boolean;
+  listen: boolean;
+  host: string | undefined;
+  volume: number;
+  voices: number;
+  levels: ReadonlyMap<string, number>;
+  reading: boolean;
+};
+
+type OutboxEntry = { link: VoiceLink; attempts: number; nextAt: number };
+
+const INITIAL_CONNECT_TIMEOUT_MS = 25_000;
+const DISCONNECTED_TIMEOUT_MS = 12_000;
+const MAX_RETRY_BACKOFF_MS = 30_000;
+const MAX_FLUSH_ATTEMPTS = 5;
+
+function isNotAllowedError(err: unknown): boolean {
+  return typeof err === "object" && err !== null && "name" in err && (err as { name?: unknown }).name === "NotAllowedError";
+}
+
+function isContextRunning(context: AudioContext): boolean {
+  // Older/minimal test doubles omit AudioContext.state.
+  return context.state === undefined || context.state === "running";
+}
+
+async function gather(pc: RTCPeerConnection, onCancel?: (cancel: () => void) => void) {
   await pc.setLocalDescription();
-  if (pc.iceGatheringState === "complete") return;
+  if (pc.iceGatheringState === "complete" || pc.signalingState === "closed") return;
   await new Promise<void>((resolve) => {
+    let settled = false;
     const done = () => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       pc.removeEventListener("icegatheringstatechange", check);
+      onCancel?.(() => {});
       resolve();
     };
     const check = () => {
-      if (pc.iceGatheringState === "complete") done();
+      if (pc.iceGatheringState === "complete" || pc.signalingState === "closed") done();
     };
     const timer = window.setTimeout(done, 4000);
+    onCancel?.(done);
     pc.addEventListener("icegatheringstatechange", check);
   });
 }
@@ -87,144 +127,387 @@ class VoiceRoom {
   peers = new Map<string, Peer>();
   id = crypto.randomUUID();
   track?: MediaStreamTrack;
+  music?: MediaStreamTrack;
   closed = false;
-  private outbox = new Map<string, VoiceLink>();
+  standingDown = false;
+  private outbox = new Map<string, OutboxEntry>();
+  private retryAfter = new Map<string, number>();
+  private retryAttempts = new Map<string, number>();
+  private failedOffers = new Map<string, string>();
+  private sinkBlocked = false;
+  private singleFlush = false;
   private timer?: number;
+  private retryTimer?: number;
+  private lastMix?: MixState;
+  private lastSync?: { host: string | undefined; roster: PresenceEntry[]; listen: boolean; hasPose: boolean };
   constructor(
     private ctx: AudioContext,
     private self: string,
     private publish: NonNullable<RoomPresenceValue["command"]>,
     private report: (message: string) => void,
     private count: (n: number) => void,
+    private onAutoplayBlocked: () => void,
   ) {}
 
   private notify() {
     this.count([...this.peers.values()].filter((p) => p.pc.connectionState === "connected").length);
   }
 
-  music?: MediaStreamTrack;
+  private clearTransportErrorIfIdle() {
+    if (this.retryAfter.size === 0 && !this.outbox.size && !this.standingDown) {
+      this.report("");
+    }
+  }
+
+  private syncSender(uid: string, peer: Peer, kind: "voice" | "music") {
+    const sender = kind === "voice" ? peer.sender : peer.musicSender;
+    if (!sender) return;
+    const expected = kind === "voice" ? this.track : this.music;
+    peer.senderChain = (peer.senderChain ?? Promise.resolve())
+      .then(async () => {
+        if (this.closed || this.peers.get(uid) !== peer || peer.pc.signalingState === "closed") return;
+        const current = kind === "voice" ? this.track : this.music;
+        if (current !== expected) return;
+        await sender.replaceTrack(current ?? null);
+      })
+      .catch(() => {
+        if (!this.closed && this.peers.get(uid) === peer && peer.pc.signalingState !== "closed") {
+          this.failed(uid, peer);
+        }
+      });
+  }
 
   setMusic(track?: MediaStreamTrack) {
+    if (this.closed) {
+      track?.stop();
+      return;
+    }
+    if (track === this.music) return;
     this.music?.stop();
     this.music = track;
-    for (const peer of this.peers.values())
-      void peer.musicSender?.replaceTrack(track ?? null).catch(() => this.drop(peer));
+    for (const [uid, peer] of this.peers) this.syncSender(uid, peer, "music");
   }
 
   setTrack(track?: MediaStreamTrack) {
+    if (this.closed) {
+      track?.stop();
+      return;
+    }
+    if (track === this.track) return;
     this.track?.stop();
     this.track = track;
-    for (const peer of this.peers.values())
-      void peer.sender?.replaceTrack(track ?? null).catch(() => this.drop(peer));
+    for (const [uid, peer] of this.peers) this.syncSender(uid, peer, "voice");
+  }
+
+  hasBlockedSink() {
+    return this.sinkBlocked;
+  }
+
+  resumePlayback() {
+    if (this.closed) return;
+    for (const peer of this.peers.values()) {
+      for (const sink of [peer.sink, peer.musicSink]) {
+        if (sink && sink.paused && sink.srcObject) {
+          void sink
+            .play()
+            .then(() => {
+              if (!this.closed) this.sinkBlocked = false;
+            })
+            .catch((err) => {
+              if (isNotAllowedError(err)) {
+                this.sinkBlocked = true;
+                this.onAutoplayBlocked();
+              }
+            });
+        }
+      }
+    }
+  }
+
+  private resetRetry(uid: string) {
+    this.retryAfter.delete(uid);
+    this.retryAttempts.delete(uid);
+    this.failedOffers.delete(uid);
+  }
+
+  private scheduleRetry(delayMs: number) {
+    if (this.closed) return;
+    if (this.retryTimer !== undefined) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = undefined;
+    }
+    this.retryTimer = window.setTimeout(() => {
+      this.retryTimer = undefined;
+      if (!this.closed && this.lastSync) {
+        this.sync(this.lastSync.host, this.lastSync.roster, this.lastSync.listen, this.lastSync.hasPose);
+      }
+    }, Math.max(50, delayMs));
+  }
+
+  private scheduleFlush(delayMs: number) {
+    if (this.closed || !this.outbox.size || this.timer !== undefined) return;
+    this.timer = window.setTimeout(() => {
+      this.timer = undefined;
+      void this.flush();
+    }, Math.max(0, delayMs));
   }
 
   private drop(peer: Peer) {
-    for (const [uid, p] of this.peers)
-      if (peer === p) {
-        this.peers.delete(uid);
-        this.outbox.delete(uid);
-        peer.pc.ontrack = null;
-        peer.pc.onconnectionstatechange = null;
-        peer.pc.close();
-        if (peer.sink) peer.sink.srcObject = null;
-        peer.source?.dispose();
-        if (peer.musicSink) peer.musicSink.srcObject = null;
-        peer.music?.dispose();
-        this.notify();
+    for (const [uid, p] of this.peers) {
+      if (peer !== p) continue;
+      this.peers.delete(uid);
+      this.outbox.delete(uid);
+      peer.cancelGather?.();
+      peer.cancelGather = undefined;
+      peer.pc.ontrack = null;
+      peer.pc.onconnectionstatechange = null;
+      peer.pc.oniceconnectionstatechange = null;
+      peer.pc.close();
+      if (peer.sink) {
+        peer.sink.pause?.();
+        peer.sink.srcObject = null;
       }
+      peer.source?.dispose();
+      if (peer.musicSink) {
+        peer.musicSink.pause?.();
+        peer.musicSink.srcObject = null;
+      }
+      peer.music?.dispose();
+      if (!this.closed) this.notify();
+    }
   }
 
   close() {
     this.closed = true;
     this.music?.stop();
+    this.music = undefined;
     clearTimeout(this.timer);
+    this.timer = undefined;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
     this.track?.stop();
-    for (const p of this.peers.values()) this.drop(p);
+    this.track = undefined;
+    for (const p of [...this.peers.values()]) this.drop(p);
+    this.outbox.clear();
+    this.retryAfter.clear();
+    this.retryAttempts.clear();
+    this.failedOffers.clear();
+    this.sinkBlocked = false;
+    this.singleFlush = false;
+  }
+
+  private applyMix(uid: string, p: Peer, state: MixState) {
+    if (this.standingDown) {
+      p.music?.mix(0, 0, state.reading);
+      p.source?.mix(Infinity, 0, state.reading);
+      return;
+    }
+    const other = state.roster.find((m) => m.user_id === uid)?.pose;
+    // Keep the connection while walking. Distance changes the mix, not the mic.
+    const audible = state.listen && !state.silent && !state.muted.has(uid) && Boolean(other?.mic);
+    p.music?.mix(0, uid === state.host && !state.silent && !state.muted.has(uid) ? state.volume : 0, state.reading);
+    p.source?.mix(
+      state.pose && other ? distance(state.pose, other) : Infinity,
+      audible ? state.voices * (state.levels.get(uid) ?? 1) : 0,
+      state.reading,
+    );
   }
 
   mix(pose: RoomPose | null, roster: PresenceEntry[], muted: Set<string>, silent: boolean, listen: boolean, host: string | undefined, volume: number, voices: number, levels: ReadonlyMap<string, number>, reading: boolean) {
-    for (const [uid, p] of this.peers) {
-      const other = roster.find((m) => m.user_id === uid)?.pose;
-      // Keep the connection while walking. Distance changes the mix, not the mic.
-      const audible = listen && !silent && !muted.has(uid) && Boolean(other?.mic);
-      p.music?.mix(0, uid === host && !silent && !muted.has(uid) ? volume : 0, reading);
-      p.source?.mix(pose && other ? distance(pose, other) : Infinity, audible ? voices * (levels.get(uid) ?? 1) : 0, reading);
-    }
+    const state: MixState = { pose, roster, muted, silent, listen, host, volume, voices, levels, reading };
+    this.lastMix = state;
+    for (const [uid, p] of this.peers) this.applyMix(uid, p, state);
   }
 
-  sync(host: string | undefined, roster: PresenceEntry[], listen: boolean) {
+  sync(host: string | undefined, roster: PresenceEntry[], listen: boolean, hasPose = true) {
+    this.lastSync = { host, roster, listen, hasPose };
+    const selfEntry = roster.find((m) => m.user_id === this.self);
+    // When another active session for this member owns the published voice
+    // endpoint, stand down to avoid double playback and dead offers.
+    if (selfEntry?.pose?.voice && selfEntry.pose.voice !== this.id) {
+      if (!this.standingDown) {
+        this.standingDown = true;
+        this.report("Voice is active in another tab or device.");
+        for (const p of [...this.peers.values()]) this.drop(p);
+        this.outbox.clear();
+        this.retryAfter.clear();
+        this.retryAttempts.clear();
+        this.failedOffers.clear();
+        clearTimeout(this.timer);
+        this.timer = undefined;
+        clearTimeout(this.retryTimer);
+        this.retryTimer = undefined;
+      }
+      return;
+    }
+    if (this.standingDown) {
+      this.standingDown = false;
+      this.report("");
+    }
+
+    const now = Date.now();
     const keep = new Set<string>();
+    let earliestRetry: number | undefined;
     for (const { user_id: uid, pose: other, link } of roster) {
       const target = other?.voice;
-      if (uid === this.self || !other || !target || (!(listen && other.mic) && !this.track && !this.music && uid !== host))
+      if (uid === this.self || !other || !target || (!(listen && other.mic) && !this.track && !this.music && uid !== host)) {
         continue;
+      }
       keep.add(uid);
       const caller = this.self < uid;
       const incoming = link?.to === this.id && link.from === target ? link : undefined;
       let peer = this.peers.get(uid);
-      if (
-        peer &&
-        (peer.target !== target ||
-          (!caller && incoming?.type === "offer" && incoming.id !== peer.id) ||
-          (Date.now() - peer.started > 25000 && peer.pc.connectionState !== "connected"))
-      ) {
-        this.drop(peer);
-        peer = undefined;
+      if (peer) {
+        if (peer.target !== target) {
+          this.resetRetry(uid);
+          this.drop(peer);
+          peer = undefined;
+        } else if (!caller && incoming?.type === "offer" && incoming.id !== peer.id && incoming.id !== this.failedOffers.get(uid)) {
+          this.resetRetry(uid);
+          this.drop(peer);
+          peer = undefined;
+        } else if (!peer.everConnected && now - peer.started > INITIAL_CONNECT_TIMEOUT_MS) {
+          this.failed(uid, peer);
+          peer = undefined;
+        } else if (peer.disconnectedSince !== undefined && now - peer.disconnectedSince > DISCONNECTED_TIMEOUT_MS) {
+          this.failed(uid, peer);
+          peer = undefined;
+        }
       }
       if (!peer) {
-        if (!caller && incoming?.type !== "offer") continue;
+        if (!hasPose) continue;
+        if (!caller) {
+          if (incoming?.type !== "offer") continue;
+          if (incoming.id === this.failedOffers.get(uid)) continue;
+          // A fresh offer from the caller resets previous retry backoff.
+          this.retryAfter.delete(uid);
+          this.retryAttempts.delete(uid);
+        }
+        const retryAt = this.retryAfter.get(uid) ?? 0;
+        if (now < retryAt) {
+          earliestRetry = earliestRetry === undefined ? retryAt : Math.min(earliestRetry, retryAt);
+          continue;
+        }
         const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
         const created: Peer = {
           pc,
           target,
-          started: Date.now(),
+          caller,
+          started: now,
           id: caller ? crypto.randomUUID() : incoming!.id,
         };
         this.peers.set(uid, created);
         pc.ontrack = ({ track, transceiver }) => {
+          if (this.closed || this.peers.get(uid) !== created) return;
           const music = transceiver === pc.getTransceivers()[1];
           const sourceKey = music ? "music" : "source";
           const sinkKey = music ? "musicSink" : "sink";
           created[sourceKey]?.dispose();
           const previous = created[sinkKey];
-          if (previous) previous.srcObject = null;
+          if (previous) {
+            previous.pause?.();
+            previous.srcObject = null;
+          }
           const stream = new MediaStream([track]);
           // Chromium requires an attached sink to feed remote streams into Web Audio.
           const sink = (created[sinkKey] = new Audio());
+          sink.autoplay = true;
           sink.muted = true;
+          sink.setAttribute?.("playsinline", "");
           sink.srcObject = stream;
-          void sink.play().catch(() => {});
-          void this.ctx.resume?.().catch(() => {});
+          void sink
+            .play()
+            .then(() => {
+              if (!this.closed) this.sinkBlocked = false;
+            })
+            .catch((err) => {
+              if (isNotAllowedError(err)) {
+                this.sinkBlocked = true;
+                this.onAutoplayBlocked();
+              }
+            });
+          if (!isContextRunning(this.ctx)) {
+            this.onAutoplayBlocked();
+            void this.ctx.resume?.().catch(() => {});
+          }
           created[sourceKey] = new Source(this.ctx, this.ctx.createMediaStreamSource(stream));
+          if (this.lastMix) this.applyMix(uid, created, this.lastMix);
         };
-        pc.onconnectionstatechange = () => {
-          if (pc.connectionState === "failed") this.failed(created);
-          else {
-            if (pc.connectionState === "connected") this.report("");
+        const handleState = () => {
+          if (this.closed || this.peers.get(uid) !== created) return;
+          const state = pc.connectionState;
+          if (state === "failed") {
+            this.failed(uid, created);
+          } else if (state === "connected") {
+            created.everConnected = true;
+            created.disconnectedSince = undefined;
+            this.resetRetry(uid);
+            this.clearTransportErrorIfIdle();
+            this.notify();
+          } else if (state === "disconnected") {
+            created.disconnectedSince ??= Date.now();
+            this.notify();
+          } else {
             this.notify();
           }
         };
-        void this.connect(uid, created, caller ? undefined : incoming).catch(() => this.failed(created));
-      } else if (caller && incoming?.type === "answer" && peer.id === incoming.id && !peer.answered) {
+        pc.onconnectionstatechange = handleState;
+        pc.oniceconnectionstatechange = () => {
+          if (this.closed || this.peers.get(uid) !== created) return;
+          if (pc.iceConnectionState === "failed") this.failed(uid, created);
+          else if (pc.iceConnectionState === "disconnected") created.disconnectedSince ??= Date.now();
+          else if (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") {
+            created.disconnectedSince = undefined;
+          }
+        };
+        void this.connect(uid, created, caller ? undefined : incoming).catch(() => this.failed(uid, created));
+      } else if (
+        caller &&
+        incoming?.type === "answer" &&
+        peer.id === incoming.id &&
+        !peer.answered &&
+        peer.pc.signalingState === "have-local-offer"
+      ) {
         peer.answered = true;
         const answering = peer;
         void peer.pc
           .setRemoteDescription({ type: "answer", sdp: incoming.sdp })
-          .catch(() => this.failed(answering));
+          .catch(() => this.failed(uid, answering));
       }
     }
-    for (const [uid, p] of this.peers) if (!keep.has(uid)) this.drop(p);
+    for (const [uid, p] of [...this.peers]) {
+      if (!keep.has(uid)) {
+        this.drop(p);
+        this.resetRetry(uid);
+      }
+    }
+    for (const uid of [...this.retryAfter.keys()]) {
+      if (!keep.has(uid)) this.resetRetry(uid);
+    }
+    if (earliestRetry !== undefined) {
+      this.scheduleRetry(earliestRetry - now);
+    } else if (this.peers.size === 0 && this.retryAfter.size === 0 && !this.outbox.size) {
+      this.report("");
+    }
   }
 
-  private failed(p: Peer) {
-    if (this.closed || p.pc.signalingState === "closed") return;
+  private failed(uid: string, p: Peer) {
+    if (this.closed || this.peers.get(uid) !== p) return;
+    if (!p.caller) this.failedOffers.set(uid, p.id);
+    const attempts = (this.retryAttempts.get(uid) ?? 0) + 1;
+    const delay = Math.min(MAX_RETRY_BACKOFF_MS, 2000 * 2 ** (attempts - 1));
+    this.retryAttempts.set(uid, attempts);
+    this.retryAfter.set(uid, Date.now() + delay);
     this.report("A voice connection failed. Retrying while in range.");
     this.drop(p);
+    this.scheduleRetry(delay);
   }
 
   private async connect(uid: string, peer: Peer, offer?: VoiceLink) {
     const { pc } = peer;
+    const isStale = () => this.closed || this.peers.get(uid) !== peer || pc.signalingState === "closed";
     if (offer) await pc.setRemoteDescription({ type: "offer", sdp: offer.sdp });
+    if (isStale()) return;
     const transceiver = offer ? pc.getTransceivers()[0]! : pc.addTransceiver("audio");
     transceiver.direction = "sendrecv";
     peer.sender = transceiver.sender;
@@ -233,29 +516,75 @@ class VoiceRoom {
     if (music) {
       music.direction = "sendrecv";
       peer.musicSender = music.sender;
-      if (this.music) await music.sender.replaceTrack(this.music);
+      if (this.music) this.syncSender(uid, peer, "music");
     }
-    if (this.track) await peer.sender.replaceTrack(this.track);
-    await gather(pc);
-    if (this.closed || this.peers.get(uid) !== peer) return;
+    if (this.track) this.syncSender(uid, peer, "voice");
+    if (peer.senderChain) await peer.senderChain;
+    if (isStale()) return;
+    await gather(pc, (cancel) => { peer.cancelGather = cancel; });
+    peer.cancelGather = undefined;
+    if (isStale() || !pc.localDescription) return;
     this.outbox.set(uid, {
-      from: this.id,
-      to: peer.target,
-      id: peer.id,
-      type: offer ? "answer" : "offer",
-      sdp: pc.localDescription!.sdp,
+      link: {
+        from: this.id,
+        to: peer.target,
+        id: peer.id,
+        type: offer ? "answer" : "offer",
+        sdp: pc.localDescription.sdp,
+      },
+      attempts: 0,
+      nextAt: Date.now(),
     });
-    if (!this.timer) this.timer = window.setTimeout(this.flush, 120);
+    this.scheduleFlush(120);
   }
+
   private flush = async () => {
     if (this.closed) return;
-    const batch = [...this.outbox].slice(0, 8);
-    for (const [uid] of batch) this.outbox.delete(uid);
-    if (batch.length && !(await this.publish({ links: Object.fromEntries(batch) })) && !this.closed) {
-      this.report("Waiting for the voice connection…");
-      for (const [uid, v] of batch) if (this.peers.get(uid)?.id === v.id) this.outbox.set(uid, v);
+    const now = Date.now();
+    const limit = this.singleFlush ? 1 : 8;
+    const due = [...this.outbox].filter(([, item]) => item.nextAt <= now).slice(0, limit);
+    if (!due.length) {
+      const nextAt = [...this.outbox.values()].reduce((min, item) => Math.min(min, item.nextAt), Infinity);
+      if (Number.isFinite(nextAt)) this.scheduleFlush(nextAt - now);
+      else this.singleFlush = false;
+      return;
     }
-    this.timer = !this.closed && this.outbox.size ? window.setTimeout(this.flush, 1200) : undefined;
+    for (const [uid] of due) this.outbox.delete(uid);
+    const ok = await this.publish({ links: Object.fromEntries(due.map(([uid, item]) => [uid, item.link])) });
+    if (this.closed) return;
+    if (ok) {
+      if (!this.outbox.size) this.singleFlush = false;
+      this.clearTransportErrorIfIdle();
+    } else if (due.length > 1) {
+      // If a multi-peer batch failed, switch to single-item retries without
+      // penalizing healthy peers so one rejected link cannot starve the rest.
+      this.singleFlush = true;
+      this.report("Waiting for the voice connection…");
+      for (const [uid, item] of due) {
+        const peer = this.peers.get(uid);
+        if (peer && peer.id === item.link.id) {
+          this.outbox.set(uid, { link: item.link, attempts: item.attempts, nextAt: Date.now() });
+        }
+      }
+    } else {
+      this.report("Waiting for the voice connection…");
+      const [uid, item] = due[0]!;
+      const peer = this.peers.get(uid);
+      if (peer && peer.id === item.link.id) {
+        const attempts = item.attempts + 1;
+        if (attempts >= MAX_FLUSH_ATTEMPTS) {
+          this.failed(uid, peer);
+        } else {
+          this.outbox.set(uid, {
+            link: item.link,
+            attempts,
+            nextAt: Date.now() + Math.min(10_000, 1200 * 2 ** (attempts - 1)),
+          });
+        }
+      }
+    }
+    const nextAt = [...this.outbox.values()].reduce((min, item) => Math.min(min, item.nextAt), Infinity);
+    if (Number.isFinite(nextAt)) this.scheduleFlush(nextAt - Date.now());
   };
 }
 
@@ -266,7 +595,10 @@ function readAudioPreferences(key: string) {
     typeof value === "number" && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : fallback;
   try {
     const saved = JSON.parse(localStorage.getItem(key) ?? "null");
-    if (!saved) return defaults;
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return defaults;
+    const rawLevels = saved.levels && typeof saved.levels === "object" && !Array.isArray(saved.levels)
+      ? saved.levels
+      : {};
     return {
       input: typeof saved.input === "string" && saved.input ? saved.input : "auto",
       joined: saved.joined !== false,
@@ -276,28 +608,49 @@ function readAudioPreferences(key: string) {
       silent: saved.silent === true,
       volume: level(saved.volume, defaults.volume),
       voices: level(saved.voices, 1),
-      levels: new Map(Object.entries(saved.levels ?? {}).map(([id, value]) => [id, level(value, 1)])),
+      levels: new Map(Object.entries(rawLevels).map(([id, value]) => [id, level(value, 1)])),
     };
   } catch {
     return defaults;
   }
 }
 
+type AudioPreferences = ReturnType<typeof readAudioPreferences>;
+
 export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: string, hasSlot = true) {
   const ctx = useRef<AudioContext | null>(null);
+  const ctxStateHandler = useRef<(() => void) | null>(null);
   const voice = useRef<VoiceRoom | null>(null);
   const pose = useRef<RoomPose | null>(null);
-  const radio = useRef<{ element: HTMLAudioElement; source: Source } | null>(null);
+  const radio = useRef<{ element: HTMLAudioElement; source: Source; align: () => void } | null>(null);
+  const radioBlocked = useRef(false);
+  const radioPlaying = useRef(false);
   const [voiceId, setVoiceId] = useState<string>();
   const [mic, setMic] = useState(false);
   const [pending, setPending] = useState(false);
   const [connected, setConnected] = useState(0);
   const preferencesKey = `shelf.room.audio.${uid}.${space}`;
-  const [preferences, setPreferences] = useState(() => readAudioPreferences(preferencesKey));
+  const [prefState, setPrefState] = useState<{ key: string; value: AudioPreferences }>(() => ({
+    key: preferencesKey,
+    value: readAudioPreferences(preferencesKey),
+  }));
+  useEffect(() => {
+    setPrefState((current) =>
+      current.key === preferencesKey ? current : { key: preferencesKey, value: readAudioPreferences(preferencesKey) },
+    );
+  }, [preferencesKey]);
+  const preferences = prefState.key === preferencesKey ? prefState.value : readAudioPreferences(preferencesKey);
+  const setPreferences = useCallback((updater: (old: AudioPreferences) => AudioPreferences) => {
+    setPrefState((current) => {
+      const base = current.key === preferencesKey ? current.value : readAudioPreferences(preferencesKey);
+      return { key: preferencesKey, value: updater(base) };
+    });
+  }, [preferencesKey]);
   const { input, joined, muted, silent, volume, voices, levels } = preferences;
   const [pageActive, setPageActive] = useState(true);
   const [error, setError] = useState("");
   const [enabled, setEnabled] = useState(false);
+  const [radioStarted, setRadioStarted] = useState(false);
   const [near, setNear] = useState(false);
   const [dial, setDial] = useState(false);
   const [loop, setLoop] = useState<File | string | null>(null);
@@ -306,6 +659,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   const hosting = host === uid && !!voiceId && presence.radio?.host_voice === voiceId;
   const station: keyof typeof stations = shared === "local" || shared === "quiet" || shared === "lofi" ? shared : "off";
   const playing = !!loop || station !== "off";
+  const hasPose = presence.hasPose !== false;
   useEffect(() => { setLoop(null); }, [space, uid]);
   async function playLoop(input: File | string | null) {
     setError("");
@@ -319,7 +673,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
       }
       input = url.href;
     }
-    unlock();
+    if (input !== null) unlock();
     if (input instanceof File) {
       if (!near || !voiceId || !(await presence.command?.({station:"local"}))) {
         setError("Stay near the radio with audio connected and try again.");
@@ -333,12 +687,13 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   }
   const offset = useRef(0);
   useEffect(() => {
+    if (prefState.key !== preferencesKey) return;
     try {
       localStorage.setItem(preferencesKey, JSON.stringify({ input, joined, muted: [...muted], silent, volume, voices, levels: Object.fromEntries(levels) }));
     } catch {
       /* Storage may be unavailable. */
     }
-  }, [preferencesKey, input, joined, muted, silent, volume, voices, levels]);
+  }, [prefState.key, preferencesKey, input, joined, muted, silent, volume, voices, levels]);
 
   useEffect(() => {
     if (presence.serverTime) offset.current = Date.parse(presence.serverTime) - Date.now();
@@ -349,14 +704,79 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     setNear(close);
     if (!close) setDial(false);
   }, []);
+  const handleAutoplayBlocked = useCallback(() => {
+    setEnabled(false);
+    setError((cur) => cur || "Tap to enable audio.");
+  }, []);
+  const resumeRadio = useCallback((force = false) => {
+    const activeRadio = radio.current;
+    if (!activeRadio || !activeRadio.element.paused) return;
+    if (!force && !radioBlocked.current) return;
+    if (radioPlaying.current) return;
+    radioPlaying.current = true;
+    void activeRadio.element
+      .play()
+      .then(() => {
+        if (radio.current !== activeRadio) return;
+        radioBlocked.current = false;
+        activeRadio.align();
+        if ((!ctx.current || isContextRunning(ctx.current)) && !voice.current?.hasBlockedSink()) {
+          setEnabled(true);
+          setError((cur) => (cur === "Tap to enable audio." || cur === "Tap again to enable audio." ? "" : cur));
+        }
+      })
+      .catch((err) => {
+        if (radio.current !== activeRadio) return;
+        if (isNotAllowedError(err)) {
+          radioBlocked.current = true;
+          handleAutoplayBlocked();
+        }
+      })
+      .finally(() => {
+        if (radio.current === activeRadio) radioPlaying.current = false;
+      });
+  }, [handleAutoplayBlocked]);
   const unlock = useCallback(() => {
     if (typeof AudioContext === "undefined") return;
-    const context = (ctx.current ??= new AudioContext());
+    if (!ctx.current || ctx.current.state === "closed") {
+      const created = new AudioContext();
+      ctx.current = created;
+      const onStateChange = () => {
+        if (ctx.current !== created) return;
+        if (isContextRunning(created)) {
+          voice.current?.resumePlayback();
+          resumeRadio();
+          if (!radioBlocked.current && !voice.current?.hasBlockedSink()) {
+            setEnabled(true);
+            setError((cur) => (cur === "Tap to enable audio." || cur === "Tap again to enable audio." ? "" : cur));
+          }
+        } else if (created.state === "suspended" || (created.state as string) === "interrupted") {
+          setEnabled(false);
+        }
+      };
+      ctxStateHandler.current = onStateChange;
+      created.addEventListener?.("statechange", onStateChange);
+    }
+    const context = ctx.current;
+    voice.current?.resumePlayback();
+    resumeRadio();
     void context
       .resume()
-      .then(() => setEnabled(true))
+      .then(() => {
+        if (ctx.current !== context) return;
+        if (isContextRunning(context)) {
+          voice.current?.resumePlayback();
+          resumeRadio();
+          if (!radioBlocked.current && !voice.current?.hasBlockedSink()) {
+            setEnabled(true);
+            setError((cur) => (cur === "Tap to enable audio." || cur === "Tap again to enable audio." ? "" : cur));
+          }
+        } else {
+          setEnabled(false);
+        }
+      })
       .catch(() => setError("Tap again to enable audio."));
-  }, []);
+  }, [resumeRadio]);
   const disconnect = useCallback(() => {
     voice.current?.close();
     voice.current = null;
@@ -369,14 +789,20 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     const hide = () => {
       setPageActive(false);
       disconnect();
+      setRadioStarted(false);
       void ctx.current?.suspend();
       setEnabled(false);
     };
     const show = () => setPageActive(true);
     const resumeIfVisible = () => {
       // Do not tear down voice or suspend audio when switching tabs or programs.
-      if (!document.hidden && ctx.current && ctx.current.state === "suspended") {
-        unlock();
+      if (!document.hidden && ctx.current) {
+        if (ctx.current.state === "suspended" || (ctx.current.state as string) === "interrupted") {
+          unlock();
+        } else {
+          voice.current?.resumePlayback();
+          resumeRadio(true);
+        }
       }
     };
     document.addEventListener("visibilitychange", resumeIfVisible);
@@ -387,13 +813,21 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", show);
       disconnect();
-      void ctx.current?.close();
+      const currentCtx = ctx.current;
+      if (currentCtx && ctxStateHandler.current) {
+        currentCtx.removeEventListener?.("statechange", ctxStateHandler.current);
+      }
+      ctxStateHandler.current = null;
+      void currentCtx?.close();
       ctx.current = null;
+      pose.current = null;
+      radioBlocked.current = false;
+      setRadioStarted(false);
       setEnabled(false);
       setDial(false);
       setNear(false);
     };
-  }, [uid, space, disconnect, unlock]);
+  }, [uid, space, disconnect, unlock, resumeRadio]);
 
   // Save the choice to listen, never permission or intent to transmit.
   useEffect(() => {
@@ -409,17 +843,17 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     }
     try {
       unlock();
-      const room = new VoiceRoom(ctx.current!, uid, presence.command, setError, setConnected);
+      const room = new VoiceRoom(ctx.current!, uid, presence.command, setError, setConnected, handleAutoplayBlocked);
       voice.current = room;
       setVoiceId(room.id);
     } catch {
       setError("Voice unavailable. Check your audio settings and try again.");
     }
-  }, [pageActive, host, dial, joined, hasSlot, presence.voiceLeaseValid, presence.status, presence.command, uid, space, disconnect, unlock]);
+  }, [pageActive, host, dial, joined, hasSlot, presence.voiceLeaseValid, presence.status, presence.command, uid, space, disconnect, unlock, handleAutoplayBlocked]);
 
   useEffect(() => {
-    if (voiceId && presence.status === "live") voice.current?.sync(host, presence.roster, joined);
-  }, [presence.status, presence.roster, voiceId, mic, host, joined, loop]);
+    if (voiceId && presence.status === "live") voice.current?.sync(host, presence.roster, joined, hasPose);
+  }, [presence.status, presence.roster, voiceId, mic, host, joined, loop, hasPose]);
 
   const [inputs, setInputs] = useState<Awaited<ReturnType<typeof microphoneInputs>>>([]);
   useEffect(() => {
@@ -493,11 +927,15 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   }
   useEffect(() => {
     if ((!voiceId && !playing) || enabled) return;
-    window.addEventListener("pointerdown", unlock, { once: true });
-    window.addEventListener("keydown", unlock, { once: true });
+    window.addEventListener("pointerdown", unlock);
+    window.addEventListener("click", unlock);
+    window.addEventListener("keydown", unlock);
+    window.addEventListener("touchend", unlock);
     return () => {
       window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("click", unlock);
       window.removeEventListener("keydown", unlock);
+      window.removeEventListener("touchend", unlock);
     };
   }, [playing, voiceId, enabled, unlock]);
   useEffect(() => {
@@ -506,9 +944,17 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
 
   const tuned = loop ? undefined : presence.radio?.tuned_at;
   const channel = loop ? "personal" : station;
+  const radioReady = enabled || radioStarted;
+  useEffect(() => {
+    if (!playing || !pageActive) {
+      setRadioStarted(false);
+    } else if (enabled) {
+      setRadioStarted(true);
+    }
+  }, [playing, pageActive, enabled]);
   useEffect(() => {
     if ((loop instanceof File && !hosting) || (!loop && channel === "local")) return;
-    if (!playing || !ctx.current || !enabled || (!loop && !tuned)) return;
+    if (!playing || !ctx.current || !radioReady || (!loop && !tuned)) return;
     const localURL = loop instanceof File ? URL.createObjectURL(loop) : null;
     const element = new Audio();
     if (typeof loop === "string") element.crossOrigin = "anonymous";
@@ -520,26 +966,42 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
       const stream = ctx.current.createMediaStreamDestination();
       node.connect(stream);
       broadcaster.setMusic(stream.stream.getAudioTracks()[0]);
-      broadcaster.sync(uid, presence.roster, joined);
+      broadcaster.sync(uid, presence.roster, joined, hasPose);
     }
-    radio.current = { element, source };
-    element.loop = true;
     const align = () => {
       if (!tuned) return;
       const elapsed = (Date.now() + offset.current - Date.parse(tuned)) / 1000;
       if (element.duration > 0) element.currentTime = Math.max(0, elapsed) % element.duration;
     };
+    radioBlocked.current = false;
+    radioPlaying.current = true;
+    radio.current = { element, source, align };
+    element.loop = true;
     element.addEventListener("loadedmetadata", align);
-    const failed = () => {
+    const failed = (err?: unknown) => {
       if (radio.current?.element !== element) return;
+      radioPlaying.current = false;
+      // Preserve the station and broadcast when the browser only blocked autoplay.
+      if (isNotAllowedError(err)) {
+        radioBlocked.current = true;
+        handleAutoplayBlocked();
+        return;
+      }
       setError(loop ? "Can’t play that audio. Choose a file or a link that allows cross-origin playback." : "Radio paused. Try tuning again.");
       if (broadcaster) void presence.command?.({station:"off"});
       if (loop) setLoop(null);
     };
     element.addEventListener("error", failed);
-    void element.play().catch(failed);
+    void element
+      .play()
+      .then(() => {
+        if (radio.current?.element === element) radioPlaying.current = false;
+      })
+      .catch(failed);
     return () => {
       broadcaster?.setMusic();
+      radioBlocked.current = false;
+      radioPlaying.current = false;
       radio.current = null;
       source.dispose();
       element.removeEventListener("loadedmetadata", align);
@@ -549,7 +1011,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
       element.load();
       if (localURL) URL.revokeObjectURL(localURL);
     };
-  }, [playing, channel, loop, enabled, tuned, space, hosting]);
+  }, [playing, channel, loop, radioReady, tuned, space, hosting, handleAutoplayBlocked]);
   useEffect(() => {
     if (!voiceId && !playing) return;
     const reading = !!presence.pdfReading;
