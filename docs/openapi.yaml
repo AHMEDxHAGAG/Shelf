@@ -5387,6 +5387,32 @@ components:
         id: { type: string }
         type: { type: string, enum: [offer, answer] }
         sdp: { type: string, maxLength: 12000 }
+    BookHandoffStatus:
+      type: string
+      enum: [offer, accepted, declined, cancelled]
+    BookHandoffRequest:
+      type: object
+      additionalProperties: false
+      required: [id, to, book_id, status]
+      properties:
+        id: { type: string, minLength: 16, maxLength: 64, pattern: '^[A-Za-z0-9_-]{16,64}$' }
+        to: { type: string, minLength: 1, maxLength: 160 }
+        book_id: { type: string, format: uuid }
+        status:
+          $ref: '#/components/schemas/BookHandoffStatus'
+    BookHandoff:
+      type: object
+      additionalProperties: false
+      required: [id, from, to, book_id, status, sent_at, expires_at]
+      properties:
+        id: { type: string, minLength: 16, maxLength: 64 }
+        from: { type: string, minLength: 1 }
+        to: { type: string, minLength: 1 }
+        book_id: { type: string, format: uuid }
+        status:
+          $ref: '#/components/schemas/BookHandoffStatus'
+        sent_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
     PutPresenceRequest:
       type: object
       additionalProperties: false
@@ -5398,6 +5424,8 @@ components:
           maxProperties: 8
           additionalProperties:
             $ref: '#/components/schemas/VoiceLink'
+        handoff:
+          $ref: '#/components/schemas/BookHandoffRequest'
         state:
           $ref: '#/components/schemas/PresenceState'
         seq:
@@ -5443,6 +5471,11 @@ components:
             host_user: { type: string }
             host_voice: { type: string }
             tuned_at: { type: string, format: date-time }
+        handoffs:
+          type: array
+          description: Recipient-only book handoff offers and responses addressed exclusively to the authenticated caller.
+          items:
+            $ref: '#/components/schemas/BookHandoff'
         server_time:
           type: string
           format: date-time

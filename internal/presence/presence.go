@@ -22,10 +22,14 @@ import (
 )
 
 const (
-	LeaseTTLSeconds       = 45
-	maxBodyBytes          = 112 << 10
-	maxSessionsPerUser    = 8
-	staleCleanupBatchSize = 100
+	LeaseTTLSeconds         = 45
+	HandoffTTLSeconds       = 30
+	HandoffResultTTLSeconds = 12
+	maxHandoffsPerLease     = 8
+	handoffKeyPrefix        = "handoff:"
+	maxBodyBytes            = 112 << 10
+	maxSessionsPerUser      = 8
+	staleCleanupBatchSize   = 100
 )
 
 var sessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
@@ -37,6 +41,48 @@ type VoiceLink struct {
 	Type string `json:"type"`
 	SDP  string `json:"sdp"`
 }
+
+// BookHandoff is a recipient-only envelope stored in shelf.presence_leases.connections
+// under "handoff:<peerUserID>". Neither third parties nor BroadcastChannel see it.
+type BookHandoff struct {
+	ID        string    `json:"id"`
+	From      string    `json:"from"`
+	To        string    `json:"to"`
+	BookID    uuid.UUID `json:"book_id"`
+	Status    string    `json:"status"`
+	SentAt    time.Time `json:"sent_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// HandoffRequest updates a recipient-only book handoff on PUT /presence/{sessionId}.
+// For "offer" and "cancelled", To is the recipient; for "accepted" and "declined",
+// To is the original sender being answered.
+type HandoffRequest struct {
+	ID     string     `json:"id"`
+	To     string     `json:"to"`
+	BookID *uuid.UUID `json:"book_id"`
+	Status string     `json:"status"`
+}
+
+func (h *HandoffRequest) valid(sender, state string, pose *Pose) bool {
+	if h == nil {
+		return true
+	}
+	if !validSessionID(h.ID) || h.To == "" || h.To == sender || len(h.To) > 160 ||
+		strings.TrimSpace(h.To) == "" || strings.IndexFunc(h.To, unicode.IsControl) >= 0 ||
+		h.BookID == nil || *h.BookID == uuid.Nil {
+		return false
+	}
+	switch h.Status {
+	case "offer":
+		return state == "browsing" && pose != nil && pose.Carrying && pose.BookID != nil && *pose.BookID == *h.BookID
+	case "accepted", "declined", "cancelled":
+		return true
+	default:
+		return false
+	}
+}
+
 type Radio struct {
 	HostUser  string    `json:"host_user,omitempty"`
 	HostVoice string    `json:"host_voice,omitempty"`
@@ -86,7 +132,10 @@ func validMessage(s string, state string) bool {
 	return state == "browsing" && strings.TrimSpace(s) != "" && utf8.RuneCountInString(s) <= 160 && strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
-var errChatLimited = errors.New("room chat cooldown")
+var (
+	errChatLimited        = errors.New("room chat cooldown")
+	errHandoffUnavailable = errors.New("book handoff unavailable")
+)
 
 type Entry struct {
 	Link         *VoiceLink `json:"link,omitempty"`
@@ -99,10 +148,11 @@ type Entry struct {
 }
 
 type Snapshot struct {
-	Radio           *Radio    `json:"radio,omitempty"`
-	ServerTime      time.Time `json:"server_time"`
-	LeaseTTLSeconds int       `json:"lease_ttl_seconds"`
-	Members         []Entry   `json:"members"`
+	Radio           *Radio        `json:"radio,omitempty"`
+	Handoffs        []BookHandoff `json:"handoffs,omitempty"`
+	ServerTime      time.Time     `json:"server_time"`
+	LeaseTTLSeconds int           `json:"lease_ttl_seconds"`
+	Members         []Entry       `json:"members"`
 }
 
 type routes struct {
@@ -133,6 +183,7 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 	rows, err := q.Query(ctx, `WITH active AS (
 		SELECT m.user_id, m.room_slot, l.state, l.pose,
             CASE WHEN (l.connections->$2::text->>'sent')::timestamptz > now()-interval '25 seconds'
+              AND l.connections->$2::text ? 'link'
               THEN l.connections->$2::text->'link' END AS private_link,
 			first_value(l.message) OVER bubble AS message,
 			first_value(l.message_at) OVER bubble AS sent,
@@ -178,8 +229,39 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 			radio.HostUser, radio.HostVoice = "", ""
 		}
 	}
+	// Only return book handoff envelopes addressed directly to the authenticated viewer
+	// from currently active members with live leases; hide offers for trashed/deleted books.
+	var handoffs []BookHandoff
+	if err := q.QueryRow(ctx, `SELECT COALESCE(jsonb_agg(h ORDER BY (h->>'sent_at')::timestamptz DESC), '[]'::jsonb)
+		FROM (
+			SELECT l.connections->('handoff:' || $2::text) AS h
+			FROM shelf.presence_leases l
+			JOIN shelf.members m ON m.space_id=l.space_id AND m.user_id=l.user_id
+			WHERE l.space_id=$1::uuid AND m.left_at IS NULL
+				AND l.membership_joined_at=m.joined_at AND l.expires_at>now()
+				AND l.connections ? ('handoff:' || $2::text)
+				AND l.connections->('handoff:' || $2::text)->>'to' = $2::text
+				AND l.connections->('handoff:' || $2::text)->>'status' IN ('offer','accepted','declined','cancelled')
+				AND (l.connections->('handoff:' || $2::text)->>'expires_at')::timestamptz > now()
+				AND (
+					l.connections->('handoff:' || $2::text)->>'status' <> 'offer'
+					OR EXISTS (
+						SELECT 1 FROM shelf.books b
+						WHERE b.id = (l.connections->('handoff:' || $2::text)->>'book_id')::uuid
+							AND b.space_id = $1::uuid
+							AND b.deleted_at IS NULL
+					)
+				)
+			ORDER BY (l.connections->('handoff:' || $2::text)->>'sent_at')::timestamptz DESC
+			LIMIT 16
+		) active_handoffs`, spaceID, viewer).Scan(&handoffs); err != nil {
+		return Snapshot{}, err
+	}
+	if len(handoffs) == 0 {
+		handoffs = nil
+	}
 	return Snapshot{
-		Radio: radio, ServerTime: serverNow.UTC(),
+		Radio: radio, Handoffs: handoffs, ServerTime: serverNow.UTC(),
 		LeaseTTLSeconds: LeaseTTLSeconds,
 		Members:         entries,
 	}, nil
@@ -221,6 +303,7 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 	var input struct {
 		Station string               `json:"station"`
 		Links   map[string]VoiceLink `json:"links"`
+		Handoff *HandoffRequest      `json:"handoff"`
 		Pose    *Pose                `json:"pose"`
 		Message *string              `json:"message"`
 		State   string               `json:"state"`
@@ -230,6 +313,7 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 		httpx.WriteError(w, req, err)
 		return
 	}
+	sub := auth.Subject(req.Context())
 	var invalid []string
 	remoteStop := false
 	if input.Station != "" {
@@ -245,11 +329,14 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 		invalid = append(invalid, "links")
 	}
 	for user, link := range input.Links {
-		if input.Pose == nil || !validSessionID(link.From) || link.From != input.Pose.Voice || !validSessionID(link.To) || !validSessionID(link.ID) ||
+		if strings.HasPrefix(user, handoffKeyPrefix) || input.Pose == nil || !validSessionID(link.From) || link.From != input.Pose.Voice || !validSessionID(link.To) || !validSessionID(link.ID) ||
 			len(user) > 160 || (link.Type != "offer" && link.Type != "answer") || !strings.HasPrefix(link.SDP, "v=0") || len(link.SDP) > 12000 {
 			invalid = append(invalid, "links")
 			break
 		}
+	}
+	if !input.Handoff.valid(sub, input.State, input.Pose) {
+		invalid = append(invalid, "handoff")
 	}
 	if !input.Pose.valid() {
 		invalid = append(invalid, "pose")
@@ -280,7 +367,6 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 		value := string(raw)
 		pose = &value
 	}
-	sub := auth.Subject(req.Context())
 	var snap Snapshot
 	err = r.database.Transaction(req.Context(), pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(ctx context.Context, tx pgx.Tx) error {
 		member, err := policy.RequireRoute(ctx, tx, spaceID, sub, req)
@@ -319,7 +405,13 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 			ON CONFLICT (space_id, user_id, session_id) DO UPDATE
 			SET membership_joined_at = EXCLUDED.membership_joined_at,
 				state = EXCLUDED.state, pose = EXCLUDED.pose,
-                connections=CASE WHEN EXCLUDED.pose->>'voice'=shelf.presence_leases.pose->>'voice' THEN shelf.presence_leases.connections END,
+                connections=CASE
+                    WHEN EXCLUDED.pose->>'voice' IS NOT DISTINCT FROM shelf.presence_leases.pose->>'voice'
+                        THEN shelf.presence_leases.connections
+                    ELSE (SELECT jsonb_object_agg(key, value)
+                        FROM jsonb_each(COALESCE(shelf.presence_leases.connections, '{}'::jsonb))
+                        WHERE key LIKE 'handoff:%' AND (value->>'expires_at')::timestamptz > now())
+                END,
 				message = CASE WHEN EXCLUDED.state='reading' THEN NULL
 					WHEN EXCLUDED.message IS NOT NULL THEN EXCLUDED.message
 					WHEN shelf.presence_leases.message_at>now()-interval '10 seconds' THEN shelf.presence_leases.message END,
@@ -334,7 +426,7 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 		if err != nil {
 			return err
 		}
-		if (input.Message != nil || input.Station != "" || len(input.Links) > 0) && tag.RowsAffected() == 0 {
+		if (input.Message != nil || input.Station != "" || len(input.Links) > 0 || input.Handoff != nil) && tag.RowsAffected() == 0 {
 			return &httpx.Error{
 				Status:  http.StatusConflict,
 				Code:    "stale_version",
@@ -376,8 +468,9 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 				return err
 			}
 			_, err = tx.Exec(ctx, `UPDATE shelf.presence_leases SET connections=
-                COALESCE((SELECT jsonb_object_agg(key,value) FROM jsonb_each(connections)
-                  WHERE (value->>'sent')::timestamptz > now()-interval '25 seconds'),'{}'::jsonb)
+                COALESCE((SELECT jsonb_object_agg(key,value) FROM jsonb_each(COALESCE(connections,'{}'::jsonb))
+                  WHERE (key LIKE 'handoff:%' AND (value->>'expires_at')::timestamptz > now())
+                     OR (key NOT LIKE 'handoff:%' AND value ? 'link' AND (value->>'sent')::timestamptz > now()-interval '25 seconds')),'{}'::jsonb)
                 || COALESCE((SELECT jsonb_object_agg(key,jsonb_build_object('link',value,'sent',now()))
                   FROM jsonb_each($4::jsonb)
                   WHERE EXISTS(SELECT 1 FROM shelf.presence_leases dest
@@ -387,6 +480,11 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
                     AND dest.pose->>'voice'=value->>'to')),'{}'::jsonb)
                 WHERE space_id=$1 AND user_id=$2 AND session_id=$3`, spaceID, sub, sessionID, string(raw))
 			if err != nil {
+				return err
+			}
+		}
+		if input.Handoff != nil {
+			if err := applyHandoff(ctx, tx, spaceID, sub, sessionID, input.Handoff); err != nil {
 				return err
 			}
 		}
@@ -410,11 +508,149 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 		httpx.WriteRateLimited(w, req, 3)
 		return
 	}
+	if errors.Is(err, errHandoffUnavailable) {
+		httpx.WriteError(w, req, &httpx.Error{
+			Status:  http.StatusConflict,
+			Code:    "handoff_unavailable",
+			Message: "That reader or book is no longer available.",
+		})
+		return
+	}
 	if err != nil {
 		httpx.WriteError(w, req, policy.Missing(err))
 		return
 	}
 	httpx.JSON(w, http.StatusOK, snap)
+}
+
+func applyHandoff(ctx context.Context, tx pgx.Tx, spaceID uuid.UUID, sub, sessionID string, h *HandoffRequest) error {
+	handoffKey := handoffKeyPrefix + h.To
+	peerKey := handoffKeyPrefix + sub
+	bookIDStr := h.BookID.String()
+	ttl := HandoffResultTTLSeconds
+
+	switch h.Status {
+	case "offer":
+		var available bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(
+			SELECT 1 FROM shelf.books b
+			WHERE b.id = $1::uuid AND b.space_id = $2::uuid AND b.deleted_at IS NULL
+		) AND EXISTS(
+			SELECT 1 FROM shelf.presence_leases dest
+			JOIN shelf.members m USING (space_id, user_id)
+			WHERE dest.space_id = $2::uuid AND dest.user_id = $3::text
+				AND dest.expires_at > now() AND dest.membership_joined_at = m.joined_at
+				AND m.left_at IS NULL
+		)`, *h.BookID, spaceID, h.To).Scan(&available); err != nil {
+			return err
+		}
+		if !available {
+			return errHandoffUnavailable
+		}
+		ttl = HandoffTTLSeconds
+
+	case "accepted", "declined":
+		if h.Status == "accepted" {
+			var bookActive bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(
+				SELECT 1 FROM shelf.books b
+				WHERE b.id = $1::uuid AND b.space_id = $2::uuid AND b.deleted_at IS NULL
+			)`, *h.BookID, spaceID).Scan(&bookActive); err != nil {
+				return err
+			}
+			if !bookActive {
+				return errHandoffUnavailable
+			}
+		}
+		tag, err := tx.Exec(ctx, `UPDATE shelf.presence_leases l
+			SET connections = NULLIF(l.connections - $4::text, '{}'::jsonb)
+			FROM shelf.members m
+			WHERE l.space_id = $1::uuid
+				AND l.user_id = $2::text
+				AND m.space_id = l.space_id
+				AND m.user_id = l.user_id
+				AND m.left_at IS NULL
+				AND l.membership_joined_at = m.joined_at
+				AND l.expires_at > now()
+				AND l.connections->$4::text->>'id' = $3::text
+				AND l.connections->$4::text->>'status' = 'offer'
+				AND l.connections->$4::text->>'book_id' = $5::text
+				AND (l.connections->$4::text->>'expires_at')::timestamptz > now()`,
+			spaceID, h.To, h.ID, peerKey, bookIDStr)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errHandoffUnavailable
+		}
+
+	case "cancelled":
+		tag, err := tx.Exec(ctx, `UPDATE shelf.presence_leases l
+			SET connections = NULLIF(l.connections - $4::text, '{}'::jsonb)
+			WHERE l.space_id = $1::uuid
+				AND l.user_id = $2::text
+				AND l.expires_at > now()
+				AND l.connections->$4::text->>'id' = $3::text
+				AND l.connections->$4::text->>'status' = 'offer'
+				AND l.connections->$4::text->>'book_id' = $5::text
+				AND (l.connections->$4::text->>'expires_at')::timestamptz > now()`,
+			spaceID, sub, h.ID, handoffKey, bookIDStr)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errHandoffUnavailable
+		}
+		var recipientLive bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(
+			SELECT 1 FROM shelf.presence_leases dest
+			JOIN shelf.members m USING (space_id, user_id)
+			WHERE dest.space_id = $1::uuid AND dest.user_id = $2::text
+				AND dest.expires_at > now() AND dest.membership_joined_at = m.joined_at
+				AND m.left_at IS NULL
+		)`, spaceID, h.To).Scan(&recipientLive); err != nil {
+			return err
+		}
+		if !recipientLive {
+			return nil
+		}
+	}
+
+	_, err := tx.Exec(ctx, `UPDATE shelf.presence_leases
+		SET connections =
+			COALESCE((
+				SELECT jsonb_object_agg(key, value)
+				FROM jsonb_each(COALESCE(connections, '{}'::jsonb))
+				WHERE key NOT LIKE 'handoff:%' AND value ? 'link'
+					AND (value->>'sent')::timestamptz > now() - interval '25 seconds'
+			), '{}'::jsonb)
+			|| COALESCE((
+				SELECT jsonb_object_agg(key, value)
+				FROM (
+					SELECT key, value
+					FROM jsonb_each(COALESCE(connections, '{}'::jsonb))
+					WHERE key LIKE 'handoff:%'
+						AND key <> $4::text
+						AND (value->>'expires_at')::timestamptz > now()
+					ORDER BY (value->>'sent_at')::timestamptz DESC
+					LIMIT $9::int
+				) kept
+			), '{}'::jsonb)
+			|| jsonb_build_object(
+				$4::text,
+				jsonb_build_object(
+					'id', $5::text,
+					'from', $2::text,
+					'to', $6::text,
+					'book_id', $7::text,
+					'status', $8::text,
+					'sent_at', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+					'expires_at', to_char((now() + make_interval(secs => $10::int)) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+				)
+			)
+		WHERE space_id = $1::uuid AND user_id = $2::text AND session_id = $3::text`,
+		spaceID, sub, sessionID, handoffKey, h.ID, h.To, bookIDStr, h.Status, maxHandoffsPerLease-1, ttl)
+	return err
 }
 
 func (r routes) release(w http.ResponseWriter, req *http.Request) {
