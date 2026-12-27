@@ -799,7 +799,7 @@ describe("useRoomPresence", () => {
       return {
         data: {
           server_time: "2026-12-26T00:00:00Z",
-          ttl_seconds: 45,
+          lease_ttl_seconds: 45,
           members: [
             {
               user_id: "u1",
@@ -815,7 +815,7 @@ describe("useRoomPresence", () => {
       response: new Response(null, { status: 204 }),
     } as never);
     vi.spyOn(api, "GET").mockResolvedValue({
-      data: { server_time: "2026-12-26T00:00:00Z", ttl_seconds: 45, members: [] },
+      data: { server_time: "2026-12-26T00:00:00Z", lease_ttl_seconds: 45, members: [] },
       response: new Response(null, { status: 200 }),
     } as never);
 

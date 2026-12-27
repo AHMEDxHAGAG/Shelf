@@ -265,6 +265,13 @@ export function useRoomPresence({
             if (!current() || !data) return false;
             lastPutAt = Date.now();
             leaseUntil = lastPutAt + data.lease_ttl_seconds * 1000;
+            // Only this tab's own successful PUT renews its right to transmit.
+            // GETs and snapshots broadcast by another tab do not renew this lease.
+            window.clearTimeout(leaseTimer);
+            setVoiceLeaseValid(true);
+            leaseTimer = window.setTimeout(() => {
+              if (current()) setVoiceLeaseValid(false);
+            }, data.lease_ttl_seconds * 1000);
             accept(data, true);
             return true;
           } catch (cause) {
@@ -317,13 +324,6 @@ export function useRoomPresence({
             });
             if (!current() || pollSeq !== seq || !data) return;
             pollFailures = 0;
-            // Only this tab's own successful PUT renews its right to transmit.
-            // GETs and snapshots broadcast by another tab do not renew this lease.
-            window.clearTimeout(leaseTimer);
-            setVoiceLeaseValid(true);
-            leaseTimer = window.setTimeout(() => {
-              if (current()) setVoiceLeaseValid(false);
-            }, data.lease_ttl_seconds * 1000);
             accept(data, true);
           } catch (cause) {
             if (!current() || terminal(cause)) return;
