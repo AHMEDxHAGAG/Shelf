@@ -1658,7 +1658,7 @@ export interface paths {
         get: operations["getEditionPdfAnnotations"];
         /**
          * Save personal private PDF annotations, highlights, and bookmarks
-         * @description Replaces the authenticated member's own private marks for the live PDF ID using optimistic versioning.
+         * @description Saves the member’s marks using optimistic versioning. By default the document is replaced. For partial updates only supplied pages are replaced, empty stroke lists remove pages and omitted bookmarks remain unchanged.
          */
         put: operations["putEditionPdfAnnotations"];
         post?: never;
@@ -2337,10 +2337,12 @@ export interface components {
             updated_at?: string;
         };
         PutPDFAnnotationsInput: {
+            /** @default false */
+            partial: boolean;
             /** Format: uuid */
             pdf_id: string;
             version: components["schemas"]["Version"];
-            bookmarks: components["schemas"]["PDFAnnotationBookmark"][];
+            bookmarks?: components["schemas"]["PDFAnnotationBookmark"][];
             pages: {
                 [key: string]: components["schemas"]["PDFAnnotationStroke"][];
             };
@@ -7174,6 +7176,8 @@ export interface operations {
                     /** Format: uuid */
                     pdf_id: string;
                     page: number;
+                    /** @description Only save if the last page still matches. Zero means no prior page. */
+                    previous_page?: number;
                 };
             };
         };
@@ -7189,6 +7193,7 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
             413: components["responses"]["TooLarge"];
             415: components["responses"]["UnsupportedMedia"];
             422: components["responses"]["InvalidInput"];
@@ -7253,7 +7258,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Saved personal annotations with incremented version. */
+            /** @description Saved annotations with incremented version. Partial writes return only submitted marks. GET returns the full document. */
             200: {
                 headers: {
                     [name: string]: unknown;

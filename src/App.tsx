@@ -23,6 +23,8 @@ import {
 } from "@/features/bookDetail/bookDetailCache";
 import { useCollections } from "@/features/collections/useCollections";
 import { clearInviteToken } from "@/features/invites/inviteStorage";
+import { watchReaderDrafts } from "@/features/pdfs/readerSync";
+import { forgetReaderDrafts } from "@/features/pdfs/readerDrafts";
 import { PdfUploadTray, pdfUploadManager } from "@/features/pdfs";
 import { useActivityUnread } from "@/features/activity/useActivityUnread";
 import { ShortcutsDialog, useGlobalShortcuts } from "@/features/shortcuts";
@@ -169,11 +171,16 @@ export default function App() {
     bookDetailCache.clear();
   }, [bookDetailCache, cache]);
 
+  useEffect(() => {
+    if (status === "authenticated" && profile && !isSigningOut) return watchReaderDrafts(profile.id);
+  }, [status, profile?.id, sessionGeneration, isSigningOut]);
+
   useEffect(() => onSessionInvalidated(() => {
+    if (profile) void forgetReaderDrafts(profile.id);
     cache.clear();
     bookDetailCache.clear();
     pdfUploadManager.abortAll();
-  }), [bookDetailCache, cache]);
+  }), [bookDetailCache, cache, profile?.id]);
 
   const joined = useCallback((space: Space) => {
     setJoinedSpace({ space, generation: sessionGeneration });
@@ -333,6 +340,7 @@ export default function App() {
           cache.clear();
           bookDetailCache.clear();
           pdfUploadManager.abortAll();
+          void forgetReaderDrafts(profile.id);
           setJoinedSpace(undefined);
           clearInviteToken();
           navigate(undefined, undefined, true);
@@ -342,6 +350,7 @@ export default function App() {
           cache.clear();
           bookDetailCache.clear();
           pdfUploadManager.abortAll();
+          void forgetReaderDrafts(profile.id);
           setJoinedSpace(undefined);
           clearInviteToken();
           navigate(undefined, undefined, true);

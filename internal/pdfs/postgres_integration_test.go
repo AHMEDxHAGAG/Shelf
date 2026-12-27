@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -426,6 +427,15 @@ func TestPostgresPersonalAnnotationsIsolationAndVersioning(t *testing.T) {
 	}
 	checkPositions(map[string]int{"owner": 19, "reader": 3})
 
+	// Replays are idempotent and never roll another device back.
+	for _, item := range []struct{ prior, target, code int }{{19, 20, 204}, {19, 20, 204}, {19, 8, 409}, {0, 8, 409}, {20, 19, 204}} {
+		rec := doReq(http.MethodPut, pdfPath+"/position", "owner", map[string]any{"pdf_id": pdf1.ID, "page": item.target, "previous_page": item.prior})
+		if rec.Code != item.code {
+			t.Fatalf("replay %+v: %d %s", item, rec.Code, rec.Body.String())
+		}
+	}
+	checkPositions(map[string]int{"owner": 19, "reader": 3})
+
 	// Owner initially gets empty annotations at version "0".
 	rec := doReq(http.MethodGet, annPath+"?pdf_id="+pdf1.ID.String(), "owner", nil)
 	if rec.Code != http.StatusOK {
@@ -524,6 +534,53 @@ func TestPostgresPersonalAnnotationsIsolationAndVersioning(t *testing.T) {
 		t.Fatalf("owner annotations mutated by reader: %+v", got)
 	}
 
+	// A partial save carries only changed pages. Empty lists erase that page,
+	// while omitted bookmarks and untouched pages survive the update.
+	patch := PutAnnotationsInput{PDFID: pdf1.ID.String(), Version: "1", Partial: true, Pages: map[string][]AnnotationStroke{"8": ownerSave.Pages["5"]}}
+	apply := func(patch PutAnnotationsInput, want int) {
+		t.Helper()
+		rec := doReq(http.MethodPut, annPath, "owner", patch)
+		if rec.Code != want {
+			t.Fatalf("partial save got %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+	apply(patch, 200)
+	apply(patch, 409)
+	patch.Version = "2"
+	patch.Pages = map[string][]AnnotationStroke{"5": {}}
+	apply(patch, 200)
+	merged, err := f.store.GetAnnotations(ctx, f.spaceID, f.bookID, f.editionID, pdf1.ID, "owner")
+	if err != nil || merged.Version != "3" || len(merged.Bookmarks) != 1 || len(merged.Pages) != 1 || len(merged.Pages["8"]) != 1 {
+		t.Fatalf("partial erase: %+v, %v", merged, err)
+	}
+	patch.Version = "3"
+	patch.Pages = nil
+	patch.Bookmarks = []AnnotationBookmark{}
+	apply(patch, 200)
+	merged, err = f.store.GetAnnotations(ctx, f.spaceID, f.bookID, f.editionID, pdf1.ID, "owner")
+	if err != nil || len(merged.Bookmarks) != 0 || len(merged.Pages["8"]) != 1 {
+		t.Fatalf("partial bookmark clear: %+v, %v", merged, err)
+	}
+
+	// Two valid individual requests must not bypass the merged document budget.
+	lines := make([]AnnotationStroke, 60)
+	for i := range lines {
+		lines[i] = ownerSave.Pages["5"][0]
+		lines[i].ID = "ink-" + strconv.Itoa(i)
+		for range MaxPointsPerStroke - len(lines[i].Points) {
+			lines[i].Points = append(lines[i].Points, [2]float64{0.1, 0.2})
+		}
+	}
+	patch.Version = "4"
+	patch.Pages = map[string][]AnnotationStroke{"21": lines}
+	apply(patch, 200)
+	patch.Version = "5"
+	patch.Pages = map[string][]AnnotationStroke{"22": lines}
+	apply(patch, 422)
+	merged, err = f.store.GetAnnotations(ctx, f.spaceID, f.bookID, f.editionID, pdf1.ID, "owner")
+	if err != nil || merged.Version != "5" || len(merged.Pages["21"]) != 60 || len(merged.Pages["22"]) != 0 {
+		t.Fatalf("oversize patch did not roll back, version %s, error %v", merged.Version, err)
+	}
 	// Outsider is denied GET and PUT.
 	if rec := doReq(http.MethodGet, annPath, "outsider", nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("outsider GET got %d, want 404", rec.Code)

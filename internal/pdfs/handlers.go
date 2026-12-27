@@ -416,8 +416,9 @@ func (h *Handler) HandlePosition(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		PDFID string `json:"pdf_id"`
-		Page  int    `json:"page"`
+		PDFID    string `json:"pdf_id"`
+		Page     int    `json:"page"`
+		Previous *int   `json:"previous_page"`
 	}
 	if err := httpx.DecodeJSONLimit(w, r, &input, maxJSONBodyBytes); err != nil {
 		httpx.WriteError(w, r, err)
@@ -428,7 +429,7 @@ func (h *Handler) HandlePosition(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.Invalid("pdf_id"))
 		return
 	}
-	if err := h.store.SavePosition(r.Context(), space, book, edition, id, auth.Subject(r.Context()), input.Page); err != nil {
+	if err := h.store.SavePosition(r.Context(), space, book, edition, id, auth.Subject(r.Context()), input.Page, input.Previous); err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}

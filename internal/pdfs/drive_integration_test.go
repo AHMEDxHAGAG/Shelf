@@ -112,7 +112,7 @@ func TestDriveMigrationMemberUploadAndRevocation(t *testing.T) {
 	check(err)
 	pdf, err := f.store.CommitUpload(ctx, a, "old", 120, 0)
 	check(err)
-	check(f.store.SavePosition(ctx, f.spaceID, f.bookID, f.editionID, pdf.ID, "reader", 34))
+	check(f.store.SavePosition(ctx, f.spaceID, f.bookID, f.editionID, pdf.ID, "reader", 34, nil))
 	d.requireDrive = true
 	req := setPathIDs(httptest.NewRequest("POST", "/pdf/upload-intent", nil), f.spaceID, f.bookID, f.editionID)
 	rec := httptest.NewRecorder()

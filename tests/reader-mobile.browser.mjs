@@ -100,3 +100,13 @@ test("Drive bytes survive PDF.js worker transfer and annotated export", { timeou
     assert.equal(result.pages, 1);
   } finally { await server.stop(); }
 });
+
+test("IndexedDB restores pending ink after reload and flushes only the edited page", { timeout: 90_000 }, async () => {
+  const server = await startVite();
+  try {
+    const result = browserResult(await renderBrowser({
+      url: server.url + "/tests/fixtures/reader-recovery.html", width: 360, height: 740,
+    }));
+    assert.deepEqual(result, { pages: ["2", "5"], sent: ["5"], version: "1", pending: 0 });
+  } finally { await server.stop(); }
+});

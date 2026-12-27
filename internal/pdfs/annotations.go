@@ -1,6 +1,7 @@
 package pdfs
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -57,6 +58,7 @@ type PDFAnnotations struct {
 }
 
 type PutAnnotationsInput struct {
+	Partial   bool                          `json:"partial,omitempty"`
 	PDFID     string                        `json:"pdf_id"`
 	Version   string                        `json:"version"`
 	Bookmarks []AnnotationBookmark          `json:"bookmarks"`
@@ -400,13 +402,49 @@ func (s *pgStore) SaveAnnotations(ctx context.Context, spaceID, bookID, editionI
 				return err
 			}
 		} else {
+			// Omitted pages survive a partial update. Empty arrays erase pages.
+			// Merge in Postgres so unchanged ink never travels over the connection.
+			removed := []string{}
+			for k, strokes := range input.Pages {
+				if len(strokes) == 0 {
+					removed = append(removed, k)
+				}
+			}
+			var pageTotal, strokeTotal, byteTotal int
 			err = tx.QueryRow(ctx, `
 				UPDATE shelf.pdf_annotations
-				SET version = version + 1, bookmarks = $3::jsonb, pages = $4::jsonb, updated_at = now()
-				WHERE pdf_id = $1 AND user_id = $2 AND version = $5
-				RETURNING version, updated_at`,
-				livePDFID, sub, string(bookmarksJSON), string(pagesJSON), norm.Version).
-				Scan(&savedVersion, &updatedAt)
+				SET version=version+1,
+				    bookmarks=CASE WHEN $6 THEN bookmarks ELSE $3::jsonb END,
+				    pages=CASE WHEN $7 THEN (pages - $8::text[]) || $4::jsonb ELSE $4::jsonb END,
+				    updated_at=now()
+				WHERE pdf_id=$1 AND user_id=$2 AND version=$5
+				RETURNING version,updated_at,
+				  (SELECT count(*) FROM jsonb_object_keys(pages)),
+				  (SELECT coalesce(sum(jsonb_array_length(value)),0) FROM jsonb_each(pages)),
+				  octet_length(pages::text)+octet_length(bookmarks::text)`,
+				livePDFID, sub, string(bookmarksJSON), string(pagesJSON), norm.Version,
+				input.Partial && input.Bookmarks == nil, input.Partial, removed).
+				Scan(&savedVersion, &updatedAt, &pageTotal, &strokeTotal, &byteTotal)
+			if err == nil && input.Partial {
+				if pageTotal > MaxAnnotatedPages || strokeTotal > MaxTotalStrokesPerPDF {
+					return httpx.Invalid("pages")
+				}
+				// JSONB adds whitespace. Only fetch and compact a document near the size limit.
+				if byteTotal > MaxAnnotationBodyBytes {
+					var raw []byte
+					if err := tx.QueryRow(ctx, `SELECT jsonb_build_object('pages',pages,'bookmarks',bookmarks)
+				  FROM shelf.pdf_annotations WHERE pdf_id=$1 AND user_id=$2`, livePDFID, sub).Scan(&raw); err != nil {
+						return err
+					}
+					var compact bytes.Buffer
+					if err := json.Compact(&compact, raw); err != nil {
+						return err
+					}
+					if compact.Len() > MaxAnnotationBodyBytes {
+						return httpx.Invalid("pages")
+					}
+				}
+			}
 			if errors.Is(err, pgx.ErrNoRows) {
 				var currentVersion int64
 				qErr := tx.QueryRow(ctx, `

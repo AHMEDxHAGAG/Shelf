@@ -3646,9 +3646,16 @@ paths:
               properties:
                 pdf_id: { type: string, format: uuid }
                 page: { type: integer, minimum: 1, maximum: 100000 }
+                previous_page:
+                  type: integer
+                  minimum: 0
+                  maximum: 100000
+                  description: Only save if the last page still matches. Zero means no prior page.
       responses:
         '204':
           description: Position saved.
+        '409':
+          $ref: '#/components/responses/StaleVersion'
         '400':
           $ref: '#/components/responses/Malformed'
         '401':
@@ -3712,7 +3719,7 @@ paths:
       summary: Save personal private PDF annotations, highlights, and bookmarks
       operationId: putEditionPdfAnnotations
       x-shelf-permission: M
-      description: Replaces the authenticated member's own private marks for the live PDF ID using optimistic versioning.
+      description: Saves the member’s marks using optimistic versioning. By default the document is replaced. For partial updates only supplied pages are replaced, empty stroke lists remove pages and omitted bookmarks remain unchanged.
       requestBody:
         required: true
         content:
@@ -3721,7 +3728,7 @@ paths:
               $ref: '#/components/schemas/PutPDFAnnotationsInput'
       responses:
         '200':
-          description: Saved personal annotations with incremented version.
+          description: Saved annotations with incremented version. Partial writes return only submitted marks. GET returns the full document.
           content:
             application/json:
               schema:
@@ -6069,8 +6076,9 @@ components:
     PutPDFAnnotationsInput:
       type: object
       additionalProperties: false
-      required: [pdf_id, version, bookmarks, pages]
+      required: [pdf_id, version, pages]
       properties:
+        partial: { type: boolean, default: false }
         pdf_id:
           type: string
           format: uuid
