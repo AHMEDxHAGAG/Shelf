@@ -93,6 +93,9 @@ const LazyCoverPicker = lazy(() =>
 const LazyCatalogTransferDialog = lazy(() =>
   import("@/features/catalogTransfer/CatalogTransferDialog").then((m) => ({ default: m.CatalogTransferDialog })),
 );
+const LazyBulkPdfImportDialog = lazy(() =>
+  import("@/features/bulkPdfImport/BulkPdfImportDialog").then((m) => ({ default: m.BulkPdfImportDialog })),
+);
 const LazyStudyPanel = lazy(() =>
   import("@/features/study/StudyPanel").then((m) => ({ default: m.StudyPanel })),
 );
@@ -876,7 +879,7 @@ function SpaceWorkspace({
   useEffect(() => {
     if (selectedBookId) return;
     if (
-      (routePanel === "add" && !flags.can_add_books) ||
+      ((routePanel === "add" || routePanel === "bulk-pdfs") && !flags.can_add_books) ||
       (routePanel === "invites" && !canSeeInvites) ||
       (routePanel === "trash" && !flags.can_delete_books) ||
       (routePanel === "transfer" && !canTransferCatalog) ||
@@ -1164,6 +1167,7 @@ function SpaceWorkspace({
               setRestoreCandidate(candidate);
               openRoutePanel("trash", true);
             } : undefined}
+            onOpenBulkPdfImport={flags.can_add_books ? () => openRoutePanel("bulk-pdfs", true) : undefined}
             renderSearchStep={({ onSelectPrefill, onSwitchToManual }) => (
               <Suspense fallback={<LoadingState compact label="Loading search..." />}>
                 <LazyBookSearchPanel initialQuery={query} spaceId={space.id} onSelectPrefill={onSelectPrefill} onManualEntry={onSwitchToManual} />
@@ -1352,6 +1356,28 @@ function SpaceWorkspace({
             onImported={() => {
               invalidate();
             }}
+            onOpenBulkPdfImport={flags.can_add_books ? () => openRoutePanel("bulk-pdfs", true) : undefined}
+          />
+        </Suspense>
+      )}
+      {!selectedBookId && panel === "bulk-pdfs" && flags.can_add_books && (
+        <Suspense fallback={null}>
+          <LazyBulkPdfImportDialog
+            open
+            spaceId={space.id}
+            spaceName={space.name}
+            currentUserId={profile.id}
+            canAddBooks={flags.can_add_books}
+            canEditBooks={flags.can_edit_books}
+            canDeleteBooks={flags.can_delete_books}
+            canTrackProgress={flags.can_track_progress}
+            returnFocusRef={heading}
+            onClose={() => closePanel()}
+            onImported={() => {
+              invalidate();
+              void trashCount.refresh();
+            }}
+            onOpenTrash={flags.can_delete_books ? () => openRoutePanel("trash", true) : undefined}
           />
         </Suspense>
       )}
@@ -1448,6 +1474,7 @@ function SpaceWorkspace({
           onOpenStudy={() => openRoutePanel("study-timer")}
           onOpenCollections={() => openRoutePanel("collections")}
           onOpenTransfer={() => openRoutePanel("transfer")}
+          onOpenBulkPdfImport={flags.can_add_books ? () => openRoutePanel("bulk-pdfs") : undefined}
           onOpenRename={() => openRoutePanel("rename")}
           onOpenDeleteSpace={() => openRoutePanel("delete-space")}
           onOpenShortcuts={() => setShortcutsOpen(true)}

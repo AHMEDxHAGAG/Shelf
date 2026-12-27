@@ -1,7 +1,23 @@
 import { useSyncExternalStore } from "react";
-import { uploadEditionPdf, type EditionPDF } from "./api";
+import { ApiError } from "@/api/client";
+import { uploadEditionPdf, type EditionPDF, type PdfUploadStage } from "./api";
 
 export type PdfUploadStatus = "uploading" | "completed" | "error";
+
+export function parseRetryAfterSeconds(response: Response | null | undefined): number | null {
+  const raw = response?.headers?.get("Retry-After")?.trim();
+  if (!raw) return null;
+  if (/^\d+$/.test(raw)) {
+    const secs = Number(raw);
+    return Number.isFinite(secs) && secs > 0 ? Math.min(secs, 300) : null;
+  }
+  const parsedDate = Date.parse(raw);
+  if (Number.isFinite(parsedDate)) {
+    const deltaSecs = Math.ceil((parsedDate - Date.now()) / 1000);
+    return deltaSecs > 0 ? Math.min(deltaSecs, 300) : null;
+  }
+  return null;
+}
 
 export interface PdfUploadJob {
   id: string;
@@ -13,7 +29,10 @@ export interface PdfUploadJob {
   bookTitle: string;
   filename: string;
   status: PdfUploadStatus;
+  stage?: PdfUploadStage;
   error: string | null;
+  errorCode?: string | null;
+  retryAfterSeconds?: number | null;
   pdf: EditionPDF | null;
   startedAt: number;
   finishedAt: number | null;
@@ -26,6 +45,15 @@ export function pdfUploadKey(spaceId: string, bookId: string, editionId: string)
   return `${spaceId}:${bookId}:${editionId}`;
 }
 
+export interface PdfUploadResult {
+  pdf: EditionPDF | null;
+  aborted: boolean;
+  error: string | null;
+  errorCode: string | null;
+  errorStatus: number | null;
+  retryAfterSeconds: number | null;
+}
+
 export interface StartPdfUploadInput {
   userId: string;
   spaceId: string;
@@ -36,6 +64,8 @@ export interface StartPdfUploadInput {
   legalAttestation: boolean;
   pageCount: number;
   printedPageOffset?: number;
+  signal?: AbortSignal;
+  onStage?: (stage: PdfUploadStage) => void;
 }
 
 class PdfUploadManager {
@@ -96,18 +126,49 @@ class PdfUploadManager {
   }
 
   startUpload(input: StartPdfUploadInput): Promise<EditionPDF | null> {
+    return this.startUploadDetailed(input).then((result) => result.pdf);
+  }
+
+  startUploadDetailed(input: StartPdfUploadInput): Promise<PdfUploadResult> {
     const key = pdfUploadKey(input.spaceId, input.bookId, input.editionId);
     const existing = this.jobs.get(key);
     if (existing?.status === "uploading") {
-      return Promise.resolve(null);
+      return Promise.resolve({
+        pdf: null,
+        aborted: false,
+        error: null,
+        errorCode: null,
+        errorStatus: null,
+        retryAfterSeconds: null,
+      });
     }
 
     this.clearDismissTimer(key);
     const id = `pdf-upload-${this.nextId++}`;
     const controller = new AbortController();
     this.controllers.set(key, controller);
+    const onExternalAbort = () => {
+      this.cancelUpload(key);
+    };
+    if (input.signal) {
+      if (input.signal.aborted) {
+        this.controllers.delete(key);
+        return Promise.resolve({
+          pdf: null,
+          aborted: true,
+          error: null,
+          errorCode: null,
+          errorStatus: null,
+          retryAfterSeconds: null,
+        });
+      }
+      input.signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+    const detachExternalAbort = () => {
+      input.signal?.removeEventListener("abort", onExternalAbort);
+    };
 
-    const job: PdfUploadJob = {
+    let currentJob: PdfUploadJob = {
       id,
       key,
       userId: input.userId,
@@ -117,13 +178,17 @@ class PdfUploadManager {
       bookTitle: input.bookTitle,
       filename: input.file.name.trim() || "document.pdf",
       status: "uploading",
+      stage: "validating",
       error: null,
+      errorCode: null,
+      retryAfterSeconds: null,
       pdf: null,
       startedAt: Date.now(),
       finishedAt: null,
     };
-    this.jobs.set(key, job);
+    this.jobs.set(key, currentJob);
     this.emit();
+    input.onStage?.("validating");
 
     return uploadEditionPdf({
       spaceId: input.spaceId,
@@ -134,37 +199,84 @@ class PdfUploadManager {
       pageCount: input.pageCount,
       printedPageOffset: input.printedPageOffset,
       signal: controller.signal,
+      onStage: (stage) => {
+        if (controller.signal.aborted || this.jobs.get(key)?.id !== id) return;
+        currentJob = { ...currentJob, stage };
+        this.jobs.set(key, currentJob);
+        this.emit();
+        input.onStage?.(stage);
+      },
     })
       .then((uploaded) => {
+        detachExternalAbort();
         if (controller.signal.aborted || this.jobs.get(key)?.id !== id) {
-          return null;
+          return {
+            pdf: null,
+            aborted: true,
+            error: null,
+            errorCode: null,
+            errorStatus: null,
+            retryAfterSeconds: null,
+          };
         }
         this.controllers.delete(key);
         this.jobs.set(key, {
-          ...job,
+          ...currentJob,
           status: "completed",
+          stage: undefined,
           pdf: uploaded,
           error: null,
+          errorCode: null,
+          retryAfterSeconds: null,
           finishedAt: Date.now(),
         });
         this.scheduleAutoDismiss(key, id);
         this.emit();
-        return uploaded;
+        return {
+          pdf: uploaded,
+          aborted: false,
+          error: null,
+          errorCode: null,
+          errorStatus: null,
+          retryAfterSeconds: null,
+        };
       })
       .catch((cause: unknown) => {
+        detachExternalAbort();
         if (controller.signal.aborted || this.jobs.get(key)?.id !== id) {
-          return null;
+          return {
+            pdf: null,
+            aborted: true,
+            error: null,
+            errorCode: null,
+            errorStatus: null,
+            retryAfterSeconds: null,
+          };
         }
         this.controllers.delete(key);
+        const errorMessage = cause instanceof Error ? cause.message : "Could not upload private PDF.";
+        const errorCode = cause instanceof ApiError ? cause.code : null;
+        const errorStatus = cause instanceof ApiError ? cause.status : null;
+        const retryAfterSeconds = cause instanceof ApiError ? parseRetryAfterSeconds(cause.response) : null;
         this.jobs.set(key, {
-          ...job,
+          ...currentJob,
           status: "error",
+          stage: undefined,
           pdf: null,
-          error: cause instanceof Error ? cause.message : "Could not upload private PDF.",
+          error: errorMessage,
+          errorCode,
+          retryAfterSeconds,
           finishedAt: Date.now(),
         });
         this.emit();
-        return null;
+        return {
+          pdf: null,
+          aborted: false,
+          error: errorMessage,
+          errorCode,
+          errorStatus,
+          retryAfterSeconds,
+        };
       });
   }
 

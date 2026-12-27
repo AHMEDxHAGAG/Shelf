@@ -3,9 +3,11 @@ export { PdfUploadTray, type PdfUploadTrayProps } from "./PdfUploadTray";
 export {
   pdfUploadKey,
   pdfUploadManager,
+  parseRetryAfterSeconds,
   useEditionPdfUpload,
   usePdfUploads,
   type PdfUploadJob,
+  type PdfUploadResult,
   type PdfUploadStatus,
   type StartPdfUploadInput,
 } from "./uploadManager";
@@ -22,4 +24,5 @@ export {
   uploadEditionPdf,
   validatePdfFile,
   type EditionPDF,
+  type PdfUploadStage,
 } from "./api";

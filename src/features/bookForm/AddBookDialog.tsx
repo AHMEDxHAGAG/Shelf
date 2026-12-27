@@ -62,6 +62,7 @@ export interface AddBookDialogProps {
   renderSearchStep?: (helpers: AddBookSearchStepHelpers) => ReactNode;
   renderCoverPicker?: (helpers: AddBookCoverPickerHelpers) => ReactNode;
   initialMode?: "search" | "manual";
+  onOpenBulkPdfImport?: () => void;
 }
 
 type ConflictState =
@@ -130,6 +131,7 @@ export function AddBookDialog({
   renderSearchStep,
   renderCoverPicker,
   initialMode,
+  onOpenBulkPdfImport,
 }: AddBookDialogProps) {
   const defaultMode: "search" | "manual" =
     renderSearchStep ? (initialMode ?? "search") : "manual";
@@ -485,6 +487,19 @@ export function AddBookDialog({
       dismissible={!submitting && !pendingEditionBookId}
     >
       <div className="space-y-5">
+        {onOpenBulkPdfImport && currentUserId && canAddBooks && !submitting && !pendingEditionBookId ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line/80 bg-canvas/45 px-3.5 py-2 text-xs text-muted">
+            <span>Have several private PDFs to add at once?</span>
+            <button
+              type="button"
+              onClick={onOpenBulkPdfImport}
+              className="font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              Bulk import PDFs
+            </button>
+          </div>
+        ) : null}
+
         {error ? <ErrorBanner message={error} onDismiss={() => setError(null)} /> : null}
 
         {conflict ? (
