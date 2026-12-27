@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.0
+
+- Choose a space from the home catalog before loading the 3D room. Cards show books, members, role and the most recently visited space on this device.
+- Create a space or review an invite link from home. Existing links still open directly.
+- Improve touch targets, keyboard focus, reduced motion and 2D handwriting samples on mobile and tablet.
+- Add regression checks for seated book switching and large private notebooks. Document how bulk PDF storage works with Drive.
+
+No database migration is required.
+
 ## 0.11.0
 
 - Reopen a verified Drive PDF in the same signed-in tab without another download. Shelf still checks your access. Up to six PDFs fit in a 96 MiB memory budget.

@@ -634,6 +634,7 @@ describe("useTrashCount (#48 Manage badge)", () => {
 
 describe("Manage menu trash badge (#48)", () => {
   it("badges the entire-trash total_count and opens trash with attribution", async () => {
+  window.history.replaceState(null, "", "/spaces/s1");
     vi.stubGlobal("CSS", { supports: () => true });
     const profile = { id: "u1", display_name: "Ada Lovelace", avatar_url: null };
     const token = tokenFor("u1");

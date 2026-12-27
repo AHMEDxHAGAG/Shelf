@@ -67,3 +67,12 @@
   .reader-rail button, .reader-rail input[type=text] { height: 30px; }
   .reader-total { margin: 1px 0; }
 }
+@media (any-pointer: coarse), (max-width:820px) {
+  .reader-rail { width:48px; padding-inline:1px; }
+  .reader-rail input[type=range] { min-width:44px; }
+  .reader-rail button, .reader-rail input[type=text] { min-height:44px; }
+}
+@media (max-height: 370px) {
+  .reader-rail { max-height:100%; overflow-y:auto; overscroll-behavior:contain; }
+  .reader-rail input[type=range] { min-height:54px; }
+}

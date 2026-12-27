@@ -86,5 +86,8 @@ try {
   const notesFit = board.width === innerWidth && board.top >= closedHeight && board.bottom <= innerHeight;
   button("Close private notes").click();
   await pause(60);
-  parent.postMessage({ notesFit, studyFits, audioFits, shelfFits, rails, viewport: innerWidth, closedHeight, openHeight, closed, overflow, scrollWidth: document.documentElement.scrollWidth }, location.origin);
+  button("Switch book").click(); await pause(60);
+  document.querySelector<HTMLButtonElement>(".desk-results button:not(:disabled)")!.click();
+  for (let i=0; i<60 && !document.body.dataset.picked; i++) await pause(50);
+  parent.postMessage({ picked: document.body.dataset.picked, notesFit, studyFits, audioFits, shelfFits, rails, viewport: innerWidth, closedHeight, openHeight, closed, overflow, scrollWidth: document.documentElement.scrollWidth }, location.origin);
 } catch (error) { parent.postMessage({ error: String(error) }, location.origin); }

@@ -46,3 +46,11 @@ In **Members**, choose **Transfer ownership**, select the recipient and decide w
 For a connected space, the recipient opens **Members** and chooses **Accept and connect Drive** using a different Drive account. The request expires after 24 hours. Shelf streams one PDF per step, checks the destination folder, ownership, type, size, digest and PDF header, then changes the storage references and sole owner together. Reading continues through the original connection during the copy. Pause new uploads near completion. For a network interruption, reopen **Members** to resume. If membership changes, cancel and reissue the request.
 
 Original files stay in the previous owner’s Drive. Copies already made remain in the recipient’s Drive even on cancellation. Shelf removes legacy viewer grants it managed before switching accounts. Neither Drive refresh token is sent to the other person.
+
+## Bulk import storage decision
+
+Bulk import uses the same private upload path as a single book. Each PDF is linked to a space, book and edition, with individual progress and retry. In connected spaces, files go to the creator’s Drive. The reader checks membership on each request. Uploads never require a publicly readable file. Existing legacy storage remains available for installations that enable it.
+
+Keep Drive as the primary storage provider. Cloudinary would require a second set of access rules, authenticated delivery and centralized storage and bandwidth billing. For example, 100 spaces holding 20 PDFs of 8 MiB each require about 15.6 GiB of storage. Ten full reads per PDF each month would deliver about 156 GiB before caching. Drive distributes the storage across creators. Shelf still bears server traffic for downloads and transfers. Reconsider a second provider if there is a funded budget or evidence that Drive availability is limiting adoption.
+
+For a budgeting example using [Cloudinary’s credit rules](https://cloudinary.com/documentation/billing_and_plans), assume 1 credit per GB stored and 1 per GB delivered. In decimal units the example above uses 16.78 GB stored plus 167.77 GB delivered, about 185 credits before transformations, backups or retries. Confirm the actual plan and raw PDF delivery terms before estimating cost.

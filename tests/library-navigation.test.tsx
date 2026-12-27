@@ -202,6 +202,10 @@ describe("Library navigation", () => {
     localStorage.setItem("shelf.view", value);
     stubAppFetch(sharedBooks);
     render(<AuthProvider><App /></AuthProvider>);
+    const entry = await screen.findByRole("link", {name:/First Shelf/});
+    expect(screen.queryByRole("button", { name: "Find a book" })).toBeNull();
+    expect(screen.getByRole("link", {name:/Second Shelf/}).getAttribute("href")).toBe("/spaces/s2");
+    fireEvent.click(entry);
     const find = await screen.findByRole("button", { name: "Find a book" });
     fireEvent.keyDown(document.body, { key: "v" });
     expect(screen.queryByRole("button", { name: /Index view/ })).toBeNull();
