@@ -1,3 +1,4 @@
+import { PdfPositions } from "./PdfPositions";
 import { ConfirmDelete } from "@/ui/ConfirmDelete";
 import { ReaderDeskContext } from "../library/deskTransition";
 import { lazy, Suspense, useContext, useEffect, useId, useRef, useState, type FormEvent } from "react";
@@ -8,6 +9,7 @@ import { Button } from "@/ui";
 import {
   deleteEditionPdf,
   getEditionPdf,
+  savePdfPosition,
   inspectPdfPageCount,
   type Edition,
   type EditionPDF,
@@ -246,7 +248,8 @@ export function PrivatePdfPanel({
     return null;
   }
 
-  const resumePage = initialPage && initialPage > 1 ? initialPage : null;
+  const lastPage = pdf?.positions?.find(p => p.user_id === currentUserId)?.page;
+  const resumePage = lastPage ?? (initialPage && initialPage > 1 ? initialPage : null);
 
   return (
     <section className="mt-4" aria-label="Private Space PDF">
@@ -261,6 +264,8 @@ export function PrivatePdfPanel({
             <span>{resumePage ? `Continue reading · p. ${resumePage}` : "Read PDF"}</span>
           </Button>
 
+          <p className="text-xs text-muted">Your last PDF page is visible to members of this space.</p>
+          <PdfPositions pdf={pdf} spaceId={spaceId} bookId={bookId} userId={currentUserId} />
           <div className="space-y-1 px-0.5 text-[11px] leading-snug text-muted">
             <div className="flex items-center gap-1.5 min-w-0">
               <Lock className="h-3 w-3 shrink-0 text-muted/80" aria-hidden="true" />
@@ -422,6 +427,14 @@ export function PrivatePdfPanel({
             currentUserId={currentUserId}
             canEditBooks={canEditBooks}
             initialPage={initialPage}
+            lastPdfPage={lastPage}
+            onSavePosition={currentUserId ? async page => {
+              await savePdfPosition(spaceId, bookId, editionId, pdf.id, page);
+              setPdf(previous => previous?.id === pdf.id ? {
+                ...previous, positions: [{ user_id: currentUserId, page },
+                  ...(previous.positions ?? []).filter(p => p.user_id !== currentUserId)],
+              } : previous);
+            } : undefined}
             onSyncPage={onSyncPage}
             onEditionUpdated={onEditionUpdated}
             onReaderActiveChange={onReaderActiveChange}

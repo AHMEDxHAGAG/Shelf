@@ -290,3 +290,14 @@ export async function replaceEditionChapters(params: {
   }
   return data;
 }
+
+export async function savePdfPosition(
+  spaceId: string, bookId: string, editionId: string, pdfId: string, page: number,
+): Promise<void> {
+  await api.PUT("/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/position", {
+    params: { path: { spaceId, bookId, editionId } },
+    body: { pdf_id: pdfId, page },
+    keepalive: true,
+    signal: AbortSignal.timeout(8000),
+  });
+}

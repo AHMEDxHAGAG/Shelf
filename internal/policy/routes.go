@@ -124,6 +124,7 @@ var routeRules = map[string]routeRule{
 	"GET " + edition + "/pdf/content":                     {"M", Membership},
 	"DELETE " + edition + "/pdf":                          {"(M & uploader) | E | D | O", Membership},
 	"GET " + edition + "/pdf/annotations":                 {"M", Membership},
+	"PUT " + edition + "/pdf/position":                    {"M", Membership},
 	"PUT " + edition + "/pdf/annotations":                 {"M", Membership},
 	"POST /api/auth/sign-in/social":                       {"public", NoMembership},
 	"GET /api/auth/get-session":                           {"public", NoMembership},

@@ -82,6 +82,7 @@ func pdfIntegrationDB(t *testing.T) pdfTestFixture {
 		"0009_page_tracking",
 		"0010_pdf_annotations",
 		"0018_live_library_presence",
+		"0029_pdf_positions",
 	}
 	for _, version := range versions {
 		execSQL(version + ".up.sql")
@@ -96,10 +97,12 @@ func pdfIntegrationDB(t *testing.T) pdfTestFixture {
 	})
 
 	// Rehearse 0010 and 0007 down -> up on the live database before seeding rows.
+	execSQL("0029_pdf_positions.down.sql")
 	execSQL("0010_pdf_annotations.down.sql")
 	execSQL("0007_edition_pdfs.down.sql")
 	execSQL("0007_edition_pdfs.up.sql")
 	execSQL("0010_pdf_annotations.up.sql")
+	execSQL("0029_pdf_positions.up.sql")
 
 	spaceID := uuid.New()
 	bookID := uuid.New()
@@ -391,6 +394,35 @@ func TestPostgresPersonalAnnotationsIsolationAndVersioning(t *testing.T) {
 		return rec
 	}
 
+	pdfPath := strings.TrimSuffix(annPath, "/annotations")
+	save := func(user string, page int, want int) {
+		t.Helper()
+		rec := doReq(http.MethodPut, pdfPath+"/position", user, map[string]any{"pdf_id": pdf1.ID, "page": page})
+		if rec.Code != want {
+			t.Fatalf("position %s %d: got %d, want %d: %s", user, page, rec.Code, want, rec.Body.String())
+		}
+	}
+	save("owner", 19, 204)
+	save("reader", 34, 204)
+	save("reader", 3, 204)
+	save("reader", 41, 422)
+	save("reader", 0, 422)
+	save("outsider", 2, 404)
+	checkPositions := func(expected map[string]int) {
+		t.Helper()
+		rec := doReq(http.MethodGet, pdfPath, "owner", nil)
+		var metadata EditionPDF
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &metadata) != nil || len(metadata.Positions) != len(expected) {
+			t.Fatalf("metadata: %d %s", rec.Code, rec.Body.String())
+		}
+		for _, pos := range metadata.Positions {
+			if expected[pos.UserID] != pos.Page {
+				t.Fatalf("unexpected position %+v", pos)
+			}
+		}
+	}
+	checkPositions(map[string]int{"owner": 19, "reader": 3})
+
 	// Owner initially gets empty annotations at version "0".
 	rec := doReq(http.MethodGet, annPath+"?pdf_id="+pdf1.ID.String(), "owner", nil)
 	if rec.Code != http.StatusOK {
@@ -508,6 +540,9 @@ func TestPostgresPersonalAnnotationsIsolationAndVersioning(t *testing.T) {
 		t.Fatalf("revoked reader PUT got %d, want 404", rec.Code)
 	}
 
+	save("reader", 5, 404)
+	checkPositions(map[string]int{"owner": 19})
+
 	// Out-of-bounds page fails validation with 422.
 	badSave := ownerSave
 	badSave.Version = "1"
@@ -526,6 +561,8 @@ func TestPostgresPersonalAnnotationsIsolationAndVersioning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("commit 2: %v", err)
 	}
+	save("owner", 2, 404)
+	checkPositions(nil)
 	if rec := doReq(http.MethodGet, annPath+"?pdf_id="+pdf1.ID.String(), "owner", nil); rec.Code != http.StatusConflict {
 		t.Fatalf("GET with replaced pdf_id got %d, want 409", rec.Code)
 	}

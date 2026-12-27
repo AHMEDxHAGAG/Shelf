@@ -5,6 +5,7 @@ import type { EditionPDF } from "./api";
 
 const panelApiMocks = vi.hoisted(() => ({
   getEditionPdf: vi.fn(),
+  savePdfPosition: vi.fn(),
   inspectPdfPageCount: vi.fn(),
   uploadEditionPdf: vi.fn(),
   deleteEditionPdf: vi.fn(),
@@ -14,6 +15,7 @@ vi.mock("./api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./api")>();
   return {
     ...actual,
+    savePdfPosition: panelApiMocks.savePdfPosition,
     getEditionPdf: panelApiMocks.getEditionPdf,
     inspectPdfPageCount: panelApiMocks.inspectPdfPageCount,
     uploadEditionPdf: panelApiMocks.uploadEditionPdf,
@@ -43,11 +45,34 @@ afterEach(() => {
 });
 
 vi.mock("./PrivatePdfReaderModal", () => ({
-  default: ({ bookTitle, initialPage }: { bookTitle: string; initialPage: number }) =>
-    <div role="dialog">{bookTitle} at {initialPage}</div>,
+  default: ({ bookTitle, initialPage, lastPdfPage, onSavePosition, onClose }: {
+    bookTitle: string; initialPage: number; lastPdfPage?: number; onSavePosition: (page: number) => Promise<void>; onClose: () => void;
+  }) => <div role="dialog">{bookTitle} at {lastPdfPage ?? initialPage}
+    <button onClick={async () => { await onSavePosition(1); onClose(); }}>Close at first page</button>
+  </div>,
 }));
 
 describe("PrivatePdfPanel", () => {
+  it("shows named peers and resumes my exact page even when I move backwards", async () => {
+    const desk = { members: { peer: { profile: { display_name: "Mira" } } } } as unknown as ReaderDesk;
+    panelApiMocks.getEditionPdf.mockResolvedValueOnce({ ...samplePdf, positions: [
+      { user_id: "peer", page: 18 }, { user_id: "u1", page: 6 },
+    ] });
+    render(<ReaderDeskContext.Provider value={desk}>
+      <PrivatePdfPanel spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune"
+        initialPage={15} currentUserId="u1" canUpload={false} canManageAnyPdf={false} />
+    </ReaderDeskContext.Provider>);
+    expect(await screen.findByText("Mira")).toBeVisible();
+    expect(screen.getByText("Page 18")).toBeVisible();
+    fireEvent.click(screen.getByText("Continue reading · p. 6"));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Dune at 6");
+    fireEvent.click(screen.getByText("Close at first page"));
+    fireEvent.click(await screen.findByText("Continue reading · p. 1"));
+    expect(panelApiMocks.savePdfPosition).toHaveBeenCalledWith("s1", "b1", "e1", samplePdf.id, 1);
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Dune at 1");
+    expect(screen.getByText("Page 18")).toBeInTheDocument();
+  });
+
   it("opens a switched PDF at its saved page and stays at book details if no PDF exists", async () => {
     const desk = { opening: true, finishSwitch: vi.fn() } as unknown as ReaderDesk;
     const switched = (id: string) => <ReaderDeskContext.Provider value={desk}>

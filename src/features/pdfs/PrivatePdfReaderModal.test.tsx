@@ -680,6 +680,36 @@ describe("PrivatePdfReaderModal", () => {
     expect(pdfMock.cancelledTasks).toBe(2);
   });
 
+  it("resumes the physical page without adding the print offset and saves immediately on close", async () => {
+    localStorage.setItem("shelf.pdf.view", "2d");
+    const save = vi.fn().mockResolvedValue(undefined);
+    const close = vi.fn();
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune"
+      pdf={{ ...samplePdf, printed_page_offset: 3 }} initialPage={5} lastPdfPage={2}
+      onSavePosition={save} onClose={close} />);
+    await screen.findByLabelText("PDF page 2");
+    fireEvent.keyDown(window, { key: "PageUp" });
+    await screen.findByLabelText("PDF page 1");
+    fireEvent.click(screen.getByLabelText("Close reader"));
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(save).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it("offers retry when the last page cannot be saved on close", async () => {
+    localStorage.setItem("shelf.pdf.view", "2d");
+    const save = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+    const close = vi.fn();
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune"
+      pdf={samplePdf} onSavePosition={save} onClose={close} />);
+    await screen.findByLabelText("PDF page 1");
+    fireEvent.click(screen.getByLabelText("Close reader"));
+    await screen.findByText("Continue without saving page");
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Retry"));
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(save.mock.calls).toEqual([[1], [1]]);
+  });
+
   it("reuses recently read 2D pages without requesting another PDF render", async () => {
     localStorage.setItem("shelf.pdf.view", "2d");
     render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} onClose={vi.fn()} />);
