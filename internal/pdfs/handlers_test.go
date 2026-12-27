@@ -54,8 +54,9 @@ func (s *stubStore) LoadPendingAttempt(_ context.Context, _, _, _, _ uuid.UUID, 
 	return s.pending, s.pendingErr
 }
 
-func (s *stubStore) CommitUpload(_ context.Context, _ uploadAttempt, _ string, _, _ int) (EditionPDF, error) {
+func (s *stubStore) CommitUpload(_ context.Context, attempt uploadAttempt, _ string, _, _ int) (EditionPDF, error) {
 	s.commitCalled = true
+	s.pending = attempt
 	return s.commitPDF, s.commitErr
 }
 
@@ -284,6 +285,19 @@ func TestHandleCompleteAndContentRevocation(t *testing.T) {
 		h.HandleComplete(rec, req)
 		if rec.Code != http.StatusUnprocessableEntity || !store.failCalled || !store.failMayUpload || store.commitCalled {
 			t.Fatalf("got %d fail=%v mayUpload=%v commit=%v", rec.Code, store.failCalled, store.failMayUpload, store.commitCalled)
+		}
+	})
+
+	t.Run("batch conflict preserves existing file and queues the attempted upload for cleanup", func(t *testing.T) {
+		store := &stubStore{pending: attempt, commitErr: httpx.Stale(1)}
+		h := newWithStore(store, &stubObjects{verifyETag: "verified"})
+		body := `{"attempt_id":"` + attemptID.String() + `","page_count":12,"printed_page_offset":0,"only_if_empty":true}`
+		req := setPathIDs(httptest.NewRequest(http.MethodPost, "/pdf/complete", strings.NewReader(body)), spaceID, bookID, editionID)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.HandleComplete(rec, req)
+		if rec.Code != http.StatusConflict || !store.pending.OnlyIfEmpty || !store.failCalled || !store.failMayUpload {
+			t.Fatalf("got %d, pending=%v, cleanup=%v", rec.Code, store.pending.OnlyIfEmpty, store.failCalled)
 		}
 	})
 

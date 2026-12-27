@@ -206,6 +206,7 @@ describe("runBulkItemImport", () => {
         bookId: "b1",
         editionId: "e1",
         pageCount: 412,
+        onlyIfEmpty: true,
         legalAttestation: true,
       }),
     );

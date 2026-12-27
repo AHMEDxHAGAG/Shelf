@@ -684,6 +684,7 @@ export async function runBulkItemImport(
       bookTitle: targetTitle,
       file: item.file,
       legalAttestation: ctx.legalAttestation,
+      onlyIfEmpty: true,
       pageCount: item.pageCount ?? 1,
       signal: ctx.signal,
       onStage: (stage) => {
@@ -734,6 +735,9 @@ export async function runBulkItemImport(
       status: "error",
       failureStage: "pdf",
       pdfUploadSubstage: null,
+      ...(item.attachedExisting && uploadResult.errorCode === "stale_version"
+        ? { createdBookId: null, createdEditionId: null, createdBookTitle: null, attachedExisting: false, expanded: true }
+        : {}),
       error: uploadResult.error ?? "Could not upload private PDF.",
     });
     return { status: "error", mutatedShelf };
