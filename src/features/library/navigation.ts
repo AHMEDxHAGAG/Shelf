@@ -1,6 +1,7 @@
 import garden from "./garden.json";
 import type { components } from "@/api/generated/schema";
 import { GALLERY_Y, type RoomManifest, type SeatAnchor } from "./manifest";
+import { whiteboardFootprint } from "./whiteboardStore";
 
 export type RoomPose = components["schemas"]["RoomPose"];
 export type Point = Pick<RoomPose, "x" | "z">;
@@ -66,6 +67,7 @@ export class RoomWalk {
     [3.16, 9.53, 0.92, 3.14],
     [13.435, 8.76, 0.87, 1.54],
     [8, 0.41, 0.38, 0.47],
+    whiteboardFootprint(),
     ...stairAxes.map((x): Footprint => [x, (bottom + top) / 2, width + .3, bottom - top]),
   ];
   private upper = false;

@@ -1,4 +1,5 @@
 import { radioModel } from "./radioModel";
+import { LibraryWhiteboard } from "./whiteboardModel";
 import type { ActionKey } from "./actionKey";
 import { createRoomEnclosure } from "./roomEnclosure";
 import { CarriedBook } from "./carriedBook";
@@ -28,6 +29,7 @@ export interface SceneHoverHint {
 
 export interface SceneCallbacks {
   onRadio?: () => void;
+  onWhiteboard?: () => void;
   onPose?: (pose: RoomPose) => void;
   onStand?: () => void;
   onWalk?: () => void;
@@ -137,6 +139,8 @@ export class LibrarySceneController {
 
   private readonly roomRoot = new THREE.Group();
   private readonly enclosure = createRoomEnclosure();
+  private readonly whiteboard: LibraryWhiteboard;
+  private whiteboardSpaceId?: string;
   private readonly pickVolumesGroup = new THREE.Group();
   private readonly debugGroup = new THREE.Group();
   private readonly bookRenderer = new LibraryBookRenderer();
@@ -151,6 +155,23 @@ export class LibrarySceneController {
   goRadio() {
     this.walkAround();
     this.controls?.openRadio();
+  }
+
+  goWhiteboard() {
+    this.walkAround();
+    if (this.controls) this.controls.openWhiteboard();
+    else this.callbacks.onWhiteboard?.();
+  }
+
+  setWhiteboardSpace(spaceId: string) {
+    if (this.whiteboardSpaceId === spaceId) return;
+    this.whiteboardSpaceId = spaceId;
+    void this.whiteboard.loadSpaceBoard(spaceId);
+  }
+
+  updateWhiteboardCanvas(canvas: HTMLCanvasElement | null, backgroundColor?: string) {
+    if (!canvas) this.whiteboard.resetToWelcome();
+    else this.whiteboard.updateFromCanvas(canvas, backgroundColor);
   }
 
   goToStairs() {
@@ -267,7 +288,13 @@ export class LibrarySceneController {
     this.lamps = new RoomLamps(this.scene, manifest);
 
     this.roomRoot.name = "LibraryRoomRoot";
-    this.roomRoot.add(this.enclosure, radioModel());
+    this.whiteboard = new LibraryWhiteboard(
+      Math.min(8, this.renderer.capabilities.getMaxAnisotropy()),
+      () => { this.needsRender = true; },
+      () => { this.renderer.shadowMap.needsUpdate = true; },
+    );
+    this.roomRoot.add(this.enclosure, radioModel(), this.whiteboard.group);
+    void this.whiteboard.init(this.whiteboardSpaceId);
     this.pickVolumesGroup.name = "LibraryPickVolumes";
     this.debugGroup.name = "LibraryDebugOverlay";
     this.debugGroup.visible = false;
@@ -374,6 +401,7 @@ export class LibrarySceneController {
           this.callbacks.onPose?.(pose);
         },
         radio: this.callbacks.onRadio,
+        whiteboard: this.callbacks.onWhiteboard,
         stand: () => this.callbacks.onStand?.(),
         sync: () => this.syncReaders(),
         bayFocused: () => this.focusedBayId !== null,
@@ -1058,6 +1086,20 @@ export class LibrarySceneController {
       }
     }
 
+    this.whiteboard.group.updateWorldMatrix(true, true);
+    const wbHover = firstVisibleHit(
+      this.raycaster.intersectObject(this.whiteboard.group, true),
+      roomDistance + 0.01,
+    );
+    if (wbHover) {
+      this.renderer.domElement.style.cursor = "pointer";
+      this.emitHoverHint({
+        label: "Whiteboard",
+        sublabel: "Open Excalidraw · tablet pressure supported",
+      });
+      return;
+    }
+
     this.pickVolumesGroup.updateWorldMatrix(true, true);
     const volumeHit = this.raycaster
       .intersectObjects(this.pickVolumesGroup.children, false)
@@ -1189,7 +1231,17 @@ export class LibrarySceneController {
       }
     }
 
-    // 3. Check bays & interactive room landmarks (globe, lecterns, lit desks)
+    // 3. Check whiteboard, bays & interactive room landmarks (globe, lecterns, lit desks)
+    this.whiteboard.group.updateWorldMatrix(true, true);
+    const wbHit = firstVisibleHit(
+      this.raycaster.intersectObject(this.whiteboard.group, true),
+      roomDistance + 0.01,
+    );
+    if (wbHit) {
+      this.callbacks.onWhiteboard?.();
+      return;
+    }
+
     this.pickVolumesGroup.updateWorldMatrix(true, true);
     // Proxy materials are intentionally invisible; only rendered room depth bounds them.
     const volumeHit = this.raycaster.intersectObjects(this.pickVolumesGroup.children, false)
@@ -1401,6 +1453,7 @@ export class LibrarySceneController {
     });
     const radio = this.roomRoot.getObjectByName("Radio");
     if (radio instanceof THREE.Mesh) { radio.geometry.dispose(); radio.material.dispose(); }
+    this.whiteboard.dispose();
     this.carriedBook.dispose();
     this.bookRenderer.dispose();
     this.readerManager?.dispose();

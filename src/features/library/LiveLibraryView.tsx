@@ -6,7 +6,7 @@ import { RoomChat } from "./RoomChat";
 import type { useRoomAudio } from "./roomAudio";
 import { RoomMic, RoomSoundPanel, RadioDial } from "./AudioControls";
 import { EmptyState, LoadingState } from "@/ui/Feedback";
-import { ScanEye, Mic, MicOff, Radio } from "lucide-react";
+import { ScanEye, Mic, MicOff, PenTool, Radio } from "lucide-react";
 import { DeskControls, DeskReadyContext } from "./deskTransition";
 import { hasKeyboardOverlay, isEditableTarget } from "@/features/shortcuts/useGlobalShortcuts";
 import {
@@ -66,7 +66,7 @@ import {
 import type { BookLaunchOrigin } from "@/features/shelf/types";
 import { ContinueReadingCard } from "@/features/shelf/ContinueReadingCard";
 import { formatClock } from "@/features/study/format";
-import { Avatar, BookCover, Button, SelectMenu } from "@/ui";
+import { Avatar, BookCover, Button, SelectMenu, useToast } from "@/ui";
 import { buildLibraryCatalogLayout } from "./layout";
 import type { LiveLibraryCanvasHandle } from "./LiveLibraryCanvas";
 import type { SceneHoverHint } from "./sceneController";
@@ -80,6 +80,7 @@ import type { RoomPresenceValue } from "./useRoomPresence";
 import "./library.css";
 
 const LazyLiveLibraryCanvas = lazy(() => import("./LiveLibraryCanvas"));
+const LazyWhiteboardModal = lazy(() => import("./WhiteboardModal"));
 
 type Card = components["schemas"]["Card"];
 type Member = components["schemas"]["Member"];
@@ -249,7 +250,14 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const { readingBookId, onReadHere, onStandUp, panelResetTick, onRoomUnavailableChange } = props;
   const [heldBook, setHeldBook] = useState<{ id: string; resume: { bookId: string; chapterId: string | null } | null }>();
   const { audio, canJoinVoice } = props;
+  const { showToast } = useToast();
+  const seenOnlineRef = useRef<{ spaceId: string; initialized: boolean; ids: Set<string> }>({
+    spaceId: space.id,
+    initialized: false,
+    ids: new Set(),
+  });
   const [looking, setLooking] = useState(false);
+  const [whiteboardOpen, setWhiteboardOpen] = useState(false);
   const [study,setStudy] = useState("");
   const [draftStudy,setDraftStudy] = useState("");
   const guideKey = "shelf.guide.v2." + currentUserId;
@@ -276,6 +284,33 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     pdfReading: presence.pdfReading,
     serverTime: presence.serverTime,
   }), [looking,currentUserId, mySlot, presence.myState, presence.pdfReading, presence.serverTime, readingBookId, heldBook]);
+
+  useEffect(() => {
+    setWhiteboardOpen(false);
+    seenOnlineRef.current = { spaceId: space.id, initialized: false, ids: new Set() };
+  }, [space.id]);
+
+  // Notify when another member joins the live room (skipping the initial snapshot).
+  useEffect(() => {
+    if (presence.status !== "live") return;
+    if (seenOnlineRef.current.spaceId !== space.id) {
+      seenOnlineRef.current = { spaceId: space.id, initialized: false, ids: new Set() };
+    }
+    const nextIds = new Set(presence.roster.map((entry) => entry.user_id));
+    if (!seenOnlineRef.current.initialized) {
+      seenOnlineRef.current.initialized = true;
+      seenOnlineRef.current.ids = nextIds;
+      return;
+    }
+    for (const entry of presence.roster) {
+      if (entry.user_id === currentUserId) continue;
+      if (!seenOnlineRef.current.ids.has(entry.user_id)) {
+        const name = membersById[entry.user_id]?.profile.display_name ?? "A member";
+        showToast(`${name} joined the library`, { tone: "info" });
+      }
+    }
+    seenOnlineRef.current.ids = nextIds;
+  }, [currentUserId, membersById, presence.roster, presence.status, showToast, space.id]);
 
   const leaveDesk = useCallback(() => {
     presence.stopManualReading();
@@ -1052,6 +1087,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           <LazyLiveLibraryCanvas
             key={`${space.id}:${retryKey}`}
             ref={canvasRef}
+            spaceId={space.id}
             manifest={manifest}
             layout={layout}
             section={section}
@@ -1063,8 +1099,13 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             onWalk={handleWalk}
             onAction={setAction}
             actionKey={actionKey}
-            panelOpen={!!activeSheet}
+            panelOpen={!!activeSheet || whiteboardOpen}
             onRadio={() => { audio.unlock(); audio.setDial(v=>!v); }}
+            onWhiteboard={() => {
+              setActiveSheet(null);
+              setHoveredBookId(null);
+              setWhiteboardOpen(true);
+            }}
             onPose={(pose) => {
               audio.locate(pose);
               if (guide && walking && !moved) {
@@ -1083,7 +1124,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             membersById={membersById}
             hoveredBookId={hoveredBookId}
             focusedBookId={focusedBookId}
-            paused={(!browsing && !readingBookId) || (presence.pdfReading && !!deskReady)}
+            paused={(!browsing && !readingBookId) || whiteboardOpen || (presence.pdfReading && !!deskReady)}
             onDeskReady={setDeskReady}
             reducedMotion={reducedMotion}
             debugVisible={debugVisible}
@@ -1343,6 +1384,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               <div className="library-walk-help">
                 <button className="library-icon" aria-label={upstairs ? "Walk downstairs" : "Walk upstairs"} title={upstairs ? "Walk downstairs" : "Walk upstairs"} onClick={() => canvasRef.current?.goToStairs()}><ArrowUpDown size={15}/>{upstairs ? "Downstairs" : "Upstairs"}</button>
                 {!upstairs && localSeat==null && <button className="library-icon" aria-label="Find globe radio" title="Find globe radio" onClick={()=>canvasRef.current?.goRadio()}><Radio size={15}/>Radio</button>}
+                <button className="library-icon" aria-label="Open whiteboard" title="Open whiteboard" onClick={()=>canvasRef.current?.goWhiteboard()}><PenTool size={15}/>Board</button>
                 <span className="library-desktop-only whitespace-nowrap">WASD / arrows · Drag to look</span>
                 <span className="library-touch-tip">Tap the floor to walk · Drag to look</span>
               </div>
@@ -1408,7 +1450,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           <div className="min-w-0 flex-1">
             {heldBook && <p className="truncate text-sm font-semibold text-ink" dir="auto">{cardsById.get(heldBook.id)?.title}</p>}
             <p className="text-xs text-muted" aria-live="polite">
-              {action === "Tune radio" ? "Globe radio" : action === "Sit" ? "Chair available" : action === "Open shelf" ? "Shelves nearby" :
+              {action === "Tune radio" ? "Globe radio" : action === "Use whiteboard" ? "Reading room whiteboard" : action === "Sit" ? "Chair available" : action === "Open shelf" ? "Shelves nearby" :
                 action === "Finish climb" ? "W to continue · S to reverse" :
                 action ? "Face the stairs and walk forward" : "Choose a chair marker"}
             </p>
@@ -1849,12 +1891,18 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                               </p>
                             </div>
                             <div className="people-member-actions">
-                              {!isSelf && pEntry?.pose?.voice && (
-                                <button className="library-icon" onClick={()=>audio.toggleUser(member.profile.id)}
-                                  aria-label={(audio.muted.has(member.profile.id)?"Unmute ":"Mute ")+member.profile.display_name}
-                                  title={(audio.muted.has(member.profile.id)?"Unmute ":"Mute ")+member.profile.display_name}>
-                                  {audio.muted.has(member.profile.id)?<VolumeX size={15}/>:<Volume2 size={15}/>}
-                                </button>)}
+                              {!isSelf && (
+                                <button
+                                  type="button"
+                                  className="library-icon"
+                                  aria-pressed={audio.muted.has(member.profile.id)}
+                                  onClick={() => audio.toggleUser(member.profile.id)}
+                                  aria-label={(audio.muted.has(member.profile.id) ? "Unmute " : "Mute ") + member.profile.display_name}
+                                  title={(audio.muted.has(member.profile.id) ? "Unmute " : "Mute ") + member.profile.display_name}
+                                >
+                                  {audio.muted.has(member.profile.id) ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                                </button>
+                              )}
                               {!isSelf && pEntry?.slot !== null && pEntry?.slot !== undefined && !roomFailed && (
                                 <button
                                   type="button"
@@ -1943,6 +1991,18 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             {activeSheet === "more" && (
               <div className="library-tools-list">
                 <h3>Study</h3>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="min-h-10 w-full justify-start gap-2.5 text-sm"
+                  onClick={() => {
+                    setActiveSheet(null);
+                    setWhiteboardOpen(true);
+                  }}
+                >
+                  <PenTool size={15} className="text-accent" aria-hidden="true" />
+                  <span>Whiteboard (Excalidraw)</span>
+                </Button>
                 <Button
                   size="sm"
                   variant="ghost"
@@ -2192,6 +2252,24 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
         </nav>
       )}
       </div>
+      {whiteboardOpen && (
+        <Suspense
+          fallback={
+            <div className="whiteboard-overlay" role="dialog" aria-modal="true" aria-label="Loading whiteboard">
+              <div className="whiteboard-frame">
+                <div className="whiteboard-loading">Loading Excalidraw whiteboard…</div>
+              </div>
+            </div>
+          }
+        >
+          <LazyWhiteboardModal
+            spaceId={space.id}
+            spaceName={space.name}
+            onClose={() => setWhiteboardOpen(false)}
+            onBoardUpdate={(canvas, bg) => canvasRef.current?.updateWhiteboardCanvas(canvas, bg)}
+          />
+        </Suspense>
+      )}
     </section>
   );
 }

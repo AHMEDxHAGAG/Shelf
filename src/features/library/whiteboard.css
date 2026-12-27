@@ -1,0 +1,232 @@
+/* In-space Excalidraw whiteboard overlay styled to match Shelf's warm walnut & brass chrome */
+
+.whiteboard-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-modal, 50) + 10);
+  display: flex;
+  flex-direction: column;
+  padding: clamp(0.45rem, 1.4vw, 0.9rem);
+  background: rgba(12, 9, 7, 0.72);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+
+.whiteboard-frame {
+  flex: 1 1 0%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 0.9rem;
+  border: 1px solid rgba(235, 206, 158, 0.24);
+  background: #1b1511;
+  box-shadow:
+    0 32px 84px -18px rgba(0, 0, 0, 0.78),
+    inset 0 1px 0 rgba(255, 245, 224, 0.12);
+}
+
+.whiteboard-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid rgba(235, 215, 184, 0.14);
+  background: #221b15;
+  color: #f4efe6;
+}
+
+.whiteboard-title-group {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.whiteboard-title {
+  margin: 0;
+  font-family: var(--font-serif, Georgia, serif);
+  font-size: 0.98rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: #f6efe3;
+}
+
+.whiteboard-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.whiteboard-pressure-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2rem;
+  padding: 0 0.6rem;
+  border-radius: 0.55rem;
+  border: 1px solid rgba(235, 215, 184, 0.16);
+  background: rgba(14, 11, 8, 0.45);
+  font-size: 0.73rem;
+  color: #d7ccb8;
+  white-space: nowrap;
+}
+
+.whiteboard-pressure-chip[data-active="true"] {
+  border-color: rgba(102, 187, 166, 0.55);
+  color: #ecf7f3;
+}
+
+.whiteboard-pressure-bar {
+  position: relative;
+  width: 2.75rem;
+  height: 0.36rem;
+  border-radius: 999px;
+  background: rgba(255, 245, 224, 0.14);
+  overflow: hidden;
+}
+
+.whiteboard-pressure-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #4b9c8e 0%, #c8e5db 100%);
+  transition: width 40ms linear;
+}
+
+.whiteboard-curve-group {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 0.55rem;
+  border: 1px solid rgba(235, 215, 184, 0.16);
+  background: rgba(14, 11, 8, 0.4);
+  padding: 0.15rem;
+}
+
+.whiteboard-curve-btn {
+  min-height: 1.7rem;
+  padding: 0 0.48rem;
+  border-radius: 0.4rem;
+  font-size: 0.72rem;
+  font-weight: 550;
+  color: #c8bca8;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.whiteboard-curve-btn:hover {
+  color: #f4efe6;
+}
+
+.whiteboard-curve-btn[aria-pressed="true"] {
+  background: #f3e5cc;
+  color: #241912;
+}
+
+.whiteboard-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2rem;
+  padding: 0 0.6rem;
+  border-radius: 0.5rem;
+  border: 1px solid rgba(235, 215, 184, 0.18);
+  background: rgba(255, 245, 224, 0.05);
+  font-size: 0.74rem;
+  font-weight: 550;
+  color: #efe7da;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.whiteboard-tool-btn:hover {
+  background: rgba(255, 245, 224, 0.12);
+}
+
+.whiteboard-tool-btn[aria-pressed="true"] {
+  background: #2c6d63;
+  border-color: #5ca89c;
+  color: #f6fbf9;
+}
+
+.whiteboard-tool-btn[data-primary="true"] {
+  background: #f3e5cc;
+  border-color: #f3e5cc;
+  color: #261b14;
+}
+
+.whiteboard-tool-btn[data-primary="true"]:hover {
+  background: #fff7e8;
+}
+
+.whiteboard-canvas-host {
+  position: relative;
+  flex: 1 1 0%;
+  min-height: 0;
+  width: 100%;
+  background: #fcfaf5;
+  /* Prevent browser scrolling/panning/zooming from stealing stylus strokes. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.whiteboard-canvas-host .excalidraw {
+  --color-primary: #1f5f56;
+  --color-primary-darker: #184a43;
+  --color-primary-darkest: #123833;
+  --color-primary-light: #dcebe8;
+  width: 100%;
+  height: 100%;
+}
+
+.whiteboard-canvas-host canvas {
+  touch-action: none;
+}
+
+.whiteboard-footer-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.75rem;
+  padding: 0.34rem 0.75rem;
+  border-top: 1px solid rgba(235, 215, 184, 0.12);
+  background: #1b1511;
+  font-size: 0.71rem;
+  color: #bdb19c;
+}
+
+.whiteboard-loading {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  background: #fcfaf5;
+  color: #3d3126;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+@media (max-width: 767px) {
+  .whiteboard-overlay {
+    padding: 0;
+  }
+
+  .whiteboard-frame {
+    border-radius: 0;
+    border: none;
+  }
+
+  .whiteboard-header {
+    padding: 0.45rem 0.55rem;
+  }
+
+  .whiteboard-hide-mobile {
+    display: none;
+  }
+}

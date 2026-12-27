@@ -219,7 +219,7 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 	var invalid []string
 	if input.Station != "" {
 		p := input.Pose
-		if (input.Station != "quiet" && input.Station != "lofi" && input.Station != "off") || p == nil || p.X == nil || p.Z == nil || p.Zone != "lounge" || math.Hypot(*p.X-8.55, *p.Z-7.81) > 2.5 {
+		if (input.Station != "quiet" && input.Station != "lofi" && input.Station != "xsong" && input.Station != "off") || p == nil || p.X == nil || p.Z == nil || p.Zone != "lounge" || math.Hypot(*p.X-8.55, *p.Z-7.81) > 2.5 {
 			invalid = append(invalid, "station")
 		}
 	}

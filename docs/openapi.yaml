@@ -5040,7 +5040,7 @@ components:
       additionalProperties: false
       required: [state, seq]
       properties:
-        station: { type: string, enum: [quiet, lofi, 'off'] }
+        station: { type: string, enum: [quiet, lofi, xsong, 'off'] }
         links:
           type: object
           maxProperties: 8
@@ -5087,7 +5087,7 @@ components:
           type: object
           required: [station, tuned_at]
           properties:
-            station: { type: string, enum: [quiet, lofi, 'off'] }
+            station: { type: string, enum: [quiet, lofi, xsong, 'off'] }
             tuned_at: { type: string, format: date-time }
         server_time:
           type: string
