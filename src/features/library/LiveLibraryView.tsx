@@ -178,6 +178,7 @@ export interface LiveLibraryViewProps {
   onOpenStudy: () => void;
   onOpenCollections: () => void;
   onOpenTransfer: () => void;
+  onOpenBulkPdfImport?: () => void;
   onOpenRename: () => void;
   onOpenDeleteSpace: () => void;
   onOpenShortcuts: () => void;
@@ -247,6 +248,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     onOpenStudy,
     onOpenCollections,
     onOpenTransfer,
+    onOpenBulkPdfImport,
     onOpenRename,
     onOpenDeleteSpace,
     onOpenShortcuts,
@@ -2311,6 +2313,20 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                           ? "Export catalog"
                           : "Import books"}
                     </span>
+                  </Button>
+                )}
+                {canAddBooks && onOpenBulkPdfImport && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="min-h-10 w-full justify-start gap-2.5 text-sm"
+                    onClick={() => {
+                      setActiveSheet(null);
+                      onOpenBulkPdfImport();
+                    }}
+                  >
+                    <Plus size={15} className="text-muted" aria-hidden="true" />
+                    <span>Bulk import PDFs</span>
                   </Button>
                 )}
                 {canDeleteBooks && (

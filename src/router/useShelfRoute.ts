@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 const panelNames = [
-  "add", "members", "invites", "trash", "rename", "delete-space", "transfer",
+  "add", "bulk-pdfs", "members", "invites", "trash", "rename", "delete-space", "transfer",
   "activity", "collections", "study-timer", "study-leaderboard",
 ] as const;
 export type RoutePanel = typeof panelNames[number];

@@ -37,6 +37,7 @@ export interface CatalogTransferDialogProps {
   returnFocusRef?: RefObject<HTMLElement | null>;
   onClose: () => void;
   onImported: () => void;
+  onOpenBulkPdfImport?: () => void;
 }
 
 type ImportStep = "upload" | "preview" | "results";
@@ -88,6 +89,7 @@ export function CatalogTransferDialog({
   returnFocusRef,
   onClose,
   onImported,
+  onOpenBulkPdfImport,
 }: CatalogTransferDialogProps) {
   const { showToast } = useToast();
   const defaultTab: CatalogTransferTab =
@@ -346,6 +348,18 @@ export function CatalogTransferDialog({
                     </span>
                   )}
                 </div>
+                {onOpenBulkPdfImport && (
+                  <p className="mt-3 text-xs text-muted">
+                    Adding private PDF files instead?{" "}
+                    <button
+                      type="button"
+                      onClick={onOpenBulkPdfImport}
+                      className="font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    >
+                      Bulk import private PDFs
+                    </button>
+                  </p>
+                )}
               </div>
 
               {parsed?.exceedsBatchLimit && (
