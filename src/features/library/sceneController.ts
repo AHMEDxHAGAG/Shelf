@@ -132,6 +132,7 @@ export class LibrarySceneController {
   private readonly carryScene = new THREE.Scene();
   private readonly carryCamera = new THREE.PerspectiveCamera(62, 16 / 9, 0.05, 4);
   private carriedCoverKey?: string;
+  private carriedBookId?: string;
   private walkYaw = 0;
   private walkPitch = 0;
   private roomAction: RoomAction | null = null;
@@ -652,6 +653,7 @@ export class LibrarySceneController {
   }
 
   setCarriedBook(placement: BookPlacement | undefined) {
+    this.carriedBookId = placement?.bookId;
     const key = placement ? JSON.stringify([placement.bookId, placement.card.title, placement.card.book_size, placement.card.cover?.public_url]) : undefined;
     if (key === this.carriedCoverKey) return;
     this.carriedCoverKey = key;
@@ -1105,10 +1107,14 @@ export class LibrarySceneController {
       if (uid) {
         const memberName = this.lastPresence?.membersById[uid]?.profile.display_name ?? "Library member";
         const entry = this.lastPresence?.roster.find((r) => r.user_id === uid);
+        const canHand = Boolean(this.player?.carrying && !this.player.reading && uid !== this.player?.id);
+        const carriedTitle = canHand && this.carriedBookId ? this.catalog?.byBookId.get(this.carriedBookId)?.card.title : undefined;
         this.renderer.domElement.style.cursor = "pointer";
         this.emitHoverHint({
           label: memberName,
-          sublabel: entry?.state === "reading" ? "Reading in library" : "Browsing library",
+          sublabel: canHand
+            ? (carriedTitle ? `Offer “${carriedTitle}”` : "Offer carried book")
+            : entry?.state === "reading" ? "Reading in library" : "Browsing library",
         });
         return;
       }

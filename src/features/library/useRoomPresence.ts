@@ -8,14 +8,17 @@ export type PresenceEntry = components["schemas"]["PresenceEntry"];
 export type PresenceSnapshot = components["schemas"]["PresenceSnapshot"];
 
 export type VoiceLink = components["schemas"]["VoiceLink"];
+export type BookHandoff = components["schemas"]["BookHandoff"];
+export type BookHandoffRequest = components["schemas"]["BookHandoffRequest"];
 export type RoomRadio = NonNullable<PresenceSnapshot["radio"]>;
 export type RoomExtras = Pick<RoomPose, "study" | "book_id" | "voice" | "mic">;
-type Command = { station?: RoomRadio["station"]; links?: Record<string,VoiceLink> };
+type Command = { station?: RoomRadio["station"]; links?: Record<string,VoiceLink>; handoff?: BookHandoffRequest };
 
 export type PresenceConnectionStatus = "connecting" | "live" | "unavailable";
 
 export interface RoomPresenceValue {
   roster: PresenceEntry[];
+  handoffs?: BookHandoff[];
   onlineCount: number;
   status: PresenceConnectionStatus;
   voiceLeaseValid?: boolean;
@@ -79,6 +82,7 @@ export function useRoomPresence({
 }): RoomPresenceValue {
   const [voiceLeaseValid, setVoiceLeaseValid] = useState(false);
   const [roster, setRoster] = useState<PresenceEntry[]>([]);
+  const [handoffs, setHandoffs] = useState<BookHandoff[]>([]);
   const [status, setStatus] = useState<PresenceConnectionStatus>("connecting");
   const [serverTime, setServerTime] = useState<string | null>(null);
   const [manualReading, setManualReading] = useState(false);
@@ -106,6 +110,7 @@ export function useRoomPresence({
   // Reset local state when switching spaces.
   useEffect(() => {
     setRoster([]);
+    setHandoffs([]);
     setStatus("connecting");
     setServerTime(null);
     setManualReading(false);
@@ -134,6 +139,7 @@ export function useRoomPresence({
   useEffect(() => {
     if (!enabled) {
       setRoster([]);
+      setHandoffs([]);
       setStatus("unavailable");
       return;
     }
@@ -212,6 +218,7 @@ export function useRoomPresence({
         disposed = true;
         stop(false);
         setRoster([]);
+        setHandoffs([]);
         setServerTime(null);
         setStatus("unavailable");
         if (cause.status !== 401) onUnauthorizedRef.current?.();
@@ -221,6 +228,7 @@ export function useRoomPresence({
       function accept(data: PresenceSnapshot, broadcast = false) {
         setRadio(data.radio);
         setRoster(data.members);
+        if (broadcast) setHandoffs(data.handoffs ?? []);
         setServerTime(data.server_time);
         setStatus("live");
         if (broadcast) {
@@ -229,7 +237,7 @@ export function useRoomPresence({
             channel?.postMessage({
               type: "snapshot",
               sender: sessionId,
-              snapshot: { ...data, members: data.members.map(({link: _link,...member}) => member) },
+              snapshot: { ...data, handoffs: undefined, members: data.members.map(({link: _link,...member}) => member) },
               at: lastSnapshotAt,
             });
           } catch {
@@ -253,12 +261,23 @@ export function useRoomPresence({
             return false;
           }
           try {
+            const offering = command?.handoff?.status === "offer" ? command.handoff : undefined;
+            const requestPose = pose.current
+              ? {
+                  ...pose.current,
+                  ...extras.current,
+                  ...(offering ? { carrying: true, book_id: offering.book_id, study: undefined } : {}),
+                  study:
+                    offering || pose.current.seat == null || extras.current.book_id
+                      ? undefined
+                      : extras.current.study,
+                }
+              : undefined;
             const { data } = await api.PUT("/spaces/{spaceId}/presence/{sessionId}", {
               params: { path: { spaceId, sessionId } },
               body: {
                 state: myStateRef.current, seq: ++seq, message, ...command,
-                pose: pose.current && { ...pose.current, ...extras.current,
-                  study: pose.current.seat == null || extras.current.book_id ? undefined : extras.current.study },
+                pose: requestPose,
               },
               signal: signal(),
             });
@@ -387,6 +406,7 @@ export function useRoomPresence({
 
   return {
     roster,
+    handoffs,
     onlineCount: roster.length,
     status,
     voiceLeaseValid,

@@ -1,6 +1,8 @@
 import { createPortal } from "react-dom";
 import type { RoomAction } from "./roomControls";
 import { savedActionKey, type ActionKey } from "./actionKey";
+import { BookHandoffOverlay } from "./BookHandoffCard";
+import { useBookHandoff } from "./useBookHandoff";
 import { LibraryGuide } from "./LibraryGuide";
 import { RoomChat } from "./RoomChat";
 import type { useRoomAudio } from "./roomAudio";
@@ -389,6 +391,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const [activeSheet, setActiveSheet] = useState<LibrarySheet>(null);
   const [selectedReaderId, setSelectedReaderId] = useState<string | null>(null);
   const [localSeat, setLocalSeat] = useState<number | undefined>(undefined);
+  const [localPose, setLocalPose] = useState<{ x: number; z: number; zone: string } | null>(null);
   const publicBook = readingBookId || heldBook?.id;
   useEffect(() => {
     presence.share?.({ book_id: publicBook, study: !publicBook && localSeat!=null ? study || undefined : undefined,
@@ -471,6 +474,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
   useEffect(() => {
     setLocalSeat(undefined);
+    setLocalPose(null);
     setHeldBook(undefined);
     setWalking(false);
   }, [space.id]);
@@ -581,6 +585,35 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     return map;
   }, [allBooks]);
 
+  const notifyHandoff = useCallback(
+    (message: string, tone: "info" | "success" | "error" = "info") => {
+      showToast(message, { tone });
+    },
+    [showToast],
+  );
+
+  const handoff = useBookHandoff({
+    spaceId: space.id,
+    currentUserId,
+    presence,
+    heldBookId: heldBook?.id,
+    cardsById,
+    membersById,
+    onAcceptBook: (bookId) => {
+      setHeldBook({ id: bookId, resume: null });
+      setFocusedBookId(bookId);
+      if (sceneReady && !roomFailed && localSeat === undefined && !readingBookId) {
+        setActiveSheet(null);
+        setHoveredBookId(null);
+        canvasRef.current?.walkAround(true);
+      }
+    },
+    onReleaseHeldBook: (bookId) => {
+      setHeldBook((cur) => (cur?.id === bookId ? undefined : cur));
+    },
+    notify: notifyHandoff,
+  });
+
   const rowBooks = useMemo(() => rows.map(row =>
     (activeBayEntry?.bookIds ?? [])
       .filter(id => layout?.byBookId.get(id)?.address.rowId === row.id)
@@ -683,6 +716,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   }, [browsing, heldBook, layout, localSeat, onReadHere, onSelectBook, readingBookId, reducedMotion]);
 
   const handleFocusBay = useCallback((bayId: string, openSheet = true, rowId?: string) => {
+    handoff.cancelIfHolding();
     setWalking(false);
     setHeldBook(undefined);
     setHoveredBookId(null);
@@ -696,7 +730,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     setSelectedRowId(targetRowId);
     if (openSheet) setActiveSheet("bay");
     canvasRef.current?.focusBay(bayId, targetRowId);
-  }, [manifest]);
+  }, [handoff, manifest]);
 
   // Choose the opening view once per canvas. Polls must preserve the user's camera.
   const openedCanvas = useRef<string | null>(null);
@@ -883,6 +917,25 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   useEffect(() => {
     onRoomUnavailableChange?.(roomFailed);
   }, [onRoomUnavailableChange, roomFailed]);
+
+  const nearbyReader = useMemo(() => {
+    if (!heldBook || !localPose || handoff.pendingOutgoing || presence.status !== "live") return null;
+    const sameFloorGallery = localPose.zone === "gallery";
+    let best: { userId: string; name: string; distance: number } | null = null;
+    for (const entry of presence.roster) {
+      if (entry.user_id === currentUserId || !entry.pose) continue;
+      if ((entry.pose.zone === "gallery") !== sameFloorGallery) continue;
+      const d = Math.hypot(entry.pose.x - localPose.x, entry.pose.z - localPose.z);
+      if (d <= 3.5 && (!best || d < best.distance)) {
+        best = {
+          userId: entry.user_id,
+          name: membersById[entry.user_id]?.profile.display_name ?? "Reader",
+          distance: d,
+        };
+      }
+    }
+    return best;
+  }, [currentUserId, handoff.pendingOutgoing, heldBook, localPose, membersById, presence.roster, presence.status]);
 
   // Keep the 3D whiteboard synced with shared room edits while the modal is closed.
   useEffect(() => {
@@ -1169,6 +1222,11 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               }
               setUpstairs(pose.zone === "gallery");
               setLocalSeat(pose.seat);
+              setLocalPose((prev) =>
+                prev && prev.zone === pose.zone && Math.hypot(prev.x - pose.x, prev.z - pose.z) < 0.15
+                  ? prev
+                  : { x: pose.x, z: pose.z, zone: pose.zone },
+              );
               presence.updatePose?.(pose);
             }}
             onStand={() => {
@@ -1498,6 +1556,17 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       </div>
       </div>
 
+      <BookHandoffOverlay
+        incoming={handoff.incomingOffers}
+        outgoing={handoff.pendingOutgoing}
+        cardsById={cardsById}
+        membersById={membersById}
+        busy={handoff.busy}
+        onAccept={(offer) => void handoff.acceptOffer(offer)}
+        onDecline={(offer) => void handoff.declineOffer(offer)}
+        onCancelOutgoing={() => void handoff.cancelOutgoing()}
+      />
+
       {walking && !audio.dial && (heldBook || action) && !activeSheet && !readingBookId && localSeat === undefined && (
         <section className="library-plaque library-carry-hud" aria-label={heldBook ? "Held book" : "Nearby action"}>
           {heldBook ? <BookOpen size={18} className="shrink-0 text-accent" /> :
@@ -1507,10 +1576,22 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             <p className="text-xs text-muted" aria-live="polite">
               {action === "Tune radio" ? "Globe radio" : action === "Use whiteboard" ? "Reading room whiteboard" : action === "Sit" ? "Chair available" : action === "Open shelf" ? "Shelves nearby" :
                 action === "Finish climb" ? "W to continue · S to reverse" :
-                action ? "Face the stairs and walk forward" : "Choose a chair marker"}
+                action ? "Face the stairs and walk forward" : nearbyReader ? `${nearbyReader.name} is nearby` : "Choose a chair marker"}
             </p>
           </div>
-          {heldBook && <button type="button" className="library-pill-btn" aria-label="Put book back" onClick={() => setHeldBook(undefined)}>
+          {heldBook && nearbyReader && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={handoff.busy}
+              aria-label={`Hand ${cardsById.get(heldBook.id)?.title ?? "book"} to ${nearbyReader.name}`}
+              onClick={() => void handoff.offerBook(nearbyReader.userId)}
+            >
+              Hand to {nearbyReader.name.split(/\s+/)[0]}
+            </Button>
+          )}
+          {heldBook && <button type="button" className="library-pill-btn" aria-label="Put book back" onClick={() => { handoff.cancelIfHolding(heldBook.id); setHeldBook(undefined); }}>
             <X size={15} aria-hidden="true" />
           </button>}
           {action && <Button type="button" size="sm" variant="primary" onClick={() => canvasRef.current?.interact()}>
@@ -1949,6 +2030,19 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                               </p>
                             </div>
                             <div className="people-member-actions">
+                              {!isSelf && heldBook && !readingBookId && presence.status === "live" && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant={isSelected ? "primary" : "secondary"}
+                                  disabled={handoff.busy || handoff.pendingOutgoing?.to === member.profile.id}
+                                  aria-label={`Hand ${cardsById.get(heldBook.id)?.title ?? "book"} to ${member.profile.display_name}`}
+                                  onClick={() => void handoff.offerBook(member.profile.id)}
+                                  className="mr-1 px-2 text-[11px]"
+                                >
+                                  {handoff.pendingOutgoing?.to === member.profile.id ? "Pending…" : "Hand book"}
+                                </Button>
+                              )}
                               {!isSelf && (
                                 <button
                                   type="button"

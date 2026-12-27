@@ -2050,12 +2050,34 @@ export interface components {
             type: "offer" | "answer";
             sdp: string;
         };
+        /** @enum {string} */
+        BookHandoffStatus: "offer" | "accepted" | "declined" | "cancelled";
+        BookHandoffRequest: {
+            id: string;
+            to: string;
+            /** Format: uuid */
+            book_id: string;
+            status: components["schemas"]["BookHandoffStatus"];
+        };
+        BookHandoff: {
+            id: string;
+            from: string;
+            to: string;
+            /** Format: uuid */
+            book_id: string;
+            status: components["schemas"]["BookHandoffStatus"];
+            /** Format: date-time */
+            sent_at: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
         PutPresenceRequest: {
             /** @enum {string} */
             station?: "quiet" | "lofi" | "local" | "off";
             links?: {
                 [key: string]: components["schemas"]["VoiceLink"];
             };
+            handoff?: components["schemas"]["BookHandoffRequest"];
             state: components["schemas"]["PresenceState"];
             seq: number;
             pose?: components["schemas"]["RoomPose"];
@@ -2081,6 +2103,8 @@ export interface components {
                 /** Format: date-time */
                 tuned_at: string;
             };
+            /** @description Recipient-only book handoff offers and responses addressed exclusively to the authenticated caller. */
+            handoffs?: components["schemas"]["BookHandoff"][];
             /** Format: date-time */
             server_time: string;
             lease_ttl_seconds: number;
