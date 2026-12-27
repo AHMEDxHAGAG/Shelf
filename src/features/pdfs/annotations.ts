@@ -30,6 +30,17 @@ export function boundStrokePoints(points: PDFAnnotationStroke["points"]): PDFAnn
   );
 }
 
+// Five decimals preserve sub-pixel precision at the highest reader zoom.
+// Normalize once on commit so large handwritten pages stay cheap to sync.
+export function compactInk(stroke: PDFAnnotationStroke): PDFAnnotationStroke {
+  return {
+    ...stroke,
+    points: boundStrokePoints(stroke.points).map(point =>
+      point.map(value => Math.round(clampNorm(value) * 100000) / 100000),
+    ),
+  };
+}
+
 export function eraseStrokesFromPages(
   pages: Record<string, PDFAnnotationStroke[]>,
   erased: ReadonlyMap<number, ReadonlySet<string>>,

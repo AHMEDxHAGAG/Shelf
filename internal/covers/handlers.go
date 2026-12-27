@@ -99,7 +99,9 @@ func shouldFallbackOpenLibraryCover(ctx context.Context, err error) bool {
 	if errors.Is(err, httpx.Unavailable) {
 		return true
 	}
-	return (errors.Is(err, httpx.Temporary) || errors.Is(err, coverDownloadFailure)) && hasCoverRetryBudget(ctx)
+	var upstream *httpx.Error
+	return hasCoverRetryBudget(ctx) && (errors.Is(err, coverDownloadFailure) ||
+		(errors.As(err, &upstream) && upstream.Status == http.StatusRequestEntityTooLarge))
 }
 
 func (h *Handler) HandleCopy(w http.ResponseWriter, r *http.Request) {
@@ -162,8 +164,13 @@ func (h *Handler) HandleCopy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jpeg, err := h.downloadImage(ctx, source, input.Provider == "ol")
+	// Open Library stores sizes independently. An absent, broken or oversized
+	// large rendition can have a usable medium sibling. Respect backoff.
 	if fallbackSource != "" && shouldFallbackOpenLibraryCover(ctx, err) {
-		jpeg, err = h.downloadImage(ctx, fallbackSource, true)
+		medium, retryErr := h.downloadImage(ctx, fallbackSource, true)
+		if !errors.Is(retryErr, httpx.Unavailable) {
+			jpeg, err = medium, retryErr
+		}
 	}
 	if err != nil {
 		var rl *upstreamRateLimitError

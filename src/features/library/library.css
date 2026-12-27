@@ -811,6 +811,9 @@
 }
 
 .library-seated-prompt-card {
+  max-height: calc(100dvh - 10rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   pointer-events: auto;
   padding: 0.95rem 1.05rem;
   border-radius: 1rem;
@@ -881,6 +884,7 @@
   color: #fff9ef;
 }
 .shelf-toolbar .library-actions-cluster > [aria-label="Add Book"] {
+  white-space: nowrap;
   background: #f3e5cc;
   color: #342319;
   box-shadow: none;
@@ -896,8 +900,8 @@
 @media (max-width: 767px) {
   .shelf-toolbar .library-hud-top { justify-content: space-between; }
 }
-@media (min-width: 768px) and (max-width: 939px) {
-  .shelf-toolbar .library-hud-top:has([aria-label^="Study timer"]) .library-location-btn span { display: none; }
+@media (max-width: 449px), (min-width: 768px) and (max-width: 939px) {
+  .shelf-toolbar .library-hud-top:has([data-study-controls]) .library-location-btn span { display: none; }
 }
 
 .library-carry-hud { pointer-events: auto; }

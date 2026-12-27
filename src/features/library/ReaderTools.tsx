@@ -1,5 +1,5 @@
 import { MicrophonePicker } from "./AudioControls";
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeftRight, BookOpen, ChevronDown, ChevronRight, Headphones, Library, Mic, MicOff, Radio, Search, Users, Volume2, VolumeX, X } from "lucide-react";
 import { Avatar, BookCover } from "@/ui";
@@ -7,11 +7,11 @@ import { ReaderDeskContext, type ReaderDesk } from "./deskTransition";
 import { stations } from "./roomAudio";
 import "./readerTools.css";
 
-function ReaderPopup({ title, onDismiss, children }: {
+export function ReaderPopup({ title, onDismiss, children }: {
   title: string; onDismiss(): void; children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current!;
     const previous = document.activeElement;
     dialog.showModal();
@@ -44,58 +44,71 @@ export function ShelfPicker({ bookId, onPick, children, disabled }: {
 }) {
   const desk = useContext(ReaderDeskContext);
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
   if (!desk) return children ?? null;
-  const term = query.trim().toLocaleLowerCase();
-  const books = open ? desk.books.filter(book =>
-    !term || (book.title + " " + book.author).toLocaleLowerCase().includes(term)) : [];
-  const choose = (id: string) => {
-    setOpen(false);
-    (onPick ?? desk.switchBook)(id);
-  };
   return (
     <>
       <button type="button" title="Switch book" aria-label="Switch book" aria-haspopup="dialog"
         className={children ? "desk-current" : "library-icon"} disabled={disabled}
-        onClick={() => { setQuery(""); setOpen(true); }}>
+        onClick={() => setOpen(true)}>
         {children ? <Library size={18} aria-hidden="true" /> : <ArrowLeftRight size={17} aria-hidden="true" />}
         {children}
         {children && <ChevronDown size={14} aria-hidden="true" />}
       </button>
-      {open && <ReaderPopup title="Switch book" onDismiss={() => setOpen(false)}>
-        <label className="desk-filter">
-          <Search size={16} />
-          <input type="search" placeholder="Title or author" aria-label="Search shelf books" value={query}
-            onChange={e => setQuery(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing && books.length === 1 && books[0]!.id !== bookId) {
-                e.preventDefault();
-                choose(books[0]!.id);
-              }
-            }} />
-          <span>{books.length}</span>
-        </label>
-        <div className="desk-results" key={term}>
-          {books.map(book => {
-            const current = book.id === bookId;
-            const mine = book.readers.find(r => r.user_id === desk.userId);
-            return (
-              <button key={book.id} type="button" disabled={current} aria-current={current || undefined}
-                onClick={() => choose(book.id)}>
-                <BookCover id={book.id} title={book.title} cover={book.cover} decorative size="sm" />
-                <span className="desk-caption">
-                  <strong dir="auto">{book.title}</strong>
-                  {book.author && <small dir="auto">{book.author}</small>}
-                </span>
-                {current ? <span className="desk-active"><BookOpen size={14} />Reading</span> :
-                  <span className="desk-next">{mine?.current_page ? `p. ${mine.current_page}` : ""}<ChevronRight size={14} /></span>}
-              </button>
-            );
-          })}
-          {!books.length && <p role="status">{term ? "No matching books" : "No books on this shelf"}</p>}
-        </div>
-      </ReaderPopup>}
+      {open && <DeskBookPicker books={desk.books} userId={desk.userId} bookId={bookId}
+        onDismiss={() => setOpen(false)}
+        onPick={id => {
+          setOpen(false);
+          (onPick ?? desk.switchBook)(id);
+        }} />}
     </>
+  );
+}
+
+export function DeskBookPicker({ books: catalog, userId, bookId, onDismiss, onPick }: {
+  books: ReaderDesk["books"];
+  userId: string;
+  bookId?: string;
+  onDismiss(): void;
+  onPick(id: string): void;
+}) {
+  const [query, setQuery] = useState("");
+  const term = query.trim().toLocaleLowerCase();
+  const books = term ? catalog.filter(book =>
+    (book.title + " " + book.author).toLocaleLowerCase().includes(term)) : catalog;
+  return (
+    <ReaderPopup title={bookId ? "Switch book" : "Select a book"} onDismiss={onDismiss}>
+      <label className="desk-filter">
+        <Search size={16} />
+        <input type="search" placeholder="Title or author" aria-label="Search shelf books" value={query}
+          onChange={e => setQuery(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing && books.length === 1 && books[0]!.id !== bookId) {
+              e.preventDefault();
+              onPick(books[0]!.id);
+            }
+          }} />
+        <span>{books.length}</span>
+      </label>
+      <div className="desk-results" key={term}>
+        {books.map(book => {
+          const current = book.id === bookId;
+          const mine = book.readers.find(r => r.user_id === userId);
+          return (
+            <button key={book.id} type="button" disabled={current} aria-current={current || undefined}
+              onClick={() => onPick(book.id)}>
+              <BookCover id={book.id} title={book.title} cover={book.cover} decorative size="sm" />
+              <span className="desk-caption">
+                <strong dir="auto">{book.title}</strong>
+                {book.author && <small dir="auto">{book.author}</small>}
+              </span>
+              {current ? <span className="desk-active"><BookOpen size={14} />Reading</span> :
+                <span className="desk-next">{mine?.current_page ? `p. ${mine.current_page}` : ""}<ChevronRight size={14} /></span>}
+            </button>
+          );
+        })}
+        {!books.length && <p role="status">{term ? "No matching books" : "No books on this shelf"}</p>}
+      </div>
+    </ReaderPopup>
   );
 }
 

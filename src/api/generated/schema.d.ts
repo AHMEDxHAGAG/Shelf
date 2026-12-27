@@ -1106,6 +1106,35 @@ export interface paths {
         patch: operations["updateChapter"];
         trace?: never;
     };
+    "/spaces/{spaceId}/books/{bookId}/whiteboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read my private book notes
+         * @description Only the signed-in member's board is returned. Follow next and restart if the revision changes across pages.
+         */
+        get: operations["getPrivateBoard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Save changes to my private book notes
+         * @description Atomically apply a batch at the specified revision. Omitted elements are preserved. Deletions use isDeleted. Each element is limited to 1 MiB and the entire request to 2 MiB.
+         */
+        patch: operations["patchPrivateBoard"];
+        trace?: never;
+    };
     "/spaces/{spaceId}/books/{bookId}/progress": {
         parameters: {
             query?: never;
@@ -2135,6 +2164,19 @@ export interface components {
             lease_ttl_seconds: number;
             members: components["schemas"]["PresenceEntry"][];
         };
+        /** @description An Excalidraw drawing or text element, or an id marked for deletion. */
+        PrivateBoardElement: {
+            id: string;
+            isDeleted?: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        PrivateBoardPage: {
+            revision: string;
+            elements: components["schemas"]["PrivateBoardElement"][];
+            /** @description Pass as after to fetch the next page. */
+            next?: string;
+        };
         WhiteboardElementRecord: {
             id: string;
             created_by: string;
@@ -2382,6 +2424,7 @@ export interface components {
             pages: {
                 [key: string]: components["schemas"]["PDFAnnotationStroke"][];
             };
+            next_page_after?: number;
             /** Format: date-time */
             updated_at?: string;
         };
@@ -6308,6 +6351,84 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getPrivateBoard: {
+        parameters: {
+            query?: {
+                after?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Private scene elements at one revision. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivateBoardPage"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    patchPrivateBoard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    revision: string;
+                    elements: components["schemas"]["PrivateBoardElement"][];
+                };
+            };
+        };
+        responses: {
+            /** @description New revision with an empty elements array. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivateBoardPage"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
     getBookProgress: {
         parameters: {
             query?: never;
@@ -7253,6 +7374,8 @@ export interface operations {
     getEditionPdfAnnotations: {
         parameters: {
             query?: {
+                /** @description Resume after the last returned page. Combine only responses with the same PDF ID and version. */
+                after_page?: number;
                 /** @description Expected EditionPDF UUID; returns 409 stale_version if the edition's live PDF was replaced. */
                 pdf_id?: string;
             };
@@ -7307,7 +7430,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Saved annotations with incremented version. Partial writes return only submitted marks. GET returns the full document. */
+            /** @description Saved annotations with incremented version. Partial writes return only submitted marks. Follow next_page_after on GET to load all marks. */
             200: {
                 headers: {
                     [name: string]: unknown;

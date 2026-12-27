@@ -1,3 +1,4 @@
+import { firstBatch } from "./annotationBatch";
 import { draftSlot, lostAccess, type ReaderScope } from "./readerDrafts";
 import { ApiError } from "@/api/client";
 import type { PDFAnnotations, PutPDFAnnotationsInput } from "./api";
@@ -148,7 +149,8 @@ export function createAnnotationPersistenceController(options: {
   const runSaveLoop = async (): Promise<boolean> => {
     while (!purged && status === "ready" && !conflict && localRevision > ackedRevision) {
       const snapshotToSend = latestSnapshot;
-      const body = delta();
+      const pending = delta();
+      const body = firstBatch(pending);
       if (!Object.keys(body.pages).length && !body.bookmarks) {
         ackedRevision = localRevision;
         firstDirty = 0;
@@ -172,6 +174,15 @@ export function createAnnotationPersistenceController(options: {
           return false;
         }
         serverVersion = saved.version;
+        if (body !== pending) {
+          // Only advance the pages acknowledged by this PUT. Preserve the
+          // original references so edits made during the request stay dirty.
+          const pages: AnnotationDocumentState["pages"] = {};
+          for (const key of Object.keys(body.pages)) pages[key] = snapshotToSend.pages[key] ?? [];
+          base = restore(base, { ...body, pages });
+          checkpoint();
+          continue;
+        }
         base = snapshotToSend;
         ackedRevision = Math.max(ackedRevision, revisionToSend);
         conflict = false;
@@ -198,6 +209,8 @@ export function createAnnotationPersistenceController(options: {
           status = "conflict";
           error =
             "Your annotations were updated in another tab. Reload to fetch the latest marks or discard your unsaved edits.";
+        } else if (cause instanceof ApiError && cause.status === 413) {
+          error = "This page has too much ink to sync. Export your marks before erasing any strokes.";
         } else {
           error =
             cause instanceof Error
@@ -317,6 +330,8 @@ export function createAnnotationPersistenceController(options: {
         }
         if (cause instanceof ApiError && cause.status === 409) {
           error = "This PDF was replaced. Reopen the reader to load the latest file.";
+        } else if (cause instanceof ApiError && cause.status === 413) {
+          error = "This page has too much ink to sync. Export your marks before erasing any strokes.";
         } else {
           error =
             cause instanceof Error && cause.message

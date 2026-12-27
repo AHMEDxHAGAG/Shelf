@@ -447,7 +447,7 @@ func TestDownloadImageRetriesConnectionResetAndRespectsSafetyGuards(t *testing.T
 		if shouldFallbackOpenLibraryCover(canceled, httpx.Unavailable) {
 			t.Fatal("canceled context must not fall back")
 		}
-		for _, err := range []error{httpx.Temporary, coverDownloadFailure} {
+		for _, err := range []error{imageTooLarge(maxDownloadBytes), coverDownloadFailure} {
 			if !shouldFallbackOpenLibraryCover(full, err) {
 				t.Fatalf("expected fallback with budget for %v", err)
 			}
@@ -455,7 +455,7 @@ func TestDownloadImageRetriesConnectionResetAndRespectsSafetyGuards(t *testing.T
 				t.Fatalf("unexpected fallback without budget for %v", err)
 			}
 		}
-		for _, err := range []error{&upstreamRateLimitError{retryAfter: "10"}, imageTooLarge(maxDownloadBytes)} {
+		for _, err := range []error{&upstreamRateLimitError{retryAfter: "10"}, httpx.Temporary} {
 			if shouldFallbackOpenLibraryCover(full, err) {
 				t.Fatalf("must not fall back for %v", err)
 			}

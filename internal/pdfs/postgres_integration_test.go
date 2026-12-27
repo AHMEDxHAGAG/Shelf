@@ -549,7 +549,7 @@ func TestPostgresPersonalAnnotationsIsolationAndVersioning(t *testing.T) {
 	patch.Version = "2"
 	patch.Pages = map[string][]AnnotationStroke{"5": {}}
 	apply(patch, 200)
-	merged, err := f.store.GetAnnotations(ctx, f.spaceID, f.bookID, f.editionID, pdf1.ID, "owner")
+	merged, err := f.store.GetAnnotations(ctx, f.spaceID, f.bookID, f.editionID, pdf1.ID, "owner", 0)
 	if err != nil || merged.Version != "3" || len(merged.Bookmarks) != 1 || len(merged.Pages) != 1 || len(merged.Pages["8"]) != 1 {
 		t.Fatalf("partial erase: %+v, %v", merged, err)
 	}
@@ -557,12 +557,12 @@ func TestPostgresPersonalAnnotationsIsolationAndVersioning(t *testing.T) {
 	patch.Pages = nil
 	patch.Bookmarks = []AnnotationBookmark{}
 	apply(patch, 200)
-	merged, err = f.store.GetAnnotations(ctx, f.spaceID, f.bookID, f.editionID, pdf1.ID, "owner")
+	merged, err = f.store.GetAnnotations(ctx, f.spaceID, f.bookID, f.editionID, pdf1.ID, "owner", 0)
 	if err != nil || len(merged.Bookmarks) != 0 || len(merged.Pages["8"]) != 1 {
 		t.Fatalf("partial bookmark clear: %+v, %v", merged, err)
 	}
 
-	// Two valid individual requests must not bypass the merged document budget.
+	// Crossing the old 512 KiB document limit must not strand subsequent edits.
 	lines := make([]AnnotationStroke, 60)
 	for i := range lines {
 		lines[i] = ownerSave.Pages["5"][0]
@@ -576,10 +576,49 @@ func TestPostgresPersonalAnnotationsIsolationAndVersioning(t *testing.T) {
 	apply(patch, 200)
 	patch.Version = "5"
 	patch.Pages = map[string][]AnnotationStroke{"22": lines}
-	apply(patch, 422)
-	merged, err = f.store.GetAnnotations(ctx, f.spaceID, f.bookID, f.editionID, pdf1.ID, "owner")
-	if err != nil || merged.Version != "5" || len(merged.Pages["21"]) != 60 || len(merged.Pages["22"]) != 0 {
-		t.Fatalf("oversize patch did not roll back, version %s, error %v", merged.Version, err)
+	apply(patch, 200)
+	merged, err = f.store.GetAnnotations(ctx, f.spaceID, f.bookID, f.editionID, pdf1.ID, "owner", 0)
+	if err != nil || merged.Version != "6" || len(merged.Pages["21"]) != 60 || len(merged.Pages["22"]) != 60 {
+		t.Fatalf("large patches did not survive, version %s, error %v", merged.Version, err)
+	}
+	// Cross the response budget, then follow the public cursor without
+	// dropping or duplicating pages. This also exercises numeric ordering.
+	for v := 6; v < 14; v++ {
+		patch.Version = strconv.Itoa(v)
+		patch.Pages = map[string][]AnnotationStroke{strconv.Itoa(v + 17): lines}
+		apply(patch, 200)
+	}
+	seen := map[string]bool{}
+	for after := 0; ; {
+		rec := doReq(http.MethodGet, annPath+"?after_page="+strconv.Itoa(after), "owner", nil)
+		var chunk PDFAnnotations
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &chunk) != nil || chunk.Version != "14" || rec.Body.Len() > MaxAnnotationBodyBytes {
+			t.Fatalf("bad annotation response after %d: status %d, bytes %d, version %s", after, rec.Code, rec.Body.Len(), chunk.Version)
+		}
+		for key := range chunk.Pages {
+			if seen[key] {
+				t.Fatalf("page repeated: %s", key)
+			}
+			seen[key] = true
+		}
+		if chunk.NextPageAfter == 0 {
+			if after == 0 {
+				t.Fatal("expected paginated ink")
+			}
+			break
+		}
+		if chunk.NextPageAfter <= after {
+			t.Fatal("cursor did not advance")
+		}
+		after = chunk.NextPageAfter
+	}
+	for i := 21; i <= 30; i++ {
+		if !seen[strconv.Itoa(i)] {
+			t.Fatalf("page %d missing", i)
+		}
+	}
+	if res := doReq(http.MethodGet, annPath+"?after_page=-1", "owner", nil); res.Code != 400 {
+		t.Fatalf("bad cursor status %d", res.Code)
 	}
 	// Outsider is denied GET and PUT.
 	if rec := doReq(http.MethodGet, annPath, "outsider", nil); rec.Code != http.StatusNotFound {
@@ -709,7 +748,7 @@ func TestPostgresConcurrentAnnotationWritesReturn409Not500(t *testing.T) {
 	if ok1 != 1 || conflict1 != 5 {
 		t.Fatalf("concurrent v0: ok=%d conflict=%d, want 1 and 5", ok1, conflict1)
 	}
-	got, err := f.store.GetAnnotations(ctx, f.spaceID, f.bookID, f.editionID, pdf.ID, "owner")
+	got, err := f.store.GetAnnotations(ctx, f.spaceID, f.bookID, f.editionID, pdf.ID, "owner", 0)
 	if err != nil || got.Version != "1" || len(got.Bookmarks) != 1 || got.Bookmarks[0].Page != winner1 {
 		t.Fatalf("winner v0 not preserved: got=%+v err=%v wantPage=%d", got, err, winner1)
 	}
@@ -719,7 +758,7 @@ func TestPostgresConcurrentAnnotationWritesReturn409Not500(t *testing.T) {
 	if ok2 != 1 || conflict2 != 5 {
 		t.Fatalf("concurrent v1: ok=%d conflict=%d, want 1 and 5", ok2, conflict2)
 	}
-	got2, err := f.store.GetAnnotations(ctx, f.spaceID, f.bookID, f.editionID, pdf.ID, "owner")
+	got2, err := f.store.GetAnnotations(ctx, f.spaceID, f.bookID, f.editionID, pdf.ID, "owner", 0)
 	if err != nil || got2.Version != "2" || len(got2.Bookmarks) != 1 || got2.Bookmarks[0].Page != winner2 {
 		t.Fatalf("winner v1 not preserved: got=%+v err=%v wantPage=%d", got2, err, winner2)
 	}

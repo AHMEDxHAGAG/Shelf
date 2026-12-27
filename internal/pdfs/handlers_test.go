@@ -64,7 +64,7 @@ func (s *stubStore) RetirePDF(_ context.Context, _, _, _ uuid.UUID, _ string) er
 	return s.retireErr
 }
 
-func (s *stubStore) GetAnnotations(_ context.Context, _, _, _, _ uuid.UUID, _ string) (PDFAnnotations, error) {
+func (s *stubStore) GetAnnotations(_ context.Context, _, _, _, _ uuid.UUID, _ string, _ int) (PDFAnnotations, error) {
 	return s.annotations, s.annotationsErr
 }
 
@@ -418,6 +418,23 @@ func TestAnnotationsValidationAndHandlers(t *testing.T) {
 	if norm.Pages["2"][0].Color != "#fde047" {
 		t.Fatalf("expected lowercase hex color, got %q", norm.Pages["2"][0].Color)
 	}
+
+	t.Run("dense handwriting has actionable limits", func(t *testing.T) {
+		in := validInput()
+		in.Pages["2"] = make([]AnnotationStroke, MaxStrokesPerPage+1)
+		_, err := in.validate(10)
+		var apiErr *httpx.Error
+		if !errors.As(err, &apiErr) || apiErr.Status != 422 || !strings.Contains(apiErr.Message, "Page 2 exceeds 3000 strokes") {
+			t.Fatalf("missing page and stroke budget: %v", err)
+		}
+		if err := checkInkBudget(MaxAnnotatedPages, MaxTotalStrokesPerPDF, MaxAnnotationStorageBytes); err != nil {
+			t.Fatal(err)
+		}
+		err = checkInkBudget(30, 300, MaxAnnotationStorageBytes+1)
+		if !errors.As(err, &apiErr) || apiErr.Status != 422 || !strings.Contains(apiErr.Message, "24 MiB") {
+			t.Fatalf("missing document budget: %v", err)
+		}
+	})
 
 	t.Run("stroke point budget boundary", func(t *testing.T) {
 		in := validInput()

@@ -10,6 +10,7 @@ export type ReaderScope = {
   pdfId: string;
 };
 type Changes = {
+  board: import("../notes/boardSync").BoardDraft;
   marks: PutPDFAnnotationsInput;
   position: { page: number; previous: number };
   progress: { page: number; previous: number; version?: string; editionVersion?: string };
@@ -145,9 +146,15 @@ export function lostAccess(cause: unknown) {
 }
 
 // Acknowledge only the exact background job that was sent.
-export async function acknowledge(row: Draft) {
+export async function acknowledge(row: Draft, remaining?: PutPDFAnnotationsInput) {
   const db = await database();
   const tx = db.transaction("pending", "readwrite");
-  if ((await tx.store.index("revision").getKey(row.revision)) === row.key) await tx.store.delete(row.key);
+  if ((await tx.store.index("revision").getKey(row.revision)) !== row.key) return;
+  const next = remaining && row.kind === "marks"
+    ? { ...row, change: remaining, revision: crypto.randomUUID() }
+    : undefined;
+  if (next) await tx.store.put(next);
+  else await tx.store.delete(row.key);
   await tx.done;
+  return next;
 }

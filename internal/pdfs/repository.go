@@ -96,7 +96,7 @@ type Store interface {
 	LoadPendingAttempt(ctx context.Context, spaceID, bookID, editionID, attemptID uuid.UUID, sub string) (uploadAttempt, error)
 	CommitUpload(ctx context.Context, attempt uploadAttempt, etag string, pageCount, printedPageOffset int) (EditionPDF, error)
 	RetirePDF(ctx context.Context, spaceID, bookID, editionID uuid.UUID, sub string) error
-	GetAnnotations(ctx context.Context, spaceID, bookID, editionID, expectedPDFID uuid.UUID, sub string) (PDFAnnotations, error)
+	GetAnnotations(ctx context.Context, spaceID, bookID, editionID, expectedPDFID uuid.UUID, sub string, after int) (PDFAnnotations, error)
 	SaveAnnotations(ctx context.Context, spaceID, bookID, editionID uuid.UUID, sub string, input PutAnnotationsInput) (PDFAnnotations, error)
 }
 

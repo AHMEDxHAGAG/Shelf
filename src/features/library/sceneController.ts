@@ -421,7 +421,7 @@ export class LibrarySceneController {
         walkView: (faceAisle) => this.walkAround(faceAisle),
         actionKey: this.callbacks.actionKey,
         shelf: id => {
-          this.focusBay(id);
+          if (this.controls?.pose?.seat === undefined) this.focusBay(id);
           this.callbacks.onSelectBay(id);
         },
         orientView: (yaw, pitch) => {
@@ -568,7 +568,8 @@ export class LibrarySceneController {
     if (Math.abs(this.bottomInsetPx - px) < 1 && this.rightInsetPx === right) return;
     this.rightInsetPx = right;
     this.bottomInsetPx = Math.max(0, px);
-    if (this.focusedBayId) this.focusBay(this.focusedBayId, this.focusedRowId, true);
+    // Measuring a newly opened sheet must not snap a moving camera to its destination.
+    if (this.focusedBayId) this.focusBay(this.focusedBayId, this.focusedRowId, !this.cameraGoal);
     this.updateCameraProjection();
     this.needsRender = true;
   }
@@ -1293,7 +1294,7 @@ export class LibrarySceneController {
         volumeId?: string;
       };
       if (hitData.pickKind === "bay" && hitData.bayId) {
-        this.focusBay(hitData.bayId);
+        if (this.controls?.pose?.seat === undefined) this.focusBay(hitData.bayId);
         this.callbacks.onSelectBay(hitData.bayId);
         return;
       }

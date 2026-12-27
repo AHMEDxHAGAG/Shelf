@@ -227,20 +227,33 @@ export async function getEditionPdfAnnotations(
   pdfId: string,
   signal?: AbortSignal,
 ): Promise<PDFAnnotations> {
-  const { data } = await api.GET(
-    "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/annotations",
-    {
-      params: {
-        path: { spaceId, bookId, editionId },
-        query: { pdf_id: pdfId },
+  let result: PDFAnnotations | undefined;
+  let after = 0;
+  // Read bounded groups of complete pages. Never mix two concurrent edits.
+  for (;;) {
+    const { data } = await api.GET(
+      "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/annotations",
+      {
+        params: {
+          path: { spaceId, bookId, editionId },
+          query: { pdf_id: pdfId, after_page: after },
+        },
+        signal,
       },
-      signal,
-    },
-  );
-  if (!data) {
-    throw new Error("Could not load personal PDF annotations.");
+    );
+    if (!data || data.pdf_id !== pdfId) throw new Error("Could not load personal PDF annotations.");
+    if (result && data.version !== result.version) {
+      throw new Error("Marks changed while loading. Retry to get the latest version.");
+    }
+    const { next_page_after: next, ...chunk } = data;
+    if (!result) result = chunk;
+    else Object.assign(result.pages, data.pages);
+    if (next === undefined) return result;
+    if (next <= after || !Object.hasOwn(data.pages, String(next))) {
+      throw new Error("Could not load the next pages of annotations.");
+    }
+    after = next;
   }
-  return data;
 }
 
 export async function putEditionPdfAnnotations(

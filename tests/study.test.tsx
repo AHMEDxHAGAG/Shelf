@@ -1,4 +1,7 @@
 import "./setup-jest-dom";
+import { StudyControls } from "@/features/study/StudyControls";
+import { StudyScope, focusMinutes } from "@/features/study/StudyScope";
+import { focusTotals } from "@/features/study/StudyPopover";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccessToken, confirmSession, setAccessToken } from "@/api/client";
@@ -280,5 +283,103 @@ describe("SpaceStudyLeaderboard", () => {
     await waitFor(() => expect(screen.getByText("Alice Reader")).toBeInTheDocument());
     expect(screen.getByText("2h")).toBeInTheDocument();
     expect(screen.getByText("(you)")).toBeInTheDocument();
+  });
+});
+
+describe("Workspace study controls", () => {
+  it("starts directly from the room and keeps timer updates out of the room renderer", async () => {
+    const renderRoom = vi.fn();
+    function Room() {
+      renderRoom();
+      return <StudyControls />;
+    }
+    const started = vi.fn();
+    vi.stubGlobal("fetch", vi.fn(async (request: Request) => {
+      if (request.method === "POST") {
+        started(await request.json());
+        return jsonResponse({
+          id: "s2", label: "", status: "running", accumulated_seconds: 10,
+          last_resumed_at: new Date().toISOString(),
+        });
+      }
+      if (request.url.endsWith("/study/active")) return jsonResponse({ session: null, share_study_time: false });
+      return jsonResponse({ sessions: [] });
+    }));
+    render(<StudyScope spaceId="room" userId="me-1" studying={0} books={[]} openBook={vi.fn()}>
+      <Room />
+    </StudyScope>);
+    await waitFor(() => expect(screen.getByLabelText("Start study timer")).toBeEnabled());
+    fireEvent.click(screen.getByLabelText("Start study timer"));
+    expect(await screen.findByRole("timer")).toHaveAttribute("aria-live", "off");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(started).toHaveBeenCalledWith({ space_id: "room", book_id: null, label: "" });
+    expect(renderRoom).toHaveBeenCalledOnce();
+  });
+
+  it("tracks a linked preset across reading and browsing without sharing sessions", async () => {
+    const create = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation(((tag: string) => {
+      const el = create(tag);
+      if (tag === "dialog") Object.assign(el, {
+        showModal: () => el.setAttribute("open", ""),
+        close: () => el.removeAttribute("open"),
+      });
+      return el;
+    }) as typeof document.createElement);
+    const requests: Array<{ url: string; body: unknown }> = [];
+    const running: StudySession = {
+      id: "s1", user_id: "me-1", space_id: "room", book_id: "book",
+      label: "Focus · 50 min", status: "running", accumulated_seconds: 60, elapsed_seconds: 60,
+      last_resumed_at: new Date().toISOString(), created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+    };
+    vi.stubGlobal("fetch", vi.fn(async (request: Request) => {
+      const { pathname } = new URL(request.url);
+      if (request.method !== "GET") requests.push({ url: pathname, body: request.body ? await request.json() : null });
+      if (pathname.endsWith("/study/active")) return jsonResponse({ session: null, share_study_time: false });
+      if (pathname.endsWith("/study/sessions") && request.method === "GET") return jsonResponse({ sessions: [] });
+      if (pathname.endsWith("/me/reading-goals")) return jsonResponse({
+        year: 2026, target_books: 10, current_streak_days: 3, finished_this_year: 2, monthly_counts: [], goals: [], runs: [],
+      });
+      if (pathname.endsWith("/pause")) return jsonResponse({ ...running, status: "paused" });
+      if (pathname.endsWith("/finish")) return jsonResponse({ ...running, status: "completed" });
+      return jsonResponse(running);
+    }));
+    const select = vi.fn();
+    const workspace = (id?: string) => (
+      <StudyScope spaceId="room" userId="me-1" studying={2}
+        books={[{ id: "book", title: "Emma" }]} openBook={select}>
+        <StudyControls bookId={id}/>
+      </StudyScope>
+    );
+    const { rerender } = render(workspace("book"));
+    await waitFor(() => expect(screen.getByLabelText("Start study timer")).toBeEnabled());
+    fireEvent.click(screen.getByLabelText(/Study timer, goals/));
+    expect(await screen.findByText(/3-day streak/)).toHaveTextContent("2 / 10 books");
+    expect(screen.getByText(/2 other readers/)).toBeInTheDocument();
+    expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(screen.getByRole("button", { name: "50 min" }));
+    fireEvent.click(screen.getByText("Start focus"));
+    fireEvent.click(await screen.findByLabelText("Pause study timer"));
+    expect(requests[0]?.body).toEqual({ space_id: "room", book_id: "book", label: "Focus · 50 min" });
+    await screen.findByLabelText("Resume study timer");
+    rerender(workspace());
+    fireEvent.click(screen.getByLabelText(/Study timer, goals/));
+    fireEvent.click(await screen.findByText("Emma"));
+    expect(select).toHaveBeenCalledWith("book");
+    fireEvent.click(screen.getByLabelText("Resume study timer"));
+    await screen.findByLabelText("Pause study timer");
+    fireEvent.click(screen.getByLabelText("Finish study session"));
+    await screen.findByLabelText("Start study timer");
+    expect(requests.map(item => item.url.split("/").pop())).toEqual(["sessions", "pause", "resume", "finish"]);
+  });
+
+  it("computes focus milestones by local completion date including week boundaries", () => {
+    const completed = (day: number, minutes: number) =>
+      ({ updated_at: new Date(2026, 11, day, 12).toISOString(), elapsed_seconds: minutes * 60 } as StudySession);
+    expect(focusTotals([completed(22, 20), completed(21, 30), completed(20, 15)], new Date(2026, 11, 22, 16)))
+      .toEqual({ today: 1200, week: 3000 });
+    expect(focusMinutes("Focus · 50 min")).toBe(50);
+    expect(focusMinutes("Focus · 190 min")).toBe(0);
+    expect(focusMinutes("A walk in the park")).toBe(0);
   });
 });

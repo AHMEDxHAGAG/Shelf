@@ -53,7 +53,7 @@ import {
   ShelfBrandNavigationProvider,
   SpaceSwitcher,
 } from "@/features/spaces";
-import { useStudyTimer } from "@/features/study/useStudyTimer";
+import { StudyScope } from "@/features/study/StudyScope";
 import { useTrashCount } from "@/features/trash/useTrashCount";
 import { createBookSounds, prefersReducedMotion, type BookSounds } from "@/lib/audio";
 import { useShelfPolling, type ShelfCache } from "@/queries/useShelfPolling";
@@ -97,7 +97,7 @@ const LazyBulkPdfImportDialog = lazy(() =>
   import("@/features/bulkPdfImport/BulkPdfImportDialog").then((m) => ({ default: m.BulkPdfImportDialog })),
 );
 const LazyStudyPanel = lazy(() =>
-  import("@/features/study/StudyPanel").then((m) => ({ default: m.StudyPanel })),
+  import("@/features/study/StudyPanel").then((m) => ({ default: m.WorkspaceStudyPanel })),
 );
 const LazyTrashPanel = lazy(() =>
   import("@/features/trash/TrashPanel").then((m) => ({ default: m.TrashPanel })),
@@ -774,8 +774,6 @@ function SpaceWorkspace({
   const [roomUnavailable, setRoomUnavailable] = useState(false);
   const [lastClosedBookId, setLastClosedBookId] = useState<string | null>(null);
   const [returnToShelfBookId, setReturnToShelfBookId] = useState<string | null>(null);
-  const studyTimer = useStudyTimer({ enabled: !lostAccess, spaceId: space.id });
-  const [leaderboardRefreshKey, setLeaderboardRefreshKey] = useState(0);
   const canSeeInvites = flags.can_invite || membership.is_owner;
   const canExportCatalog = membership.is_owner || flags.can_edit_books;
   const canTransferCatalog = canExportCatalog || flags.can_add_books;
@@ -1138,6 +1136,14 @@ function SpaceWorkspace({
   ) : null;
 
   return (
+    <StudyScope
+      key={profile.id}
+      spaceId={space.id}
+      userId={profile.id}
+      books={snapshot?.books ?? []}
+      studying={presence.roster.filter(entry => entry.user_id !== profile.id && (entry.state === "reading" || entry.pose?.study)).length}
+      openBook={id => selectBook(id, undefined, Boolean(selectedBookId))}
+    >
     <main className={fullPageBookDetail ? readingDeskLayout : "flex flex-1 min-h-0 w-full flex-col"}>
       {error && (
         <div className={!fullPageBookDetail ? "mx-auto w-full max-w-[1760px] shrink-0 px-4 pt-3" : undefined}>
@@ -1236,50 +1242,7 @@ function SpaceWorkspace({
           size="md"
         >
           <Suspense fallback={<LoadingState compact label="Loading study timer..." />}>
-            <LazyStudyPanel
-              spaceId={space.id}
-              currentUserId={profile.id}
-              initialTab={panel === "study-leaderboard" ? "leaderboard" : "timer"}
-              session={studyTimer.session}
-              elapsedSeconds={studyTimer.elapsedSeconds}
-              shareStudyTime={studyTimer.shareStudyTime}
-              history={studyTimer.history}
-              books={snapshot?.books.map((book) => ({ id: book.id, title: book.title }))}
-              busy={studyTimer.busy}
-              error={studyTimer.error}
-              refreshKey={leaderboardRefreshKey}
-              onStart={(label, bookId) => studyTimer.start(label, bookId)}
-              onPause={() => studyTimer.pause()}
-              onResume={() => studyTimer.resume()}
-              onFinish={async () => {
-                const finished = await studyTimer.finish();
-                if (finished) {
-                  setLeaderboardRefreshKey((k) => k + 1);
-                  showToast("Study session saved");
-                }
-                return finished;
-              }}
-              onDelete={async (sessionId) => {
-                const deleted = await studyTimer.remove(sessionId);
-                if (deleted) {
-                  setLeaderboardRefreshKey((k) => k + 1);
-                  showToast("Study session removed");
-                }
-                return deleted;
-              }}
-              onTogglePrivacy={async (nextShare) => {
-                const updated = await studyTimer.setPrivacy(nextShare);
-                if (updated !== null) {
-                  setLeaderboardRefreshKey((k) => k + 1);
-                  showToast(
-                    updated
-                      ? "Sharing your study time in this space"
-                      : "Study time set to private",
-                  );
-                }
-                return updated;
-              }}
-            />
+            <LazyStudyPanel initialTab={panel === "study-leaderboard" ? "leaderboard" : "timer"} />
           </Suspense>
         </Dialog>
       )}
@@ -1450,9 +1413,6 @@ function SpaceWorkspace({
           isOwner={membership.is_owner}
           trashCount={trashCount.count ?? 0}
           hasActivityUnread={activityUnread.hasUnread}
-          studyElapsedSeconds={studyTimer.elapsedSeconds}
-          studyRunning={studyTimer.session?.status === "running"}
-          hasActiveStudySession={Boolean(studyTimer.session)}
           sound={sound}
           reducedMotion={reducedMotion}
           continueReading={continueReading}
@@ -1489,6 +1449,7 @@ function SpaceWorkspace({
         />
       </div>
     </main>
+    </StudyScope>
   );
 }
 

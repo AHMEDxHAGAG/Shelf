@@ -1,10 +1,10 @@
 package pdfs
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"regexp"
@@ -22,14 +22,16 @@ import (
 )
 
 const (
-	MaxAnnotationBodyBytes = 512 << 10 // 512 KiB
-	MaxBookmarksPerPDF     = 200
-	MaxBookmarkLabelLen    = 120
-	MaxAnnotatedPages      = 500
-	MaxStrokesPerPage      = 200
-	MaxTotalStrokesPerPDF  = 4000
-	MinPointsPerStroke     = 2
-	MaxPointsPerStroke     = 500
+	MaxAnnotationBodyBytes    = 3 << 20
+	MaxAnnotationPageBytes    = 2 << 20
+	MaxAnnotationStorageBytes = 24 << 20
+	MaxBookmarksPerPDF        = 200
+	MaxBookmarkLabelLen       = 120
+	MaxAnnotatedPages         = 2000
+	MaxStrokesPerPage         = 3000
+	MaxTotalStrokesPerPDF     = 60000
+	MinPointsPerStroke        = 2
+	MaxPointsPerStroke        = 500
 )
 
 var hexColorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
@@ -50,11 +52,12 @@ type AnnotationStroke struct {
 }
 
 type PDFAnnotations struct {
-	PDFID     uuid.UUID                     `json:"pdf_id"`
-	Version   string                        `json:"version"`
-	Bookmarks []AnnotationBookmark          `json:"bookmarks"`
-	Pages     map[string][]AnnotationStroke `json:"pages"`
-	UpdatedAt *time.Time                    `json:"updated_at,omitempty"`
+	NextPageAfter int                           `json:"next_page_after,omitempty"`
+	PDFID         uuid.UUID                     `json:"pdf_id"`
+	Version       string                        `json:"version"`
+	Bookmarks     []AnnotationBookmark          `json:"bookmarks"`
+	Pages         map[string][]AnnotationStroke `json:"pages"`
+	UpdatedAt     *time.Time                    `json:"updated_at,omitempty"`
 }
 
 type PutAnnotationsInput struct {
@@ -70,6 +73,24 @@ type normalizedAnnotations struct {
 	Version   int64
 	Bookmarks []AnnotationBookmark
 	Pages     map[string][]AnnotationStroke
+}
+
+func inkLimit(message string) error {
+	err := httpx.Invalid("pages")
+	err.Message = message
+	return err
+}
+
+func checkInkBudget(pages, strokes, size int) error {
+	switch {
+	case pages > MaxAnnotatedPages:
+		return inkLimit(fmt.Sprintf("This PDF has ink on more than %d pages. Clear a page or use private notes.", MaxAnnotatedPages))
+	case strokes > MaxTotalStrokesPerPDF:
+		return inkLimit(fmt.Sprintf("This PDF exceeds %d strokes. Erase some marks or use private notes.", MaxTotalStrokesPerPDF))
+	case size > MaxAnnotationStorageBytes:
+		return inkLimit("This PDF exceeds 24 MiB of stored ink. Export your marks before clearing any pages, or use private notes.")
+	}
+	return nil
 }
 
 func (in PutAnnotationsInput) validate(pageCount int) (normalizedAnnotations, error) {
@@ -119,7 +140,7 @@ func (in PutAnnotationsInput) validate(pageCount int) (normalizedAnnotations, er
 
 	pages := make(map[string][]AnnotationStroke)
 	if len(in.Pages) > MaxAnnotatedPages {
-		fields = append(fields, "pages")
+		return normalizedAnnotations{}, checkInkBudget(len(in.Pages), 0, 0)
 	} else {
 		totalStrokes := 0
 		badPages := false
@@ -133,13 +154,11 @@ func (in PutAnnotationsInput) validate(pageCount int) (normalizedAnnotations, er
 				continue
 			}
 			if len(strokes) > MaxStrokesPerPage {
-				badPages = true
-				break
+				return normalizedAnnotations{}, inkLimit(fmt.Sprintf("Page %d exceeds %d strokes. Erase some marks on that page or use private notes.", pageNum, MaxStrokesPerPage))
 			}
 			totalStrokes += len(strokes)
 			if totalStrokes > MaxTotalStrokesPerPDF {
-				badPages = true
-				break
+				return normalizedAnnotations{}, checkInkBudget(0, totalStrokes, 0)
 			}
 			seenIDs := make(map[string]bool, len(strokes))
 			cleaned := make([]AnnotationStroke, 0, len(strokes))
@@ -201,6 +220,13 @@ func (in PutAnnotationsInput) validate(pageCount int) (normalizedAnnotations, er
 			if badPages {
 				break
 			}
+			encoded, err := json.Marshal(cleaned)
+			if err != nil {
+				return normalizedAnnotations{}, httpx.Invalid("pages")
+			}
+			if len(encoded) > MaxAnnotationPageBytes {
+				return normalizedAnnotations{}, inkLimit(fmt.Sprintf("Page %d exceeds 2 MiB of ink. Erase some marks on that page or use private notes.", pageNum))
+			}
 			pages[pageKey] = cleaned
 		}
 		if badPages {
@@ -235,7 +261,16 @@ func (h *Handler) HandleGetAnnotations(w http.ResponseWriter, r *http.Request) {
 		}
 		expectedPDFID = parsedID
 	}
-	annotations, err := h.store.GetAnnotations(r.Context(), spaceID, bookID, editionID, expectedPDFID, auth.Subject(r.Context()))
+	after := 0
+	if raw := r.URL.Query().Get("after_page"); raw != "" {
+		n, parseErr := strconv.ParseInt(raw, 10, 32)
+		if parseErr != nil || n < 0 {
+			httpx.WriteError(w, r, httpx.Malformed)
+			return
+		}
+		after = int(n)
+	}
+	annotations, err := h.store.GetAnnotations(r.Context(), spaceID, bookID, editionID, expectedPDFID, auth.Subject(r.Context()), after)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -263,7 +298,7 @@ func (h *Handler) HandlePutAnnotations(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, annotations)
 }
 
-func (s *pgStore) GetAnnotations(ctx context.Context, spaceID, bookID, editionID, expectedPDFID uuid.UUID, sub string) (PDFAnnotations, error) {
+func (s *pgStore) GetAnnotations(ctx context.Context, spaceID, bookID, editionID, expectedPDFID uuid.UUID, sub string, after int) (PDFAnnotations, error) {
 	var result PDFAnnotations
 	err := s.database.Snapshot(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := policy.Require(ctx, tx, spaceID, sub, policy.Membership); err != nil {
@@ -288,13 +323,24 @@ func (s *pgStore) GetAnnotations(ctx context.Context, spaceID, bookID, editionID
 		}
 
 		var version int64
+		var next int
 		var bookmarksRaw, pagesRaw []byte
 		var updatedAt time.Time
 		err := tx.QueryRow(ctx, `
-			SELECT version, bookmarks, pages, updated_at
+			SELECT version, bookmarks, chunk.ink, updated_at, chunk.cursor
 			FROM shelf.pdf_annotations
+			CROSS JOIN LATERAL (
+				SELECT coalesce(jsonb_object_agg(key,value) FILTER (WHERE fits),'{}'::jsonb) ink,
+					CASE WHEN bool_and(fits) THEN 0 ELSE coalesce(max(num) FILTER (WHERE fits),0) END AS cursor
+				FROM (
+					SELECT key,value,key::int num,
+						row_number() OVER w = 1 OR sum(octet_length(value::text)+16) OVER w <= $5 AS fits
+					FROM jsonb_each(pages) WHERE key::int > $4
+					WINDOW w AS (ORDER BY key::int)
+				) budget
+			) chunk
 			WHERE pdf_id = $1 AND space_id = $2 AND user_id = $3`,
-			livePDFID, spaceID, sub).Scan(&version, &bookmarksRaw, &pagesRaw, &updatedAt)
+			livePDFID, spaceID, sub, after, MaxAnnotationBodyBytes).Scan(&version, &bookmarksRaw, &pagesRaw, &updatedAt, &next)
 		if errors.Is(err, pgx.ErrNoRows) {
 			result = PDFAnnotations{
 				PDFID:     livePDFID,
@@ -323,11 +369,12 @@ func (s *pgStore) GetAnnotations(ctx context.Context, spaceID, bookID, editionID
 		}
 		utc := updatedAt.UTC()
 		result = PDFAnnotations{
-			PDFID:     livePDFID,
-			Version:   strconv.FormatInt(version, 10),
-			Bookmarks: bookmarks,
-			Pages:     pages,
-			UpdatedAt: &utc,
+			PDFID:         livePDFID,
+			Version:       strconv.FormatInt(version, 10),
+			NextPageAfter: next,
+			Bookmarks:     bookmarks,
+			Pages:         pages,
+			UpdatedAt:     &utc,
 		}
 		return nil
 	})
@@ -426,23 +473,8 @@ func (s *pgStore) SaveAnnotations(ctx context.Context, spaceID, bookID, editionI
 				input.Partial && input.Bookmarks == nil, input.Partial, removed).
 				Scan(&savedVersion, &updatedAt, &pageTotal, &strokeTotal, &byteTotal)
 			if err == nil && input.Partial {
-				if pageTotal > MaxAnnotatedPages || strokeTotal > MaxTotalStrokesPerPDF {
-					return httpx.Invalid("pages")
-				}
-				// JSONB adds whitespace. Only fetch and compact a document near the size limit.
-				if byteTotal > MaxAnnotationBodyBytes {
-					var raw []byte
-					if err := tx.QueryRow(ctx, `SELECT jsonb_build_object('pages',pages,'bookmarks',bookmarks)
-				  FROM shelf.pdf_annotations WHERE pdf_id=$1 AND user_id=$2`, livePDFID, sub).Scan(&raw); err != nil {
-						return err
-					}
-					var compact bytes.Buffer
-					if err := json.Compact(&compact, raw); err != nil {
-						return err
-					}
-					if compact.Len() > MaxAnnotationBodyBytes {
-						return httpx.Invalid("pages")
-					}
+				if err := checkInkBudget(pageTotal, strokeTotal, byteTotal); err != nil {
+					return err
 				}
 			}
 			if errors.Is(err, pgx.ErrNoRows) {
