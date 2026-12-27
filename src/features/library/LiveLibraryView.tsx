@@ -1908,7 +1908,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                 </div>
 
                 <div className="flex items-center justify-between gap-2 text-xs text-muted">
-                  <p role="status" aria-live="polite" className="tabular-nums">
+                  <p role="status" aria-label="Book result count" aria-live="polite" className="tabular-nums">
                     {resultSummary || `${totalBooksCount} books`}
                   </p>
                   <div className="flex items-center gap-2">
