@@ -5410,6 +5410,9 @@ components:
           minLength: 1
           maxLength: 160
           description: One plain text bubble while browsing. At most one every 3 seconds per member.
+        typing:
+          type: boolean
+          description: Ephemeral typing indicator while browsing. Never carries typed content and expires automatically.
     PresenceEntry:
       type: object
       additionalProperties: false
@@ -5428,6 +5431,7 @@ components:
           $ref: '#/components/schemas/RoomPose'
         message: { type: string, maxLength: 160 }
         message_until: { type: string, format: date-time }
+        typing_until: { type: string, format: date-time }
         link:
           $ref: '#/components/schemas/VoiceLink'
     PresenceSnapshot:

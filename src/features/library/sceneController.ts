@@ -598,13 +598,15 @@ export class LibrarySceneController {
         const p = e.user_id !== player?.id && e.pose;
         return [e.user_id, e.slot, e.state, profile?.avatar_url, profile?.display_name,
           p && [p.x,p.z,p.zone,p.yaw,p.seat,p.stair,p.carrying,p.book_id],
-          e.message, e.message_until, !!e.message_until && Date.parse(e.message_until) > Date.parse(player?.serverTime ?? "")];
+          e.message, e.message_until, !!e.message_until && Date.parse(e.message_until) > Date.parse(player?.serverTime ?? ""),
+          e.typing_until, !!e.typing_until && Date.parse(e.typing_until) > Date.parse(player?.serverTime ?? "")];
       })]);
     this.player = player;
     this.lastPresence = { scopeKey, roster, membersById };
     if (visualKey === this.visualKey) return;
     this.visualKey = visualKey;
     this.syncReaders();
+    this.needsRender = true;
     if (changedLook && player?.firstPerson && this.activeSeat && !player.pdfReading) {
       if (player.looking) {
         this.cameraGoal = null;

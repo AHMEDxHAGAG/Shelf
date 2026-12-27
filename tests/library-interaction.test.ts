@@ -611,3 +611,70 @@ it("spawns on a clear floor when a presence slot has no matching stand", () => {
     expect(Number.isFinite(walk.pose.yaw)).toBe(true);
   }
 });
+
+it("shows ephemeral typing bubbles above avatars with expiry and zero message content", () => {
+  vi.useFakeTimers();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const actions = { publish: vi.fn(), sync: vi.fn(), walkView: vi.fn(), readView: vi.fn(), stand: vi.fn() };
+  const readers = { move: vi.fn(), head: () => new THREE.Vector3(0, 1.72, 0) } as unknown as LibraryReaderManager;
+  const controls = new RoomControls(host, manifest, readers, actions);
+  const camera = new THREE.OrthographicCamera(-20, 20, 20, -20, 0.1, 100);
+  camera.position.z = 30;
+  camera.updateMatrixWorld();
+  const now = Date.parse("2026-12-27T12:00:00Z");
+  vi.setSystemTime(now);
+  const player = {
+    id: "me",
+    slot: 0,
+    reading: false,
+    firstPerson: false,
+    serverTime: new Date(now).toISOString(),
+  };
+  try {
+    // Self, reading member, and expired typing should never display an indicator.
+    controls.sync(player, [
+      { user_id: "me", state: "browsing", slot: 0, typing_until: new Date(now + 4000).toISOString() },
+      { user_id: "reader", state: "reading", slot: 1, typing_until: new Date(now + 4000).toISOString() },
+      { user_id: "stale", state: "browsing", slot: 2, typing_until: new Date(now - 500).toISOString() },
+    ]);
+    expect(host.querySelector(".library-typing")).toBeNull();
+
+    // Active friend typing shows dots above avatar, lifted above speech bubble if present.
+    controls.sync(player, [
+      {
+        user_id: "friend",
+        state: "browsing",
+        slot: 1,
+        message: "Hello there",
+        message_until: new Date(now + 9000).toISOString(),
+        typing_until: new Date(now + 4000).toISOString(),
+      },
+    ]);
+    controls.project(camera);
+    const indicator = host.querySelector<HTMLDivElement>(".library-typing");
+    expect(indicator).not.toBeNull();
+    expect(indicator?.getAttribute("role")).toBe("status");
+    expect(indicator?.textContent).toBe("Typing");
+    expect(indicator?.dataset.aboveBubble).toBe("true");
+    expect(indicator?.querySelectorAll(".library-typing-dot")).toHaveLength(3);
+
+    // Hidden while in first person reading mode.
+    controls.sync({ ...player, reading: true, firstPerson: true }, [
+      { user_id: "friend", state: "browsing", slot: 1, typing_until: new Date(now + 4000).toISOString() },
+    ]);
+    expect(host.querySelector(".library-typing")).toBeNull();
+
+    // Expires locally without needing a new presence snapshot.
+    controls.sync(player, [
+      { user_id: "friend", state: "browsing", slot: 1, typing_until: new Date(now + 4000).toISOString() },
+    ]);
+    expect(host.querySelector(".library-typing")).not.toBeNull();
+    vi.advanceTimersByTime(4050);
+    expect(host.querySelector(".library-typing")).toBeNull();
+  } finally {
+    controls.dispose();
+    host.remove();
+    vi.useRealTimers();
+  }
+});

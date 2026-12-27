@@ -31,6 +31,7 @@ export interface RoomPresenceValue {
   share?: (value: RoomExtras) => void;
   updatePose?: (pose: RoomPose) => void;
   sendMessage?: (text: string) => Promise<boolean>;
+  setTyping?: (typing: boolean) => void;
   retry: () => void;
 }
 
@@ -38,6 +39,7 @@ const HEARTBEAT_MS = 15_000;
 const ROSTER_POLL_BASE_MS = 1_650;
 const ROSTER_POLL_JITTER_MS = 350;
 const MAX_BACKOFF_MS = 30_000;
+const TYPING_REFRESH_MS = 2_000;
 
 function retryDelay(error: ApiError): number {
   const value = error.response.headers.get("Retry-After")?.trim();
@@ -94,14 +96,28 @@ export function useRoomPresence({
   // Each visible session owns its timers, request queue and cancellation
   // signal. A late completion can never alter a replacement session.
   const active = useRef<{
-    publish: (message?: string, command?: Command) => Promise<boolean>;
+    publish: (message?: string, command?: Command, typing?: boolean) => Promise<boolean>;
     queuePose: () => void;
     stop: (release: boolean) => void;
   } | null>(null);
+  const typingState = useRef<{ active: boolean; sent: boolean; lastSentAt: number; timer: number | undefined }>({
+    active: false,
+    sent: false,
+    lastSentAt: 0,
+    timer: undefined,
+  });
   const onUnauthorizedRef = useRef(onUnauthorizedSpace);
   onUnauthorizedRef.current = onUnauthorizedSpace;
 
   const [retryTick, setRetryTick] = useState(0);
+
+  const resetTypingLocal = useCallback(() => {
+    window.clearTimeout(typingState.current.timer);
+    typingState.current.timer = undefined;
+    typingState.current.active = false;
+    typingState.current.sent = false;
+    typingState.current.lastSentAt = 0;
+  }, []);
 
   // Reset local state when switching spaces.
   useEffect(() => {
@@ -113,7 +129,8 @@ export function useRoomPresence({
     setRadio(undefined);
     extras.current = {};
     pose.current = undefined;
-  }, [spaceId]);
+    resetTypingLocal();
+  }, [resetTypingLocal, spaceId]);
 
   const updatePose = useCallback((next: RoomPose) => {
     pose.current = next;
@@ -128,7 +145,43 @@ export function useRoomPresence({
 
   const sendMessage = useCallback((text: string) => {
     if (myStateRef.current === "reading") return Promise.resolve(false);
+    resetTypingLocal();
     return active.current?.publish(text.trim()) ?? Promise.resolve(false);
+  }, [resetTypingLocal]);
+
+  // Share only an ephemeral boolean flag while browsing; never send draft text.
+  const setTyping = useCallback((typing: boolean) => {
+    const state = typingState.current;
+    if (!typing) {
+      window.clearTimeout(state.timer);
+      state.timer = undefined;
+      const shouldClear = state.sent;
+      state.active = false;
+      state.sent = false;
+      state.lastSentAt = 0;
+      if (shouldClear) void active.current?.publish(undefined, undefined, false);
+      return;
+    }
+    if (myStateRef.current === "reading" || !active.current) return;
+    state.active = true;
+    const elapsed = Date.now() - state.lastSentAt;
+    if (elapsed >= TYPING_REFRESH_MS) {
+      window.clearTimeout(state.timer);
+      state.timer = undefined;
+      state.lastSentAt = Date.now();
+      state.sent = true;
+      void active.current.publish(undefined, undefined, true);
+      return;
+    }
+    if (state.timer === undefined) {
+      state.timer = window.setTimeout(() => {
+        state.timer = undefined;
+        if (!state.active || myStateRef.current === "reading" || !active.current) return;
+        state.lastSentAt = Date.now();
+        state.sent = true;
+        void active.current.publish(undefined, undefined, true);
+      }, TYPING_REFRESH_MS - elapsed);
+    }
   }, []);
 
   useEffect(() => {
@@ -187,6 +240,7 @@ export function useRoomPresence({
       function stop(release: boolean) {
         if (controller.signal.aborted) return;
         active.current = null;
+        resetTypingLocal();
         controller.abort();
         window.clearTimeout(leaseTimer);
         setVoiceLeaseValid(false);
@@ -245,7 +299,7 @@ export function useRoomPresence({
         heartbeatTimer = window.setTimeout(() => void publish(), delay);
       }
 
-      function publish(message?: string, command?: Command): Promise<boolean> {
+      function publish(message?: string, command?: Command, typing?: boolean): Promise<boolean> {
         const run = async () => {
           if (!current()) return false;
           if (Date.now() < putAfter) {
@@ -256,7 +310,9 @@ export function useRoomPresence({
             const { data } = await api.PUT("/spaces/{spaceId}/presence/{sessionId}", {
               params: { path: { spaceId, sessionId } },
               body: {
-                state: myStateRef.current, seq: ++seq, message, ...command,
+                state: myStateRef.current, seq: ++seq, ...command,
+                ...(message !== undefined ? { message } : {}),
+                ...(typing !== undefined ? { typing } : {}),
                 pose: pose.current && { ...pose.current, ...extras.current,
                   study: pose.current.seat == null || extras.current.book_id ? undefined : extras.current.study },
               },
@@ -374,8 +430,9 @@ export function useRoomPresence({
   useEffect(() => {
     if (prevStateRef.current === myState) return;
     prevStateRef.current = myState;
+    if (myState === "reading") resetTypingLocal();
     void active.current?.publish();
-  }, [myState]);
+  }, [myState, resetTypingLocal]);
 
   const startManualReading = useCallback(() => setManualReading(true), []);
   const stopManualReading = useCallback(() => setManualReading(false), []);
@@ -400,6 +457,7 @@ export function useRoomPresence({
     command, share, radio,
     updatePose,
     sendMessage,
+    setTyping,
     retry,
   };
 }

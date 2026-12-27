@@ -58,6 +58,8 @@ export class RoomControls {
   private keys = new Set<string>();
   private blocked = false;
   private bubbles = new Map<string, HTMLDivElement>();
+  private typingBubbles = new Map<string, HTMLDivElement>();
+  private typingTimers = new Map<string, number>();
   otherPoses: RoomPose[] = [];
   private busy = new Set<number>();
   private pendingSpawn?: { point: Point; yaw: number; upper: boolean };
@@ -347,6 +349,39 @@ export class RoomControls {
         el.remove();
         this.bubbles.delete(id);
       }
+    const activeTyping = new Set<string>();
+    const serverNow = Date.parse(player.serverTime ?? "");
+    for (const entry of roster) {
+      if (!entry.typing_until || entry.state === "reading" || entry.user_id === player.id || player.firstPerson) continue;
+      const ms = Date.parse(entry.typing_until) - serverNow;
+      if (!(ms > 0)) continue;
+      activeTyping.add(entry.user_id);
+      const old = this.typingBubbles.get(entry.user_id);
+      if (old?.dataset.until === entry.typing_until) continue;
+      this.clearTyping(entry.user_id);
+      const indicator = document.createElement("div");
+      indicator.className = "library-typing";
+      indicator.setAttribute("role", "status");
+      indicator.dataset.until = entry.typing_until;
+      indicator.dataset.userId = entry.user_id;
+      const label = document.createElement("span");
+      label.className = "sr-only";
+      label.textContent = "Typing";
+      indicator.append(label);
+      for (let i = 0; i < 3; i++) {
+        const dot = document.createElement("span");
+        dot.className = "library-typing-dot";
+        dot.setAttribute("aria-hidden", "true");
+        indicator.append(dot);
+      }
+      this.host.append(indicator);
+      this.typingBubbles.set(entry.user_id, indicator);
+      const timer = window.setTimeout(() => this.clearTyping(entry.user_id), Math.min(10000, ms));
+      this.typingTimers.set(entry.user_id, timer);
+    }
+    for (const id of [...this.typingBubbles.keys()]) {
+      if (!activeTyping.has(id)) this.clearTyping(id);
+    }
     // Never feed delayed server samples back into the local controls.
     return roster.map((e) =>
       e.user_id === player.id && walk
@@ -570,8 +605,21 @@ export class RoomControls {
     return this.walk.pose;
   }
 
+  private clearTyping(userId: string) {
+    const timer = this.typingTimers.get(userId);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      this.typingTimers.delete(userId);
+    }
+    const el = this.typingBubbles.get(userId);
+    if (el) {
+      el.remove();
+      this.typingBubbles.delete(userId);
+    }
+  }
+
   project(camera: THREE.Camera) {
-    if (!this.bubbles.size) return;
+    if (!this.bubbles.size && !this.typingBubbles.size) return;
     const hostWidth = this.host.clientWidth;
     const hostHeight = this.host.clientHeight;
     const clampY = (el: HTMLElement, rawTopPct: number, padTop: number) => {
@@ -583,7 +631,7 @@ export class RoomControls {
       }
       return `${Math.max(16, Math.min(84, rawTopPct))}%`;
     };
-    const place = (el: HTMLElement, point: THREE.Vector3 | null, padTop = 84) => {
+    const place = (el: HTMLElement, point: THREE.Vector3 | null, padTop = 84, extraOffsetPx = 0) => {
       point?.project(camera);
       const hidden = !point || Math.abs(point.z) > 1 || Math.abs(point.x) > 1 || Math.abs(point.y) > 1;
       if (hidden !== el.hidden) el.hidden = hidden;
@@ -593,7 +641,8 @@ export class RoomControls {
       if (hostWidth > 0 && hostHeight > 0) {
         const halfW = Math.max(48, Math.min(el.offsetWidth / 2 + 12, hostWidth * 0.4));
         const pxX = Math.max(halfW, Math.min(hostWidth - halfW, (rawLeftPct / 100) * hostWidth));
-        el.style.translate = `${pxX}px ${clampY(el, rawTopPct, padTop)}`;
+        const adjustedTopPct = extraOffsetPx ? rawTopPct - (extraOffsetPx / hostHeight) * 100 : rawTopPct;
+        el.style.translate = `${pxX}px ${clampY(el, adjustedTopPct, padTop)}`;
         el.style.left = el.style.top = "0px";
         return;
       } else {
@@ -602,10 +651,17 @@ export class RoomControls {
       el.style.top = clampY(el, rawTopPct, padTop);
     };
     for (const [id, el] of this.bubbles) place(el, this.readers.head(id), 128);
+    for (const [id, el] of this.typingBubbles) {
+      const bubble = this.bubbles.get(id);
+      const lift = bubble && !bubble.hidden ? Math.max(40, bubble.offsetHeight + 10) : 0;
+      el.dataset.aboveBubble = lift > 0 ? "true" : "false";
+      place(el, this.readers.head(id), 128, lift);
+    }
   }
 
   dispose() {
     for (const el of this.bubbles.values()) el.remove();
+    for (const id of [...this.typingBubbles.keys()]) this.clearTyping(id);
     window.removeEventListener("keydown", this.down, true);
     window.removeEventListener("keyup", this.up, true);
     window.removeEventListener("blur", this.clear);

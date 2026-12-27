@@ -1,6 +1,7 @@
 import { Input } from "@/ui/Fields";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MessageCircle, Minus, Send } from "lucide-react";
+import { hasKeyboardOverlay, isEditableTarget } from "@/features/shortcuts/useGlobalShortcuts";
 import { Avatar, Button } from "@/ui";
 import type { components } from "@/api/generated/schema";
 import type { RoomPresenceValue } from "./useRoomPresence";
@@ -12,6 +13,28 @@ interface Message {
   userId: string;
   text: string;
   until: string;
+}
+
+const TYPING_IDLE_MS = 2_500;
+
+function isImeEvent(event: KeyboardEvent | React.KeyboardEvent): boolean {
+  const native = "nativeEvent" in event ? event.nativeEvent : event;
+  return Boolean(native.isComposing || (native as KeyboardEvent).keyCode === 229);
+}
+
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest(
+      'button, a[href], summary, [role="button"], [role="link"], [role="menuitem"], [role="option"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"], [data-bay-book]',
+    ),
+  );
+}
+
+function isBlockedOpenTarget(target: EventTarget | null): boolean {
+  if (isEditableTarget(target) || isInteractiveTarget(target)) return true;
+  if (!(target instanceof Element)) return false;
+  return Boolean(target.closest('[role="dialog"], .library-guide, .room-dial, .library-seated-prompt'));
 }
 
 export function RoomChat({
@@ -29,9 +52,42 @@ export function RoomChat({
   const [error, setError] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [lastRead, setLastRead] = useState<string>();
+  const [typingTick, setTypingTick] = useState(0);
   const launcher = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const composingRef = useRef(false);
+  const typingIdleTimer = useRef<number | undefined>(undefined);
+  const typingExpiriesRef = useRef(new Map<string, number>());
   const follow = useRef(true);
   const transcript = useRef<HTMLDivElement>(null);
+  const setTypingRef = useRef(presence.setTyping);
+  setTypingRef.current = presence.setTyping;
+
+  const connected = presence.status === "live" && Boolean(presence.sendMessage);
+
+  const stopTyping = useCallback(() => {
+    window.clearTimeout(typingIdleTimer.current);
+    typingIdleTimer.current = undefined;
+    setTypingRef.current?.(false);
+  }, []);
+
+  const focusInput = useCallback(() => {
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, []);
+
+  const openChat = useCallback(() => {
+    follow.current = true;
+    setOpen(true);
+    focusInput();
+  }, [focusInput]);
+
+  const minimize = useCallback(() => {
+    stopTyping();
+    composingRef.current = false;
+    setOpen(false);
+    requestAnimationFrame(() => launcher.current?.focus());
+  }, [stopTyping]);
 
   useEffect(() => {
     const incoming = presence.roster.flatMap(({ user_id, message, message_until }) =>
@@ -54,8 +110,18 @@ export function RoomChat({
   }, [open, messages]);
 
   useEffect(() => {
-    if (hidden) setOpen(false);
-  }, [hidden]);
+    if (hidden) {
+      stopTyping();
+      composingRef.current = false;
+      setOpen(false);
+    }
+  }, [hidden, stopTyping]);
+
+  useEffect(() => {
+    if (!open || !connected) stopTyping();
+  }, [open, connected, stopTyping]);
+
+  useEffect(() => () => stopTyping(), [stopTyping]);
 
   // Presence accepts one message per user every three seconds.
   useEffect(() => {
@@ -64,27 +130,129 @@ export function RoomChat({
     return () => window.clearTimeout(timer);
   }, [cooldown]);
 
+  // Enter opens and focuses when closed; Escape closes when open. Respect other inputs and IME.
+  useEffect(() => {
+    if (hidden) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || isImeEvent(event) || composingRef.current) return;
+      if (!open) {
+        if (event.key !== "Enter") return;
+        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+        if (hasKeyboardOverlay() || isBlockedOpenTarget(event.target)) return;
+        event.preventDefault();
+        openChat();
+        return;
+      }
+      if (event.key !== "Escape") return;
+      if (hasKeyboardOverlay(false)) return;
+      const inPanel = event.target instanceof Node && Boolean(panel.current?.contains(event.target));
+      if (!inPanel && isEditableTarget(event.target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      minimize();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [hidden, minimize, open, openChat]);
+
+  // Track other browsing members who are currently typing, anchored to local clock for offline expiry.
+  const activeTypers = useMemo(() => {
+    const serverNow = Date.parse(presence.serverTime ?? "");
+    if (!Number.isFinite(serverNow)) {
+      typingExpiriesRef.current.clear();
+      return [];
+    }
+    const now = Date.now();
+    const seen = new Set<string>();
+    const results: Array<{ userId: string; name: string; ms: number }> = [];
+    for (const entry of presence.roster) {
+      if (entry.user_id === currentUserId || entry.state === "reading" || !entry.typing_until) continue;
+      const key = `${entry.user_id}:${entry.typing_until}`;
+      seen.add(key);
+      let expiry = typingExpiriesRef.current.get(key);
+      if (expiry === undefined) {
+        const remaining = Math.min(10_000, Date.parse(entry.typing_until) - serverNow);
+        if (!(remaining > 0)) continue;
+        expiry = now + remaining;
+        typingExpiriesRef.current.set(key, expiry);
+      }
+      const ms = expiry - now;
+      if (ms > 0) {
+        const name = members[entry.user_id]?.profile?.display_name ?? "Someone";
+        results.push({ userId: entry.user_id, name, ms });
+      }
+    }
+    for (const key of [...typingExpiriesRef.current.keys()]) {
+      if (!seen.has(key)) typingExpiriesRef.current.delete(key);
+    }
+    return results;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUserId, members, presence.roster, presence.serverTime, typingTick]);
+
+  const typingSignature = presence.roster
+    .map(entry => (entry.user_id !== currentUserId && entry.state !== "reading" ? entry.typing_until ?? "" : ""))
+    .join("|");
+
+  useEffect(() => {
+    if (!activeTypers.length) return;
+    const soonest = Math.min(...activeTypers.map(t => t.ms));
+    const timer = window.setTimeout(() => setTypingTick(tick => tick + 1), Math.min(10_000, soonest + 25));
+    return () => window.clearTimeout(timer);
+    // Re-arm whenever the roster's typing timestamps change.
+  }, [activeTypers.length, typingSignature, presence.serverTime]);
+
+  const submitMessage = useCallback(async () => {
+    const message = draft.trim();
+    if (!message || !connected || cooldown || sending) return;
+    setError(false);
+    setSending(true);
+    window.clearTimeout(typingIdleTimer.current);
+    typingIdleTimer.current = undefined;
+    try {
+      if (await presence.sendMessage?.(message)) {
+        follow.current = true;
+        setDraft("");
+        setCooldown(true);
+        const el = transcript.current;
+        if (el) el.scrollTop = el.scrollHeight;
+        focusInput();
+      } else {
+        setError(true);
+      }
+    } catch {
+      setError(true);
+    } finally {
+      setSending(false);
+    }
+  }, [connected, cooldown, draft, focusInput, presence, sending]);
+
   const unread = open ? 0 : messages.slice(messages.findIndex(message => message.id === lastRead) + 1)
     .filter(message => message.userId !== currentUserId).length;
-  const connected = presence.status === "live" && Boolean(presence.sendMessage);
-  const minimize = () => {
-    setOpen(false);
-    requestAnimationFrame(() => launcher.current?.focus());
-  };
+
+  const typingLabel =
+    activeTypers.length === 1
+      ? `${activeTypers[0]!.name} is typing…`
+      : activeTypers.length > 1
+        ? `${activeTypers.length} people are typing…`
+        : null;
 
   if (hidden) return null;
 
   return (
     <div className="library-room-chat">
-        <button type="button" className="library-plaque library-pill-btn" ref={launcher} aria-expanded={open} onClick={() => { follow.current = true; setOpen(!open); }}
-          aria-label={unread ? `Chat in this library, ${unread} unread` : "Chat in this library"}>
-          <MessageCircle size={16} aria-hidden="true" /> <span className="library-desktop-only">Chat</span>
-          {unread > 0 && <span className="rounded-full bg-accent px-1.5 py-0.5 text-[10px] text-surface">{unread}</span>}
-        </button>
       {open && (
-        <section className="library-plaque library-chat-panel" aria-label="Room chat" onKeyDown={event => {
-          if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); minimize(); }
-        }}>
+        <section
+          ref={panel}
+          className="library-plaque library-chat-panel"
+          aria-label="Room chat"
+          onKeyDown={event => {
+            if (event.key === "Escape" && !isImeEvent(event) && !composingRef.current) {
+              event.preventDefault();
+              event.stopPropagation();
+              minimize();
+            }
+          }}
+        >
           <header>
             <MessageCircle size={17} className="shrink-0 text-accent" aria-hidden="true" />
             <div className="min-w-0 flex-1">
@@ -114,30 +282,60 @@ export function RoomChat({
               );
             })}
           </div>
-          <form onSubmit={async event => {
+          {typingLabel && (
+            <p className="library-chat-typing" role="status" aria-live="polite" dir="auto">
+              <span className="library-typing-dots" aria-hidden="true">
+                <span className="library-typing-dot" />
+                <span className="library-typing-dot" />
+                <span className="library-typing-dot" />
+              </span>
+              <span>{typingLabel}</span>
+            </p>
+          )}
+          <form onSubmit={event => {
             event.preventDefault();
-            const message = draft.trim();
-            if (!message || !connected || cooldown || sending) return;
-            setError(false);
-            setSending(true);
-            try {
-              if (await presence.sendMessage?.(message)) {
-                follow.current = true;
-                setDraft("");
-                setCooldown(true);
-                const el = transcript.current;
-                if (el) el.scrollTop = el.scrollHeight;
-              }
-              else setError(true);
-            } catch {
-              setError(true);
-            } finally {
-              setSending(false);
-            }
+            if (composingRef.current) return;
+            void submitMessage();
           }}>
             <div className="flex items-center gap-2">
-              <Input autoFocus dir="auto" maxLength={160} value={draft} readOnly={sending} placeholder="Message the room"
-                aria-label="Message the room" onChange={event => { setDraft(event.target.value); setError(false); }} />
+              <Input
+                ref={inputRef}
+                autoFocus
+                dir="auto"
+                maxLength={160}
+                value={draft}
+                readOnly={sending}
+                placeholder="Message the room"
+                aria-label="Message the room"
+                onCompositionStart={() => { composingRef.current = true; }}
+                onCompositionEnd={() => { composingRef.current = false; }}
+                onKeyDown={event => {
+                  if (event.key !== "Enter") return;
+                  if (isImeEvent(event) || composingRef.current) {
+                    event.preventDefault();
+                    return;
+                  }
+                  if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
+                  event.preventDefault();
+                  if (!event.nativeEvent.repeat) void submitMessage();
+                }}
+                onChange={event => {
+                  const next = event.target.value;
+                  setDraft(next);
+                  setError(false);
+                  if (!connected || hidden || !open) return;
+                  if (next.trim().length > 0) {
+                    presence.setTyping?.(true);
+                    window.clearTimeout(typingIdleTimer.current);
+                    typingIdleTimer.current = window.setTimeout(() => {
+                      typingIdleTimer.current = undefined;
+                      setTypingRef.current?.(false);
+                    }, TYPING_IDLE_MS);
+                  } else {
+                    stopTyping();
+                  }
+                }}
+              />
               <Button type="submit" variant="primary" size="sm" aria-label="Send" className="min-h-10 px-3"
                 disabled={!connected || !draft.trim() || cooldown || sending}><Send size={16} aria-hidden="true" /></Button>
             </div>
@@ -147,6 +345,20 @@ export function RoomChat({
           </form>
         </section>
       )}
+      <button
+        type="button"
+        className="library-plaque library-pill-btn"
+        ref={launcher}
+        aria-expanded={open}
+        aria-keyshortcuts="Enter"
+        onClick={() => (open ? minimize() : openChat())}
+        aria-label={unread ? `Chat in this library, ${unread} unread` : "Chat in this library"}
+      >
+        <MessageCircle size={16} aria-hidden="true" /> <span>Chat</span>
+        {unread > 0
+          ? <span className="rounded-full bg-accent px-1.5 py-0.5 text-[10px] text-surface">{unread}</span>
+          : !open && <kbd className="library-desktop-only library-chat-kbd" aria-hidden="true">Enter</kbd>}
+      </button>
     </div>
   );
 }

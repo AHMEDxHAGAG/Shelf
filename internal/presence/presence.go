@@ -86,6 +86,10 @@ func validMessage(s string, state string) bool {
 	return state == "browsing" && strings.TrimSpace(s) != "" && utf8.RuneCountInString(s) <= 160 && strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
+func validTyping(typing *bool, state string) bool {
+	return typing == nil || !*typing || state == "browsing"
+}
+
 var errChatLimited = errors.New("room chat cooldown")
 
 type Entry struct {
@@ -93,6 +97,7 @@ type Entry struct {
 	Pose         *Pose      `json:"pose,omitempty"`
 	Message      *string    `json:"message,omitempty"`
 	MessageUntil *time.Time `json:"message_until,omitempty"`
+	TypingUntil  *time.Time `json:"typing_until,omitempty"`
 	UserID       string     `json:"user_id"`
 	State        string     `json:"state"`
 	Slot         *int       `json:"slot"`
@@ -136,6 +141,7 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
               THEN l.connections->$2::text->'link' END AS private_link,
 			first_value(l.message) OVER bubble AS message,
 			first_value(l.message_at) OVER bubble AS sent,
+			max(l.typing_at) OVER (PARTITION BY m.user_id) AS typing_at,
 			row_number() OVER (
 				PARTITION BY m.user_id
 				ORDER BY (l.state='reading') DESC, l.updated_at DESC, l.session_id
@@ -149,7 +155,9 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 	SELECT user_id, state, room_slot, pose, private_link,
 		CASE WHEN state='browsing' AND sent>now()-interval '10 seconds' THEN message END,
 		CASE WHEN state='browsing' AND sent>now()-interval '10 seconds' AND message IS NOT NULL
-			THEN sent+interval '10 seconds' END
+			THEN sent+interval '10 seconds' END,
+		CASE WHEN state='browsing' AND typing_at>now()-interval '4 seconds' AND (sent IS NULL OR typing_at>sent)
+			THEN typing_at+interval '4 seconds' END
 	FROM active WHERE priority=1
 	ORDER BY room_slot NULLS LAST, user_id`, spaceID, viewer)
 	if err != nil {
@@ -157,7 +165,7 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 	}
 	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
 		var e Entry
-		err := row.Scan(&e.UserID, &e.State, &e.Slot, &e.Pose, &e.Link, &e.Message, &e.MessageUntil)
+		err := row.Scan(&e.UserID, &e.State, &e.Slot, &e.Pose, &e.Link, &e.Message, &e.MessageUntil, &e.TypingUntil)
 		return e, err
 	})
 	if err != nil {
@@ -223,6 +231,7 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 		Links   map[string]VoiceLink `json:"links"`
 		Pose    *Pose                `json:"pose"`
 		Message *string              `json:"message"`
+		Typing  *bool                `json:"typing"`
 		State   string               `json:"state"`
 		Seq     *int64               `json:"seq"`
 	}
@@ -256,6 +265,9 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 	}
 	if input.Message != nil && !validMessage(*input.Message, input.State) {
 		invalid = append(invalid, "message")
+	}
+	if !validTyping(input.Typing, input.State) {
+		invalid = append(invalid, "typing")
 	}
 	if !validState(input.State) {
 		invalid = append(invalid, "state")
@@ -314,8 +326,10 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 
 		// Upsert caller's tab lease with monotonic seq protection against delayed retries.
 		tag, err := tx.Exec(ctx, `INSERT INTO shelf.presence_leases
-				(space_id, user_id, session_id, membership_joined_at, state, seq, updated_at, expires_at, pose, message, message_at)
-			VALUES ($1, $2, $3, $4, $5, $6, now(), now() + make_interval(secs => $7), $8, $9, CASE WHEN $9::text IS NOT NULL THEN now() END)
+				(space_id, user_id, session_id, membership_joined_at, state, seq, updated_at, expires_at, pose, message, message_at, typing_at)
+			VALUES ($1, $2, $3, $4, $5, $6, now(), now() + make_interval(secs => $7), $8, $9,
+				CASE WHEN $9::text IS NOT NULL THEN now() END,
+				CASE WHEN $10::boolean IS TRUE AND $5='browsing' AND $9::text IS NULL THEN now() END)
 			ON CONFLICT (space_id, user_id, session_id) DO UPDATE
 			SET membership_joined_at = EXCLUDED.membership_joined_at,
 				state = EXCLUDED.state, pose = EXCLUDED.pose,
@@ -324,17 +338,22 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 					WHEN EXCLUDED.message IS NOT NULL THEN EXCLUDED.message
 					WHEN shelf.presence_leases.message_at>now()-interval '10 seconds' THEN shelf.presence_leases.message END,
 				message_at = COALESCE(EXCLUDED.message_at, shelf.presence_leases.message_at),
+				typing_at = CASE WHEN EXCLUDED.state='reading' THEN NULL
+					WHEN EXCLUDED.message IS NOT NULL THEN NULL
+					WHEN $10::boolean IS TRUE THEN now()
+					WHEN $10::boolean IS FALSE THEN NULL
+					WHEN shelf.presence_leases.typing_at>now()-interval '4 seconds' THEN shelf.presence_leases.typing_at END,
 				seq = EXCLUDED.seq,
 				updated_at = now(),
 				expires_at = EXCLUDED.expires_at
 			WHERE shelf.presence_leases.expires_at > shelf.presence_leases.updated_at
 				AND shelf.presence_leases.membership_joined_at = EXCLUDED.membership_joined_at
 				AND EXCLUDED.seq > shelf.presence_leases.seq`,
-			spaceID, sub, sessionID, member.JoinedAt, input.State, *input.Seq, LeaseTTLSeconds, pose, input.Message)
+			spaceID, sub, sessionID, member.JoinedAt, input.State, *input.Seq, LeaseTTLSeconds, pose, input.Message, input.Typing)
 		if err != nil {
 			return err
 		}
-		if (input.Message != nil || input.Station != "" || len(input.Links) > 0) && tag.RowsAffected() == 0 {
+		if (input.Message != nil || input.Station != "" || len(input.Links) > 0 || (input.Typing != nil && *input.Typing)) && tag.RowsAffected() == 0 {
 			return &httpx.Error{
 				Status:  http.StatusConflict,
 				Code:    "stale_version",
@@ -440,7 +459,7 @@ func (r routes) release(w http.ResponseWriter, req *http.Request) {
 			(space_id, user_id, session_id, membership_joined_at, state, seq, updated_at, expires_at)
 			VALUES ($1, $2, $3, $4, 'browsing', 0, now(), now())
 			ON CONFLICT (space_id,user_id,session_id) DO UPDATE
-			SET state = 'browsing', pose=NULL, connections=NULL, message=NULL, updated_at = now(), expires_at = now()`,
+			SET state = 'browsing', pose=NULL, connections=NULL, message=NULL, typing_at=NULL, updated_at = now(), expires_at = now()`,
 			spaceID, sub, sessionID, member.JoinedAt)
 		return err
 	})

@@ -440,7 +440,10 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     fireEvent.click(screen.getByRole("button", {name: "Together"}));
     fireEvent.click(screen.getByRole("button", {name: "Enter the library"}));
     await screen.findByRole("button", { name: /Focus North Stacks.*Bay 1/i }, { timeout: 5000 });
-    fireEvent.click(await screen.findByRole("button", { name: "Chat in this library" }));
+    const chatButton = await screen.findByRole("button", { name: "Chat in this library" });
+    expect(chatButton.closest(".library-hud-bottom-left")).not.toBeNull();
+    expect(chatButton.closest(".library-hud-top")).toBeNull();
+    fireEvent.click(chatButton);
     const message = screen.getByRole("textbox", { name: "Message the room" });
     fireEvent.change(message, { target: { value: "Hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
