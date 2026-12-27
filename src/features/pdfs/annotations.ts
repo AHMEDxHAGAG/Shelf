@@ -214,7 +214,7 @@ export function renderStrokesOnCanvas(
   const scaleRef = Math.max(width, height);
 
   for (const stroke of strokes) {
-    if (stroke.points.length < 2) continue;
+    if (!stroke.points.length) continue;
     ctx.save();
     ctx.lineCap = stroke.tool === "highlighter" ? "square" : "round";
     ctx.lineJoin = "round";
@@ -231,6 +231,7 @@ export function renderStrokesOnCanvas(
     ctx.beginPath();
     const first = stroke.points[0]!;
     ctx.moveTo(first[0]! * width, first[1]! * height);
+    if (stroke.points.length === 1) ctx.lineTo(first[0]! * width + 0.01, first[1]! * height);
     for (let i = 1; i < stroke.points.length; i += 1) {
       const pt = stroke.points[i]!;
       ctx.lineTo(pt[0]! * width, pt[1]! * height);

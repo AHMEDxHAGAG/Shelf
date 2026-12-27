@@ -3477,6 +3477,49 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/position:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+      - $ref: '#/components/parameters/EditionId'
+    put:
+      tags: [pdfs]
+      summary: Save the member's last physical PDF page for this space
+      operationId: savePdfPosition
+      x-shelf-permission: M
+      description: Saves the one-based PDF page independently of chapter completion and private annotations. Active space members can see it in this PDF's metadata.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [pdf_id, page]
+              properties:
+                pdf_id: { type: string, format: uuid }
+                page: { type: integer, minimum: 1, maximum: 100000 }
+      responses:
+        '204':
+          description: Position saved.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
   /spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/annotations:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
@@ -5694,6 +5737,16 @@ components:
         - created_at
         - max_chunk_bytes
       properties:
+        positions:
+          description: Last PDF page per active space member who opened this file, in most recently changed order.
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [user_id, page]
+            properties:
+              user_id: { type: string }
+              page: { type: integer, minimum: 1, maximum: 100000 }
         id:
           type: string
           format: uuid

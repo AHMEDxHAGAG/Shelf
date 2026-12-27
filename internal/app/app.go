@@ -209,7 +209,7 @@ func matchRateLimitRule(cfg RateLimitConfig, r *http.Request) (httpx.RateLimitRu
 	switch {
 	case isRead && strings.HasPrefix(p, "/api/v1/spaces/") && strings.HasSuffix(p, "/pdf/content"):
 		return cfg.PdfRange, true
-	case m == http.MethodPut && strings.HasPrefix(p, "/api/v1/spaces/") && strings.HasSuffix(p, "/pdf/annotations"):
+	case m == http.MethodPut && strings.HasPrefix(p, "/api/v1/spaces/") && (strings.HasSuffix(p, "/pdf/annotations") || strings.HasSuffix(p, "/pdf/position")):
 		return cfg.PdfAnnotations, true
 	case p == "/api/auth" || strings.HasPrefix(p, "/api/auth/"):
 		return cfg.AuthProxy, true

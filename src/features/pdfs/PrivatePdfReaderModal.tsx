@@ -47,6 +47,7 @@ import {
   type FolioPaperMood,
 } from "./FolioBookView";
 import { ReaderRails } from "./ReaderRails";
+import { PdfPositions, usePdfPosition } from "./PdfPositions";
 import { InkSize, useInkSizes } from "./InkSize";
 import { FlatPdfPage } from "./FlatPdfPage";
 import { MAX_CANVAS_DIM, MAX_CANVAS_PIXELS } from "./pageScale";
@@ -169,6 +170,8 @@ export interface PrivatePdfReaderModalProps {
   currentUserId?: string | null;
   canEditBooks?: boolean;
   initialPage?: number | null;
+  lastPdfPage?: number;
+  onSavePosition?: (page: number) => Promise<void>;
   onSyncPage?: (
     page: number,
     options?: PageSyncOptions,
@@ -219,6 +222,8 @@ export default function PrivatePdfReaderModal({
   currentUserId = null,
   canEditBooks = false,
   initialPage,
+  lastPdfPage,
+  onSavePosition,
   onSyncPage,
   onEditionUpdated,
   onReaderActiveChange,
@@ -228,7 +233,7 @@ export default function PrivatePdfReaderModal({
   const safePageCount = Number.isFinite(pdf.page_count) && pdf.page_count > 0 ? pdf.page_count : 1;
   const startPage = Math.max(
     1,
-    Math.min(safePageCount, (initialPage ?? 1) + printedOffset),
+    Math.min(safePageCount, lastPdfPage ?? ((initialPage ?? 1) + printedOffset)),
   );
   const initialLogicalPage = Math.max(1, startPage - printedOffset);
 
@@ -412,10 +417,16 @@ export default function PrivatePdfReaderModal({
     if (bookMenuOpen && bookMenuRef.current) getFocusableElements(bookMenuRef.current)[0]?.focus();
   }, [bookMenuOpen]);
 
+  const { persist, failed: positionFailed, cancelled: cancelPosition } = usePdfPosition(page, lastPdfPage,
+    loading || error ? undefined : onSavePosition);
+  const [positionPrompt, setPositionPrompt] = useState(false);
+  useEffect(() => { setPositionPrompt(false); }, [page]);
+
   // Close and purge memory immediately if the Shelf session changes or expires.
   useEffect(
     () =>
       onSessionInvalidated(() => {
+        cancelPosition.current = true;
         persistenceRef.current?.purge();
         onCloseRef.current();
       }),
@@ -459,7 +470,7 @@ export default function PrivatePdfReaderModal({
 
   const syncPending = useRef<(() => Promise<void>) | null>(null);
   const retryDestination = useRef<string | undefined>(undefined);
-  const requestClose = useCallback(async (destination?: string) => {
+  const requestClose = useCallback(async (destination?: string, skipPage = false) => {
     if (closingFlush) return;
     retryDestination.current = destination;
     const ctrl = persistenceRef.current;
@@ -489,9 +500,22 @@ export default function PrivatePdfReaderModal({
       } else {
         ctrl?.purge();
       }
+      const savingPage = skipPage ? null : persist.current();
+      if (savingPage) {
+        setClosingFlush(true);
+        const saved = await savingPage;
+        if (!saved) {
+          setPositionPrompt(true);
+          return;
+        }
+        if (persistenceRef.current !== ctrl || pageRef.current !== page || ctrl?.getState().dirty) return;
+      }
       if (destination && desk) {
-        if (syncPending.current === sync) desk.switchBook(destination);
+        if (syncPending.current !== sync) return;
+        if (skipPage) cancelPosition.current = true;
+        desk.switchBook(destination);
       } else {
+        if (skipPage) cancelPosition.current = true;
         onCloseRef.current();
       }
     } catch {
@@ -499,7 +523,7 @@ export default function PrivatePdfReaderModal({
     } finally {
       if (persistenceRef.current === ctrl) setClosingFlush(false);
     }
-  }, [error, desk, closingFlush]);
+  }, [error, desk, closingFlush, page, persist]);
 
   const requestCloseRef = useRef(requestClose);
   requestCloseRef.current = requestClose;
@@ -1924,6 +1948,7 @@ export default function PrivatePdfReaderModal({
 
             {panel === "bookmarks" ? (
               <div className="flex h-full flex-col gap-2">
+                <PdfPositions pdf={pdf} spaceId={spaceId} bookId={bookId} userId={currentUserId} onJump={jumpToPage} />
                 <div className="flex items-center justify-between">
                   <span className={`font-semibold ${chrome.sideHeading}`}>Your private bookmarks</span>
                   <span className={`text-[11px] ${chrome.subtle}`}>Only visible to you</span>
@@ -2095,6 +2120,14 @@ export default function PrivatePdfReaderModal({
             {exportError}
           </span>
         ) : null}
+        {positionFailed && <span role="status" className={chrome.matchPage}>
+          Couldn’t save your last PDF page.{" "}
+          <button type="button" className="underline" onClick={() => positionPrompt
+            ? void requestClose(retryDestination.current) : void persist.current()}>Retry</button>
+          {positionPrompt && <button type="button" className="ml-3 underline" onClick={() => {
+            void requestClose(retryDestination.current, true);
+          }}>Continue without saving page</button>}
+        </span>}
         {syncError ? (
           <span role="status" className={chrome.matchPage}>
             {syncError}

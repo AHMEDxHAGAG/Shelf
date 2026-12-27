@@ -29,17 +29,23 @@ const (
 	maxPrintedPageOffset = 10000
 )
 
+type PDFPosition struct {
+	UserID string `json:"user_id"`
+	Page   int    `json:"page"`
+}
+
 type EditionPDF struct {
-	ID                uuid.UUID `json:"id"`
-	EditionID         uuid.UUID `json:"edition_id"`
-	OriginalFilename  string    `json:"original_filename"`
-	ByteSize          int64     `json:"byte_size"`
-	PageCount         int       `json:"page_count"`
-	PrintedPageOffset int       `json:"printed_page_offset"`
-	SHA256            string    `json:"sha256"`
-	UploadedBy        string    `json:"uploaded_by"`
-	CreatedAt         time.Time `json:"created_at"`
-	MaxChunkBytes     int64     `json:"max_chunk_bytes"`
+	Positions         []PDFPosition `json:"positions,omitempty"`
+	ID                uuid.UUID     `json:"id"`
+	EditionID         uuid.UUID     `json:"edition_id"`
+	OriginalFilename  string        `json:"original_filename"`
+	ByteSize          int64         `json:"byte_size"`
+	PageCount         int           `json:"page_count"`
+	PrintedPageOffset int           `json:"printed_page_offset"`
+	SHA256            string        `json:"sha256"`
+	UploadedBy        string        `json:"uploaded_by"`
+	CreatedAt         time.Time     `json:"created_at"`
+	MaxChunkBytes     int64         `json:"max_chunk_bytes"`
 }
 
 type storedPDF struct {
@@ -80,6 +86,8 @@ func (e *admissionLimit) Error() string { return e.message }
 
 // Store encapsulates the PostgreSQL persistence boundary for private PDFs.
 type Store interface {
+	GetMetadata(ctx context.Context, spaceID, bookID, editionID uuid.UUID, sub string) (storedPDF, error)
+	SavePosition(ctx context.Context, spaceID, bookID, editionID, pdfID uuid.UUID, sub string, page int) error
 	GetLivePDF(ctx context.Context, spaceID, bookID, editionID uuid.UUID, sub string) (storedPDF, error)
 	AdmitUpload(ctx context.Context, spaceID, bookID, editionID uuid.UUID, sub string, input UploadInput) (uploadAttempt, error)
 	FailAttempt(ctx context.Context, attemptID uuid.UUID, mayHaveUploaded bool) error
@@ -98,6 +106,14 @@ type pgStore struct {
 var errNoAttachment = fmt.Errorf("edition has no live PDF: %w", httpx.Unavailable)
 
 func (s *pgStore) GetLivePDF(ctx context.Context, spaceID, bookID, editionID uuid.UUID, sub string) (storedPDF, error) {
+	return s.livePDF(ctx, spaceID, bookID, editionID, sub, false)
+}
+
+func (s *pgStore) GetMetadata(ctx context.Context, spaceID, bookID, editionID uuid.UUID, sub string) (storedPDF, error) {
+	return s.livePDF(ctx, spaceID, bookID, editionID, sub, true)
+}
+
+func (s *pgStore) livePDF(ctx context.Context, spaceID, bookID, editionID uuid.UUID, sub string, includePositions bool) (storedPDF, error) {
 	var result storedPDF
 	err := s.database.Snapshot(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := policy.Require(ctx, tx, spaceID, sub, policy.Membership); err != nil {
@@ -127,6 +143,18 @@ func (s *pgStore) GetLivePDF(ctx context.Context, spaceID, bookID, editionID uui
 				return errNoAttachment
 			}
 		}
+		if err != nil || !includePositions {
+			return err
+		}
+		rows, err := tx.Query(ctx, `
+			SELECT r.user_id, r.page FROM shelf.pdf_positions r
+			JOIN shelf.members m ON (m.space_id,m.user_id) = (r.space_id,r.user_id)
+			WHERE r.pdf_id=$1 AND r.space_id=$2 AND m.left_at IS NULL
+			ORDER BY r.updated_at DESC, r.user_id`, result.ID, spaceID)
+		if err != nil {
+			return err
+		}
+		result.Positions, err = pgx.CollectRows(rows, pgx.RowToStructByPos[PDFPosition])
 		return err
 	})
 	if err != nil {
@@ -413,4 +441,29 @@ func isAdmissionLimit(err error) (*admissionLimit, bool) {
 		return limit, true
 	}
 	return nil, false
+}
+
+func (s *pgStore) SavePosition(ctx context.Context, spaceID, bookID, editionID, pdfID uuid.UUID, sub string, page int) error {
+	return policy.Missing(s.database.Transaction(ctx, pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := policy.Require(ctx, tx, spaceID, sub, policy.Membership); err != nil {
+			return err
+		}
+		var count int
+		err := tx.QueryRow(ctx, `
+			SELECT p.page_count FROM shelf.edition_pdfs p
+			JOIN shelf.editions e ON (e.space_id,e.book_id,e.id)=(p.space_id,p.book_id,p.edition_id)
+			WHERE p.space_id=$1 AND p.book_id=$2 AND p.edition_id=$3 AND p.id=$4
+			  AND e.book_active AND p.retiring_at IS NULL FOR SHARE OF p`, spaceID, bookID, editionID, pdfID).Scan(&count)
+		if err != nil {
+			return err
+		}
+		if page < 1 || page > count {
+			return httpx.Invalid("page")
+		}
+		_, err = tx.Exec(ctx, `
+			INSERT INTO shelf.pdf_positions (pdf_id,space_id,user_id,page) VALUES ($1,$2,$3,$4)
+			ON CONFLICT (pdf_id,user_id) DO UPDATE SET page=excluded.page, updated_at=now()
+			WHERE pdf_positions.page <> excluded.page`, pdfID, spaceID, sub, page)
+		return err
+	}))
 }

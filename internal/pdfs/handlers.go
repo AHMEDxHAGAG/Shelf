@@ -37,6 +37,7 @@ func Register(mux policy.Registrar, h *Handler) {
 	mux.HandleFunc("POST "+base+"/complete", h.HandleComplete)
 	mux.HandleFunc("GET "+base+"/content", h.HandleContent)
 	mux.HandleFunc("DELETE "+base, h.HandleDelete)
+	mux.HandleFunc("PUT "+base+"/position", h.HandlePosition)
 	mux.HandleFunc("GET "+base+"/annotations", h.HandleGetAnnotations)
 	mux.HandleFunc("PUT "+base+"/annotations", h.HandlePutAnnotations)
 }
@@ -97,7 +98,7 @@ func (h *Handler) HandleGetMetadata(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	pdf, err := h.store.GetLivePDF(r.Context(), spaceID, bookID, editionID, auth.Subject(r.Context()))
+	pdf, err := h.store.GetMetadata(r.Context(), spaceID, bookID, editionID, auth.Subject(r.Context()))
 	if errors.Is(err, errNoAttachment) {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -353,4 +354,31 @@ func parseByteRange(header string, totalSize, maxChunk int64) (start, end int64,
 		endVal = startVal + maxChunk - 1
 	}
 	return startVal, endVal, true, nil
+}
+
+func (h *Handler) HandlePosition(w http.ResponseWriter, r *http.Request) {
+	setPrivatePDFHeaders(w)
+	space, book, edition, err := editionPath(r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	var input struct {
+		PDFID string `json:"pdf_id"`
+		Page  int    `json:"page"`
+	}
+	if err := httpx.DecodeJSONLimit(w, r, &input, maxJSONBodyBytes); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	id, ok := httpx.ParseUUID(input.PDFID)
+	if !ok || id == uuid.Nil {
+		httpx.WriteError(w, r, httpx.Invalid("pdf_id"))
+		return
+	}
+	if err := h.store.SavePosition(r.Context(), space, book, edition, id, auth.Subject(r.Context()), input.Page); err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

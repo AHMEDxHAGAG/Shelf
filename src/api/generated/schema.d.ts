@@ -1510,6 +1510,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/position": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save the member's last physical PDF page for this space
+         * @description Saves the one-based PDF page independently of chapter completion and private annotations. Active space members can see it in this PDF's metadata.
+         */
+        put: operations["savePdfPosition"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/annotations": {
         parameters: {
             query?: never;
@@ -2131,6 +2158,11 @@ export interface components {
             chapters: components["schemas"]["Chapter"][];
         };
         EditionPDF: {
+            /** @description Last PDF page per active space member who opened this file, in most recently changed order. */
+            positions?: {
+                user_id: string;
+                page: number;
+            }[];
             /** Format: uuid */
             id: string;
             /** Format: uuid */
@@ -6850,6 +6882,48 @@ export interface operations {
             };
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    savePdfPosition: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+                /** @description Edition UUID. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    pdf_id: string;
+                    page: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Position saved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            500: components["responses"]["InternalError"];
             default: components["responses"]["Error"];
         };
     };

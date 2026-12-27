@@ -69,6 +69,8 @@ test("mouse gestures at the page corner only start turns in reading mode", { tim
     }));
     assert.equal(result.error, undefined);
     assert.deepEqual(result.turns, []);
+    assert.equal(result.taps.length, 2);
+    assert.ok(result.taps[0][2] < result.taps[1][2]);
     assert.deepEqual(result.strokes, [[3, "pen", 0.0005], [3, "pencil", 0.005], [3, "highlighter", 0.08]]);
     assert.equal(result.erased, 1);
     assert.deepEqual(result.gestures, [
