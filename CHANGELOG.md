@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1
+
+- Fixed the invalid key error when a reader first opens a shared PDF in Google Picker. Check both website restrictions in [Google Drive setup](docs/GOOGLE-DRIVE.md).
+
 ## 0.9.0
 
 - Space owners can connect Google Drive for new PDFs and copy existing books with verification. Readers use their own Google account for access. Apply `0030_space_drive` and follow [Google Drive setup](docs/GOOGLE-DRIVE.md) before rollout. Keep legacy storage available during testing.
