@@ -1,6 +1,6 @@
 # Private PDF reader implementation
 
-For creator-owned Google Drive storage, see [Google Drive setup and migration](GOOGLE-DRIVE.md). The range proxy and object store instructions below apply to legacy PDFs.
+For creator-owned Google Drive storage, see [Google Drive setup and migration](GOOGLE-DRIVE.md). The range proxy handles both Drive and legacy PDFs. The object store instructions below apply to legacy PDFs.
 
 Reading direction is configurable as LTR or RTL in **Book & light** and saved
 per book in browser preferences. RTL reverses physical page placement, edge peels,

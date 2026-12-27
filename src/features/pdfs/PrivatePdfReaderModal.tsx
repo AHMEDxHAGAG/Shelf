@@ -1813,9 +1813,9 @@ export default function PrivatePdfReaderModal({
             <div className={`absolute inset-0 flex items-center justify-center text-sm ${chrome.loadingOverlay}`}>
               {pdf.drive && !driveBytes ? (
                 <Suspense fallback="Preparing Google Drive…">
-                  <DriveOpen spaceId={spaceId} subject={currentUserId ?? ""} pdf={pdf} ready={setDriveBytes} />
+                  <DriveOpen key={pdf.id} spaceId={spaceId} bookId={bookId} pdf={pdf} ready={setDriveBytes} />
                 </Suspense>
-              ) : "Streaming private PDF…"}
+              ) : pdf.drive ? "Rendering PDF…" : "Streaming private PDF…"}
             </div>
           ) : null}
 

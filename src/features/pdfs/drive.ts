@@ -3,8 +3,7 @@ import type { components } from "@/api/generated/schema";
 
 export type DriveStorage = components["schemas"]["DriveStorage"];
 export const driveClient = import.meta.env.VITE_DRIVE_CLIENT_ID as string | undefined;
-export const pickerKey = import.meta.env.VITE_DRIVE_PICKER_KEY as string | undefined;
-export const driveEnabled = Boolean(driveClient && pickerKey);
+export const driveEnabled = Boolean(driveClient);
 export const driveScope = "https://www.googleapis.com/auth/drive.file";
 
 function base64url(bytes: Uint8Array) {

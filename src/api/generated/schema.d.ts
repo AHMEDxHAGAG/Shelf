@@ -1519,7 +1519,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Grant read-only access to the current member’s Google account */
+        /**
+         * Grant direct read-only Google access for older readers
+         * @deprecated
+         */
         post: operations["openDriveBook"];
         delete?: never;
         options?: never;
@@ -1628,7 +1631,7 @@ export interface paths {
         };
         /**
          * Stream an authenticated byte range of a private edition PDF
-         * @description Rechecks active space membership on every request for immediate revocation and bounds each Range response to 2 MiB to stay below serverless response limits.
+         * @description Rechecks active space membership on every request for immediate revocation and bounds each Range response to 2 MiB to stay below serverless response limits. Drive books use the connected creator account and do not require reader Drive authorization.
          */
         get: operations["getEditionPdfContent"];
         put?: never;

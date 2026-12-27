@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
@@ -39,6 +40,11 @@ type driveService struct {
 	appID, secret, origin string
 	vault                 cipher.AEAD
 	requireDrive          bool
+	readMu                sync.Mutex
+	lastRead              struct {
+		binding, credential, token string
+		until                      time.Time
+	}
 }
 
 func newDrive(database *db.DB) *driveService {
@@ -208,17 +214,8 @@ func (d *driveService) verify(ctx context.Context, s *driveSpace, id string, in 
 	if err != nil {
 		return "", err
 	}
-	var f struct {
-		ID, Size, SHA256Checksum, MimeType string
-		Trashed, OwnedByMe                 bool
-		Parents                            []string
-	}
-	err = d.call(ctx, token, "GET", googleFiles+id+"?fields=id,size,sha256Checksum,mimeType,trashed,ownedByMe,parents", nil, &f)
-	if err != nil {
-		return "", driveOffline
-	}
-	if f.ID != id || !f.OwnedByMe || f.Trashed || len(f.Parents) != 1 || f.Parents[0] != s.Folder || f.MimeType != "application/pdf" || f.Size != fmt.Sprint(in.ByteSize) || f.SHA256Checksum != in.SHA256 {
-		return "", ErrInvalidObject
+	if err := d.checkFile(ctx, s, token, id, in.ByteSize, in.SHA256); err != nil {
+		return "", err
 	}
 	req, _ := http.NewRequestWithContext(ctx, "GET", googleFiles+id+"?alt=media", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -236,4 +233,87 @@ func (d *driveService) verify(ctx context.Context, s *driveSpace, id string, in 
 		return "", ErrInvalidObject
 	}
 	return "drive:" + id, nil
+}
+
+func (d *driveService) checkFile(ctx context.Context, s *driveSpace, token, id string, size int64, sha string) error {
+	var f struct {
+		ID, Size, SHA256Checksum, MimeType string
+		Trashed, OwnedByMe                 bool
+		Parents                            []string
+	}
+	err := d.call(ctx, token, "GET", googleFiles+id+"?fields=id,size,sha256Checksum,mimeType,trashed,ownedByMe,parents", nil, &f)
+	if err != nil {
+		return driveOffline
+	}
+	if f.ID != id || !f.OwnedByMe || f.Trashed || len(f.Parents) != 1 || f.Parents[0] != s.Folder || f.MimeType != "application/pdf" || f.Size != fmt.Sprint(size) || f.SHA256Checksum != sha {
+		return ErrInvalidObject
+	}
+	return nil
+}
+
+// Reuse a short-lived credential across consecutive chunks on a warm instance.
+// Every chunk still requires a current membership and an active connection.
+// A reconnect or change of owner invalidates this single entry immediately.
+func (d *driveService) readToken(ctx context.Context, s *driveSpace) (string, error) {
+	binding := string(s.binding())
+	d.readMu.Lock()
+	if d.lastRead.binding == binding && d.lastRead.credential == string(s.Credential) && time.Now().Before(d.lastRead.until) {
+		token := d.lastRead.token
+		d.readMu.Unlock()
+		return token, nil
+	}
+	d.readMu.Unlock()
+	token, err := d.refresh(ctx, s)
+	if err != nil {
+		return "", err
+	}
+	d.readMu.Lock()
+	d.lastRead.binding, d.lastRead.credential, d.lastRead.token, d.lastRead.until = binding, string(s.Credential), token, time.Now().Add(2*time.Minute)
+	d.readMu.Unlock()
+	return token, nil
+}
+
+var driveChanged = &httpx.Error{Status: http.StatusConflict, Code: "stale_version", Message: "This PDF changed in Drive. Ask the space creator to restore the original."}
+
+// Only the server-selected live attachment can be read. Never send the
+// creator's credentials, provider URLs or Google error responses to a member.
+func (d *driveService) readRange(ctx context.Context, spaceID uuid.UUID, pdf storedPDF, start, end int64) (io.ReadCloser, int64, error) {
+	id, ok := strings.CutPrefix(pdf.StorageETag, "drive:")
+	if !ok || !driveID.MatchString(id) || start < 0 || end < start || end >= pdf.ByteSize || end-start+1 > MaxDeliveryChunkBytes {
+		return nil, 0, driveOffline
+	}
+	s, err := d.lookup(ctx, spaceID)
+	if err != nil || s == nil || s.Suspended {
+		return nil, 0, driveOffline
+	}
+	token, err := d.readToken(ctx, s)
+	if err != nil {
+		return nil, 0, err
+	}
+	// Validate the owner, folder, size, MIME type and digest before serving
+	// bytes, including on retry. The browser also verifies the assembled PDF.
+	if err := d.checkFile(ctx, s, token, id, pdf.ByteSize, pdf.SHA256); err != nil {
+		if errors.Is(err, ErrInvalidObject) {
+			return nil, 0, driveChanged
+		}
+		return nil, 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, googleFiles+id+"?alt=media", nil)
+	if err != nil {
+		return nil, 0, driveOffline
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
+	res, err := d.client.Do(req)
+	if err != nil {
+		return nil, 0, driveOffline
+	}
+	length := end - start + 1
+	full := res.StatusCode == http.StatusOK && start == 0 && length == pdf.ByteSize
+	partial := res.StatusCode == http.StatusPartialContent && res.Header.Get("Content-Range") == fmt.Sprintf("bytes %d-%d/%d", start, end, pdf.ByteSize)
+	if (!full && !partial) || (res.ContentLength >= 0 && res.ContentLength != length) {
+		res.Body.Close()
+		return nil, 0, driveOffline
+	}
+	return res.Body, length, nil
 }

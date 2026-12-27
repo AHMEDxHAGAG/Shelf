@@ -19,7 +19,7 @@
       drive: true, original_filename: "lecture.pdf", byte_size: raw.length,
       sha256: Array.from(new Uint8Array(hash), x => x.toString(16).padStart(2, "0")).join(""),
     };
-    const data = await verifiedBytes(new Response(raw), pdf);
+    const data = await verifiedBytes(raw, pdf);
     const task = pdfjsLib.getDocument({ data, ...PDFJS_DOCUMENT_OPTIONS });
     const doc = await task.promise;
     try {

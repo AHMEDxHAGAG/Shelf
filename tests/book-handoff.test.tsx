@@ -387,9 +387,6 @@ describe("live 3D library book handoff", () => {
           isOwner
           trashCount={0}
           hasActivityUnread={false}
-          studyElapsedSeconds={0}
-          studyRunning={false}
-          hasActiveStudySession={false}
           sound={false}
           reducedMotion
           continueReading={null}

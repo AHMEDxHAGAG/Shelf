@@ -308,7 +308,7 @@ export function PrivatePdfPanel({
             </div>
 
             <div className="flex items-center justify-between gap-3">
-              <span className="text-muted/85">{pdf.drive ? "Google Drive · Google account required" : "Space members only"}</span>
+              <span className="text-muted/85">{pdf.drive ? "Google Drive · Space members only" : "Space members only"}</span>
               {canUpload || canDelete ? (
                 <div className="flex shrink-0 items-center gap-3">
                   {canUpload ? (

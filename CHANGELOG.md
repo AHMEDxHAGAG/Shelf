@@ -2,21 +2,21 @@
 
 ## 0.10.0
 
-### On stage
+### Books and PDFs
 
 - Retrying a cover now works for older Open Library books that redirect to numbered Internet Archive collections. ([#225](https://github.com/AHMEDxHAGAG/Shelf/pull/225))
 
-### Pending review
-
-These changes are planned for 0.10.0. Each is still on a separate branch.
-
-#### Books and PDFs
-
+- Open a Drive book automatically as a space member. The reader shows download progress, verifies the file and offers a retry if interrupted.
+- Save larger handwritten PDFs in batches and resume interrupted offline saves. The annotation budget is now 24 MiB per PDF per member.
+- Open a private canvas from book details or the reader. Notes stay with the book when a PDF changes. ([#216](https://github.com/AHMEDxHAGAG/Shelf/issues/216))
 - Import up to 50 private PDFs at once. Review detected titles, ISBNs, first-page covers and chapter outlines before uploading. Resolve duplicates and retry failed files individually. Scans without embedded text may need manual details. ([#230](https://github.com/AHMEDxHAGAG/Shelf/pull/230))
 - Optionally compress a PDF in your browser before uploading. Compare sizes and keep the original if compression does not help. The 50 MiB upload limit still applies. ([#226](https://github.com/AHMEDxHAGAG/Shelf/pull/226))
 - Retry failed cover downloads at a smaller size, see which identifier caused a duplicate-book warning and load whiteboard fonts locally. ([#227](https://github.com/AHMEDxHAGAG/Shelf/pull/227))
 
-#### Live library
+### Live library
+
+- Study from the room or reader with focus presets, goal progress and an opt-in leaderboard. ([#215](https://github.com/AHMEDxHAGAG/Shelf/issues/215))
+- Select or switch books from your seat without moving back to a shelf. ([#217](https://github.com/AHMEDxHAGAG/Shelf/issues/217))
 
 - Offer a book to another reader. They can accept or decline without changing access to private files. ([#228](https://github.com/AHMEDxHAGAG/Shelf/pull/228))
 - Press Enter to open the lower-left chat or send a message and Escape to close it. Other readers see a temporary typing indicator above your avatar. Draft text stays private. ([#229](https://github.com/AHMEDxHAGAG/Shelf/pull/229))
@@ -24,9 +24,9 @@ These changes are planned for 0.10.0. Each is still on a separate branch.
 - Wave, cheer, shush or give a nearby friend a playful book bonk. Readers can disable targeted bonks. ([#232](https://github.com/AHMEDxHAGAG/Shelf/pull/232))
 - Search Openverse and Wikimedia Commons for music and listen in a personal mini-player while browsing. Music stays out of voice chat. YouTube Music searches open separately. ([#233](https://github.com/AHMEDxHAGAG/Shelf/pull/233))
 
-#### Upgrade notes
+### Upgrade notes
 
-Apply `0031_presence_typing` before `0032_room_emotes` when both features are included. Roll back in reverse order. See the [release guide](docs/RELEASING.md).
+Apply `0031_presence_typing`, `0032_room_emotes` and `0033_private_boards` in order. For an application rollback leave these additive migrations in place to preserve private notes. Drive downloads now use server bandwidth. See the [release guide](docs/RELEASING.md).
 
 ## 0.9.2
 

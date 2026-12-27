@@ -3482,7 +3482,8 @@ paths:
       - $ref: '#/components/parameters/SpaceId'
     post:
       tags: [pdfs]
-      summary: Grant read-only access to the current member’s Google account
+      deprecated: true
+      summary: Grant direct read-only Google access for older readers
       operationId: openDriveBook
       x-shelf-permission: M
       requestBody:
@@ -3668,7 +3669,7 @@ paths:
       summary: Stream an authenticated byte range of a private edition PDF
       operationId: getEditionPdfContent
       x-shelf-permission: M
-      description: Rechecks active space membership on every request for immediate revocation and bounds each Range response to 2 MiB to stay below serverless response limits.
+      description: Rechecks active space membership on every request for immediate revocation and bounds each Range response to 2 MiB to stay below serverless response limits. Drive books use the connected creator account and do not require reader Drive authorization.
       parameters:
         - name: Range
           in: header
