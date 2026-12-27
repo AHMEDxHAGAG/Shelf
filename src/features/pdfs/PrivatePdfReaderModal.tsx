@@ -3,6 +3,8 @@ import { ReaderAudio, ShelfPicker } from "../library/ReaderTools";
 import { DeskReadyContext, ReaderDeskContext } from "../library/deskTransition";
 import { pageOf, pagesAt, spreadOf } from "./folio/leaves.js";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -47,6 +49,7 @@ import {
   type FolioPaperMood,
 } from "./FolioBookView";
 import { ReaderRails } from "./ReaderRails";
+import { draftSlot, hasDraftStorage } from "./readerDrafts";
 import { PdfPositions, usePdfPosition } from "./PdfPositions";
 import { InkSize, useInkSizes } from "./InkSize";
 import { FlatPdfPage } from "./FlatPdfPage";
@@ -88,6 +91,8 @@ import {
   type PdfOutlineEntry,
   type PdfSearchMatch,
 } from "./searchAndOutline";
+
+const DriveOpen = lazy(() => import("./DriveOpen").then(module => ({ default: module.DriveOpen })));
 
 // Locked to the single warm desk banker's lamp matching the seated 3D library desk.
 const DESK_LIGHTING: FolioLightingPreset = "lamp";
@@ -170,8 +175,10 @@ export interface PrivatePdfReaderModalProps {
   currentUserId?: string | null;
   canEditBooks?: boolean;
   initialPage?: number | null;
+  progressVersion?: string;
   lastPdfPage?: number;
-  onSavePosition?: (page: number) => Promise<void>;
+  onLocalPosition?: (page: number) => void;
+  onSavePosition?: (page: number, previous?: number) => Promise<void>;
   onSyncPage?: (
     page: number,
     options?: PageSyncOptions,
@@ -222,8 +229,10 @@ export default function PrivatePdfReaderModal({
   currentUserId = null,
   canEditBooks = false,
   initialPage,
+  progressVersion,
   lastPdfPage,
   onSavePosition,
+  onLocalPosition,
   onSyncPage,
   onEditionUpdated,
   onReaderActiveChange,
@@ -250,6 +259,7 @@ export default function PrivatePdfReaderModal({
   const moreTrigger = useRef<HTMLButtonElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [driveBytes, setDriveBytes] = useState<Uint8Array>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
@@ -417,8 +427,16 @@ export default function PrivatePdfReaderModal({
     if (bookMenuOpen && bookMenuRef.current) getFocusableElements(bookMenuRef.current)[0]?.focus();
   }, [bookMenuOpen]);
 
-  const { persist, failed: positionFailed, cancelled: cancelPosition } = usePdfPosition(page, lastPdfPage,
-    loading || error ? undefined : onSavePosition);
+  const scope = useMemo(() => currentUserId && hasDraftStorage()
+    ? { userId: currentUserId, spaceId, bookId, editionId, pdfId: pdf.id } : undefined,
+    [currentUserId, spaceId, bookId, editionId, pdf.id]);
+  const progressDraft = useMemo(() => scope && draftSlot(scope, "progress"), [scope]);
+  const serverPage = scope ? pdf.positions?.find(p => p.user_id === currentUserId)?.page : lastPdfPage;
+  const position = usePdfPosition(page, serverPage, loading || error ? undefined : onSavePosition, scope);
+  const { persist, failed: positionFailed, cancelled: cancelPosition } = position;
+  const [offline, setOffline] = useState(() => navigator.onLine === false);
+  const [localMarks, setLocalMarks] = useState(false);
+  const [localPage, setLocalPage] = useState(false);
   const [positionPrompt, setPositionPrompt] = useState(false);
   useEffect(() => { setPositionPrompt(false); }, [page]);
 
@@ -426,7 +444,8 @@ export default function PrivatePdfReaderModal({
   useEffect(
     () =>
       onSessionInvalidated(() => {
-        cancelPosition.current = true;
+        position.discard();
+        void progressDraft?.write();
         persistenceRef.current?.purge();
         onCloseRef.current();
       }),
@@ -440,7 +459,7 @@ export default function PrivatePdfReaderModal({
     setClosingFlush(false);
 
     const ctrl = createAnnotationPersistenceController({
-      pdfId: pdf.id,
+      pdfId: pdf.id, scope,
       loadAnnotations: (signal) =>
         getEditionPdfAnnotations(spaceId, bookId, editionId, pdf.id, signal),
       saveAnnotations: (body, signal) =>
@@ -456,7 +475,7 @@ export default function PrivatePdfReaderModal({
     void ctrl.load();
 
     return () => {
-      ctrl.purge();
+      ctrl.purge(false);
       if (persistenceRef.current === ctrl) {
         persistenceRef.current = null;
       }
@@ -469,14 +488,42 @@ export default function PrivatePdfReaderModal({
   }, []);
 
   const syncPending = useRef<(() => Promise<void>) | null>(null);
+  useEffect(() => {
+    const flush = () => {
+      void persistenceRef.current?.flush();
+      void syncPending.current?.();
+    };
+    const hidden = () => { if (document.hidden) flush(); };
+    const online = () => {
+      setOffline(false);
+      flush();
+    };
+    const disconnected = () => setOffline(true);
+    window.addEventListener("online", online);
+    window.addEventListener("offline", disconnected);
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", hidden);
+    const timer = window.setInterval(() => {
+      if (navigator.onLine !== false) flush();
+    }, 15000);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("online", online);
+      window.removeEventListener("offline", disconnected);
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", hidden);
+    };
+  }, []);
   const retryDestination = useRef<string | undefined>(undefined);
-  const requestClose = useCallback(async (destination?: string, skipPage = false) => {
+  const requestClose = useCallback(async (destination?: string, skipPage = false, keepLocal = false) => {
     if (closingFlush) return;
     retryDestination.current = destination;
     const ctrl = persistenceRef.current;
-    const sync = destination ? syncPending.current : null;
+    const sync = syncPending.current;
+    let retained = false;
+    let localPosition = false;
     try {
-      if (sync) {
+      if (sync && !keepLocal) {
         setClosingFlush(true);
         await sync();
         if (persistenceRef.current !== ctrl || syncPending.current !== sync) return;
@@ -490,46 +537,61 @@ export default function PrivatePdfReaderModal({
         }
         if (state.dirty || state.saving) {
           setClosingFlush(true);
-          const saved = await ctrl.flush();
+          const saved = !keepLocal && await ctrl.flush();
           if (persistenceRef.current !== ctrl) return;
           if (!saved || ctrl.getState().dirty) {
-            setClosePrompt(true);
-            return;
+            const stored = await ctrl.stored();
+            if (persistenceRef.current !== ctrl) return;
+            if (!keepLocal || !stored) {
+              setLocalMarks(stored);
+              setClosePrompt(true);
+              return;
+            }
+            retained = true;
           }
         }
       } else {
-        ctrl?.purge();
+        ctrl?.purge(false);
       }
-      const savingPage = skipPage ? null : persist.current();
+      // A confirmed local close must not wait for a second network timeout.
+      if (keepLocal && !skipPage) localPosition = await position.stored();
+      const savingPage = skipPage || localPosition ? null : persist.current();
       if (savingPage) {
         setClosingFlush(true);
         const saved = await savingPage;
         if (!saved) {
-          setPositionPrompt(true);
-          return;
+          const stored = await position.stored();
+          if (!keepLocal || !stored) {
+            setLocalPage(stored);
+            setPositionPrompt(true);
+            return;
+          }
+          localPosition = true;
         }
-        if (persistenceRef.current !== ctrl || pageRef.current !== page || ctrl?.getState().dirty) return;
       }
-      if (destination && desk) {
-        if (syncPending.current !== sync) return;
-        if (skipPage) cancelPosition.current = true;
-        desk.switchBook(destination);
-      } else {
-        if (skipPage) cancelPosition.current = true;
-        onCloseRef.current();
+      if (ctrl?.getState().dirty && (!retained || !(await ctrl.stored()))) return;
+      if (persistenceRef.current !== ctrl || pageRef.current !== page || (destination && syncPending.current !== sync)) return;
+      if (localPosition) {
+        onLocalPosition?.(page);
+        cancelPosition.current = true;
       }
+      if (skipPage) position.discard();
+      if (destination && desk) desk.switchBook(destination);
+      else onCloseRef.current();
     } catch {
       if (persistenceRef.current === ctrl) setClosePrompt(true);
     } finally {
       if (persistenceRef.current === ctrl) setClosingFlush(false);
     }
-  }, [error, desk, closingFlush, page, persist]);
+  }, [error, desk, closingFlush, page, persist, position, onLocalPosition]);
 
   const requestCloseRef = useRef(requestClose);
   requestCloseRef.current = requestClose;
 
-  // Load PDF document via authenticated bounded Range transport pinned to pdf.id.
+  // Drive bytes have already been checked against the saved digest. PDF.js
+  // takes ownership of the buffer, so export reads it back from the worker.
   useEffect(() => {
+    if (pdf.drive && !driveBytes) return;
     const controller = new AbortController();
     let active = true;
     let loadingTask: ReturnType<typeof pdfjsLib.getDocument> | null = null;
@@ -550,7 +612,7 @@ export default function PrivatePdfReaderModal({
       docRef.current = null;
       if (doc) void doc.cleanup();
       if (loadingTask) void loadingTask.destroy().catch(() => {});
-      persistenceRef.current?.purge();
+      persistenceRef.current?.purge(cause instanceof ApiError && [401,403,404].includes(cause.status));
       purgeVisualResources();
       // Purge all sensitive annotation, search, and outline UI state immediately.
       setAnnHistory(createAnnotationHistory());
@@ -592,8 +654,7 @@ export default function PrivatePdfReaderModal({
     };
 
     loadingTask = pdfjsLib.getDocument({
-      range: transport,
-      rangeChunkSize: chunkSize,
+      ...(driveBytes ? { data: driveBytes } : { range: transport, rangeChunkSize: chunkSize }),
       ...PDFJS_DOCUMENT_OPTIONS,
     });
 
@@ -625,11 +686,32 @@ export default function PrivatePdfReaderModal({
       if (loadingTask) void loadingTask.destroy().catch(() => {});
       purgeVisualResources();
     };
-  }, [spaceId, bookId, editionId, pdf.id, pdf.byte_size, pdf.max_chunk_bytes, purgeVisualResources]);
+  }, [spaceId, bookId, editionId, pdf.id, pdf.byte_size, pdf.max_chunk_bytes, purgeVisualResources, pdf.drive, driveBytes]);
+
+  // Replay logical progress only in the open book, with the current chapter
+  // rules and an unchanged server starting point. Never replay a confirmation.
+  const [recoveredProgress, setRecoveredProgress] = useState(false);
+  const initialProgress = useRef(initialPage ?? 0);
+  const progressReady = useRef<Promise<unknown> | undefined>(undefined);
+  useEffect(() => {
+    if (!progressDraft) return;
+    let active = true;
+    progressReady.current = progressDraft.read().then(change => {
+      if (!active || !change || hasNavigatedRef.current) return;
+      if (
+        change.previous === initialProgress.current && change.page === initialLogicalPage &&
+        change.version === progressVersion && change.editionVersion === edition?.version
+      ) {
+        lastSyncedRef.current = null;
+        setRecoveredProgress(true);
+      } else void progressDraft.write();
+    });
+    return () => { active = false; };
+  }, [progressDraft]);
 
   // Debounced Shelf reading progress sync — uses stable ref and deduplicates saved page.
   useEffect(() => {
-    if (loading || error || !hasNavigatedRef.current) return;
+    if (loading || error || (!hasNavigatedRef.current && !recoveredProgress)) return;
     const syncFn = onSyncPageRef.current;
     if (!syncFn) return;
     const nextLogical = Math.max(1, page - pdf.printed_page_offset);
@@ -638,15 +720,27 @@ export default function PrivatePdfReaderModal({
       lastSyncedRef.current.pdfId === pdf.id &&
       lastSyncedRef.current.page === nextLogical
     ) {
+      void progressDraft?.write();
       return;
     }
 
     let cancelled = false;
+    let finished = false;
+    void progressReady.current?.then(() => {
+      if (!cancelled && !finished) {
+        void progressDraft?.write({
+          page: nextLogical,
+          previous: initialProgress.current,
+          version: progressVersion,
+          editionVersion: edition?.version,
+        });
+      }
+    });
     let inFlight: Promise<void> | undefined;
     const sync = () => {
       if (inFlight) return inFlight;
       const activeSync = onSyncPageRef.current;
-      if (!activeSync || cancelled) return Promise.resolve();
+      if (!activeSync || cancelled || finished) return Promise.resolve();
       const chapter = activeChapterRef.current;
       inFlight = Promise.resolve().then(() => chapter
         ? activeSync(nextLogical, { targetChapterId: chapter.id })
@@ -663,6 +757,8 @@ export default function PrivatePdfReaderModal({
               return;
             }
             if (result.status === "confirm_backward") {
+              finished = true;
+              void progressDraft?.write();
               setPendingBackwardSync({
                 chapterId: result.chapterId,
                 chapterTitle: result.chapterTitle,
@@ -673,6 +769,9 @@ export default function PrivatePdfReaderModal({
               return;
             }
           }
+          finished = true;
+          initialProgress.current = nextLogical;
+          void progressDraft?.write();
           lastSyncedRef.current = { pdfId: pdf.id, page: nextLogical };
           setPendingBackwardSync(null);
           setSyncError(null);
@@ -681,17 +780,17 @@ export default function PrivatePdfReaderModal({
           if (!cancelled) {
             setSyncError("Could not save your reading page.");
           }
-        });
+        }).finally(() => { inFlight = undefined; });
       return inFlight;
     };
     syncPending.current = sync;
-    const timer = window.setTimeout(sync, 800);
+    const timer = window.setTimeout(sync, scope ? 5000 : 800);
     return () => {
       syncPending.current = null;
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [page, pdf.id, pdf.printed_page_offset, loading, error]);
+  }, [page, pdf.id, pdf.printed_page_offset, loading, error, scope, recoveredProgress]);
 
   const singlePage = flat || zoom > 1.01;
 
@@ -1167,6 +1266,7 @@ export default function PrivatePdfReaderModal({
         bookId,
         editionId,
         pdf,
+        source: pdf.drive ? await docRef.current?.getData() : undefined,
         pages: annotations.pages,
         signal: controller.signal,
         onProgress: (stage) => {
@@ -1689,7 +1789,11 @@ export default function PrivatePdfReaderModal({
 
           {loading && !error && !webglUnavailable ? (
             <div className={`absolute inset-0 flex items-center justify-center text-sm ${chrome.loadingOverlay}`}>
-              Streaming private PDF…
+              {pdf.drive && !driveBytes ? (
+                <Suspense fallback="Preparing Google Drive…">
+                  <DriveOpen spaceId={spaceId} subject={currentUserId ?? ""} pdf={pdf} ready={setDriveBytes} />
+                </Suspense>
+              ) : "Streaming private PDF…"}
             </div>
           ) : null}
 
@@ -1999,6 +2103,7 @@ export default function PrivatePdfReaderModal({
       </div>
 
       <div className={`relative flex shrink-0 flex-wrap items-center justify-center gap-2 px-2 text-xs empty:hidden [&>span:not(.absolute)]:py-1 ${chrome.bar}`}>
+        {offline && scope && <span role="status">Offline · Sync paused</span>}
         {closingFlush || annPersist.saving ? (
           <span className={`absolute bottom-16 z-30 rounded px-2 py-1 ${chrome.bar}`}>{closingFlush ? "Saving…" : "Saving marks…"}</span>
         ) : null}
@@ -2039,6 +2144,10 @@ export default function PrivatePdfReaderModal({
         {closePrompt ? (
           <span role="alert" className={`flex items-center gap-2 rounded px-2.5 py-1 ${chrome.statusChip}`}>
             <span>Unsaved private marks could not be saved.</span>
+            {localMarks && !annPersist.conflict && <button type="button" className={chrome.linkHover}
+              onClick={() => { setClosePrompt(false); void requestClose(retryDestination.current, false, true); }}>
+              Keep on this device and close
+            </button>}
             {!annPersist.conflict ? (
               <button
                 type="button"
@@ -2097,6 +2206,7 @@ export default function PrivatePdfReaderModal({
                       );
                       return;
                     }
+                    initialProgress.current = pending.page;
                     lastSyncedRef.current = { pdfId: pdf.id, page: pending.page };
                     setPendingBackwardSync(null);
                     setSyncError(null);
@@ -2128,10 +2238,16 @@ export default function PrivatePdfReaderModal({
             {exportError}
           </span>
         ) : null}
+        {position.conflict && <span role="status" className={chrome.matchPage}>
+          Your saved page changed elsewhere. Reopen the book to refresh it.
+        </span>}
         {positionFailed && <span role="status" className={chrome.matchPage}>
           Couldn’t save your last PDF page.{" "}
           <button type="button" className="underline" onClick={() => positionPrompt
             ? void requestClose(retryDestination.current) : void persist.current()}>Retry</button>
+          {positionPrompt && localPage && <button type="button" className="ml-3 underline" onClick={() => {
+            void requestClose(retryDestination.current, false, true);
+          }}>Keep on this device and close</button>}
           {positionPrompt && <button type="button" className="ml-3 underline" onClick={() => {
             void requestClose(retryDestination.current, true);
           }}>Continue without saving page</button>}

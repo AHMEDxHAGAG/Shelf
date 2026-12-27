@@ -1,3 +1,4 @@
+import { draftSlot } from "./readerDrafts";
 import { PdfPositions } from "./PdfPositions";
 import { ConfirmDelete } from "@/ui/ConfirmDelete";
 import { ReaderDeskContext } from "../library/deskTransition";
@@ -34,6 +35,7 @@ export interface PrivatePdfPanelProps {
   canEditBooks?: boolean;
   canManageAnyPdf: boolean;
   initialPage?: number | null;
+  progressVersion?: string;
   onSyncPage?: (
     page: number,
     options?: PageSyncOptions,
@@ -59,6 +61,7 @@ export function PrivatePdfPanel({
   canEditBooks = false,
   canManageAnyPdf,
   initialPage,
+  progressVersion,
   onSyncPage,
   onEditionUpdated,
   onReaderActiveChange,
@@ -68,7 +71,9 @@ export function PrivatePdfPanel({
   const [loading, setLoading] = useState(true);
   const [retry, setRetry] = useState(0);
   const [lookupError, setLookupError] = useState<string | null>(null);
+  const [pendingPage, setPendingPage] = useState<{ pdfId: string; page: number }>();
   const [readerOpen, setReaderOpen] = useState(false);
+  const refreshPosition = useRef(false);
   const desk = useContext(ReaderDeskContext);
   useEffect(() => {
     if (!desk?.opening || loading) return;
@@ -101,6 +106,8 @@ export function PrivatePdfPanel({
 
     const controller = new AbortController();
     setLoading(true);
+    setPendingPage(undefined);
+    refreshPosition.current = false;
     setLookupError(null);
     setError(null);
     setReaderOpen(false);
@@ -111,7 +118,18 @@ export function PrivatePdfPanel({
     setBusy(false);
 
     void getEditionPdf(spaceId, bookId, editionId, controller.signal)
-      .then((result) => {
+      .then(async (result) => {
+        if (currentUserId && result) {
+          const slot = draftSlot({
+            userId: currentUserId, spaceId, bookId, editionId, pdfId: result.id,
+          }, "position");
+          const local = await slot.read();
+          if (controller.signal.aborted || scopeGenRef.current !== gen) return;
+          const remote = result.positions?.find(p => p.user_id === currentUserId)?.page ?? 0;
+          if (local && remote === local.previous && local.page <= result.page_count) {
+            setPendingPage({ pdfId: result.id, page: local.page });
+          } else if (local) void slot.write();
+        }
         if (controller.signal.aborted || scopeGenRef.current !== gen) return;
         const job = pdfUploadManager.getJobForEdition(spaceId, bookId, editionId);
         if (
@@ -248,7 +266,8 @@ export function PrivatePdfPanel({
     return null;
   }
 
-  const lastPage = pdf?.positions?.find(p => p.user_id === currentUserId)?.page;
+  const lastPage = pendingPage && pendingPage.pdfId === pdf?.id
+    ? pendingPage.page : pdf?.positions?.find(p => p.user_id === currentUserId)?.page;
   const resumePage = lastPage ?? (initialPage && initialPage > 1 ? initialPage : null);
 
   return (
@@ -278,7 +297,7 @@ export function PrivatePdfPanel({
             </div>
 
             <div className="flex items-center justify-between gap-3">
-              <span className="text-muted/85">Space members only</span>
+              <span className="text-muted/85">{pdf.drive ? "Google Drive · Google account required" : "Space members only"}</span>
               {canUpload || canDelete ? (
                 <div className="flex shrink-0 items-center gap-3">
                   {canUpload ? (
@@ -296,7 +315,7 @@ export function PrivatePdfPanel({
                     <ConfirmDelete
                       type="button"
                       disabled={busy || uploading}
-                      question="Delete the PDF for everyone in this space?"
+                      question={pdf.drive ? "Remove this PDF from Shelf? The creator keeps the Drive copy." : "Delete the PDF for everyone in this space?"}
                       onConfirm={() => void handleDelete()}
                       className="inline-flex items-center gap-1 font-medium text-muted transition-colors hover:text-danger-text hover:underline disabled:opacity-40"
                     >
@@ -416,7 +435,7 @@ export function PrivatePdfPanel({
           }
         >
           <LazyPrivatePdfReaderModal
-            key={`${bookId}:${pdf.id}`}
+            key={`${currentUserId}:${bookId}:${pdf.id}`}
             cinematicEntrance={inLibrary}
             spaceId={spaceId}
             bookId={bookId}
@@ -427,9 +446,18 @@ export function PrivatePdfPanel({
             currentUserId={currentUserId}
             canEditBooks={canEditBooks}
             initialPage={initialPage}
+            progressVersion={progressVersion}
             lastPdfPage={lastPage}
-            onSavePosition={currentUserId ? async page => {
-              await savePdfPosition(spaceId, bookId, editionId, pdf.id, page);
+            onLocalPosition={page => setPendingPage({ pdfId: pdf.id, page })}
+            onSavePosition={currentUserId ? async (page, previous) => {
+              try {
+                if (previous === undefined) await savePdfPosition(spaceId, bookId, editionId, pdf.id, page);
+                else await savePdfPosition(spaceId, bookId, editionId, pdf.id, page, previous);
+              } catch (cause) {
+                if (cause instanceof ApiError && cause.status === 409) refreshPosition.current = true;
+                throw cause;
+              }
+              setPendingPage(undefined);
               setPdf(previous => previous?.id === pdf.id ? {
                 ...previous, positions: [{ user_id: currentUserId, page },
                   ...(previous.positions ?? []).filter(p => p.user_id !== currentUserId)],
@@ -441,6 +469,7 @@ export function PrivatePdfPanel({
             onClose={() => {
               onReaderActiveChange?.(false);
               setReaderOpen(false);
+              if (refreshPosition.current) setRetry(value => value + 1);
             }}
           />
         </Suspense>

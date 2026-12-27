@@ -529,6 +529,6 @@ func TestAccessibleEmptyEditionDoesNotMasqueradeAsMissingAccess(t *testing.T) {
 func (s *stubStore) GetMetadata(_ context.Context, _, _, _ uuid.UUID, _ string) (storedPDF, error) {
 	return s.livePDF, s.liveErr
 }
-func (s *stubStore) SavePosition(_ context.Context, _, _, _, _ uuid.UUID, _ string, _ int) error {
+func (s *stubStore) SavePosition(_ context.Context, _, _, _, _ uuid.UUID, _ string, _ int, _ *int) error {
 	return nil
 }

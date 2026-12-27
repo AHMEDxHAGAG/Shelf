@@ -1,13 +1,9 @@
+import { draftSlot, lostAccess, type ReaderScope } from "./readerDrafts";
 import { ApiError } from "@/api/client";
 import type { PDFAnnotations, PutPDFAnnotationsInput } from "./api";
 import { boundStrokePoints, createEmptyAnnotationState, type AnnotationDocumentState } from "./annotations";
 
-export type AnnotationPersistenceStatus =
-  | "loading"
-  | "ready"
-  | "load_error"
-  | "conflict"
-  | "purged";
+export type AnnotationPersistenceStatus = "loading" | "ready" | "load_error" | "conflict" | "purged";
 
 export interface AnnotationPersistenceState {
   status: AnnotationPersistenceStatus;
@@ -24,21 +20,53 @@ export interface AnnotationPersistenceController {
   enqueueEdit: (snapshot: AnnotationDocumentState) => void;
   flush: () => Promise<boolean>;
   retrySave: () => Promise<boolean>;
-  purge: () => void;
+  purge: (discard?: boolean) => void;
+  stored: () => Promise<boolean>;
 }
 
-function cloneSnapshot(src: AnnotationDocumentState): AnnotationDocumentState {
+// History is immutable. Unchanged page arrays are shared, so the hot path
+// visits page keys without copying or walking the rest of the book's points.
+function changes(
+  pdfId: string,
+  version: string,
+  base: AnnotationDocumentState,
+  next: AnnotationDocumentState,
+): PutPDFAnnotationsInput {
   const pages: AnnotationDocumentState["pages"] = {};
-  for (const [k, strokes] of Object.entries(src.pages)) {
-    pages[k] = strokes.map((s) => ({
-      ...s,
-      points: boundStrokePoints(s.points).map((pt) => [pt[0]!, pt[1]!]),
-    }));
+  for (const page of new Set([...Object.keys(base.pages), ...Object.keys(next.pages)])) {
+    if (base.pages[page] === next.pages[page]) continue;
+    pages[page] = (next.pages[page] ?? []).map((stroke) => {
+      const points = boundStrokePoints(stroke.points);
+      return points === stroke.points ? stroke : { ...stroke, points };
+    });
   }
   return {
-    bookmarks: src.bookmarks.map((bm) => ({ ...bm })),
+    pdf_id: pdfId,
+    version,
+    partial: true,
     pages,
+    ...(base.bookmarks === next.bookmarks ? {} : { bookmarks: next.bookmarks }),
   };
+}
+
+function restore(base: AnnotationDocumentState, patch: PutPDFAnnotationsInput) {
+  const pages = { ...base.pages };
+  for (const [page, strokes] of Object.entries(patch.pages)) {
+    if (strokes.length) pages[page] = strokes;
+    else delete pages[page];
+  }
+  return { pages, bookmarks: patch.bookmarks ?? base.bookmarks };
+}
+
+// A crash may leave an already acknowledged change on disk. Compare values
+// independent of object key order (Postgres JSONB reorders keys).
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  return (
+    Object.keys(a).length === Object.keys(b).length &&
+    Object.entries(a).every(([key, value]) => Object.hasOwn(b, key) && same(value, Reflect.get(b, key)))
+  );
 }
 
 /**
@@ -55,13 +83,31 @@ function cloneSnapshot(src: AnnotationDocumentState): AnnotationDocumentState {
  */
 export function createAnnotationPersistenceController(options: {
   pdfId: string;
+  scope?: ReaderScope;
   debounceMs?: number;
   loadAnnotations: (signal: AbortSignal) => Promise<PDFAnnotations>;
   saveAnnotations: (body: PutPDFAnnotationsInput, signal: AbortSignal) => Promise<PDFAnnotations>;
   onLoaded: (snapshot: AnnotationDocumentState, version: string) => void;
   onStateChange: (state: AnnotationPersistenceState) => void;
 }): AnnotationPersistenceController {
-  const debounceMs = options.debounceMs ?? 400;
+  const draft = options.scope && draftSlot(options.scope, "marks");
+  const unmount = draft?.mount();
+  let base = createEmptyAnnotationState();
+  let firstDirty = 0;
+  const delta = () => changes(options.pdfId, serverVersion, base, latestSnapshot);
+  let durable = false;
+  const checkpoint = () => {
+    durable = false;
+    const revision = localRevision;
+    void draft?.write(delta()).then((ok) => {
+      if (purged || localRevision !== revision || ackedRevision >= revision) return;
+      durable = ok;
+      if (!ok && !conflict) {
+        error = "Local backup unavailable. Keep this reader open until marks sync.";
+        emit();
+      }
+    });
+  };
 
   let status: AnnotationPersistenceStatus = "loading";
   let serverVersion = "0";
@@ -101,9 +147,16 @@ export function createAnnotationPersistenceController(options: {
 
   const runSaveLoop = async (): Promise<boolean> => {
     while (!purged && status === "ready" && !conflict && localRevision > ackedRevision) {
-      const snapshotToSend = cloneSnapshot(latestSnapshot);
+      const snapshotToSend = latestSnapshot;
+      const body = delta();
+      if (!Object.keys(body.pages).length && !body.bookmarks) {
+        ackedRevision = localRevision;
+        firstDirty = 0;
+        void draft?.write();
+        break;
+      }
       const revisionToSend = localRevision;
-      const versionToSend = serverVersion;
+      firstDirty = 0;
 
       const controller = new AbortController();
       saveAbort = controller;
@@ -112,24 +165,19 @@ export function createAnnotationPersistenceController(options: {
       emit();
 
       try {
-        const saved = await options.saveAnnotations(
-          {
-            pdf_id: options.pdfId,
-            version: versionToSend,
-            bookmarks: snapshotToSend.bookmarks,
-            pages: snapshotToSend.pages,
-          },
-          controller.signal,
-        );
+        const saved = await options.saveAnnotations(body, controller.signal);
         if (purged || controller.signal.aborted) {
           saving = false;
           emit();
           return false;
         }
         serverVersion = saved.version;
+        base = snapshotToSend;
         ackedRevision = Math.max(ackedRevision, revisionToSend);
         conflict = false;
         error = null;
+        if (localRevision === revisionToSend) void draft?.write();
+        else checkpoint();
         // Loop continues automatically if localRevision advanced while this PUT was in flight.
       } catch (cause) {
         if (purged || controller.signal.aborted) {
@@ -138,7 +186,14 @@ export function createAnnotationPersistenceController(options: {
           return false;
         }
         saving = false;
-        if (cause instanceof ApiError && cause.status === 409) {
+        if (lostAccess(cause)) {
+          void draft?.write();
+          latestSnapshot = base = createEmptyAnnotationState();
+          ackedRevision = localRevision;
+          options.onLoaded(latestSnapshot, serverVersion);
+          status = "load_error";
+          error = "Access to these private marks has ended.";
+        } else if (cause instanceof ApiError && cause.status === 409) {
           conflict = true;
           status = "conflict";
           error =
@@ -178,8 +233,27 @@ export function createAnnotationPersistenceController(options: {
     return promise;
   };
 
+  function schedule() {
+    const now = Date.now();
+    firstDirty ||= now;
+    const delay = options.debounceMs ?? (draft?.available() ? 5000 : 400);
+    clearDebounce();
+    debounceTimer = setTimeout(
+      () => {
+        debounceTimer = null;
+        void triggerSave();
+      },
+      Math.min(delay, Math.max(0, firstDirty + 15000 - now)),
+    );
+  }
+
   return {
     getState,
+    async stored() {
+      if (!draft || purged || conflict || status !== "ready") return false;
+      const revision = localRevision;
+      return !!(await draft.durable()) && durable && revision === localRevision && !purged;
+    },
 
     async load(): Promise<boolean> {
       if (purged) return false;
@@ -189,27 +263,42 @@ export function createAnnotationPersistenceController(options: {
       loadAbort = controller;
       const gen = ++loadGen;
 
+      const discard = conflict;
       status = "loading";
       conflict = false;
       error = null;
       emit();
 
+      const readingDraft = discard ? undefined : draft?.read();
       try {
-        const data = await options.loadAnnotations(controller.signal);
+        const [data, pending] = await Promise.all([options.loadAnnotations(controller.signal), readingDraft]);
         if (purged || controller.signal.aborted || gen !== loadGen) {
           return false;
         }
         serverVersion = data.version;
-        latestSnapshot = cloneSnapshot({
-          bookmarks: data.bookmarks ?? [],
-          pages: data.pages ?? {},
-        });
-        localRevision = 0;
-        ackedRevision = 0;
+        base = { bookmarks: data.bookmarks ?? [], pages: data.pages ?? {} };
+        latestSnapshot = base;
+        localRevision = ackedRevision = firstDirty = 0;
         status = "ready";
         conflict = false;
         error = null;
-        options.onLoaded(cloneSnapshot(latestSnapshot), serverVersion);
+        if (discard) void draft?.write();
+        if (pending && pending.pdf_id === options.pdfId) {
+          const recovered = restore(base, pending);
+          if (same(recovered, base)) {
+            void draft?.write();
+          } else {
+            latestSnapshot = recovered;
+            localRevision = 1;
+            durable = true;
+            if (pending.version !== serverVersion) {
+              conflict = true;
+              status = "conflict";
+              error = "Your saved marks changed on another device. Reload to discard the local changes.";
+            } else schedule();
+          }
+        }
+        options.onLoaded(latestSnapshot, serverVersion);
         emit();
         return true;
       } catch (cause) {
@@ -217,6 +306,15 @@ export function createAnnotationPersistenceController(options: {
           return false;
         }
         status = "load_error";
+        if (lostAccess(cause) || (cause instanceof ApiError && cause.status === 409)) {
+          // A fast denial may arrive before IndexedDB returns the draft revision.
+          await readingDraft;
+          if (purged || controller.signal.aborted || gen !== loadGen) return false;
+          void draft?.write();
+          latestSnapshot = base = createEmptyAnnotationState();
+          ackedRevision = localRevision;
+          options.onLoaded(latestSnapshot, serverVersion);
+        }
         if (cause instanceof ApiError && cause.status === 409) {
           error = "This PDF was replaced. Reopen the reader to load the latest file.";
         } else {
@@ -238,20 +336,15 @@ export function createAnnotationPersistenceController(options: {
       if (purged || status === "loading" || status === "load_error") {
         return;
       }
-      latestSnapshot = cloneSnapshot(snapshot);
+      latestSnapshot = snapshot;
       localRevision += 1;
       if (conflict) {
         emit();
         return;
       }
-      clearDebounce();
+      checkpoint();
       emit();
-      if (!inFlight) {
-        debounceTimer = setTimeout(() => {
-          debounceTimer = null;
-          void triggerSave();
-        }, debounceMs);
-      }
+      if (!inFlight) schedule();
     },
 
     async flush(): Promise<boolean> {
@@ -276,8 +369,10 @@ export function createAnnotationPersistenceController(options: {
       return triggerSave();
     },
 
-    purge() {
+    purge(discard = true) {
+      if (discard) void draft?.write();
       if (purged) return;
+      unmount?.();
       purged = true;
       status = "purged";
       saving = false;

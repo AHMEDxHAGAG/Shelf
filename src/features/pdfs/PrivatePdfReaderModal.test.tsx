@@ -1,4 +1,6 @@
 import "../../../tests/setup-jest-dom";
+import "fake-indexeddb/auto";
+import { forgetReaderDrafts, pendingFor } from "./readerDrafts";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditionPDF, PDFAnnotationStroke } from "./api";
@@ -695,6 +697,51 @@ describe("PrivatePdfReaderModal", () => {
     expect(save).toHaveBeenCalledExactlyOnceWith(1);
   });
 
+  it("keeps offline marks and page on this device and resumes chapter tracking on open", async () => {
+    localStorage.setItem("shelf.pdf.view", "2d");
+    const close = vi.fn();
+    const save = vi.fn().mockRejectedValue(new Error("offline"));
+    const sync = vi.fn().mockResolvedValue(false);
+    const local = vi.fn();
+    apiMock.putAnnotations.mockRejectedValueOnce(new Error("offline"));
+    const props = {
+      currentUserId: "reader", spaceId: "s1", bookId: "b1", editionId: "e1",
+      bookTitle: "Dune", pdf: samplePdf, initialPage: 1, onSavePosition: save,
+      onSyncPage: sync, onClose: close, onLocalPosition: local,
+    };
+    const first = render(<PrivatePdfReaderModal {...props} />);
+    try {
+      await screen.findByLabelText("PDF page 1");
+      fireEvent.keyDown(window, { key: "PageDown" });
+      await screen.findByLabelText("PDF page 2");
+      const bookmark = screen.getByRole("button", { name: /bookmark this page/i });
+      await waitFor(() => expect(bookmark).toBeEnabled());
+      fireEvent.click(bookmark);
+      await waitFor(async () => expect(await pendingFor("reader")).toHaveLength(3));
+      expect(save).not.toHaveBeenCalled();
+      expect(sync).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByLabelText("Close reader"));
+      fireEvent.click(await screen.findByText("Keep on this device and close"));
+      await waitFor(() => expect(close).toHaveBeenCalledOnce());
+      expect(local).toHaveBeenCalledWith(2);
+      first.unmount();
+      save.mockResolvedValue(undefined);
+      sync.mockResolvedValue(true);
+      render(<PrivatePdfReaderModal {...props} lastPdfPage={2} />);
+      await screen.findByLabelText("PDF page 2");
+      await waitFor(() => expect(screen.getByRole("button", { name: /personal bookmarks/i })).toHaveTextContent("Bookmarks (1)"));
+      fireEvent.click(screen.getByLabelText("Close reader"));
+      await waitFor(() => expect(close).toHaveBeenCalledTimes(2));
+      expect(save).toHaveBeenLastCalledWith(2, 0);
+      expect(sync).toHaveBeenCalledTimes(2);
+      expect(sync).toHaveBeenLastCalledWith(2);
+      await waitFor(async () => expect(await pendingFor("reader")).toHaveLength(0));
+    } finally {
+      cleanup();
+      await forgetReaderDrafts("reader");
+    }
+  });
+
   it("offers retry when the last page cannot be saved on close", async () => {
     localStorage.setItem("shelf.pdf.view", "2d");
     const save = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
@@ -1018,7 +1065,7 @@ describe("PrivatePdfReaderModal", () => {
     act(() => folioMock.onEraseStrokes?.(new Map([[1, new Set(["ink-a", "ink-b"])]])));
     expect(folioMock.lastAnnotationsCount).toBe(0);
     await waitFor(() => expect(apiMock.putAnnotations).toHaveBeenCalledTimes(1));
-    expect(apiMock.putAnnotations.mock.calls[0]![3].pages).toEqual({});
+    expect(apiMock.putAnnotations.mock.calls[0]![3]).toMatchObject({ partial: true, pages: { "1": [] } });
     fireEvent.click(screen.getByRole("button", { name: /undo annotation/i }));
     expect(folioMock.lastAnnotationsCount).toBe(2);
     expect(screen.getByRole("button", { name: /undo annotation/i })).toBeDisabled();

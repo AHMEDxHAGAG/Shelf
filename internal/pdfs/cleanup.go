@@ -36,7 +36,8 @@ func (s *pgCleanupStore) ClaimForCleanup(ctx context.Context, attemptID uuid.UUI
 	err := s.database.Transaction(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(ctx context.Context, tx pgx.Tx) error {
 		var state string
 		err := tx.QueryRow(ctx, `
-			SELECT id, storage_key, state,
+			SELECT id, CASE WHEN EXISTS (SELECT 1 FROM shelf.drive_files f
+     WHERE f.attempt_id=$1 AND f.original_etag IS NULL) THEN '' ELSE storage_key END, state,
 				clock_timestamp() >= expires_at + make_interval(secs => $2)
 			FROM shelf.pdf_upload_attempts
 			WHERE id = $1

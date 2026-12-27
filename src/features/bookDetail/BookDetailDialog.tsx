@@ -1788,6 +1788,7 @@ export function BookDetailDialog({
           (currentUserId && membersById[currentUserId]?.is_owner),
       )}
       initialPage={progress?.mine?.edition_id === edition.id ? progress.mine.current_page ?? null : null}
+      progressVersion={progress?.mine?.version ?? "0"}
       onEditionUpdated={onEditionUpdated}
       onReaderActiveChange={onPdfReadingChange}
       onSyncPage={

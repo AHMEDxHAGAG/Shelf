@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
@@ -35,6 +36,7 @@ type PDFPosition struct {
 }
 
 type EditionPDF struct {
+	Drive             bool          `json:"drive,omitempty"`
 	Positions         []PDFPosition `json:"positions,omitempty"`
 	ID                uuid.UUID     `json:"id"`
 	EditionID         uuid.UUID     `json:"edition_id"`
@@ -87,7 +89,7 @@ func (e *admissionLimit) Error() string { return e.message }
 // Store encapsulates the PostgreSQL persistence boundary for private PDFs.
 type Store interface {
 	GetMetadata(ctx context.Context, spaceID, bookID, editionID uuid.UUID, sub string) (storedPDF, error)
-	SavePosition(ctx context.Context, spaceID, bookID, editionID, pdfID uuid.UUID, sub string, page int) error
+	SavePosition(ctx context.Context, spaceID, bookID, editionID, pdfID uuid.UUID, sub string, page int, previous *int) error
 	GetLivePDF(ctx context.Context, spaceID, bookID, editionID uuid.UUID, sub string) (storedPDF, error)
 	AdmitUpload(ctx context.Context, spaceID, bookID, editionID uuid.UUID, sub string, input UploadInput) (uploadAttempt, error)
 	FailAttempt(ctx context.Context, attemptID uuid.UUID, mayHaveUploaded bool) error
@@ -160,6 +162,7 @@ func (s *pgStore) livePDF(ctx context.Context, spaceID, bookID, editionID uuid.U
 	if err != nil {
 		return storedPDF{}, policy.Missing(err)
 	}
+	result.Drive = strings.HasPrefix(result.StorageETag, "drive:")
 	result.CreatedAt = result.CreatedAt.UTC()
 	result.MaxChunkBytes = MaxDeliveryChunkBytes
 	return result, nil
@@ -330,6 +333,15 @@ func (s *pgStore) CommitUpload(ctx context.Context, attempt uploadAttempt, etag 
 			return err
 		}
 
+		if strings.HasPrefix(etag, "drive:") {
+			tag, err := tx.Exec(ctx, `UPDATE shelf.drive_files SET verified_at=now() WHERE attempt_id=$1 AND file_id=$2 AND original_etag IS NULL`, attempt.ID, strings.TrimPrefix(etag, "drive:"))
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return httpx.Unavailable
+			}
+		}
 		// Recheck physical byte quotas from the single attempt ledger (one row per
 		// physical object across pending, committed, and retiring/cleanup_needed).
 		// Exclude only this attempt itself because attempt.ByteSize is added below;
@@ -394,6 +406,7 @@ func (s *pgStore) CommitUpload(ctx context.Context, attempt uploadAttempt, etag 
 	if err != nil {
 		return EditionPDF{}, policy.Missing(err)
 	}
+	result.Drive = strings.HasPrefix(etag, "drive:")
 	result.CreatedAt = result.CreatedAt.UTC()
 	result.MaxChunkBytes = MaxDeliveryChunkBytes
 	return result, nil
@@ -443,7 +456,7 @@ func isAdmissionLimit(err error) (*admissionLimit, bool) {
 	return nil, false
 }
 
-func (s *pgStore) SavePosition(ctx context.Context, spaceID, bookID, editionID, pdfID uuid.UUID, sub string, page int) error {
+func (s *pgStore) SavePosition(ctx context.Context, spaceID, bookID, editionID, pdfID uuid.UUID, sub string, page int, previous *int) error {
 	return policy.Missing(s.database.Transaction(ctx, pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := policy.Require(ctx, tx, spaceID, sub, policy.Membership); err != nil {
 			return err
@@ -460,10 +473,27 @@ func (s *pgStore) SavePosition(ctx context.Context, spaceID, bookID, editionID, 
 		if page < 1 || page > count {
 			return httpx.Invalid("page")
 		}
-		_, err = tx.Exec(ctx, `
-			INSERT INTO shelf.pdf_positions (pdf_id,space_id,user_id,page) VALUES ($1,$2,$3,$4)
-			ON CONFLICT (pdf_id,user_id) DO UPDATE SET page=excluded.page, updated_at=now()
-			WHERE pdf_positions.page <> excluded.page`, pdfID, spaceID, sub, page)
+		// Replay a pending device position only if the previous page still matches.
+		// Zero means this device had never received a saved position.
+		if previous != nil && (*previous < 0 || *previous > count) {
+			return httpx.Invalid("previous_page")
+		}
+		tag, err := tx.Exec(ctx, `
+				INSERT INTO shelf.pdf_positions (pdf_id,space_id,user_id,page)
+				SELECT $1,$2,$3,$4 WHERE coalesce($5::int,0)=0 OR EXISTS(
+				  SELECT FROM shelf.pdf_positions WHERE pdf_id=$1 AND user_id=$3)
+				ON CONFLICT (pdf_id,user_id) DO UPDATE SET page=excluded.page, updated_at=now()
+				WHERE pdf_positions.page <> excluded.page
+				  AND ($5 IS NULL OR pdf_positions.page=$5)`, pdfID, spaceID, sub, page, previous)
+		if err == nil && previous != nil && tag.RowsAffected() == 0 {
+			var current int
+			if err := tx.QueryRow(ctx, `SELECT coalesce((SELECT page FROM shelf.pdf_positions WHERE pdf_id=$1 AND user_id=$2),0)`, pdfID, sub).Scan(&current); err != nil {
+				return err
+			}
+			if current != page {
+				return &httpx.Error{Status: 409, Code: "stale_version", Message: "Your reading page changed on another device."}
+			}
+		}
 		return err
 	}))
 }

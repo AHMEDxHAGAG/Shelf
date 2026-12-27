@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Direct PDF verification and export</title>
+<body>
+<script type="module">
+  import { PDFDocument } from "pdf-lib";
+  import { pdfjsLib } from "/src/features/pdfs/pdfRuntime.ts";
+  import { PDFJS_DOCUMENT_OPTIONS } from "/src/features/pdfs/api.ts";
+  import { verifiedBytes } from "/src/features/pdfs/DriveOpen.tsx";
+  import { exportAnnotatedPrivatePdf } from "/src/features/pdfs/exportPdf.ts";
+
+  const result = {};
+  try {
+    const source = await PDFDocument.create();
+    source.addPage([650, 300]);
+    const raw = await source.save();
+    const hash = await crypto.subtle.digest("SHA-256", raw);
+    const pdf = {
+      drive: true, original_filename: "lecture.pdf", byte_size: raw.length,
+      sha256: Array.from(new Uint8Array(hash), x => x.toString(16).padStart(2, "0")).join(""),
+    };
+    const data = await verifiedBytes(new Response(raw), pdf);
+    const task = pdfjsLib.getDocument({ data, ...PDFJS_DOCUMENT_OPTIONS });
+    const doc = await task.promise;
+    try {
+      const page = await doc.getPage(1);
+      result.width = page.getViewport({ scale: 1 }).width;
+      // Intercept the synthetic download. A second network request would fail here.
+      HTMLAnchorElement.prototype.click = function () { result.name = this.download; };
+      const output = await exportAnnotatedPrivatePdf({
+        pdf, source: await doc.getData(), signal: new AbortController().signal,
+        pages: { "1": [{ id: "line", tool: "pen", color: "#0000ff", opacity: 1,
+          width: 0.01, points: [[0, 0.5], [1, 0.5]] }] },
+      });
+      result.pages = (await PDFDocument.load(output)).getPageCount();
+    } finally { await task.destroy(); }
+  } catch (error) {
+    result.error = String(error);
+  }
+  const output = document.createElement("pre");
+  output.id = "browser-result";
+  output.textContent = JSON.stringify(result);
+  document.body.appendChild(output);
+</script>
