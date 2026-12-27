@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { browserResult, renderBrowser, startVite } from "./browser-utils.mjs";
+import { browserResult, renderBrowser, renderBrowsers, startVite } from "./browser-utils.mjs";
 
-test("reader mobile header stays one row with accessible overflow at 360-480px", { timeout: 180_000 }, async () => {
-  const server = await startVite(5187);
+test("reader mobile header stays one row with accessible overflow at 320-480px", { timeout: 180_000 }, async () => {
+  const server = await startVite();
   try {
-    for (const width of [360, 390, 480]) {
-      const result = browserResult(await renderBrowser({ url: `${server.url}/tests/fixtures/mobile-reader.html?width=${width}`, width, height: 800, screenshot: `test-results/reader-mobile-${width}.png` }));
+    const widths = [320, 360, 390, 480];
+    const pages = await renderBrowsers(widths.map(width => ({
+      url: `${server.url}/tests/fixtures/mobile-reader.html?width=${width}`,
+      width, height: 800, screenshot: `test-results/reader-mobile-${width}.png`,
+    })));
+    for (const [index, width] of widths.entries()) {
+      const result = browserResult(pages[index]);
       assert.equal(result.error, undefined);
       assert.equal(result.viewport, width);
       assert.ok(result.closedHeight <= 60, `header at ${width}px is ${result.closedHeight}px tall`);
@@ -16,11 +21,11 @@ test("reader mobile header stays one row with accessible overflow at 360-480px",
       for (const control of result.overflow) assert.ok(control.visible, `${control.label} is missing from overflow`);
       assert.equal(result.scrollWidth, width, "header must not create horizontal scrolling");
     }
-  } finally { server.stop(); }
+  } finally { await server.stop(); }
 });
 
 test("portrait Folio pinch pans without turning, releases context and reopens", { timeout: 90_000 }, async () => {
-  const server = await startVite(5187);
+  const server = await startVite();
   try {
     const result = browserResult(await renderBrowser({
       url: server.url + "/tests/fixtures/folio-touch.html", width: 360, height: 740,
@@ -31,5 +36,18 @@ test("portrait Folio pinch pans without turning, releases context and reopens", 
     assert.deepEqual(result.turns, []);
     assert.equal(result.lost, 1);
     assert.equal(result.cleaned, true);
-  } finally { server.stop(); }
+  } finally { await server.stop(); }
+});
+
+test("private PDF ranges render without native Map upserts in the browser or worker", { timeout: 90_000 }, async () => {
+  const server = await startVite();
+  try {
+    const result = browserResult(await renderBrowser({
+      url: server.url + "/tests/fixtures/pdf-compat.html", width: 800, height: 600,
+    }));
+    assert.equal(result.error, undefined);
+    assert.ok(result.requests > 1, "the reader must exercise multiple range requests");
+    assert.equal(result.pages, 172);
+    assert.equal(result.rendered, 172);
+  } finally { await server.stop(); }
 });

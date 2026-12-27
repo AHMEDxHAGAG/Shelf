@@ -98,6 +98,10 @@ func (h *Handler) HandleGetMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pdf, err := h.store.GetLivePDF(r.Context(), spaceID, bookID, editionID, auth.Subject(r.Context()))
+	if errors.Is(err, errNoAttachment) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return

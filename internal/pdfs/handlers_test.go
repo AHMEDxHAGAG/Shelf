@@ -507,3 +507,21 @@ func TestAnnotationsValidationAndHandlers(t *testing.T) {
 		t.Fatalf("stale PUT got %d, want 409", recStale.Code)
 	}
 }
+
+func TestAccessibleEmptyEditionDoesNotMasqueradeAsMissingAccess(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+	}{
+		{errNoAttachment, http.StatusNoContent},
+		{httpx.Unavailable, http.StatusNotFound},
+	} {
+		h := newWithStore(&stubStore{liveErr: tc.err}, nil)
+		req := setPathIDs(httptest.NewRequest(http.MethodGet, "/pdf", nil), uuid.New(), uuid.New(), uuid.New())
+		response := httptest.NewRecorder()
+		h.HandleGetMetadata(response, req)
+		if response.Code != tc.status || !strings.Contains(response.Header().Get("Cache-Control"), "no-store") {
+			t.Fatalf("metadata status=%d headers=%v", response.Code, response.Header())
+		}
+	}
+}

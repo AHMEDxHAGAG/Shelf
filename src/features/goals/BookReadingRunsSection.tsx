@@ -1,5 +1,6 @@
+import { ConfirmDelete } from "@/ui/ConfirmDelete";
 import { useState, type FormEvent } from "react";
-import { Calendar, Plus, RotateCw, Trash2 } from "lucide-react";
+import { ArrowRight, Calendar, Plus, RotateCw, Trash2 } from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { ReadingRun } from "./ReadingGoalsCard";
 import { Button, ErrorBanner } from "@/ui";
@@ -17,6 +18,7 @@ export function BookReadingRunsSection({
   runs,
   onRunsChange,
 }: BookReadingRunsSectionProps) {
+  const [saved, setSaved] = useState<string>();
   const [adding, setAdding] = useState(false);
   const [startedAt, setStartedAt] = useState("");
   const [finishedAt, setFinishedAt] = useState("");
@@ -55,6 +57,7 @@ export function BookReadingRunsSection({
   }
 
   async function handleUpdate(run: ReadingRun, nextStarted: string, nextFinished: string) {
+    setSaved(undefined);
     setBusyId(run.id);
     setError(null);
     try {
@@ -69,6 +72,7 @@ export function BookReadingRunsSection({
       if (response.status !== 200 || !data) {
         throw new ApiError(response, { code: "unexpected_response", message: "Unable to update dates." });
       }
+      setSaved(run.id);
       onRunsChange((prev) => prev.map((r) => (r.id === data.id ? data : r)));
     } catch (cause: unknown) {
       setError(cause instanceof ApiError ? cause.message : "Unable to update dates.");
@@ -154,44 +158,48 @@ export function BookReadingRunsSection({
           {bookRuns.map((run, idx) => (
             <li key={run.id} className="flex flex-wrap items-center gap-2 text-xs text-muted">
               <span className="font-medium text-ink tabular-nums">#{bookRuns.length - idx}</span>
-              <input
-                type="date"
-                aria-label={`Run ${bookRuns.length - idx} start date`}
-                defaultValue={run.started_at ?? ""}
-                disabled={busyId === run.id}
-                onBlur={(event) => {
-                  if (event.target.value !== (run.started_at ?? "")) {
-                    void handleUpdate(run, event.target.value, run.finished_at ?? "");
-                  }
-                }}
-                className="h-7 rounded border border-line bg-canvas px-1.5 text-[11px] text-ink"
-              />
-              <span>→</span>
-              <input
-                type="date"
-                aria-label={`Run ${bookRuns.length - idx} finish date`}
-                defaultValue={run.finished_at ?? ""}
-                disabled={busyId === run.id}
-                onBlur={(event) => {
-                  if (event.target.value !== (run.finished_at ?? "")) {
-                    void handleUpdate(run, run.started_at ?? "", event.target.value);
-                  }
-                }}
-                className="h-7 rounded border border-line bg-canvas px-1.5 text-[11px] text-ink"
-              />
-              <button
+              <RunDates key={JSON.stringify([run.started_at, run.finished_at])}
+                run={run} number={bookRuns.length - idx} busy={busyId !== null}
+                saved={saved === run.id} onSave={(start, finish) => void handleUpdate(run, start, finish)} />
+              <ConfirmDelete
                 type="button"
                 aria-label="Delete reading run"
                 disabled={busyId === run.id}
-                onClick={() => void handleDelete(run.id)}
+                question="Delete this reading run?"
+                onConfirm={() => void handleDelete(run.id)}
                 className="ml-auto text-muted hover:text-danger-text"
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
+              </ConfirmDelete>
             </li>
           ))}
         </ul>
       ) : null}
     </div>
+  );
+}
+
+function RunDates({ run, number, busy, saved, onSave }: {
+  run: ReadingRun;
+  number: number;
+  busy: boolean;
+  saved: boolean;
+  onSave: (start: string, finish: string) => void;
+}) {
+  const [start, setStart] = useState(run.started_at ?? "");
+  const [finish, setFinish] = useState(run.finished_at ?? "");
+  const dirty = start !== (run.started_at ?? "") || finish !== (run.finished_at ?? "");
+  const style = "h-9 rounded-md border border-line bg-canvas px-1.5 text-xs text-ink";
+  return (
+    <>
+      <input type="date" className={style} aria-label={`Run ${number} start date`}
+        value={start} disabled={busy} onChange={event => setStart(event.target.value)} />
+      <ArrowRight size={14} aria-hidden="true" />
+      <input type="date" className={style} aria-label={`Run ${number} finish date`}
+        value={finish} disabled={busy} onChange={event => setFinish(event.target.value)} />
+      {dirty ? (
+        <Button type="button" size="sm" disabled={busy} onClick={() => onSave(start, finish)}>Save dates</Button>
+      ) : saved && <span role="status">Dates saved</span>}
+    </>
   );
 }

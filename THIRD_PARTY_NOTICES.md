@@ -1,6 +1,22 @@
-# Third-Party Notices
+# Credits and third-party notices
 
-Shelf incorporates the following adapted code and frontend dependencies.
+Copyright © 2026 Shelf contributors. Shelf's original code and project-owned contributions, including the team's original ZIP submissions, are licensed under GNU GPL version 3 only (SPDX `GPL-3.0-only`). See [LICENSE](LICENSE). Separately credited work retains its own terms, including when delivered inside a ZIP.
+
+## Animated reader
+
+Shelf adapts [Folio by proclus381](https://github.com/proclus381/folio/tree/054826d0f6fa78e3c3275a3182390461da0bd276) under its [GNU GPL version 3 license](https://github.com/proclus381/folio/blob/054826d0f6fa78e3c3275a3182390461da0bd276/LICENSE). The Shelf contributors integrated and modified the reader on 25 December 2026, starting in commit `a8c2973`. The upstream tree linked here identifies the reference used to check provenance.
+
+- `src/features/pdfs/folio/` contains the adapted JavaScript book geometry, materials, lighting and page-turn code. Shelf connects it to private PDF rendering, reading progress and the live room.
+- `public/folio/assets/` contains upstream binding, paper, page edge, desk and lighting textures.
+
+## Library and media
+
+- Shelf's Blender source and character work live in `art/library/` and `art/reader/`. The web exporter produces the Winter Garden room in `public/library/`. The [asset ledger](art/library/assets/sources.csv) records generated illustrations, textures and edits.
+- The room radio plays the project tracks Stillwater and After Hours from `public/library/radio/`. Book sounds have separate credits below.
+- External mood boards and comparison sheets are excluded from the source distribution. The project license covers the rights the contributors hold. It does not grant rights to uploaded books, PDFs, provider covers, member avatars or other user content.
+- The browser requests [Newsreader](https://fonts.google.com/specimen/Newsreader) and [Plus Jakarta Sans](https://fonts.google.com/specimen/Plus+Jakarta+Sans) from Google Fonts. Both families use the SIL Open Font License 1.1.
+
+See [DEPENDENCIES.md](DEPENDENCIES.md) for the browser packages and Go modules, including Three.js, Motion, PDF.js, pdf-lib, pgx and the AWS SDK. The web build includes the license, credits and dependency notices in `/licenses.txt`.
 
 ---
 

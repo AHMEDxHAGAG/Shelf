@@ -350,3 +350,34 @@ func TestChapterPageRangesValidationAndLifecycle(t *testing.T) {
 		t.Fatalf("adding chapters did not clear standalone page bookmark: %+v", prog.Mine)
 	}
 }
+
+func TestEditionAndStudyReferences(t *testing.T) {
+	p := setupPhase4(t)
+	p.profiles("owner", "other")
+	space, path := p.createSpace("owner")
+	_, other := p.createSpace("other")
+	book := readJSON[books.Book](t, p.expect("POST", path+"/books", "owner", 201, draft("A", "OL8W", "", "", `{"title":"One"}`)))
+	foreign := readJSON[books.Book](t, p.expect("POST", other+"/books", "other", 201, draft("B", "OL9W", "", "", `{"title":"Two"}`)))
+	for _, id := range []uuid.UUID{foreign.ID, uuid.New()} {
+		failure(t, p.expect("POST", "/api/v1/study/sessions", "owner", 404, fmt.Sprintf(`{"space_id":%q,"book_id":%q}`, space.ID, id)), "unavailable")
+	}
+	root := path + "/books/" + book.ID.String()
+	ed := readJSON[books.Edition](t, p.expect("POST", root+"/editions", "owner", 201, `{"label":"Second","isbn13":null,"ol_edition_id":null,"pages":400,"toc_source":"manual","chapters":[{"title":"Start","start_page":1,"end_page":50},{"title":"Final","start_page":300,"end_page":400}]}`))
+	ep := root + "/editions/" + ed.ID.String()
+	p.expect("PATCH", ep, "owner", 200, `{"version":"1","pages":200}`)
+	reduced := readJSON[books.Edition](t, p.expect("GET", ep, "owner", 200, ""))
+	if reduced.Chapters[0].EndPage == nil || reduced.Chapters[1].StartPage != nil || reduced.Chapters[1].EndPage != nil {
+		t.Fatal("only out-of-range chapter bounds should clear")
+	}
+	note := func(e, c uuid.UUID) string {
+		return fmt.Sprintf(`{"kind":"note","body":"Keep me","edition_id":%q,"chapter_id":%q}`, e, c)
+	}
+	p.expect("POST", root+"/notes", "owner", 404, note(foreign.Editions[0].ID, ed.Chapters[0].ID))
+	p.expect("POST", root+"/notes", "owner", 404, note(ed.ID, uuid.New()))
+	p.expect("POST", root+"/notes", "owner", 201, note(ed.ID, ed.Chapters[0].ID))
+	p.expect("DELETE", ep+"?version=2", "owner", 204, "")
+	var count int
+	if err := p.database.QueryRow(t.Context(), `SELECT count(*) FROM shelf.reading_notes WHERE book_id=$1 AND edition_id IS NULL AND chapter_id IS NULL`, book.ID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("detached notes=%d, err=%v", count, err)
+	}
+}

@@ -1,3 +1,5 @@
+import { Textarea } from "@/ui/Fields";
+import { ConfirmDelete } from "@/ui/ConfirmDelete";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { AlertTriangle, Eye, EyeOff, Star, Trash2 } from "lucide-react";
 import { ApiError, api } from "@/api/client";
@@ -465,18 +467,17 @@ export function BookReviewsSection({
                     {mine ? "Edit review" : "Rate book"}
                   </Button>
                   {mine ? (
-                    <Button
+                    <ConfirmDelete
                       type="button"
-                      size="sm"
-                      variant="ghost"
                       disabled={deleting}
                       aria-label="Remove my rating and review"
-                      onClick={() => void handleDelete()}
+                      question="Remove your rating and review?"
+                      onConfirm={() => void handleDelete()}
                       className="min-h-8 px-2 text-xs text-muted hover:bg-danger-soft hover:text-danger-text"
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>{deleting ? "Removing..." : "Remove"}</span>
-                    </Button>
+                    </ConfirmDelete>
                   ) : null}
                 </div>
               </div>
@@ -490,15 +491,16 @@ export function BookReviewsSection({
                     Your rating
                   </span>
                   {mine ? (
-                    <button
+                    <ConfirmDelete
                       type="button"
                       disabled={saving || deleting}
-                      onClick={() => void handleDelete()}
+                      question="Remove your rating and review?"
+                      onConfirm={() => void handleDelete()}
                       className="inline-flex items-center gap-1 text-[11px] font-medium text-muted transition-colors hover:text-danger-text disabled:opacity-50"
                     >
                       <Trash2 className="h-3 w-3" aria-hidden="true" />
                       <span>Remove</span>
-                    </button>
+                    </ConfirmDelete>
                   ) : null}
                 </div>
 
@@ -526,7 +528,7 @@ export function BookReviewsSection({
                       {body.length}/{MAX_BODY_LENGTH}
                     </span>
                   </div>
-                  <textarea
+                  <Textarea
                     id={bodyId}
                     value={body}
                     maxLength={MAX_BODY_LENGTH}
@@ -535,7 +537,7 @@ export function BookReviewsSection({
                     disabled={saving || deleting}
                     placeholder="Thoughts, favorite passages, or notes for your reading circle..."
                     onChange={(event) => setBody(event.target.value)}
-                    className="w-full resize-y rounded-lg border border-line bg-canvas px-3 py-2 text-xs leading-relaxed text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none disabled:opacity-60"
+                    className="w-full resize-y rounded-lg border border-line bg-canvas px-3 py-2 text-xs leading-relaxed text-ink placeholder:text-muted/70 focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-60"
                   />
                 </div>
 

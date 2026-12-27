@@ -140,6 +140,8 @@ export function useRoomPresence({
     let putAfter = 0;
     let pollAfter = 0;
 
+    // Keep the membership lease alive across brief tab/program switches;
+    // release only on pagehide/unmount or terminal access loss.
     const startVisibleLoop = () => {
       if (disposed || active.current) return;
       const sessionId = createTabSessionId();
@@ -151,6 +153,10 @@ export function useRoomPresence({
       let poseTimer: number | undefined;
       let pollFailures = 0;
       let lastPutAt = 0;
+      let leaseUntil = 0;
+      // A transient failed heartbeat need not tear down an established call.
+      // Explicit access loss is handled immediately by terminal().
+      const voiceLeaseActive = () => Boolean(extras.current.voice) && Date.now() < leaseUntil;
       let lastSnapshotAt = 0;
       let seq = 0;
       let chain = Promise.resolve(false);
@@ -253,6 +259,7 @@ export function useRoomPresence({
             });
             if (!current() || !data) return false;
             lastPutAt = Date.now();
+            leaseUntil = lastPutAt + data.lease_ttl_seconds * 1000;
             accept(data, true);
             return true;
           } catch (cause) {
@@ -262,7 +269,7 @@ export function useRoomPresence({
               putAfter = Date.now() + retryDelay(cause);
             } else if (cause instanceof ApiError && cause.status === 409) {
               // Stale fenced chat PUT — preserve draft and keep room live.
-            } else {
+            } else if (!voiceLeaseActive()) {
               setStatus("unavailable");
             }
             return false;
@@ -310,7 +317,7 @@ export function useRoomPresence({
             if (!current() || terminal(cause)) return;
             if (cause instanceof ApiError && cause.status === 429) {
               pollAfter = Date.now() + retryDelay(cause);
-            } else if (pollSeq === seq && ++pollFailures >= 2) {
+            } else if (pollSeq === seq && ++pollFailures >= 2 && !voiceLeaseActive()) {
               setStatus("unavailable");
             }
           } finally {

@@ -18,7 +18,7 @@ func reqFromIP(p phase4, method, path, user, ip, body string) *httptest.Response
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
 	r.Host = "shelf.example"
 	r.Header.Set("Authorization", "Bearer "+user)
-	r.Header.Set("X-Forwarded-For", ip)
+	r.RemoteAddr = ip + ":8080"
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
 	}

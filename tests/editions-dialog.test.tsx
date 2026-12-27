@@ -143,7 +143,7 @@ describe("Edit edition dialog", () => {
       const req = input as Request;
       const pathname = new URL(req.url).pathname;
       if (req.method === "GET" && pathname.endsWith("/pdf")) {
-        return new Response(null, { status: 404 });
+        return new Response(null, { status: 204 });
       }
       if (req.method === "GET" && pathname.endsWith("/reviews")) {
         return Response.json({ average_rating: null, rating_count: 0, mine: null, reviews: [] });
@@ -219,13 +219,19 @@ describe("Edit edition dialog", () => {
         const req = input as Request;
         const pathname = new URL(req.url).pathname;
         if (req.method === "GET" && pathname.endsWith("/pdf")) {
-          return new Response(null, { status: 404 });
+          return new Response(null, { status: 204 });
         }
         if (req.method === "GET" && pathname.endsWith("/reviews")) {
           return Response.json({ average_rating: null, rating_count: 0, mine: null, reviews: [] });
         }
         if (req.method === "GET" && pathname.endsWith("/discussions")) {
           return Response.json({ comment_counts: {}, comments: [], notes: [] });
+        }
+        if (req.method === "GET" && pathname.endsWith("/editions/e1")) {
+          return Response.json({ ...ed1, version: "4", pages: 715 });
+        }
+        if (attempt === 1) {
+          expect(await req.json()).toEqual({ version: "4", label: "Updated" });
         }
         attempt += 1;
         if (attempt === 1) {
@@ -267,6 +273,9 @@ describe("Edit edition dialog", () => {
 
     fireEvent.click(within(modal).getByRole("button", { name: /save changes/i }));
     await within(modal).findByText(/changed elsewhere/i);
+    fireEvent.click(within(modal).getByRole("button", {name: /reload latest/i}));
+    await within(modal).findByDisplayValue("715");
+    expect(within(modal).getByLabelText(/edition label/i)).toHaveValue("Updated");
 
     fireEvent.click(within(modal).getByRole("button", { name: /save changes/i }));
     await within(modal).findByText(/already uses that isbn or edition id/i);
@@ -278,7 +287,7 @@ describe("Edit edition dialog", () => {
       const req = input as Request;
       const pathname = new URL(req.url).pathname;
       if (req.method === "GET" && pathname.endsWith("/pdf")) {
-        return new Response(null, { status: 404 });
+        return new Response(null, { status: 204 });
       }
       if (req.method === "GET" && pathname.endsWith("/reviews")) {
         return Response.json({ average_rating: null, rating_count: 0, mine: null, reviews: [] });
@@ -376,7 +385,7 @@ describe("Delete edition dialog", () => {
       const req = input as Request;
       const url = new URL(req.url);
       if (req.method === "GET" && url.pathname.endsWith("/pdf")) {
-        return new Response(null, { status: 404 });
+        return new Response(null, { status: 204 });
       }
       if (req.method === "GET" && url.pathname.endsWith("/reviews")) {
         return Response.json({ average_rating: null, rating_count: 0, mine: null, reviews: [] });
@@ -457,7 +466,7 @@ describe("SelectedBook edition lifecycle", () => {
           return Response.json(ed2);
         }
         if (req.method === "GET" && url.pathname.endsWith("/pdf")) {
-          return new Response(null, { status: 404 });
+          return new Response(null, { status: 204 });
         }
         if (req.method === "GET" && url.pathname.endsWith("/reviews")) {
           return Response.json({ average_rating: null, rating_count: 0, mine: null, reviews: [] });

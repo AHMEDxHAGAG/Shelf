@@ -194,7 +194,7 @@ export function SpaceSwitcher({
 
                 {menuOpen ? (
                   <div
-                    className="shelf-menu absolute top-full -left-10 z-[var(--z-dropdown)] mt-2 w-64 sm:left-0 origin-top-left text-ink overflow-hidden rounded-xl border border-line bg-surface shadow-[var(--shelf-shadow-popover)] ring-1 ring-ink/5"
+                    className="shelf-menu fixed inset-x-3 top-12 z-[var(--z-dropdown)] mt-2 sm:absolute sm:inset-x-auto sm:top-full sm:left-0 sm:w-64 origin-top-left text-ink overflow-hidden rounded-xl border border-line bg-surface shadow-[var(--shelf-shadow-popover)] ring-1 ring-ink/5"
                   >
                     <div className="px-3 pt-2.5 pb-1.5">
                       <p className="text-[10px] font-semibold tracking-[0.14em] text-muted uppercase">
@@ -238,7 +238,7 @@ export function SpaceSwitcher({
                                   </span>
                                 ) : null}
                                 {selected ? (
-                                  <Check className="h-3.5 w-3.5 text-accent" strokeWidth={2.2} aria-hidden="true" />
+                                  <Check className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} aria-hidden="true" />
                                 ) : null}
                               </span>
                             </button>
@@ -342,7 +342,7 @@ export function SpaceSwitcher({
             </div>
             <div
               aria-hidden="true"
-              className="w-full max-w-md justify-self-center overflow-hidden rounded-2xl border border-[#2b170e]/35 shadow-[var(--shelf-shadow-dialog)] sm:h-[400px] md:justify-self-end"
+              className="w-full max-w-md justify-self-center overflow-hidden rounded-2xl border border-line shadow-[var(--shelf-shadow-dialog)] min-[961px]:h-[660px] md:justify-self-end"
             >
               <LoginShelfWall />
             </div>

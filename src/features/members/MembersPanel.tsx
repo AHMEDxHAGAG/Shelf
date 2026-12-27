@@ -599,7 +599,7 @@ export function MembersPanel({
             placeholder="Search name, role, or handle..."
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
-            className="h-full min-w-0 flex-1 bg-transparent py-2 text-sm text-ink placeholder:text-muted/80 focus:outline-none"
+            className="h-full min-w-0 flex-1 bg-transparent py-2 text-sm text-ink placeholder:text-muted/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           />
         </label>
       ) : null}

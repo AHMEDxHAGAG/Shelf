@@ -206,15 +206,12 @@ func (r routes) startSession(w http.ResponseWriter, req *http.Request) {
 		}
 		if body.BookID != nil {
 			var bookSpaceID uuid.UUID
-			err := tx.QueryRow(ctx, `SELECT space_id FROM shelf.books WHERE id = $1 AND deleted_at IS NULL`, *body.BookID).Scan(&bookSpaceID)
+			err := tx.QueryRow(ctx, `SELECT space_id FROM shelf.books WHERE id = $1 AND active AND ($2::uuid IS NULL OR space_id = $2)`, *body.BookID, spaceID).Scan(&bookSpaceID)
 			if err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					return httpx.Unavailable
 				}
 				return err
-			}
-			if spaceID != nil && *spaceID != bookSpaceID {
-				return httpx.Invalid("book_id")
 			}
 			if spaceID == nil {
 				if _, err := policy.Require(ctx, tx, bookSpaceID, sub, policy.Membership); err != nil {

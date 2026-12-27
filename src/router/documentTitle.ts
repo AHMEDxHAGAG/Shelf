@@ -7,6 +7,11 @@ const PANEL_LABELS: Record<string, string> = {
   members: "Members",
   invites: "Invites",
   trash: "Trash",
+  activity: "Activity",
+  collections: "Collections",
+  transfer: "Import / export",
+  "study-timer": "Study timer",
+  "study-leaderboard": "Study leaderboard",
   rename: "Rename Space",
   "delete-space": "Delete Space",
 };

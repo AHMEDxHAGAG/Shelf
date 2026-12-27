@@ -122,10 +122,7 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
       case "GET /api/v1/spaces/s1/books/b1/editions/e1":
         return Response.json(edition);
       case "GET /api/v1/spaces/s1/books/b1/editions/e1/pdf":
-        return Response.json(
-          { error: { code: "unavailable", message: "Not found", request_id: "req-pdf-404" } },
-          { status: 404 },
-        );
+        return new Response(null, { status: 204 });
       case "GET /api/v1/spaces/s1/books/b1/progress":
         return Response.json({ mine, readers: book?.readers ?? [] });
       case "PUT /api/v1/spaces/s1/books/b1/progress/me":
@@ -450,7 +447,7 @@ it("avoids duplicate history entries on book close, preserves active space acros
   const viewPublic = await screen.findByRole("button", { name: "Preview" });
   fireEvent.click(viewPublic);
   await waitFor(() => expect(window.location.pathname).toBe("/u/ada"));
-  fireEvent.click(await screen.findByRole("button", { name: /back to my shelf/i }));
+  fireEvent.click(await screen.findByRole("button", { name: /back to profile/i }));
   await waitFor(() => expect(window.location.pathname).toBe("/profile"));
   expect(screen.getByRole("combobox", { name: /your spaces/i })).toHaveTextContent("Second Space");
   const [backToShelf] = await screen.findAllByRole("button", { name: /back to shelf/i });

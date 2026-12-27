@@ -92,8 +92,8 @@ export function RoomSoundPanel({ audio }: { audio: Audio }) {
       </div>
       <p role="status" className="mt-1 text-xs leading-relaxed text-muted">
         {audio.voiceId
-          ? `${audio.connected} connected · Speakers ${audio.silent ? "muted" : "on"} · ${audio.mic ? "Mic on" : "Mic muted"}.`
-          : "Speakers are on by default so you hear everyone when you join. Your mic starts off."}
+          ? `${audio.connected} connected · Speakers ${audio.silent ? "muted" : "on"} · ${audio.mic ? "Mic on, even in other tabs" : "Mic muted"}. Direct connections can share your network address.`
+          : "Speakers are on by default so you hear everyone when you join. Your mic starts muted. Direct connections can share your network address."}
       </p>
       {audio.error && (
         <p role="status" className="mt-2 text-xs text-ink">

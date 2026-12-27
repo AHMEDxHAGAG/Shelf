@@ -13,38 +13,22 @@ How it is wired:
   and preview) for every branch and PR. Pushing, merging a PR, or
   opening a PR creates **no** Vercel deployment and no Vercel check.
 - GitHub Actions CI (`.github/workflows/ci.yml`) still runs on PRs and
-  pushes to `main` — it only tests/lints, it never deploys.
+  pushes to `stage` and `production` — it only tests/lints, it never deploys.
 - Production deploys happen **only** through
   `.github/workflows/deploy-production.yml`, triggered by:
   1. pushing a version tag matching `v*`, or
   2. manually running the workflow from the repo's **Actions** tab
      ("Deploy Production (manual / tag)" → Run workflow).
 
-### Ship a release (tag flow)
+### Ship a release
+
+Target `stage` for development. Follow [the release guide](docs/RELEASING.md) to promote a green commit with `scripts/promote.sh vX.Y.Z`. This creates one versioned production commit and syncs it into stage. A promotion leaves the running site unchanged.
+
+Only push the matching version tag when asked to deploy. For manual deploys select `production` or its release tag. Verify the workflow summary and the live health endpoint after deployment.
 
 ```bash
-git checkout main && git pull          # be on the commit you want to ship
-git tag v2026.12.25                    # any tag starting with "v"
-git push origin v2026.12.25
+curl -fsS https://shelf-blush-tau.vercel.app/api/v1/health
 ```
-
-That push starts the deploy workflow, which runs
-`vercel deploy --prod --yes` (remote Vercel build, avoiding `--prebuilt`
-Go bootstrap symlink issues). The deployed URL is printed in the
-workflow run summary. Verify afterwards:
-
-```bash
-curl -s -o /dev/null -w "%{http_code}\n" https://shelf-blush-tau.vercel.app/api/v1/health   # expect 200
-```
-
-Notes:
-
-- Tag a commit that is already on `main` (or any ref) — the tag, not
-  the branch, is the release pointer.
-- Deleting/re-pushing the same tag re-deploys that commit.
-- A manual workflow run deploys the ref you pick in the Actions UI
-  (default `main`) — use a tag when you want a named, reproducible
-  release.
 
 ### Required GitHub settings (one-time)
 
@@ -65,7 +49,7 @@ If any of these is missing the workflow fails fast with a clear
    `vercel.json` (revert the commit that added it).
 2. Optionally delete `.github/workflows/deploy-production.yml`.
 
-The next push/merge to `main` will then deploy automatically again
+The next push/merge to the configured Vercel production branch will then deploy automatically again
 via the Vercel GitHub integration.
 
 ### Things not to do

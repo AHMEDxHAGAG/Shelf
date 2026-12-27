@@ -56,7 +56,10 @@ export function BookLaunchOverlay({ origin, reducedMotion, onDone }: BookLaunchO
   const canAnimate = Boolean(
     origin && !reducedMotion && origin.rect.width > 0 && origin.rect.height > 0,
   );
-  const [target, setTarget] = useState<StageRect | null>(null);
+  const [destination, setDestination] = useState<{ origin: BookLaunchOrigin; rect: StageRect } | null>(null);
+  // A second selection can arrive while the preceding cover is still moving.
+  // Never animate a new book toward a previous book's measured destination.
+  const target = destination && destination.origin === origin ? destination.rect : null;
   const [imageFailed, setImageFailed] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
   const finishedRef = useRef(false);
@@ -70,14 +73,14 @@ export function BookLaunchOverlay({ origin, reducedMotion, onDone }: BookLaunchO
   useLayoutEffect(() => {
     finishedRef.current = false;
     setImageFailed(false);
-    if (!canAnimate) {
-      setTarget(null);
+    if (!canAnimate || !origin) {
+      setDestination(null);
       return;
     }
 
     const immediate = findStageTargetRect();
     if (immediate) {
-      setTarget(immediate);
+      setDestination({ origin, rect: immediate });
       return;
     }
 
@@ -107,7 +110,7 @@ export function BookLaunchOverlay({ origin, reducedMotion, onDone }: BookLaunchO
       if (settled) return;
       settled = true;
       cleanup();
-      setTarget(rect);
+      setDestination({ origin, rect });
     };
 
     const check = () => {
@@ -126,27 +129,35 @@ export function BookLaunchOverlay({ origin, reducedMotion, onDone }: BookLaunchO
       observer.observe(document.body, { childList: true, subtree: true });
     }
 
-    const deadline = performance.now() + TARGET_WAIT_CAP_MS;
+    // A floating desk panel has no predictable fallback position.
+    const finishWaiting = () => {
+      if (settled || check()) return;
+      if (!origin?.fromHands) return resolveTarget(getFallbackDestination());
+      settled = true;
+      cleanup();
+      onDone();
+    };
+    // Opening a desk for the first time loads the details chunk and book data.
+    const wait = origin.fromHands ? 1200 : TARGET_WAIT_CAP_MS;
+    const deadline = performance.now() + wait;
     const tick = () => {
       if (settled) return;
       if (check()) return;
       if (performance.now() >= deadline) {
-        resolveTarget(getFallbackDestination());
+        finishWaiting();
         return;
       }
       rafId = window.requestAnimationFrame(tick);
     };
     rafId = window.requestAnimationFrame(tick);
 
-    timerId = window.setTimeout(() => {
-      resolveTarget(findStageTargetRect() ?? getFallbackDestination());
-    }, TARGET_WAIT_CAP_MS);
+    timerId = window.setTimeout(finishWaiting, wait);
 
     return () => {
       settled = true;
       cleanup();
     };
-  }, [canAnimate, origin]);
+  }, [canAnimate, origin, onDone]);
 
   useLayoutEffect(() => {
     if (!canAnimate || !origin || !target) return;
@@ -158,8 +169,8 @@ export function BookLaunchOverlay({ origin, reducedMotion, onDone }: BookLaunchO
     // reads as the spine, then opens into the face as it widens.
     const clamp = (value: number, min: number, max: number) =>
       Math.max(min, Math.min(max, value));
-    const scaleX = clamp(origin.rect.width / target.width, 0.08, 1.25);
-    const scaleY = clamp(origin.rect.height / target.height, 0.3, 1.6);
+    const scaleX = clamp(origin.rect.width / target.width, 0.08, origin.fromHands ? 6 : 1.25);
+    const scaleY = clamp(origin.rect.height / target.height, 0.3, origin.fromHands ? 6 : 1.6);
 
     const fromTransform = `translate3d(${origin.rect.left}px, ${origin.rect.top}px, 0) scale(${scaleX}, ${scaleY})`;
     const toTransform = `translate3d(${target.left}px, ${target.top}px, 0) scale(1, 1)`;

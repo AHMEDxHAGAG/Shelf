@@ -229,6 +229,11 @@ export class LibrarySceneController {
   private pointerDownPos = { x: 0, y: 0 };
   private pointerLastPos = { x: 0, y: 0 };
   private pointerMoved = false;
+  private readonly fingers = new Map<number, THREE.Vector2>();
+  private pinchStart = 0;
+  private pinchZoom = 1;
+  private pinchOrigin = new THREE.Vector2();
+  private zoomOffset = new THREE.Vector2();
 
   private resizeObserver: ResizeObserver;
   private readonly boundPointerDown: (e: PointerEvent) => void;
@@ -663,6 +668,10 @@ export class LibrarySceneController {
     this.needsRender = true;
   }
 
+  getHeldBookRect() {
+    return this.carriedBook.coverRect(this.carryCamera, this.renderer.domElement.getBoundingClientRect());
+  }
+
   getBookScreenRect(bookId: string) {
     return this.bookRenderer.projectBookRect(
       bookId,
@@ -694,6 +703,8 @@ export class LibrarySceneController {
     else if (bay) gaze.fromArray(bay.front_normal);
     this.walkYaw = Math.atan2(-gaze.x, -gaze.z);
     this.walkPitch = bay ? -0.27 : Math.asin(gaze.y);
+    this.activeCamera.zoom = 1;
+    this.zoomOffset.set(0, 0);
     this.activeViewId = "walking";
     if (this.hoveredBookId) this.callbacks.onHoverBook(null);
     this.hoveredBookId = null;
@@ -841,6 +852,8 @@ export class LibrarySceneController {
 
   private applyCameraImmediate(spec: CameraSpec) {
     this.currentTarget.set(spec.target[0], spec.target[1], spec.target[2]);
+    this.activeCamera.zoom = 1;
+    this.zoomOffset.set(0, 0);
     this.currentFov = spec.fov ?? 42;
     this.activeCamera.position.fromArray(spec.position);
     this.activeCamera.lookAt(this.currentTarget);
@@ -857,6 +870,8 @@ export class LibrarySceneController {
     }
     const startPos = this.activeCamera.position.clone();
     const startTarget = this.currentTarget.clone();
+    this.activeCamera.zoom = 1;
+    this.zoomOffset.set(0, 0);
     this.cameraGoal = {
       startPos,
       endPos: new THREE.Vector3(spec.position[0], spec.position[1], spec.position[2]),
@@ -889,13 +904,11 @@ export class LibrarySceneController {
     if (width <= 0 || height <= 0) return;
 
     const aspect = width / height;
-    if (this.focusedBayId && this.rightInsetPx > 0 && width > this.rightInsetPx + 220) {
-      this.activeCamera.setViewOffset(width, height, this.rightInsetPx * .5, 0, width, height);
-    } else if (this.focusedBayId && this.bottomInsetPx > 0 && height > this.bottomInsetPx + 120) {
-      this.activeCamera.setViewOffset(width, height, 0, this.bottomInsetPx * .42, width, height);
-    } else {
-      this.activeCamera.clearViewOffset();
-    }
+    const [left, top] = this.sheetOffset(width, height);
+    const x = left + this.zoomOffset.x;
+    const y = top + this.zoomOffset.y;
+    if (x || y) this.activeCamera.setViewOffset(width, height, x, y, width, height);
+    else this.activeCamera.clearViewOffset();
 
     this.carryCamera.aspect = aspect;
     this.carryCamera.updateProjectionMatrix();
@@ -922,8 +935,46 @@ export class LibrarySceneController {
     this.pointerNdc.y = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
   }
 
+  private sheetOffset(width: number, height: number): [number, number] {
+    if (this.focusedBayId && this.rightInsetPx > 0 && width > this.rightInsetPx + 220)
+      return [this.rightInsetPx * .5, 0];
+    if (this.focusedBayId && this.bottomInsetPx > 0 && height > this.bottomInsetPx + 120)
+      return [0, this.bottomInsetPx * .42];
+    return [0, 0];
+  }
+
+  private pinchCenter(a: THREE.Vector2, b: THREE.Vector2) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const [left, top] = this.sheetOffset(rect.width, rect.height);
+    return new THREE.Vector2(
+      (a.x + b.x - rect.width) / 2 - rect.left + left,
+      (a.y + b.y - rect.height) / 2 - rect.top + top,
+    );
+  }
+
+  private resetPinch() {
+    this.pinchStart = 0;
+    if (this.fingers.size !== 2) return;
+    const [a, b] = Array.from(this.fingers.values());
+    this.pinchStart = Math.max(1, a!.distanceTo(b!));
+    this.pinchZoom = this.activeCamera.zoom;
+    this.pinchOrigin = this.pinchCenter(a!, b!).add(this.zoomOffset);
+  }
+
   private handlePointerDown(e: PointerEvent) {
     if (e.button !== 0 || (this.player?.firstPerson && !this.player.looking)) return;
+    if (e.pointerType === "touch") {
+      this.fingers.set(e.pointerId, new THREE.Vector2(e.clientX, e.clientY));
+      if (this.fingers.size >= 2) {
+        this.activePointerId = null;
+        this.pointerMoved = true;
+        this.resetPinch();
+        if (this.renderer.domElement.hasPointerCapture?.(e.pointerId) === false) {
+          try { this.renderer.domElement.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
+        }
+        return;
+      }
+    }
     this.activePointerId = e.pointerId;
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
     this.pointerLastPos = { x: e.clientX, y: e.clientY };
@@ -937,6 +988,28 @@ export class LibrarySceneController {
 
   private handlePointerMove(e: PointerEvent) {
     if (this.player?.firstPerson && !this.player.looking) return;
+    const finger = this.fingers.get(e.pointerId);
+    if (finger) {
+      finger.set(e.clientX, e.clientY);
+      if (this.fingers.size === 2 && this.pinchStart > 0) {
+        const points = Array.from(this.fingers.values());
+        const ratio = points[0]!.distanceTo(points[1]!) / this.pinchStart;
+        // Change the lens only. Moving the eye can push it through shelves.
+        this.activeCamera.zoom = THREE.MathUtils.clamp(this.pinchZoom * ratio, 1, 2.5);
+        // Keep the book between the fingers in place, including when the
+        // shelf panel shifts the centre of the visible scene.
+        const zoom = this.activeCamera.zoom;
+        this.zoomOffset.copy(this.pinchOrigin).multiplyScalar(zoom / this.pinchZoom)
+          .sub(this.pinchCenter(points[0]!, points[1]!));
+        const dx = this.container.clientWidth * (zoom - 1) / 2;
+        const dy = this.container.clientHeight * (zoom - 1) / 2;
+        this.zoomOffset.x = THREE.MathUtils.clamp(this.zoomOffset.x, -dx, dx);
+        this.zoomOffset.y = THREE.MathUtils.clamp(this.zoomOffset.y, -dy, dy);
+        this.updateCameraProjection();
+        this.needsRender = true;
+        return;
+      }
+    }
     if (this.activePointerId === e.pointerId) {
       const totalDx = e.clientX - this.pointerDownPos.x;
       const totalDy = e.clientY - this.pointerDownPos.y;
@@ -1093,6 +1166,7 @@ export class LibrarySceneController {
   }
 
   private handlePointerUp(e: PointerEvent) {
+    if (this.fingers.delete(e.pointerId)) this.resetPinch();
     if (this.activePointerId !== e.pointerId) return;
     try {
       this.renderer.domElement.releasePointerCapture(e.pointerId);
@@ -1106,6 +1180,7 @@ export class LibrarySceneController {
   }
 
   private handlePointerCancel(e: PointerEvent) {
+    if (this.fingers.delete(e.pointerId)) this.resetPinch();
     if (this.activePointerId === e.pointerId) {
       this.activePointerId = null;
       this.pointerMoved = false;

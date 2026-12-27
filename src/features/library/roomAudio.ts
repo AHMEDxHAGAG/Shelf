@@ -219,11 +219,12 @@ class VoiceRoom {
 }
 
 function readAudioPreferences(key: string) {
-  const defaults = { muted: new Set<string>(), silent: false, volume: 0.38 };
+  const defaults = { joined: true, muted: new Set<string>(), silent: false, volume: 0.38 };
   try {
     const saved = JSON.parse(localStorage.getItem(key) ?? "null");
     if (!saved) return defaults;
     return {
+      joined: saved.joined !== false,
       muted: new Set<string>(
         Array.isArray(saved.muted) ? saved.muted.filter((id: unknown) => typeof id === "string") : [],
       ),
@@ -238,7 +239,7 @@ function readAudioPreferences(key: string) {
   }
 }
 
-export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: string) {
+export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: string, hasSlot = true) {
   const ctx = useRef<AudioContext | null>(null);
   const voice = useRef<VoiceRoom | null>(null);
   const pose = useRef<RoomPose | null>(null);
@@ -249,7 +250,8 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   const [connected, setConnected] = useState(0);
   const preferencesKey = `shelf.room.audio.${uid}.${space}`;
   const [preferences, setPreferences] = useState(() => readAudioPreferences(preferencesKey));
-  const { muted, silent, volume } = preferences;
+  const { joined, muted, silent, volume } = preferences;
+  const [pageActive, setPageActive] = useState(true);
   const [error, setError] = useState("");
   const [enabled, setEnabled] = useState(false);
   const [near, setNear] = useState(false);
@@ -258,11 +260,11 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   const offset = useRef(0);
   useEffect(() => {
     try {
-      localStorage.setItem(preferencesKey, JSON.stringify({ muted: [...muted], silent, volume }));
+      localStorage.setItem(preferencesKey, JSON.stringify({ joined, muted: [...muted], silent, volume }));
     } catch {
       /* Storage may be unavailable. */
     }
-  }, [preferencesKey, muted, silent, volume]);
+  }, [preferencesKey, joined, muted, silent, volume]);
 
   useEffect(() => {
     if (presence.serverTime) offset.current = Date.parse(presence.serverTime) - Date.now();
@@ -281,7 +283,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
       .then(() => setEnabled(true))
       .catch(() => setError("Tap again to enable audio."));
   }, []);
-  const leave = useCallback(() => {
+  const disconnect = useCallback(() => {
     voice.current?.close();
     voice.current = null;
     setVoiceId(undefined);
@@ -290,6 +292,13 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     setConnected(0);
   }, []);
   useEffect(() => {
+    const hide = () => {
+      setPageActive(false);
+      disconnect();
+      void ctx.current?.suspend();
+      setEnabled(false);
+    };
+    const show = () => setPageActive(true);
     const resumeIfVisible = () => {
       // Do not tear down voice or suspend audio when switching tabs or programs.
       if (!document.hidden && ctx.current && ctx.current.state === "suspended") {
@@ -297,32 +306,57 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
       }
     };
     document.addEventListener("visibilitychange", resumeIfVisible);
-    window.addEventListener("pagehide", leave);
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", show);
     return () => {
       document.removeEventListener("visibilitychange", resumeIfVisible);
-      window.removeEventListener("pagehide", leave);
-      leave();
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("pageshow", show);
+      disconnect();
       void ctx.current?.close();
       ctx.current = null;
       setEnabled(false);
       setDial(false);
       setNear(false);
     };
-  }, [uid, space, leave, unlock]);
+  }, [uid, space, disconnect, unlock]);
+
+  // Save the choice to listen, never permission or intent to transmit.
   useEffect(() => {
-    // Only sync signaling when live; transient hiccups must not drop an active voice call.
-    if (presence.status === "live") voice.current?.sync(pose.current, presence.roster);
-  }, [presence.status, presence.roster, voiceId, mic]);
-  function join() {
-    if (voice.current || presence.status !== "live") return;
-    if (!presence.command || !window.RTCPeerConnection || !window.AudioContext || !crypto.randomUUID) {
+    if (!pageActive || !joined || !hasSlot) {
+      if (voice.current) disconnect();
+      return;
+    }
+    if (presence.status !== "live") return;
+    if (voice.current || !presence.command) return;
+    if (!window.RTCPeerConnection || !window.AudioContext || !crypto.randomUUID) {
       setError("Voice requires a secure browser with WebRTC support.");
       return;
     }
-    unlock();
+    try {
+      unlock();
+      const room = new VoiceRoom(ctx.current!, uid, presence.command, setError, setConnected);
+      voice.current = room;
+      setVoiceId(room.id);
+    } catch {
+      setError("Voice unavailable. Check your audio settings and try again.");
+    }
+  }, [pageActive, joined, hasSlot, presence.status, presence.command, uid, space, disconnect, unlock]);
+
+  useEffect(() => {
+    if (voiceId && presence.status === "live") voice.current?.sync(pose.current, presence.roster);
+  }, [presence.status, presence.roster, voiceId, mic]);
+
+  function leave() {
+    setPreferences(old => ({ ...old, joined: false }));
     setError("");
-    const room = (voice.current = new VoiceRoom(ctx.current!, uid, presence.command, setError, setConnected));
-    setVoiceId(room.id);
+    disconnect();
+  }
+  function join() {
+    if (!hasSlot || presence.status !== "live") return;
+    setError("");
+    setPreferences(old => ({ ...old, joined: true }));
+    unlock();
   }
   async function toggleMic() {
     const room = voice.current;
@@ -359,14 +393,14 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     }
   }
   useEffect(() => {
-    if (station === "off" || enabled) return;
+    if ((!voiceId && station === "off") || enabled) return;
     window.addEventListener("pointerdown", unlock, { once: true });
     window.addEventListener("keydown", unlock, { once: true });
     return () => {
       window.removeEventListener("pointerdown", unlock);
       window.removeEventListener("keydown", unlock);
     };
-  }, [station, enabled, unlock]);
+  }, [station, voiceId, enabled, unlock]);
   const tuned = presence.radio?.tuned_at;
   useEffect(() => {
     if (station === "off" || !ctx.current || !enabled || !tuned) return;

@@ -135,6 +135,13 @@ func run(ctx context.Context, opts options) error {
 		} else {
 			pdfCleaned, pdfErr = pdfs.CleanExpired(ctx, database, pdfStorage.Delete)
 		}
+	} else {
+		var pending bool
+		pdfErr = database.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM shelf.pdf_upload_attempts
+			WHERE state IN ('pending','cleanup_needed'))`).Scan(&pending)
+		if pdfErr == nil && pending {
+			pdfErr = errors.New("private PDF cleanup blocked: configure PDF_STORAGE_* or AWS_ENDPOINT_URL_S3 and AWS credentials")
+		}
 	}
 	log.Printf("Purged %d expired trashed book(s), pruned %d expired provider_cache row(s), pruned %d aged invite(s), pruned %d expired presence lease(s), reconciled %d cover upload intent(s), removed %d orphaned cover(s), and cleaned %d private PDF attempt(s)",
 		purgedTrash, prunedCache, prunedInvites, prunedLeases, reconciled, removed, pdfCleaned)

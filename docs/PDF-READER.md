@@ -10,7 +10,9 @@ Tracks [Shelf issue #54](https://github.com/AHMEDxHAGAG/Shelf/issues/54).
 
 ## Implemented scope
 
-- **Clean-room permissive stack:** Built directly on `three` (MIT), `pdfjs-dist` v6.5.438 (Apache-2.0), and lazily loaded `pdf-lib` (MIT); no `proclus381/folio` source, shaders, textures, fonts, or assets are copied or vendored.
+Shelf uses the PDF.js compatibility build for both the UI and the range worker. This includes browsers without native Map upsert methods. Members who join after an upload can open that PDF immediately. Empty accessible editions return 204 for metadata. Unknown editions and requests without membership remain unavailable.
+
+The animated reader adapts [Folio](https://github.com/proclus381/folio) under GPLv3. It uses Three.js, PDF.js and pdf-lib. See the [source and asset credits](../THIRD_PARTY_NOTICES.md).
 - **Relational schema:**
   - `db/migrations/0007_edition_pdfs.{up,down}.sql`:
     - `shelf.pdf_upload_attempts` durable upload & cleanup ledger (outlives edition/book deletion so object keys remain available for retry).

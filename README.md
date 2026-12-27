@@ -1,6 +1,14 @@
 # Shelf
 
-Shelf is a shared, social 3D bookshelf web app where friends organize reading spaces, add books with editions and chapters, and track personal chapter-level reading progress.
+Shelf is a multiplayer study library. Walk through the room with friends, carry a book to a desk, turn the pages of a PDF, or sit down to work on your own project. Each space has its own books, collections, chat and proximity voice.
+
+[Contribute](CONTRIBUTING.md) · [Report a security concern](SECURITY.md) · [Releases](docs/RELEASING.md) · [GPLv3](LICENSE) · [Credits](THIRD_PARTY_NOTICES.md) · [Dependency licenses](DEPENDENCIES.md)
+
+## Your first visit
+
+Open a shelf, pick a book and choose a chair marker to walk there and sit. Use WASD or the arrow keys to move, drag to look around and use the nearby action button to interact. Select **Look around** at a desk to hide the controls. Use the return button or Escape to bring them back. You can also sit without a book and set a study status.
+
+You join voice automatically with your microphone muted. Use the header mic to speak. It stays on while you read or switch tabs. Choose **People → Leave voice** to opt out for that room on this browser. Use **Join voice** in the header to return muted. Open **More → Library guide** to replay the walkthrough. The development branch is `stage`. Each version on `production` combines the changes for one release.
 
 ## Overview
 
@@ -48,11 +56,11 @@ Populate `.env.local` with your branch credentials and settings (see the [Enviro
 go run ./cmd/migrate -dir up
 
 # Rehearse only the latest migration on an isolated preview database
-go run ./cmd/migrate -dir down -version 0006_indexes_and_handle_fix
-go run ./cmd/migrate -dir up -version 0006_indexes_and_handle_fix
+go run ./cmd/migrate -dir down -version 0024_study_room
+go run ./cmd/migrate -dir up -version 0024_study_room
 ```
 
-`0001_shelf` creates the core schema. `0002_cover_attempts` adds the shared admission and cleanup ledger for both cover endpoints. `0003_reader_portfolio` adds reader portfolio columns and public handle lookup. `0004_reading_page` adds current chapter page bookmarking. `0005_profile_identity` adds custom display names and 96 KB DB-stored profile avatars served via `/api/v1/avatars/{avatarId}`. `0006_indexes_and_handle_fix` adds missing foreign-key/maintenance indexes, updates `trash_order` with `id DESC`, and tightens the handle `CHECK` constraint to 3–40 characters. Omitting `-version` from a down migration rolls back every applied version.
+`0001_shelf` creates the core schema. `0002_cover_attempts` adds the shared admission and cleanup ledger for both cover endpoints. `0003_reader_portfolio` adds reader portfolio columns and public handle lookup. `0004_reading_page` adds current chapter page bookmarking. `0005_profile_identity` adds custom display names and 96 KB DB-stored profile avatars served via `/api/v1/avatars/{avatarId}`. `0006_indexes_and_handle_fix` adds missing foreign-key/maintenance indexes, updates `trash_order` with `id DESC`, and tightens the handle `CHECK` constraint to 3–40 characters. Apply all migrations through `0024_study_room` for multiplayer and study features. Omitting `-version` from a down migration rolls back every applied version.
 
 If Google sign-in completes but `POST /api/v1/me/sync` returns `500`, check that the matching database branch has all pending migrations applied. Profile sync requires the `custom_display_name` and `avatar_id` columns introduced by `0005_profile_identity`. Apply pending migrations with the command above before deploying the API; repeat this for each environment's database branch. Applied versions are recorded in `public.shelf_schema_migrations`.
 
@@ -90,7 +98,7 @@ npm test
 npm run build
 ```
 
-Four Go integration test suites run when given their own **empty local PostgreSQL database** (each skips if unset); `-p 1` avoids collisions because `internal/app`, `internal/progress`, and `internal/portfolio` share `SHELF_TEST_DATABASE_URL`:
+Use five **empty local PostgreSQL databases** for the Go integration suites (each skips if unset); `-p 1` avoids collisions because `internal/app`, `internal/progress`, and `internal/portfolio` share `SHELF_TEST_DATABASE_URL`:
 
 - `SHELF_TEST_DATABASE_URL` (`internal/app`, `internal/progress`, `internal/portfolio`)
 - `SHELF_TEST_COVERS_DATABASE_URL` (`internal/covers`)
@@ -176,6 +184,8 @@ Migration `0002_cover_attempts` passed an up, down, and up rehearsal on Neon `pr
 
 ## Third-Party Notices
 
-Private PDF reader implementation and deployment requirements are documented in [docs/PDF-READER.md](./docs/PDF-READER.md). Private PDF uploads and reading remain disabled (HTTP 503) unless dedicated `PDF_STORAGE_*` credentials are configured.
+Shelf production is configured for private PDF uploads and reading. Active space members can open PDFs uploaded before they joined. Removing membership blocks subsequent reads.
+
+For self-hosting, configure dedicated private object storage using [the PDF setup guide](docs/PDF-READER.md). Uploads and content requests return HTTP 503 without it.
 
 See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for license texts and attribution for adapted bookshelf references and bundled frontend dependencies.

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Private PDF range compatibility</title>
+<body>
+<script type="module">
+const result = {};
+try {
+  const { PDFDocument } = await import("pdf-lib");
+  const original = await PDFDocument.create();
+  for (let i = 0; i < 172; i++) original.addPage([240, 360]);
+  const bytes = await original.save({ useObjectStreams: false });
+  function removeMapMethods() {
+    for (const proto of [Map.prototype, WeakMap.prototype]) {
+      delete proto.getOrInsert;
+      delete proto.getOrInsertComputed;
+    }
+  }
+  removeMapMethods();
+  const { pdfjsLib } = await import("/src/features/pdfs/pdfRuntime.ts");
+  const { PDFJS_DOCUMENT_OPTIONS } = await import("/src/features/pdfs/api.ts");
+  const src = new URL(pdfjsLib.GlobalWorkerOptions.workerSrc, location.href);
+  // Simulate the same missing browser feature inside the real module worker.
+  const script = '(' + removeMapMethods.toString() + ')(); await import(' + JSON.stringify(src.href) + '); self.postMessage("fixture-ready");';
+  const url = URL.createObjectURL(new Blob([script], { type: "text/javascript" }));
+  const port = new Worker(url, { type: "module" });
+  await new Promise((resolve, reject) => {
+    port.onmessage = event => { if (event.data === "fixture-ready") resolve(); };
+    port.onerror = event => reject(new Error(event.message));
+  });
+  port.onmessage = null;
+  pdfjsLib.GlobalWorkerOptions.workerPort = port;
+  const range = new pdfjsLib.PDFDataRangeTransport(bytes.length, null);
+  result.requests = 0;
+  range.requestDataRange = (begin, end) => {
+    result.requests++;
+    queueMicrotask(() => range.onDataRange(begin, bytes.slice(begin, end)));
+  };
+  const task = pdfjsLib.getDocument({ ...PDFJS_DOCUMENT_OPTIONS, range, rangeChunkSize: 4096 });
+  const doc = await task.promise;
+  result.pages = doc.numPages;
+  const page = await doc.getPage(172);
+  await page.render({ canvas: document.createElement("canvas"), viewport: page.getViewport({ scale: 1 }) }).promise;
+  result.rendered = page.pageNumber;
+  await task.destroy();
+  port.terminate();
+  URL.revokeObjectURL(url);
+} catch (error) {
+  result.error = String(error);
+}
+const output = document.createElement("pre");
+output.id = "browser-result";
+output.textContent = JSON.stringify(result);
+document.body.appendChild(output);
+</script>
+</body>
+</html>

@@ -42,7 +42,7 @@ const pdfMock = vi.hoisted(() => ({
   outline: null as TestOutlineNode[] | null,
 }));
 
-vi.mock("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({
+vi.mock("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url", () => ({
   default: "/pdf.worker.min.mjs",
 }));
 
@@ -189,7 +189,7 @@ vi.mock("./rangeTransport", () => ({
   },
 }));
 
-vi.mock("pdfjs-dist", () => {
+vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => {
   class MockPDFDataRangeTransport {
     requestDataRange = () => {};
     onDataRange = () => {};
@@ -384,7 +384,8 @@ describe("PrivatePdfReaderModal", () => {
     const first = render(<PrivatePdfReaderModal {...props} />);
     await waitFor(() => expect(folioMock.instances).toBe(1));
     fireEvent.click(screen.getByRole("button", { name: /book settings/i }));
-    fireEvent.change(screen.getByRole("combobox", { name: /reading direction/i }), { target: { value: "rtl" } });
+    fireEvent.click(screen.getByRole("combobox", { name: /reading direction/i }));
+    fireEvent.click(screen.getByRole("option", { name: "RTL" }));
     await waitFor(() => expect(folioMock.lastAppearance.readingDirection).toBe("rtl"));
     expect(JSON.parse(localStorage.getItem("shelf.folio.appearance.v2.b1")!).readingDirection).toBe("rtl");
     fireEvent.keyDown(window, { key: "Escape" });
@@ -781,7 +782,8 @@ describe("PrivatePdfReaderModal", () => {
     await waitFor(() => expect(screen.getByText("Part I")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: /import to chapters/i }));
     expect(screen.queryByRole("checkbox", { name: "Include Detail A" })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Outline depth"), { target: { value: "all" } });
+    fireEvent.click(screen.getByRole("combobox", { name: /outline depth/i }));
+    fireEvent.click(screen.getByRole("option", { name: "All entries" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Include Part I" }));
     for (const title of ["Chapter A", "Detail A", "Chapter B"]) expect(screen.getByRole("checkbox", { name: `Include ${title}` })).not.toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Include Part II" })).toBeChecked();

@@ -1,5 +1,9 @@
+import { Input } from "@/ui/Fields";
+import { ConfirmDelete } from "@/ui/ConfirmDelete";
 import { useMemo, useState, type FormEvent } from "react";
-import { BookOpen, Eye, EyeOff, Pause, Play, Square, Trash2 } from "lucide-react";
+import { Switch } from "@/ui/Switch";
+import { EmptyState } from "@/ui/Feedback";
+import { BookOpen, Pause, Play, Square, Trash2 } from "lucide-react";
 import { Button, ErrorBanner, SelectMenu } from "@/ui";
 import { formatClock, formatDurationSummary, type StudySession } from "./format";
 
@@ -205,14 +209,14 @@ export function StudyTimerPanel({
         ) : (
           <form onSubmit={(e) => void handleStart(e)} className="mt-5 space-y-2.5">
             <div className="flex flex-col gap-2 sm:flex-row">
-              <input
+              <Input
                 type="text"
                 aria-label="Study session name"
                 maxLength={120}
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
                 placeholder="What are you reading? (stays private)"
-                className="h-10 min-w-0 flex-1 rounded-lg border border-line bg-canvas/80 px-3 text-sm text-ink placeholder:text-muted/75 focus:border-accent focus:outline-none"
+                className="h-10 min-w-0 flex-1 rounded-lg border border-line bg-canvas/80 px-3 text-sm text-ink placeholder:text-muted/75 focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               />
               <Button type="submit" size="sm" variant="primary" disabled={busy} className="h-10 px-4">
                 <Play size={14} aria-hidden="true" />
@@ -252,9 +256,7 @@ export function StudyTimerPanel({
           ) : null}
         </div>
         {history.length === 0 ? (
-          <p className="border-t border-line/80 py-6 text-center text-xs text-muted">
-            No completed sessions yet. Start the clock above to log your reading time.
-          </p>
+          <EmptyState className="py-6" title="No completed sessions yet." description="Start the clock above to log your reading time." />
         ) : (
           <ul className="divide-y divide-line/80 border-t border-b border-line/80">
             {history.map((item) => {
@@ -281,15 +283,16 @@ export function StudyTimerPanel({
                       {formatDurationSummary(item.accumulated_seconds)}
                     </span>
                     {onDelete ? (
-                      <button
+                      <ConfirmDelete
                         type="button"
                         disabled={busy}
                         aria-label={`Delete study session ${item.label || "Untitled study session"}`}
-                        onClick={() => void onDelete(item.id)}
+                        question="Delete this study session?"
+                        onConfirm={() => void onDelete(item.id)}
                         className="rounded-md p-1 text-muted/60 opacity-70 transition-colors hover:bg-danger-soft hover:text-danger-text hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-35 sm:opacity-0 sm:group-hover:opacity-100"
                       >
                         <Trash2 size={13} aria-hidden="true" />
-                      </button>
+                      </ConfirmDelete>
                     ) : null}
                   </div>
                 </li>
@@ -310,28 +313,8 @@ export function StudyTimerPanel({
             Off by default. Only your total time in this space is visible; session names stay private.
           </p>
         </div>
-        <Button
-          size="sm"
-          variant={shareStudyTime ? "secondary" : "ghost"}
-          role="switch"
-          aria-checked={shareStudyTime}
-          aria-label="Share study time on leaderboards"
-          disabled={busy}
-          onClick={() => void onTogglePrivacy(!shareStudyTime)}
-          className="shrink-0"
-        >
-          {shareStudyTime ? (
-            <>
-              <Eye size={14} className="text-accent" aria-hidden="true" />
-              Sharing
-            </>
-          ) : (
-            <>
-              <EyeOff size={14} className="text-muted" aria-hidden="true" />
-              Private
-            </>
-          )}
-        </Button>
+        <Switch checked={shareStudyTime} disabled={busy} ariaLabel="Share study time on leaderboards"
+          onToggle={() => void onTogglePrivacy(!shareStudyTime)} />
       </section>
     </div>
   );

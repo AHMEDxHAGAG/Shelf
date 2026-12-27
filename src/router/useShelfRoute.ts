@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 
-export type RoutePanel = "add" | "members" | "invites" | "trash";
-
-const VALID_ROUTE_PANELS = new Set<string>(["add", "members", "invites", "trash"]);
+const panelNames = [
+  "add", "members", "invites", "trash", "rename", "delete-space", "transfer",
+  "activity", "collections", "study-timer", "study-leaderboard",
+] as const;
+export type RoutePanel = typeof panelNames[number];
+const VALID_ROUTE_PANELS = new Set<string>(panelNames);
 
 export function parseRoutePanel(value: string | null): RoutePanel | null {
   if (!value || !VALID_ROUTE_PANELS.has(value)) return null;

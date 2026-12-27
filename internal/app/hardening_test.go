@@ -169,7 +169,7 @@ func TestRateLimitingCoversKeyRoutesAndReturns429(t *testing.T) {
 			ip := "203.0.113." + strconv.Itoa(i+10)
 			send := func(clientIP string) *httptest.ResponseRecorder {
 				req := httptest.NewRequest(tc.method, tc.path, nil)
-				req.Header.Set("X-Forwarded-For", clientIP+", 10.0.0.1")
+				req.RemoteAddr = clientIP + ":8080"
 				rec := httptest.NewRecorder()
 				h.ServeHTTP(rec, req)
 				return rec
