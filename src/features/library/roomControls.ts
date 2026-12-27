@@ -130,6 +130,7 @@ export class RoomControls {
       e.isComposing ||
       isEditableTarget(e.target) ||
       hasKeyboardOverlay(false) ||
+      (this.walk.pose.seat !== undefined && document.querySelector(".library-sheet")) ||
       (e.target instanceof Element && e.target.closest('.library-sheet:not([data-library-bay], [data-sheet="people"]), .library-chat-panel'))
     )
       return;

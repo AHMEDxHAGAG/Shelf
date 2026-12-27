@@ -72,6 +72,10 @@ Each space has **36 current members at most**, including its owner. Member slots
 
 ---
 
+## Study controls
+
+Start, pause and resume a study session from the room or an open book. Select the clock to finish, return to the linked book, review goals and streaks, or open the leaderboard. A focus preset gives a break reminder and keeps the timer running until you pause or finish. The daily target is local to this account on this device. The daily and weekly totals use up to 100 recent completed sessions. Sharing study time is opt-in. The count of nearby readers uses only existing visible room presence.
+
 ## 4. Live Room Presence & Privacy
 
 Implemented in `internal/presence/presence.go` and `src/features/library/useRoomPresence.ts`:
@@ -104,6 +108,10 @@ Implemented in `internal/presence/presence.go` and `src/features/library/useRoom
 Use WASD, arrows or a floor click to walk. Approach either flight facing the steps and hold W or Up to climb. Release to stop or use S or Down to reverse. The stair button still routes automatically. A normalized stair height lets friends follow the climb. Shelf markers open the indicated bay. A chair marker routes to the chair and seats the player if it is still free. Movement cancels a pending chair selection. The nearby action defaults to E. Change it under More → Interact key.
 
 In a focused bay, Left and Right select books. Up and Down move between rows, including empty ones. Enter or Space opens the selected volume. Add volume uses the focused bay and any selected row. Layout version 2 distributes books across rows in eye-level order. Editors can choose **Move** beside a book, then choose its bay, row and position within the current stack section. A full row accepts reordering only. Saving writes the section order in one transaction against the current shelf revision. Other members see the new order on their next shelf refresh.
+
+**Pick a book from a seat.** Choose **Select a book** to search by title or author. Press Enter on a single match or tap a cover. Escape dismisses the picker and returns to the seat prompt. **Find** and **Shelves** let you browse rows from the chair, including **Locate on shelf**. Choosing **Switch book** in the reader keeps your chair. To leave, use **Stand up** or choose **Shelf** in book details to return to the book’s row.
+
+**[Issue #217](https://github.com/AHMEDxHAGAG/Shelf/issues/217) audit, 27 December 2026.** On the live v0.9.2 release, sitting empty-handed and choosing **Select a book** moved the reader to North Stacks · Bay 1. The action called `standUp()` and focused the first occupied bay, which repositioned the player at the shelf. The room code on `stage` at `6ea9875` matched that release. Its only changes were in the cover downloader and tests. To check for a regression, try both the picker and **Find → Locate on shelf**, then switch books. The reader should stay in the same chair throughout.
 
 Clicking a spine from the aisle opens the matching bay and row. Selecting a book inside that open shelf puts it in your hands. Sit at any desk, wingback or gallery chair to open the book. The private reader borrows the local WebGL renderer and draws over a single frame from your seat. Others can see the cover of a carried book and its title in People. Sitting empty-handed allows a public study status of up to 80 characters. The eye button hides book details while keeping your seat. The library guide opens on first visit for each account in browser storage. Replay it from More, where book and walking sounds have separate controls. Its progress controls and PDF reader share the existing SelectedBook state and permissions. Stand up returns to the library. Book details is the explicit route to the full page. The no-WebGL catalog still opens that page directly.
 

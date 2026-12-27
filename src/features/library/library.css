@@ -726,6 +726,9 @@
 }
 
 .library-seated-prompt-card {
+  max-height: calc(100dvh - 10rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   pointer-events: auto;
   padding: 0.95rem 1.05rem;
   border-radius: 1rem;
@@ -796,6 +799,7 @@
   color: #fff9ef;
 }
 .shelf-toolbar .library-actions-cluster > [aria-label="Add Book"] {
+  white-space: nowrap;
   background: #f3e5cc;
   color: #342319;
   box-shadow: none;
@@ -815,13 +819,20 @@
   .shelf-toolbar .library-room-chat > button > .library-desktop-only { display: inline !important; }
   .shelf-toolbar .library-chat-panel { top: calc(100% + .5rem); }
 }
-@media (max-width: 379px) {
-  .shelf-toolbar .library-hud-top:has([aria-label^="Study timer"]) .library-room-chat > button > .library-desktop-only {
+@media (max-width: 449px) {
+  .shelf-toolbar .library-hud-top:has([data-study-controls]) .library-room-chat > button > .library-desktop-only {
     display: none !important;
   }
+  .shelf-toolbar .library-room-chat > button { position: relative; }
+  .shelf-toolbar .library-room-chat > button > span:last-child:not(:first-of-type) {
+    position: absolute;
+    inset: 0 0 auto auto;
+    transform: translateX(25%);
+    padding-inline: .25rem;
+  }
 }
-@media (min-width: 768px) and (max-width: 939px) {
-  .shelf-toolbar .library-hud-top:has([aria-label^="Study timer"]) .library-location-btn span { display: none; }
+@media (max-width: 449px), (min-width: 768px) and (max-width: 939px) {
+  .shelf-toolbar .library-hud-top:has([data-study-controls]) .library-location-btn span { display: none; }
 }
 
 .library-carry-hud { pointer-events: auto; }

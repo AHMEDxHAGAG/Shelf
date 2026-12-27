@@ -550,6 +550,33 @@ describe("room interactions", () => {
     }
   });
 
+  it("keeps the current seat when a reader navigates shelf rows and opens a book", () => {
+    const { controls, actions, advance, player } = setup();
+    const sheet = document.createElement("aside");
+    sheet.className = "library-sheet";
+    sheet.dataset.libraryBay = "";
+    const book = sheet.appendChild(document.createElement("button"));
+    book.dataset.bayBook = "b1";
+    try {
+      const chair = room.seats[12]!;
+      controls.spawnAtShelf({ x: 2.17, z: 1.4 }, Math.PI);
+      controls.chooseChair(chair);
+      advance(200);
+      expect(controls.pose?.seat).toBe(chair.slot);
+      document.body.appendChild(sheet);
+      for (const key of ["ArrowDown", "ArrowLeft", "Escape"]) {
+        book.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key, code: key }));
+      }
+      expect(controls.pose?.seat).toBe(chair.slot);
+      controls.sync({ ...player, carrying: true, reading: true, firstPerson: true }, []);
+      expect(actions.readView).toHaveBeenLastCalledWith(chair);
+      expect(controls.pose?.seat).toBe(chair.slot);
+    } finally {
+      sheet.remove();
+      controls.dispose();
+    }
+  });
+
   it("sits at the marked chair on arrival and cancels when another reader gets there first", () => {
     const {controls, actions, advance, player} = setup();
     try {

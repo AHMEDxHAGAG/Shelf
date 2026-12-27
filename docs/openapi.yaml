@@ -2752,6 +2752,98 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/whiteboard:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+    get:
+      tags: [whiteboard]
+      summary: Read my private book notes
+      operationId: getPrivateBoard
+      x-shelf-permission: M
+      description: Only the signed-in member's board is returned. Follow next and restart if the revision changes across pages.
+      parameters:
+        - name: after
+          in: query
+          schema:
+            type: string
+            maxLength: 128
+      responses:
+        '200':
+          description: Private scene elements at one revision.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrivateBoardPage'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      tags: [whiteboard]
+      summary: Save changes to my private book notes
+      operationId: patchPrivateBoard
+      x-shelf-permission: M
+      description: Atomically apply a batch at the specified revision. Omitted elements are preserved. Deletions use isDeleted. Each element is limited to 1 MiB and the entire request to 2 MiB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, elements]
+              properties:
+                revision:
+                  type: string
+                  pattern: '^(0|[1-9][0-9]*)$'
+                elements:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items:
+                    $ref: '#/components/schemas/PrivateBoardElement'
+      responses:
+        '200':
+          description: New revision with an empty elements array.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrivateBoardPage'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /spaces/{spaceId}/books/{bookId}/progress:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
@@ -3686,6 +3778,12 @@ paths:
       x-shelf-permission: M
       description: Returns only the authenticated member's own private marks scoped to the edition's live PDF ID. Never exposes another member's annotations.
       parameters:
+        - name: after_page
+          in: query
+          description: Resume after the last returned page. Combine only responses with the same PDF ID and version.
+          schema:
+            type: integer
+            minimum: 0
         - name: pdf_id
           in: query
           required: false
@@ -3728,7 +3826,7 @@ paths:
               $ref: '#/components/schemas/PutPDFAnnotationsInput'
       responses:
         '200':
-          description: Saved annotations with incremented version. Partial writes return only submitted marks. GET returns the full document.
+          description: Saved annotations with incremented version. Partial writes return only submitted marks. Follow next_page_after on GET to load all marks.
           content:
             application/json:
               schema:
@@ -5454,6 +5552,33 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PresenceEntry'
+    PrivateBoardElement:
+      type: object
+      description: An Excalidraw drawing or text element, or an id marked for deletion.
+      required: [id]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        isDeleted:
+          type: boolean
+      additionalProperties: true
+    PrivateBoardPage:
+      type: object
+      additionalProperties: false
+      required: [revision, elements]
+      properties:
+        revision:
+          type: string
+          pattern: '^(0|[1-9][0-9]*)$'
+        elements:
+          type: array
+          items:
+            $ref: '#/components/schemas/PrivateBoardElement'
+        next:
+          type: string
+          description: Pass as after to fetch the next page.
     WhiteboardElementRecord:
       type: object
       additionalProperties: false
@@ -6067,9 +6192,12 @@ components:
           type: object
           additionalProperties:
             type: array
-            maxItems: 200
+            maxItems: 3000
             items:
               $ref: '#/components/schemas/PDFAnnotationStroke'
+        next_page_after:
+          type: integer
+          minimum: 1
         updated_at:
           type: string
           format: date-time
@@ -6093,7 +6221,7 @@ components:
           type: object
           additionalProperties:
             type: array
-            maxItems: 200
+            maxItems: 3000
             items:
               $ref: '#/components/schemas/PDFAnnotationStroke'
     PDFCompleteInput:

@@ -1,3 +1,5 @@
+import { PrivateNotesBoard } from "@/features/notes/PrivateNotesBoard";
+import { StudyControls } from "@/features/study/StudyControls";
 import { ShelfPicker } from "@/features/library/ReaderTools";
 import { DeskControls } from "@/features/library/deskTransition";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
@@ -14,6 +16,7 @@ import {
   ListOrdered,
   MessageSquare,
   MoreHorizontal,
+  NotebookPen,
   Pencil,
   Pin,
   Plus,
@@ -767,6 +770,8 @@ export function BookDetailDialog({
   onStartManualReading,
   onStopManualReading,
 }: BookDetailDialogProps) {
+  const [notesOpen, setNotesOpen] = useState(false);
+  useEffect(() => setNotesOpen(false), [book?.id, open]);
   const sectionRef = useRef<HTMLElement>(null);
   const manageDetailsRef = useRef<HTMLDetailsElement>(null);
   const manageSummaryRef = useRef<HTMLElement>(null);
@@ -1646,7 +1651,7 @@ export function BookDetailDialog({
   }
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || notesOpen) return;
     function onEscape(event: KeyboardEvent) {
       if (event.key !== "Escape" || event.defaultPrevented || event.repeat ||
           document.querySelector('[role="listbox"], dialog[open], [aria-modal="true"]')) return;
@@ -1667,7 +1672,7 @@ export function BookDetailDialog({
     }
     document.addEventListener("keydown", onEscape);
     return () => document.removeEventListener("keydown", onEscape);
-  }, [open, manageMenuOpen, bookmarkMenuOpen, pendingBackwardJump, previewedReaderId, onClose]);
+  }, [open, notesOpen, manageMenuOpen, bookmarkMenuOpen, pendingBackwardJump, previewedReaderId, onClose]);
 
   if (!open) return null;
 
@@ -1790,7 +1795,10 @@ export function BookDetailDialog({
       initialPage={progress?.mine?.edition_id === edition.id ? progress.mine.current_page ?? null : null}
       progressVersion={progress?.mine?.version ?? "0"}
       onEditionUpdated={onEditionUpdated}
-      onReaderActiveChange={onPdfReadingChange}
+      onReaderActiveChange={active => {
+        if (active) setNotesOpen(false);
+        onPdfReadingChange?.(active);
+      }}
       onSyncPage={
         canTrackProgress
           ? onSyncReadingPage
@@ -1833,17 +1841,23 @@ export function BookDetailDialog({
             : "reading-desk-viewport pb-8 lg:flex lg:flex-col lg:pb-0",
         )}
       >
+        {notesOpen && currentUserId && spaceId && book && (
+          <div className="pointer-events-none fixed inset-0 z-[100] [&>section]:pointer-events-auto">
+            <PrivateNotesBoard key={book.id} spaceId={spaceId} subject={currentUserId}
+              bookId={book.id} bookTitle={book.title} onClose={() => setNotesOpen(false)} />
+          </div>
+        )}
         {/* Top Utility Strip */}
         <div
           className={cx(
-            "flex shrink-0 items-center justify-between gap-3",
+            "flex shrink-0 flex-wrap items-center justify-between gap-2",
             inLibrary
               ? "pointer-events-none"
               : "border-b border-line/85 py-2.5 lg:py-2",
           )}
         >
           <div className={cx(
-            "flex min-w-0 items-center gap-2.5",
+            "flex min-w-0 flex-wrap items-center gap-2.5",
             inLibrary && "library-glass-bar pointer-events-auto",
           )}>
             {inLibrary ? (
@@ -1892,6 +1906,16 @@ export function BookDetailDialog({
               </>
             ) : null}
           </div>
+          {book && (
+            <div className={cx("pointer-events-auto flex items-center gap-2", inLibrary && "library-glass-bar")}>
+              {currentUserId && spaceId && (
+                <Button variant="ghost" size="sm" aria-expanded={notesOpen} onClick={() => setNotesOpen(true)}>
+                  <NotebookPen size={15} aria-hidden /> Private notes
+                </Button>
+              )}
+              <StudyControls bookId={book.id} />
+            </div>
+          )}
           {book && edition && (sortedChapters.length > 0 || edition.pages) ? (
             <div
               className={cx(

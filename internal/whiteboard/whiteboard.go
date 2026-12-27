@@ -64,6 +64,8 @@ type routes struct {
 
 func Register(mux policy.Registrar, database *db.DB) {
 	r := routes{database: database}
+	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/books/{bookId}/whiteboard", r.privateBoard)
+	mux.HandleFunc("PATCH /api/v1/spaces/{spaceId}/books/{bookId}/whiteboard", r.privateBoard)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/whiteboard", r.get)
 	mux.HandleFunc("PATCH /api/v1/spaces/{spaceId}/whiteboard", r.patch)
 	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/whiteboard", r.clear)

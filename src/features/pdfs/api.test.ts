@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { MAX_PDF_BYTES, inspectPdfPageCount, validatePdfFile } from "./api";
+import { getEditionPdfAnnotations, MAX_PDF_BYTES, inspectPdfPageCount, validatePdfFile } from "./api";
 
 const pdfInspectMocks = vi.hoisted(() => ({
   destroy: vi.fn(async () => {}),
@@ -52,5 +52,26 @@ describe("inspectPdfPageCount", () => {
     const pages = await inspectPdfPageCount(makePdfFile("corrupt.pdf", "%PDF-1.7 corrupt"));
     expect(pages).toBeNull();
     expect(pdfInspectMocks.destroy).toHaveBeenCalledTimes(1);
+  });
+});
+
+const get = vi.hoisted(() => vi.fn());
+vi.mock("@/api/client", () => ({ api: { GET: get } }));
+
+describe("personal annotation pages", () => {
+  const first = { pdf_id: "pdf", version: "8", pages: { "2": [] }, next_page_after: 2 };
+  it("loads complete pages with the continuation cursor", async () => {
+    get.mockResolvedValueOnce({ data: first })
+      .mockResolvedValueOnce({ data: { pdf_id: "pdf", version: "8", pages: { "12": [] } } });
+    const marks = await getEditionPdfAnnotations("s", "b", "e", "pdf");
+    expect(get.mock.calls[1]![1].params.query).toEqual({ pdf_id: "pdf", after_page: 2 });
+    expect(Object.keys(marks.pages)).toEqual(["2", "12"]);
+    expect(marks.next_page_after).toBeUndefined();
+  });
+
+  it("prevents mixing revisions across chunks", async () => {
+    get.mockResolvedValueOnce({ data: first })
+      .mockResolvedValueOnce({ data: { ...first, version: "9" } });
+    await expect(getEditionPdfAnnotations("s", "b", "e", "pdf")).rejects.toThrow(/changed while loading/);
   });
 });

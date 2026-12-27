@@ -23,7 +23,7 @@ export function useStudyTimer({ enabled = true, spaceId }: UseStudyTimerOptions 
     try {
       const [activeRes, historyRes] = await Promise.all([
         api.GET("/study/active"),
-        api.GET("/study/sessions", { params: { query: { limit: 10 } } }),
+        api.GET("/study/sessions", { params: { query: { limit: 100 } } }),
       ]);
       if (activeRes.data) {
         setSession(activeRes.data.session);
@@ -134,7 +134,7 @@ export function useStudyTimer({ enabled = true, spaceId }: UseStudyTimerOptions 
       });
       if (res.data) {
         setSession(null);
-        setHistory((prev) => [res.data, ...prev].slice(0, 10));
+        setHistory((prev) => [res.data, ...prev].slice(0, 100));
         return res.data;
       }
     } catch (err) {

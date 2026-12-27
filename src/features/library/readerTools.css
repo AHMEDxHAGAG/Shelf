@@ -98,3 +98,30 @@
   .desk-people .desk-output { gap: 6px; }
   .desk-actions button { padding: 8px; }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .desk-popup[open] { animation: desk-picker-in 150ms ease-out; }
+  @keyframes desk-picker-in {
+    from { opacity: 0; transform: translateY(5px); }
+    to { opacity: 1; transform: none; }
+  }
+}
+@media (pointer: coarse) {
+  .desk-popup-title button { width: 44px; height: 44px; }
+  .desk-results button { min-height: 48px; }
+}
+
+/* Leave the book switcher and primary actions on one row on phones. */
+@media (max-width: 639px) {
+  .reader-actions > [data-study-controls] {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 20;
+    background: #292218f2;
+    color: #ede2ce;
+  }
+  .reader-actions:has([aria-controls="reader-more-controls"][aria-expanded="true"]) > [data-study-controls],
+  header:has(.reader-actions > [data-study-controls]) + div .reader-hint { display: none; }
+}

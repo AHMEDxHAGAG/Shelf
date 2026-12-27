@@ -20,6 +20,8 @@ function LiveLibraryView(props: Omit<LiveLibraryViewProps, "audio" | "canJoinVoi
 
 let latestSceneCallbacks: { onSelectBook?: (id: string, rect: null) => void; onPose?: (pose: { x: number; z: number; yaw: number; zone: "stacks" | "desks" | "lounge"; seat?: number }) => void } | null = null;
 const standUpSpy = vi.fn(() => true);
+const focusBaySpy = vi.fn();
+const focusBookSpy = vi.fn();
 
 // Exercise the real HUD/reader boundary without needing WebGL in jsdom.
 vi.mock("@/features/library/sceneController", () => ({
@@ -39,8 +41,8 @@ vi.mock("@/features/library/sceneController", () => ({
     walkAround() { this.callbacks.onWalk?.(); }
     setCarriedBook() {}
     getHeldBookRect() { return { left: 320, top: 260, width: 150, height: 210 }; }
-    focusBook() {}
-    focusBay() {}
+    focusBook = focusBookSpy;
+    focusBay = focusBaySpy;
     dispose() {}
   },
 }));
@@ -389,9 +391,6 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
           isOwner
           trashCount={0}
           hasActivityUnread={false}
-          studyElapsedSeconds={0}
-          studyRunning={false}
-          hasActiveStudySession={false}
           sound={false}
           reducedMotion={false}
           continueReading={{
@@ -547,7 +546,7 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     expect(stopManualReading).toHaveBeenCalledTimes(2);
 
     fireEvent.click(screen.getByRole("button", { name: "Put book back" }));
-    // Sitting down without an open book shows the frosted-glass prompt and moves to Bay 1 (#206)
+    // Browsing from a chair should not switch to a shelf camera (#217).
     standUpSpy.mockClear();
     act(() => {
       latestSceneCallbacks?.onPose?.({ x: 4.3, z: 2.8, yaw: 0, zone: "desks", seat: 0 });
@@ -566,11 +565,56 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     expect(screen.getByLabelText(/Study status/)).toHaveValue("Building a compiler");
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(screen.getByLabelText(/Study status/)).toHaveValue("");
-    fireEvent.click(screen.getByRole("button", { name: /Select a book/i }));
-    expect(standUpSpy).toHaveBeenCalledTimes(1);
-    expect(screen.queryByTestId("library-seated-prompt")).toBeNull();
-    expect(screen.getByRole("button", { name: "Minimize shelf" })).toBeInTheDocument();
+    focusBaySpy.mockClear();
+    focusBookSpy.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Find a book" }));
+    fireEvent.click(screen.getByRole("button", { name: "Locate Ficciones on shelf" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next bay" }));
     fireEvent.click(screen.getByRole("button", { name: "Minimize shelf" }));
+    expect(screen.getByTestId("library-seated-prompt")).toBeInTheDocument();
+    // jsdom has no native modal lifecycle.
+    const create = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation(((tag: string) => {
+      const el = create(tag);
+      if (tag === "dialog") Object.assign(el, {
+        showModal: () => el.setAttribute("open", ""),
+        close: () => el.removeAttribute("open"),
+      });
+      return el;
+    }) as typeof document.createElement);
+    const choose = screen.getByRole("button", { name: "Select a book" });
+    choose.focus();
+    fireEvent.click(choose);
+    const search = screen.getByRole("searchbox", { name: "Search shelf books" });
+    expect(search).toHaveFocus();
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(choose).toHaveFocus();
+    fireEvent.click(choose);
+    const query = screen.getByRole("searchbox", { name: "Search shelf books" });
+    fireEvent.change(query, { target: { value: "borges" } });
+    onSelectBook.mockClear();
+    fireEvent.keyDown(query, { key: "Enter" });
+    expect(onSelectBook).toHaveBeenCalledExactlyOnceWith("b2", null);
+    expect(onLaunch).toHaveBeenLastCalledWith(undefined);
+    expect(screen.getByText("Chapter controls for b2")).toBeInTheDocument();
+    expect(screen.getByTestId("live-library-canvas-host")).toBe(seatedCanvas);
+    expect(screen.queryByRole("dialog", { name: "Select a book" })).toBeNull();
+
+    // A visible spine still uses its first click to browse, then opens at the desk.
+    fireEvent.click(screen.getByRole("button", { name: "Stand up" }));
+    act(() => latestSceneCallbacks?.onPose?.({ ...seatPose, seat: undefined }));
+    fireEvent.click(screen.getByRole("button", { name: "Put book back" }));
+    act(() => latestSceneCallbacks?.onPose?.(seatPose));
+    onSelectBook.mockClear();
+    act(() => latestSceneCallbacks?.onSelectBook?.("b1", null));
+    expect(document.querySelector('[data-bay-book="b1"]')).toBeInTheDocument();
+    expect(onSelectBook).not.toHaveBeenCalled();
+    act(() => latestSceneCallbacks?.onSelectBook?.("b1", null));
+    expect(onSelectBook).toHaveBeenCalledExactlyOnceWith("b1", null);
+    expect(screen.getByText("Chapter controls for b1")).toBeInTheDocument();
+    expect(standUpSpy).not.toHaveBeenCalled();
+    expect(focusBaySpy).not.toHaveBeenCalled();
+    expect(focusBookSpy).not.toHaveBeenCalled();
   });
 
   it("uses design tokens and valid loaded font weights in library.css and shelf3d.css (#169)", () => {
@@ -663,9 +707,6 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
         isOwner
         trashCount={0}
         hasActivityUnread={false}
-        studyElapsedSeconds={0}
-        studyRunning={false}
-        hasActiveStudySession={false}
         sound={false}
         reducedMotion
         continueReading={null}
