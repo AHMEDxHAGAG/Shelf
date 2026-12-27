@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	migrations "github.com/AHMEDxHAGAG/Shelf/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/invites"
 	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
 	"github.com/AHMEDxHAGAG/Shelf/internal/spaces"
@@ -437,5 +438,37 @@ func TestDriveTransferRequiresNamedRecipient(t *testing.T) {
  FROM shelf.spaces s JOIN shelf.drive_transfers t ON t.space_id=s.id JOIN shelf.drive_spaces d ON d.space_id=s.id WHERE s.id=$1`, space.ID).Scan(&valid)
 	if err != nil || !valid {
 		t.Fatalf("invalid pending state: %v", err)
+	}
+}
+
+func TestSingleOwnerMigrationPreservesAdmins(t *testing.T) {
+	p := setupPhase4(t)
+	ctx := t.Context()
+	p.profiles("creator", "other")
+	space, path := p.createSpace("creator")
+	p.joinReader(path, "creator", "other")
+	migrate := func(direction string) {
+		t.Helper()
+		script, err := migrations.Migrations.ReadFile("migrations/0034_single_owner." + direction + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = p.database.Exec(ctx, string(script)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	migrate("down")
+	if _, err := p.database.Exec(ctx, `UPDATE shelf.members SET is_owner=true,can_add_books=true,can_edit_books=true,
+ can_delete_books=true,can_invite=true,can_track_progress=true WHERE space_id=$1 AND user_id='other'`, space.ID); err != nil {
+		t.Fatal(err)
+	}
+	migrate("up")
+	var valid bool
+	err := p.database.QueryRow(ctx, `SELECT s.owner_witness='creator' AND c.is_owner AND NOT a.is_owner
+ AND a.can_add_books AND a.can_edit_books AND a.can_delete_books AND a.can_invite AND a.can_track_progress
+ FROM shelf.spaces s JOIN shelf.members c ON c.space_id=s.id AND c.user_id='creator'
+ JOIN shelf.members a ON a.space_id=s.id AND a.user_id='other' WHERE s.id=$1`, space.ID).Scan(&valid)
+	if err != nil || !valid {
+		t.Fatalf("invalid owner migration: %v", err)
 	}
 }

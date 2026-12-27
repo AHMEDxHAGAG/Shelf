@@ -14,7 +14,10 @@ WITH changed AS (
 )
 UPDATE shelf.spaces SET revision=revision+1 WHERE id IN (SELECT space_id FROM changed);
 
+-- Drain deferred owner-witness checks before indexing populated spaces.
+SET CONSTRAINTS ALL IMMEDIATE;
 CREATE UNIQUE INDEX one_space_owner ON shelf.members(space_id) WHERE is_owner;
+SET CONSTRAINTS ALL DEFERRED;
 
 -- A named member must consent before a Drive-backed transfer. The original
 -- connection stays live until all copies have been verified.
