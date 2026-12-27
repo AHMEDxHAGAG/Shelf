@@ -29,6 +29,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  document.head.querySelector('meta[name="referrer"]')?.remove();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.resetAllMocks();
@@ -116,7 +117,13 @@ it("copies one PDF and waits for verification before reporting success", async (
   expect(status.remaining).toBe(0);
 });
 
-it("restricts the file picker to the shared book and retries with the reader token", async () => {
+it.each(["picked", "cancel", "startup error"])("restores privacy after Picker %s", async (action) => {
+  const meta = document.createElement("meta");
+  meta.name = "referrer";
+  meta.content = "no-referrer";
+  document.head.append(meta);
+  const frame = document.createElement("iframe");
+  const policyAtLaunch = vi.fn();
   const { DriveOpen } = await import("./DriveOpen");
   const ready = vi.fn();
   const fetch = vi
@@ -124,7 +131,8 @@ it("restricts the file picker to the shared book and retries with the reader tok
     .mockResolvedValueOnce(new Response(null, { status: 403 }))
     .mockResolvedValueOnce(new Response(bytes));
   const setFileIds = vi.fn();
-  const dispose = vi.fn();
+  const dispose = vi.fn(() => frame.remove());
+  let select: () => void;
   class Picker {
     callback!: (value: object) => void;
     setDeveloperKey() {
@@ -150,11 +158,18 @@ it("restricts the file picker to the shared book and retries with the reader tok
       return this;
     }
     build() {
+      select = () => this.callback({ action: "picked", docs: [{ id: "file" }] });
       return this;
     }
     dispose = dispose;
     setVisible() {
-      this.callback({ action: "picked", docs: [{ id: "file" }] });
+      policyAtLaunch(meta.content);
+      if (action === "startup error") throw new Error("Picker failed");
+      if (action === "cancel") return this.callback({ action });
+      queueMicrotask(() => {
+        frame.src = "https://docs.google.com/picker?test";
+        document.body.append(frame);
+      });
     }
   }
   vi.stubGlobal("fetch", fetch);
@@ -183,8 +198,19 @@ it("restricts the file picker to the shared book and retries with the reader tok
     expect(document.querySelector('script[src="https://apis.google.com/js/api.js"]')).toBeTruthy(),
   );
   fireEvent.load(document.querySelector('script[src="https://apis.google.com/js/api.js"]')!);
-  await waitFor(() => expect(ready).toHaveBeenCalledWith(bytes));
+  await waitFor(() => expect(policyAtLaunch).toHaveBeenCalledWith("strict-origin"));
+  if (action === "picked") {
+    await waitFor(() => expect(frame.isConnected).toBe(true));
+    expect(meta.content).toBe("no-referrer");
+    select!();
+    await waitFor(() => expect(ready).toHaveBeenCalledWith(bytes));
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } else {
+    await screen.findByRole("alert");
+    expect(ready).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledOnce();
+  }
+  expect(meta.content).toBe("no-referrer");
   expect(setFileIds).toHaveBeenCalledWith("file");
-  expect(fetch).toHaveBeenCalledTimes(2);
   expect(dispose).toHaveBeenCalledOnce();
 });
