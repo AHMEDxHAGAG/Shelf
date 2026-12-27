@@ -756,6 +756,7 @@ function SpaceWorkspace({
   const lostAccess = unavailable || directory.unavailable;
   const presence = useRoomPresence({
     spaceId: space.id,
+    userId: profile.id,
     enabled: !lostAccess,
     onUnauthorizedSpace: () => {
       invalidate();

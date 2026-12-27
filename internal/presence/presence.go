@@ -142,14 +142,17 @@ var (
 )
 
 type Entry struct {
-	Link         *VoiceLink `json:"link,omitempty"`
-	Pose         *Pose      `json:"pose,omitempty"`
-	Message      *string    `json:"message,omitempty"`
-	MessageUntil *time.Time `json:"message_until,omitempty"`
-	TypingUntil  *time.Time `json:"typing_until,omitempty"`
-	UserID       string     `json:"user_id"`
-	State        string     `json:"state"`
-	Slot         *int       `json:"slot"`
+	Link         *VoiceLink  `json:"link,omitempty"`
+	Pose         *Pose       `json:"pose,omitempty"`
+	Message      *string     `json:"message,omitempty"`
+	MessageUntil *time.Time  `json:"message_until,omitempty"`
+	Emote        *EmoteEvent `json:"emote,omitempty"`
+	EmoteUntil   *time.Time  `json:"emote_until,omitempty"`
+	NoBonks      bool        `json:"no_bonks,omitempty"`
+	UserID       string      `json:"user_id"`
+	State        string      `json:"state"`
+	Slot         *int        `json:"slot"`
+	TypingUntil  *time.Time  `json:"typing_until,omitempty"`
 }
 
 type Snapshot struct {
@@ -202,6 +205,9 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 					THEN l.connections->$2::text->'link' END
 			) OVER voice_pick AS voice_link,
 			max(l.typing_at) OVER (PARTITION BY m.user_id) AS typing_at,
+			first_value(l.emote) OVER emote_win AS emote,
+			first_value(l.emote_at) OVER emote_win AS emote_at,
+			bool_or(l.block_targeted_emotes) OVER (PARTITION BY m.user_id) AS no_bonks,
 			row_number() OVER (
 				PARTITION BY m.user_id
 				ORDER BY (l.state='reading') DESC, l.updated_at DESC, l.session_id
@@ -212,6 +218,7 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 		WHERE l.space_id=$1 AND m.left_at IS NULL
 			AND l.membership_joined_at=m.joined_at AND l.expires_at>now()
 		WINDOW
+			emote_win AS (PARTITION BY m.user_id ORDER BY (l.emote IS NOT NULL AND l.emote_at > now() - interval '4 seconds') DESC, l.emote_at DESC NULLS LAST),
 			by_user AS (PARTITION BY m.user_id),
 			bubble AS (PARTITION BY m.user_id ORDER BY l.message_at DESC NULLS LAST),
 			voice_pick AS (
@@ -238,7 +245,11 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 		CASE WHEN NOT effective_reading AND sent>now()-interval '10 seconds' AND message IS NOT NULL
 			THEN sent+interval '10 seconds' END,
 		CASE WHEN NOT effective_reading AND typing_at>now()-interval '4 seconds' AND (sent IS NULL OR typing_at>sent)
-			THEN typing_at+interval '4 seconds' END
+			THEN typing_at+interval '4 seconds' END,
+		CASE WHEN NOT effective_reading AND emote_at>now()-interval '4 seconds' THEN emote END,
+		CASE WHEN NOT effective_reading AND emote_at>now()-interval '4 seconds' AND emote IS NOT NULL
+			THEN emote_at+interval '4 seconds' END,
+		no_bonks
 	FROM active WHERE priority=1
 	ORDER BY room_slot NULLS LAST, user_id`, spaceID, viewer)
 	if err != nil {
@@ -246,7 +257,7 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 	}
 	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
 		var e Entry
-		err := row.Scan(&e.UserID, &e.State, &e.Slot, &e.Pose, &e.Link, &e.Message, &e.MessageUntil, &e.TypingUntil)
+		err := row.Scan(&e.UserID, &e.State, &e.Slot, &e.Pose, &e.Link, &e.Message, &e.MessageUntil, &e.TypingUntil, &e.Emote, &e.EmoteUntil, &e.NoBonks)
 		return e, err
 	})
 	if err != nil {
@@ -255,6 +266,7 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 	if entries == nil {
 		entries = []Entry{}
 	}
+	filterVisibleEmotes(entries, serverNow)
 	// Only expose a local station while its original membership and audio session are live.
 	if radio != nil && radio.HostVoice != "" {
 		for _, e := range entries {
@@ -339,14 +351,16 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	var input struct {
-		Station string               `json:"station"`
-		Links   map[string]VoiceLink `json:"links"`
-		Handoff *HandoffRequest      `json:"handoff"`
-		Pose    *Pose                `json:"pose"`
-		Message *string              `json:"message"`
-		Typing  *bool                `json:"typing"`
-		State   string               `json:"state"`
-		Seq     *int64               `json:"seq"`
+		Station             string               `json:"station"`
+		Links               map[string]VoiceLink `json:"links"`
+		Handoff             *HandoffRequest      `json:"handoff"`
+		Pose                *Pose                `json:"pose"`
+		Message             *string              `json:"message"`
+		Typing              *bool                `json:"typing"`
+		State               string               `json:"state"`
+		Seq                 *int64               `json:"seq"`
+		Emote               *EmoteInput          `json:"emote"`
+		BlockTargetedEmotes *bool                `json:"block_targeted_emotes"`
 	}
 	if err := httpx.DecodeJSONLimit(w, req, &input, maxBodyBytes); err != nil {
 		httpx.WriteError(w, req, err)
@@ -386,6 +400,9 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 	if !validTyping(input.Typing, input.State) {
 		invalid = append(invalid, "typing")
 	}
+	if input.Emote != nil && !input.Emote.valid(sub, input.State, input.Pose) {
+		invalid = append(invalid, "emote")
+	}
 	if !validState(input.State) {
 		invalid = append(invalid, "state")
 	}
@@ -409,18 +426,25 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 		value := string(raw)
 		pose = &value
 	}
+	emoteJSON, err := marshalEmote(input.Emote)
+	if err != nil {
+		httpx.WriteError(w, req, err)
+		return
+	}
 	var snap Snapshot
 	err = r.database.Transaction(req.Context(), pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(ctx context.Context, tx pgx.Tx) error {
 		member, err := policy.RequireRoute(ctx, tx, spaceID, sub, req)
 		if err != nil {
 			return err
 		}
-		// Serialize sends across tabs and server instances. Release keeps the timestamp
-		// so reopening a tab cannot bypass the cooldown.
-		if input.Message != nil {
+		// Serialize sends across tabs and server instances. Release keeps the timestamps
+		// so reopening a tab cannot bypass cooldowns.
+		if input.Message != nil || input.Emote != nil {
 			if _, err := tx.Exec(ctx, `SELECT 1 FROM shelf.members WHERE space_id=$1 AND user_id=$2 AND left_at IS NULL FOR NO KEY UPDATE`, spaceID, sub); err != nil {
 				return err
 			}
+		}
+		if input.Message != nil {
 			var recent bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM shelf.presence_leases
 				WHERE space_id=$1 AND user_id=$2 AND message_at>now()-interval '3 seconds')`, spaceID, sub).Scan(&recent); err != nil {
@@ -428,6 +452,21 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 			}
 			if recent {
 				return errChatLimited
+			}
+		}
+		if input.Emote != nil {
+			var recent bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM shelf.presence_leases
+				WHERE space_id=$1 AND user_id=$2 AND emote_at>now()-make_interval(secs => $3))`, spaceID, sub, EmoteCooldownSeconds).Scan(&recent); err != nil {
+				return err
+			}
+			if recent {
+				return errEmoteLimited
+			}
+			if input.Emote.Kind == "bonk" {
+				if err := validateBonkTarget(ctx, tx, spaceID, input.Pose, input.Emote.TargetUserID); err != nil {
+					return err
+				}
 			}
 		}
 		// Bounded cleanup of stale leases in this space so expired tabs don't accumulate.
@@ -442,10 +481,10 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 
 		// Upsert caller's tab lease with monotonic seq protection against delayed retries.
 		tag, err := tx.Exec(ctx, `INSERT INTO shelf.presence_leases
-				(space_id, user_id, session_id, membership_joined_at, state, seq, updated_at, expires_at, pose, message, message_at, typing_at)
-			VALUES ($1, $2, $3, $4, $5, $6, now(), now() + make_interval(secs => $7), $8, $9,
-				CASE WHEN $9::text IS NOT NULL THEN now() END,
-				CASE WHEN $10::boolean IS TRUE AND $5='browsing' AND $9::text IS NULL THEN now() END)
+				(space_id, user_id, session_id, membership_joined_at, state, seq, updated_at, expires_at, pose, message, message_at, emote, emote_at, block_targeted_emotes, typing_at)
+			VALUES ($1, $2, $3, $4, $5, $6, now(), now() + make_interval(secs => $7), $8, $9, CASE WHEN $9::text IS NOT NULL THEN now() END,
+				$10::jsonb, CASE WHEN $10::text IS NOT NULL THEN now() END, COALESCE($11::boolean, false),
+				CASE WHEN $13::boolean IS TRUE AND $5='browsing' AND $9::text IS NULL THEN now() END)
 			ON CONFLICT (space_id, user_id, session_id) DO UPDATE
 			SET membership_joined_at = EXCLUDED.membership_joined_at,
 				state = EXCLUDED.state, pose = EXCLUDED.pose,
@@ -462,24 +501,36 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 				message_at = COALESCE(EXCLUDED.message_at, shelf.presence_leases.message_at),
 				typing_at = CASE WHEN EXCLUDED.state='reading' THEN NULL
 					WHEN EXCLUDED.message IS NOT NULL THEN NULL
-					WHEN $10::boolean IS TRUE THEN now()
-					WHEN $10::boolean IS FALSE THEN NULL
+					WHEN $13::boolean IS TRUE THEN now()
+					WHEN $13::boolean IS FALSE THEN NULL
 					WHEN shelf.presence_leases.typing_at>now()-interval '4 seconds' THEN shelf.presence_leases.typing_at END,
+				emote = CASE WHEN EXCLUDED.state='reading' THEN NULL
+					WHEN EXCLUDED.emote IS NOT NULL THEN EXCLUDED.emote
+					WHEN shelf.presence_leases.emote_at>now()-make_interval(secs => $12) THEN shelf.presence_leases.emote END,
+				emote_at = COALESCE(EXCLUDED.emote_at, shelf.presence_leases.emote_at),
+				block_targeted_emotes = COALESCE($11::boolean, shelf.presence_leases.block_targeted_emotes),
 				seq = EXCLUDED.seq,
 				updated_at = now(),
 				expires_at = EXCLUDED.expires_at
 			WHERE shelf.presence_leases.expires_at > shelf.presence_leases.updated_at
 				AND shelf.presence_leases.membership_joined_at = EXCLUDED.membership_joined_at
 				AND EXCLUDED.seq > shelf.presence_leases.seq`,
-			spaceID, sub, sessionID, member.JoinedAt, input.State, *input.Seq, LeaseTTLSeconds, pose, input.Message, input.Typing)
+			spaceID, sub, sessionID, member.JoinedAt, input.State, *input.Seq, LeaseTTLSeconds, pose, input.Message, emoteJSON, input.BlockTargetedEmotes, EmoteTTLSeconds, input.Typing)
 		if err != nil {
 			return err
 		}
-		if (input.Message != nil || input.Station != "" || len(input.Links) > 0 || input.Handoff != nil || (input.Typing != nil && *input.Typing)) && tag.RowsAffected() == 0 {
+		if (input.Message != nil || input.Station != "" || len(input.Links) > 0 || input.Emote != nil || input.Handoff != nil || (input.Typing != nil && *input.Typing)) && tag.RowsAffected() == 0 {
 			return &httpx.Error{
 				Status:  http.StatusConflict,
 				Code:    "stale_version",
 				Message: "Your room session changed. Please retry sending your message.",
+			}
+		}
+		if input.BlockTargetedEmotes != nil && tag.RowsAffected() > 0 {
+			if _, err := tx.Exec(ctx, `UPDATE shelf.presence_leases
+				SET block_targeted_emotes = $3
+				WHERE space_id = $1 AND user_id = $2 AND expires_at > now()`, spaceID, sub, *input.BlockTargetedEmotes); err != nil {
+				return err
 			}
 		}
 
@@ -554,8 +605,8 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 		snap, err = queryRoster(ctx, tx, spaceID, sub)
 		return err
 	})
-	if errors.Is(err, errChatLimited) {
-		httpx.WriteRateLimited(w, req, 3)
+	if errors.Is(err, errChatLimited) || errors.Is(err, errEmoteLimited) {
+		httpx.WriteRateLimited(w, req, EmoteCooldownSeconds)
 		return
 	}
 	if errors.Is(err, errHandoffUnavailable) {
@@ -726,7 +777,7 @@ func (r routes) release(w http.ResponseWriter, req *http.Request) {
 			(space_id, user_id, session_id, membership_joined_at, state, seq, updated_at, expires_at)
 			VALUES ($1, $2, $3, $4, 'browsing', 0, now(), now())
 			ON CONFLICT (space_id,user_id,session_id) DO UPDATE
-			SET state = 'browsing', pose=NULL, connections=NULL, message=NULL, typing_at=NULL, updated_at = now(), expires_at = now()`,
+			SET state = 'browsing', pose=NULL, connections=NULL, message=NULL, typing_at=NULL, emote=NULL, updated_at = now(), expires_at = now()`,
 			spaceID, sub, sessionID, member.JoinedAt)
 		return err
 	})

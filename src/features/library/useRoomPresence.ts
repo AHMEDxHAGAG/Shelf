@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RoomPose } from "./navigation";
+import { loadEmoteOptOut, saveEmoteOptOut, type EmoteInput } from "./emotes";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 
@@ -36,6 +37,9 @@ export interface RoomPresenceValue {
   updatePose?: (pose: RoomPose) => void;
   sendMessage?: (text: string) => Promise<boolean>;
   setTyping?: (typing: boolean) => void;
+  sendEmote?: (emote: EmoteInput) => Promise<boolean>;
+  blockTargetedEmotes?: boolean;
+  setBlockTargetedEmotes?: (blocked: boolean) => void;
   retry: () => void;
 }
 
@@ -77,12 +81,19 @@ function isDocumentVisible(): boolean {
 export function useRoomPresence({
   spaceId,
   enabled,
+  userId,
   onUnauthorizedSpace,
 }: {
   spaceId: string;
   enabled: boolean;
+  userId?: string;
   onUnauthorizedSpace?: () => void;
 }): RoomPresenceValue {
+  const [blockTargetedEmotes, setBlockTargetedEmotesState] = useState(() =>
+    userId ? loadEmoteOptOut(userId) : false,
+  );
+  const blockTargetedEmotesRef = useRef(blockTargetedEmotes);
+  blockTargetedEmotesRef.current = blockTargetedEmotes;
   const [voiceLeaseValid, setVoiceLeaseValid] = useState(false);
   const [hasPose, setHasPose] = useState(false);
   const [roster, setRoster] = useState<PresenceEntry[]>([]);
@@ -102,7 +113,7 @@ export function useRoomPresence({
   // Each visible session owns its timers, request queue and cancellation
   // signal. A late completion can never alter a replacement session.
   const active = useRef<{
-    publish: (message?: string, command?: Command, typing?: boolean) => Promise<boolean>;
+    publish: (message?: string, command?: Command, emote?: EmoteInput, optOutOverride?: boolean, typing?: boolean) => Promise<boolean>;
     queuePose: () => void;
     stop: (release: boolean) => void;
   } | null>(null);
@@ -159,6 +170,13 @@ export function useRoomPresence({
     if (pose.current) void active.current?.publish();
   }, []);
 
+  useEffect(() => {
+    if (!userId) return;
+    const saved = loadEmoteOptOut(userId);
+    setBlockTargetedEmotesState(saved);
+    blockTargetedEmotesRef.current = saved;
+  }, [userId]);
+
   const sendMessage = useCallback((text: string) => {
     if (myStateRef.current === "reading") return Promise.resolve(false);
     resetTypingLocal();
@@ -175,7 +193,7 @@ export function useRoomPresence({
       state.active = false;
       state.sent = false;
       state.lastSentAt = 0;
-      if (shouldClear) void active.current?.publish(undefined, undefined, false);
+      if (shouldClear) void active.current?.publish(undefined, undefined, undefined, undefined, false);
       return;
     }
     if (myStateRef.current === "reading" || !active.current) return;
@@ -186,7 +204,7 @@ export function useRoomPresence({
       state.timer = undefined;
       state.lastSentAt = Date.now();
       state.sent = true;
-      void active.current.publish(undefined, undefined, true);
+      void active.current.publish(undefined, undefined, undefined, undefined, true);
       return;
     }
     if (state.timer === undefined) {
@@ -195,10 +213,22 @@ export function useRoomPresence({
         if (!state.active || myStateRef.current === "reading" || !active.current) return;
         state.lastSentAt = Date.now();
         state.sent = true;
-        void active.current.publish(undefined, undefined, true);
+        void active.current.publish(undefined, undefined, undefined, undefined, true);
       }, TYPING_REFRESH_MS - elapsed);
     }
   }, []);
+
+  const sendEmote = useCallback((emote: EmoteInput) => {
+    if (myStateRef.current === "reading") return Promise.resolve(false);
+    return active.current?.publish(undefined, undefined, emote) ?? Promise.resolve(false);
+  }, []);
+
+  const setBlockTargetedEmotes = useCallback((blocked: boolean) => {
+    setBlockTargetedEmotesState(blocked);
+    blockTargetedEmotesRef.current = blocked;
+    if (userId) saveEmoteOptOut(userId, blocked);
+    void active.current?.publish(undefined, undefined, undefined, blocked);
+  }, [userId]);
 
   useEffect(() => {
     if (!enabled) {
@@ -320,7 +350,7 @@ export function useRoomPresence({
         heartbeatTimer = window.setTimeout(() => void publish(), delay);
       }
 
-      function publish(message?: string, command?: Command, typing?: boolean): Promise<boolean> {
+      function publish(message?: string, command?: Command, emote?: EmoteInput, optOutOverride?: boolean, typing?: boolean): Promise<boolean> {
         const run = async () => {
           if (!current()) return false;
           if (Date.now() < putAfter) {
@@ -338,6 +368,11 @@ export function useRoomPresence({
             outgoingCommand = { ...command, links: matched };
           }
           try {
+            const optOut = optOutOverride !== undefined
+              ? optOutOverride
+              : blockTargetedEmotesRef.current
+                ? true
+                : undefined;
             const offering = command?.handoff?.status === "offer" ? command.handoff : undefined;
             const requestPose = pose.current
               ? {
@@ -357,6 +392,7 @@ export function useRoomPresence({
                 state: myStateRef.current, seq: ++seq, ...outgoingCommand,
                 ...(message !== undefined ? { message } : {}),
                 ...(typing !== undefined ? { typing } : {}),
+                emote, block_targeted_emotes: optOut,
                 pose: requestPose,
               },
               signal: signal(),
@@ -514,6 +550,9 @@ export function useRoomPresence({
     updatePose,
     sendMessage,
     setTyping,
+    sendEmote,
+    blockTargetedEmotes,
+    setBlockTargetedEmotes,
     retry,
   };
 }

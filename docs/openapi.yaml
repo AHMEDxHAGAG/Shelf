@@ -5413,6 +5413,35 @@ components:
           $ref: '#/components/schemas/BookHandoffStatus'
         sent_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
+    EmoteKind:
+      type: string
+      enum: [wave, cheer, shush, bonk]
+    EmoteInput:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      properties:
+        kind:
+          $ref: '#/components/schemas/EmoteKind'
+        target_user_id:
+          type: string
+          minLength: 1
+          maxLength: 160
+          description: Required only for bonk; must identify another nearby browsing member in the same space.
+    EmoteEvent:
+      type: object
+      additionalProperties: false
+      required: [id, kind]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/EmoteKind'
+        target_user_id:
+          type: string
+          minLength: 1
+          maxLength: 160
     PutPresenceRequest:
       type: object
       additionalProperties: false
@@ -5441,6 +5470,11 @@ components:
         typing:
           type: boolean
           description: Ephemeral typing indicator while browsing. Never carries typed content and expires automatically.
+        emote:
+          $ref: '#/components/schemas/EmoteInput'
+        block_targeted_emotes:
+          type: boolean
+          description: When true, blocks targeted book bonks aimed at this member.
     PresenceEntry:
       type: object
       additionalProperties: false
@@ -5460,6 +5494,12 @@ components:
         message: { type: string, maxLength: 160 }
         message_until: { type: string, format: date-time }
         typing_until: { type: string, format: date-time }
+        emote:
+          $ref: '#/components/schemas/EmoteEvent'
+        emote_until: { type: string, format: date-time }
+        no_bonks:
+          type: boolean
+          description: True when this member has opted out of targeted book bonks.
         link:
           $ref: '#/components/schemas/VoiceLink'
     PresenceSnapshot:
