@@ -62,6 +62,10 @@ jobs:
           DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
           BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
           BLOB_PUBLIC_HOST: ${{ secrets.BLOB_PUBLIC_HOST }}
+          DRIVE_TOKEN_KEY: ${{ secrets.DRIVE_TOKEN_KEY }}
+          DRIVE_CLIENT_SECRET: ${{ secrets.DRIVE_CLIENT_SECRET }}
+          VITE_DRIVE_CLIENT_ID: ${{ vars.VITE_DRIVE_CLIENT_ID }}
+          DRIVE_ORIGIN: ${{ vars.DRIVE_ORIGIN }}
           PDF_STORAGE_BUCKET: ${{ secrets.PDF_STORAGE_BUCKET }}
           PDF_STORAGE_REGION: ${{ secrets.PDF_STORAGE_REGION }}
           PDF_STORAGE_ENDPOINT: ${{ secrets.PDF_STORAGE_ENDPOINT }}

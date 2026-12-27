@@ -1398,6 +1398,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/spaces/{spaceId}/drive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        /** Check Drive connection and remaining books */
+        get: operations["getDriveStorage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/drive/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Connect the space creator’s Drive using a one-time Google code */
+        post: operations["connectDriveStorage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/drive/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Prepare an owner-only upload for an existing PDF */
+        post: operations["copyDriveBook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/drive/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify a migrated PDF and switch storage in place */
+        post: operations["verifyDriveBook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/drive/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Grant read-only access to the current member’s Google account */
+        post: operations["openDriveBook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf": {
         parameters: {
             query?: never;
@@ -2157,7 +2257,17 @@ export interface components {
             total: number;
             chapters: components["schemas"]["Chapter"][];
         };
+        DriveStorage: {
+            connected: boolean;
+            remaining: number;
+            file_id?: string;
+            /** Format: uuid */
+            book_id?: string;
+            next?: components["schemas"]["EditionPDF"];
+            upload?: components["schemas"]["PDFSignedRequest"];
+        };
         EditionPDF: {
+            drive?: boolean;
             /** @description Last PDF page per active space member who opened this file, in most recently changed order. */
             positions?: {
                 user_id: string;
@@ -6669,6 +6779,165 @@ export interface operations {
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getDriveStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Private Drive operation result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DriveStorage"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    connectDriveStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    code: string;
+                    verifier: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Private Drive operation result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DriveStorage"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    copyDriveBook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    pdf_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Private Drive operation result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DriveStorage"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    verifyDriveBook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    pdf_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Private Drive operation result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DriveStorage"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    openDriveBook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    pdf_id: string;
+                    access_token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Private Drive operation result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DriveStorage"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
             default: components["responses"]["Error"];
         };
     };

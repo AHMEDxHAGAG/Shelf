@@ -87,3 +87,16 @@ test("2D PDF and saved ink remain aligned at page fit and 2× zoom", { timeout: 
     }
   } finally { await server.stop(); }
 });
+
+test("Drive bytes survive PDF.js worker transfer and annotated export", { timeout: 90_000 }, async () => {
+  const server = await startVite();
+  try {
+    const result = browserResult(await renderBrowser({
+      url: server.url + "/tests/fixtures/drive-reader.html", width: 360, height: 740,
+    }));
+    assert.equal(result.error, undefined);
+    assert.equal(result.width, 650);
+    assert.equal(result.name, "lecture-annotated.pdf");
+    assert.equal(result.pages, 1);
+  } finally { await server.stop(); }
+});

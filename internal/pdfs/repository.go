@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
@@ -35,6 +36,7 @@ type PDFPosition struct {
 }
 
 type EditionPDF struct {
+	Drive             bool          `json:"drive,omitempty"`
 	Positions         []PDFPosition `json:"positions,omitempty"`
 	ID                uuid.UUID     `json:"id"`
 	EditionID         uuid.UUID     `json:"edition_id"`
@@ -160,6 +162,7 @@ func (s *pgStore) livePDF(ctx context.Context, spaceID, bookID, editionID uuid.U
 	if err != nil {
 		return storedPDF{}, policy.Missing(err)
 	}
+	result.Drive = strings.HasPrefix(result.StorageETag, "drive:")
 	result.CreatedAt = result.CreatedAt.UTC()
 	result.MaxChunkBytes = MaxDeliveryChunkBytes
 	return result, nil
@@ -330,6 +333,15 @@ func (s *pgStore) CommitUpload(ctx context.Context, attempt uploadAttempt, etag 
 			return err
 		}
 
+		if strings.HasPrefix(etag, "drive:") {
+			tag, err := tx.Exec(ctx, `UPDATE shelf.drive_files SET verified_at=now() WHERE attempt_id=$1 AND file_id=$2 AND original_etag IS NULL`, attempt.ID, strings.TrimPrefix(etag, "drive:"))
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return httpx.Unavailable
+			}
+		}
 		// Recheck physical byte quotas from the single attempt ledger (one row per
 		// physical object across pending, committed, and retiring/cleanup_needed).
 		// Exclude only this attempt itself because attempt.ByteSize is added below;
@@ -394,6 +406,7 @@ func (s *pgStore) CommitUpload(ctx context.Context, attempt uploadAttempt, etag 
 	if err != nil {
 		return EditionPDF{}, policy.Missing(err)
 	}
+	result.Drive = strings.HasPrefix(etag, "drive:")
 	result.CreatedAt = result.CreatedAt.UTC()
 	result.MaxChunkBytes = MaxDeliveryChunkBytes
 	return result, nil

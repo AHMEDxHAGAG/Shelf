@@ -278,7 +278,7 @@ export function PrivatePdfPanel({
             </div>
 
             <div className="flex items-center justify-between gap-3">
-              <span className="text-muted/85">Space members only</span>
+              <span className="text-muted/85">{pdf.drive ? "Google Drive · Google account required" : "Space members only"}</span>
               {canUpload || canDelete ? (
                 <div className="flex shrink-0 items-center gap-3">
                   {canUpload ? (
@@ -296,7 +296,7 @@ export function PrivatePdfPanel({
                     <ConfirmDelete
                       type="button"
                       disabled={busy || uploading}
-                      question="Delete the PDF for everyone in this space?"
+                      question={pdf.drive ? "Remove this PDF from Shelf? The creator keeps the Drive copy." : "Delete the PDF for everyone in this space?"}
                       onConfirm={() => void handleDelete()}
                       className="inline-flex items-center gap-1 font-medium text-muted transition-colors hover:text-danger-text hover:underline disabled:opacity-40"
                     >

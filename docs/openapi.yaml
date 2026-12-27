@@ -3270,6 +3270,153 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/drive:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [pdfs]
+      summary: Check Drive connection and remaining books
+      operationId: getDriveStorage
+      x-shelf-permission: O
+      responses:
+        '200':
+          description: Private Drive operation result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DriveStorage'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/drive/connect:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    post:
+      tags: [pdfs]
+      summary: Connect the space creator’s Drive using a one-time Google code
+      operationId: connectDriveStorage
+      x-shelf-permission: O
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, verifier]
+              properties:
+                code: { type: string, writeOnly: true }
+                verifier: { type: string, writeOnly: true }
+      responses:
+        '200':
+          description: Private Drive operation result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DriveStorage'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/drive/copy:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    post:
+      tags: [pdfs]
+      summary: Prepare an owner-only upload for an existing PDF
+      operationId: copyDriveBook
+      x-shelf-permission: O
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [pdf_id]
+              properties:
+                pdf_id: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Private Drive operation result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DriveStorage'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/drive/verify:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    post:
+      tags: [pdfs]
+      summary: Verify a migrated PDF and switch storage in place
+      operationId: verifyDriveBook
+      x-shelf-permission: O
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [pdf_id]
+              properties:
+                pdf_id: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Private Drive operation result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DriveStorage'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/drive/read:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    post:
+      tags: [pdfs]
+      summary: Grant read-only access to the current member’s Google account
+      operationId: openDriveBook
+      x-shelf-permission: M
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [pdf_id, access_token]
+              properties:
+                pdf_id: { type: string, format: uuid }
+                access_token: { type: string, writeOnly: true }
+      responses:
+        '200':
+          description: Private Drive operation result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DriveStorage'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
@@ -5722,6 +5869,19 @@ components:
           items:
             $ref: '#/components/schemas/Chapter'
           maxItems: 1000
+    DriveStorage:
+      type: object
+      additionalProperties: false
+      required: [connected, remaining]
+      properties:
+        connected: { type: boolean }
+        remaining: { type: integer, minimum: 0 }
+        file_id: { type: string }
+        book_id: { type: string, format: uuid }
+        next:
+          $ref: '#/components/schemas/EditionPDF'
+        upload:
+          $ref: '#/components/schemas/PDFSignedRequest'
     EditionPDF:
       type: object
       additionalProperties: false
@@ -5737,6 +5897,7 @@ components:
         - created_at
         - max_chunk_bytes
       properties:
+        drive: { type: boolean }
         positions:
           description: Last PDF page per active space member who opened this file, in most recently changed order.
           type: array

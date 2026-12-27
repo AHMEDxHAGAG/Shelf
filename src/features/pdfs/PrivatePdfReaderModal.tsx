@@ -3,6 +3,8 @@ import { ReaderAudio, ShelfPicker } from "../library/ReaderTools";
 import { DeskReadyContext, ReaderDeskContext } from "../library/deskTransition";
 import { pageOf, pagesAt, spreadOf } from "./folio/leaves.js";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -88,6 +90,8 @@ import {
   type PdfOutlineEntry,
   type PdfSearchMatch,
 } from "./searchAndOutline";
+
+const DriveOpen = lazy(() => import("./DriveOpen").then(module => ({ default: module.DriveOpen })));
 
 // Locked to the single warm desk banker's lamp matching the seated 3D library desk.
 const DESK_LIGHTING: FolioLightingPreset = "lamp";
@@ -250,6 +254,7 @@ export default function PrivatePdfReaderModal({
   const moreTrigger = useRef<HTMLButtonElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [driveBytes, setDriveBytes] = useState<Uint8Array>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
@@ -528,8 +533,10 @@ export default function PrivatePdfReaderModal({
   const requestCloseRef = useRef(requestClose);
   requestCloseRef.current = requestClose;
 
-  // Load PDF document via authenticated bounded Range transport pinned to pdf.id.
+  // Drive bytes have already been checked against the saved digest. PDF.js
+  // takes ownership of the buffer, so export reads it back from the worker.
   useEffect(() => {
+    if (pdf.drive && !driveBytes) return;
     const controller = new AbortController();
     let active = true;
     let loadingTask: ReturnType<typeof pdfjsLib.getDocument> | null = null;
@@ -592,8 +599,7 @@ export default function PrivatePdfReaderModal({
     };
 
     loadingTask = pdfjsLib.getDocument({
-      range: transport,
-      rangeChunkSize: chunkSize,
+      ...(driveBytes ? { data: driveBytes } : { range: transport, rangeChunkSize: chunkSize }),
       ...PDFJS_DOCUMENT_OPTIONS,
     });
 
@@ -625,7 +631,7 @@ export default function PrivatePdfReaderModal({
       if (loadingTask) void loadingTask.destroy().catch(() => {});
       purgeVisualResources();
     };
-  }, [spaceId, bookId, editionId, pdf.id, pdf.byte_size, pdf.max_chunk_bytes, purgeVisualResources]);
+  }, [spaceId, bookId, editionId, pdf.id, pdf.byte_size, pdf.max_chunk_bytes, purgeVisualResources, pdf.drive, driveBytes]);
 
   // Debounced Shelf reading progress sync — uses stable ref and deduplicates saved page.
   useEffect(() => {
@@ -1167,6 +1173,7 @@ export default function PrivatePdfReaderModal({
         bookId,
         editionId,
         pdf,
+        source: pdf.drive ? await docRef.current?.getData() : undefined,
         pages: annotations.pages,
         signal: controller.signal,
         onProgress: (stage) => {
@@ -1689,7 +1696,11 @@ export default function PrivatePdfReaderModal({
 
           {loading && !error && !webglUnavailable ? (
             <div className={`absolute inset-0 flex items-center justify-center text-sm ${chrome.loadingOverlay}`}>
-              Streaming private PDF…
+              {pdf.drive && !driveBytes ? (
+                <Suspense fallback="Preparing Google Drive…">
+                  <DriveOpen spaceId={spaceId} subject={currentUserId ?? ""} pdf={pdf} ready={setDriveBytes} />
+                </Suspense>
+              ) : "Streaming private PDF…"}
             </div>
           ) : null}
 

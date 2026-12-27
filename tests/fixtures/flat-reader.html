@@ -53,6 +53,16 @@
     display(1);
     await frame();
     const layer = document.querySelector('canvas[aria-label="PDF page 1"]');
+    // Zoom is scheduled in a frame and the sheet is sized after React
+    // commits and PDF.js resolves the aspect. Wait for the visible size.
+    async function waitForSheet(zoom) {
+      const deadline = performance.now() + 2000;
+      while (layer.clientWidth !== result[zoom].inkWidth) {
+        if (performance.now() > deadline) throw new Error("Sheet did not reach " + zoom + "×");
+        await frame();
+      }
+    }
+    await waitForSheet(1);
     const pointer = (type, x, pointerId = 1) => layer.dispatchEvent(new PointerEvent("pointer" + type, {
       bubbles: true, pointerId, pointerType: "touch", button: 0, clientX: x, clientY: 300,
     }));
@@ -65,6 +75,7 @@
     await new Promise(resolve => setTimeout(resolve, 330));
     for (let i = 0; i < 2; i++) { pointer("down", 180); pointer("up", 180); }
     await frame();
+    await waitForSheet(2);
     result.doubleTap = result.zoom;
     const viewport = document.querySelector('[data-testid="pdf-reader-2d"]');
     const before = viewport.scrollLeft;
@@ -73,10 +84,12 @@
     tool = "pen";
     display(1);
     await frame();
+    await waitForSheet(1);
     pointer("down", 130); pointer("down", 230, 2);
     pointer("move", 80); pointer("move", 280, 2);
     pointer("up", 80); pointer("up", 280, 2);
     await frame();
+    await waitForSheet(2);
     result.pinch = result.zoom;
     result.center = layer.getBoundingClientRect().left + layer.clientWidth / 2;
     layer.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true,

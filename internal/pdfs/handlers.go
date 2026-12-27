@@ -18,12 +18,13 @@ import (
 const maxJSONBodyBytes = 16 << 10
 
 type Handler struct {
+	drive   *driveService
 	store   Store
 	objects ObjectStore
 }
 
 func New(database *db.DB, objects ObjectStore) *Handler {
-	return &Handler{store: &pgStore{database: database}, objects: objects}
+	return &Handler{drive: newDrive(database), store: &pgStore{database: database}, objects: objects}
 }
 
 func newWithStore(store Store, objects ObjectStore) *Handler {
@@ -31,6 +32,12 @@ func newWithStore(store Store, objects ObjectStore) *Handler {
 }
 
 func Register(mux policy.Registrar, h *Handler) {
+	const drive = "/api/v1/spaces/{spaceId}/drive"
+	mux.HandleFunc("GET "+drive, h.handleDrive)
+	mux.HandleFunc("POST "+drive+"/connect", h.handleDrive)
+	mux.HandleFunc("POST "+drive+"/read", h.handleDrive)
+	mux.HandleFunc("POST "+drive+"/copy", h.handleDrive)
+	mux.HandleFunc("POST "+drive+"/verify", h.handleDrive)
 	const base = "/api/v1/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf"
 	mux.HandleFunc("GET "+base, h.HandleGetMetadata)
 	mux.HandleFunc("POST "+base+"/upload-intent", h.HandleUploadIntent)
@@ -117,7 +124,20 @@ func (h *Handler) HandleUploadIntent(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	if h.objects == nil {
+	space, err := h.drive.lookup(r.Context(), spaceID)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if space == nil && h.drive != nil && h.drive.requireDrive {
+		httpx.WriteError(w, r, &httpx.Error{Status: http.StatusConflict, Code: "confirmation_required", Message: "Ask the space creator to connect Google Drive from the space menu before adding PDFs."})
+		return
+	}
+	if space != nil && space.Suspended {
+		httpx.WriteError(w, r, driveOffline)
+		return
+	}
+	if h.objects == nil && space == nil {
 		httpx.WriteError(w, r, ErrStorageUnavailable)
 		return
 	}
@@ -144,11 +164,20 @@ func (h *Handler) HandleUploadIntent(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	signed, err := h.objects.PresignUpload(r.Context(), attempt.StorageKey, input)
+	var signed SignedRequest
+	if space != nil {
+		signed, err = h.drive.start(r.Context(), space, attempt.ID, input, nil)
+	} else {
+		signed, err = h.objects.PresignUpload(r.Context(), attempt.StorageKey, input)
+	}
 	if err != nil {
 		// Signing failed before returning a URL to the caller; release the attempt.
 		_ = h.store.FailAttempt(r.Context(), attempt.ID, false)
-		httpx.WriteError(w, r, httpx.Temporary)
+		if space != nil {
+			httpx.WriteError(w, r, driveOffline)
+		} else {
+			httpx.WriteError(w, r, httpx.Temporary)
+		}
 		return
 	}
 	httpx.JSON(w, http.StatusCreated, UploadIntentResponse{
@@ -165,7 +194,12 @@ func (h *Handler) HandleComplete(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	if h.objects == nil {
+	space, err := h.drive.lookup(r.Context(), spaceID)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if h.objects == nil && space == nil {
 		httpx.WriteError(w, r, ErrStorageUnavailable)
 		return
 	}
@@ -185,7 +219,21 @@ func (h *Handler) HandleComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Verify object metadata and %PDF- magic strictly outside any DB transaction.
-	etag, err := h.objects.VerifyUploaded(r.Context(), attempt.StorageKey, attempt.uploadInput())
+	var etag, file string
+	if space != nil {
+		err = h.drive.db.QueryRow(r.Context(), "SELECT coalesce((SELECT file_id FROM shelf.drive_files WHERE attempt_id=$1 AND original_etag IS NULL),'')", attempt.ID).Scan(&file)
+		if err != nil || space.Suspended {
+			httpx.WriteError(w, r, driveOffline)
+			return
+		}
+	}
+	if file != "" {
+		etag, err = h.drive.verify(r.Context(), space, file, attempt.uploadInput())
+	} else if h.objects != nil {
+		etag, err = h.objects.VerifyUploaded(r.Context(), attempt.StorageKey, attempt.uploadInput())
+	} else {
+		err = ErrStorageUnavailable
+	}
 	if err != nil {
 		if errors.Is(err, ErrInvalidObject) {
 			_ = h.store.FailAttempt(r.Context(), attempt.ID, true)
@@ -250,6 +298,10 @@ func (h *Handler) HandleContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if pdf.Drive {
+		httpx.WriteError(w, r, httpx.Unavailable)
+		return
+	}
 	start, end, partial, err := parseByteRange(r.Header.Get("Range"), pdf.ByteSize, MaxDeliveryChunkBytes)
 	if err != nil {
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", pdf.ByteSize))
