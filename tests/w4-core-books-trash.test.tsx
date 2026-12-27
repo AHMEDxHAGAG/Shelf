@@ -140,19 +140,95 @@ describe("AddBookDialog duplicate handling", () => {
 
     fireEvent.change(screen.getByLabelText(/^title/i), { target: { value: "Dune" } });
     fireEvent.change(screen.getByLabelText(/^author/i), { target: { value: "Frank Herbert" } });
+    if (matchedBy === "isbn13") {
+      fireEvent.change(screen.getByLabelText(/isbn-10 or isbn-13/i), {
+        target: { value: "9780441172719" },
+      });
+    }
     fireEvent.click(screen.getByRole("button", { name: /^add book$/i }));
 
     expect(await screen.findByText(/already on this shelf/i)).toBeInTheDocument();
+    if (matchedBy === "isbn13") {
+      expect(screen.getByText(/9780441172719/)).toBeInTheDocument();
+      expect(screen.getByText(/change the identifier/i)).toBeInTheDocument();
+    }
     await waitFor(() => {
       expect(screen.getByRole("region", { name: "Duplicate or conflict notice" })).toHaveFocus();
     });
     const addBook = screen.getByRole("button", { name: /^add book$/i });
     expect(addBook).toBeDisabled();
+    expect(addBook).toHaveAttribute("aria-describedby");
+    expect(screen.getByText(/resolve the duplicate notice above/i)).toBeInTheDocument();
     fireEvent.submit(addBook.closest("form")!);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(Boolean(screen.queryByRole("button", { name: "Add another edition" }))).toBe(matchedBy === "ol_work_id");
     fireEvent.click(screen.getByRole("button", { name: /track my progress/i }));
     expect(onTrackExisting).toHaveBeenCalledWith("b1");
+  });
+
+  it("respects server actions filtering and explains duplicate edition 409 errors", async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        calls += 1;
+        if (calls === 1) {
+          return Response.json(
+            {
+              error: {
+                code: "duplicate_book",
+                message: "Duplicate",
+                request_id: "req-dup-actions",
+                details: {
+                  matched_by: "ol_work_id",
+                  candidates: [{ book: baseBook, editions: baseBook.editions }],
+                  actions: ["add_edition"],
+                },
+              },
+            },
+            { status: 409 },
+          );
+        }
+        return Response.json(
+          {
+            error: {
+              code: "duplicate_book",
+              message: "This book is already on the shelf.",
+              request_id: "req-ed-dup",
+              details: {
+                matched_by: "isbn13",
+                candidates: [{ book: baseBook, editions: baseBook.editions }],
+                actions: ["track_existing"],
+              },
+            },
+          },
+          { status: 409 },
+        );
+      }),
+    );
+
+    render(
+      <AddBookDialog
+        open
+        onClose={() => {}}
+        spaceId="s1"
+        canAddBooks
+        canTrackProgress
+        onTrackExisting={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText(/^title/i), { target: { value: "Dune" } });
+    fireEvent.change(screen.getByLabelText(/^author/i), { target: { value: "Frank Herbert" } });
+    fireEvent.click(screen.getByRole("button", { name: /^add book$/i }));
+
+    expect(await screen.findByText(/already on this shelf/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /track my progress/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add another edition" }));
+    expect(
+      await screen.findByText(/another book or edition on this shelf already uses that isbn-13/i),
+    ).toBeInTheDocument();
   });
 
   it("handles 409 possible_duplicate and retries with confirm_distinct + digest", async () => {

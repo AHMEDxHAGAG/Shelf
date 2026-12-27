@@ -490,6 +490,7 @@ describe("CoverPicker", () => {
     );
 
     expect(await screen.findByText(/open library cover timed out/i)).toBeInTheDocument();
+    expect(screen.getByText(/retry, upload one, or keep the text cover/i)).toBeInTheDocument();
     expect(attempts).toBe(1);
     expect(screen.getAllByRole("button", { name: /retry open library cover/i })).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: /retry open library cover/i }));

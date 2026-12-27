@@ -55,9 +55,25 @@ vi.mock("@excalidraw/excalidraw", () => ({
   })),
 }));
 
+import { EXCALIDRAW_ASSET_PATH, ensureExcalidrawAssetPath } from "@/features/library/excalidrawAssets";
 import { WhiteboardModal } from "@/features/library/WhiteboardModal";
 
 describe("WhiteboardModal", () => {
+  it("sets EXCALIDRAW_ASSET_PATH to self-hosted assets without overriding explicit config", () => {
+    expect(window.EXCALIDRAW_ASSET_PATH).toBe(EXCALIDRAW_ASSET_PATH);
+    const previous = window.EXCALIDRAW_ASSET_PATH;
+    try {
+      delete window.EXCALIDRAW_ASSET_PATH;
+      ensureExcalidrawAssetPath();
+      expect(window.EXCALIDRAW_ASSET_PATH).toBe("/excalidraw/");
+
+      window.EXCALIDRAW_ASSET_PATH = "/custom-excalidraw/";
+      ensureExcalidrawAssetPath();
+      expect(window.EXCALIDRAW_ASSET_PATH).toBe("/custom-excalidraw/");
+    } finally {
+      window.EXCALIDRAW_ASSET_PATH = previous;
+    }
+  });
   beforeEach(() => {
     localStorage.clear();
     vi.clearAllMocks();
