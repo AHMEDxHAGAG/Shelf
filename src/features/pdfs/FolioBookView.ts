@@ -346,6 +346,7 @@ export class FolioBookView {
   private zoomSettleAt = 0;
   private lastReportedZoom = 1;
 
+  private jumpTarget: number | null = null;
   private onPageChange: (page: number) => void;
   private onZoomChange?: (zoom: number) => void;
   private onTiltChange?: (tiltDeg: number) => void;
@@ -778,7 +779,8 @@ export class FolioBookView {
     this.prefetchSpread(this.s, 0);
     this.evictInkLayers();
     const current = pageOf(this.d.from, this.d.pages, this.s);
-    this.onPageChange(current);
+    // Intermediate leaves in a multi-page jump must not replace the requested page.
+    if (!this.flights.length && (this.jumpTarget === null || this.s === this.jumpTarget)) this.onPageChange(current);
     this.lightStale = true;
     this.invalidate(6);
   }
@@ -806,7 +808,7 @@ export class FolioBookView {
     // and room above the head edge for bookmark flags.
     const lampPad = this.hasTableLamp() ? Math.max(20, H * 0.065) : 0;
     const flagPad = this.flags.length > 0 ? 18 : 0;
-    const padX = Math.max(36, W * 0.065);
+    const padX = Math.max(W <= 640 ? 46 : 62, W * 0.065);
     const padTop = Math.max(26, H * 0.055) + lampPad + flagPad;
     const padBottom = Math.max(24, H * 0.05);
     const availW = Math.max(120, W - 2 * padX);
@@ -990,8 +992,14 @@ export class FolioBookView {
     if (this.disposed) return;
     const target = clamp(spreadOf(this.d.from, Math.max(1, page)), 0, this.d.leaves);
     this.focusPage(page);
-    if (target === this.s && !this.flights.length) return;
-    this.finishFlights(true);
+    if (target === this.s && !this.flights.length && !this.fan) return;
+    this.jumpTarget = target;
+    try {
+      if (this.fan) this.updateFlights(Number(this.fan.total));
+      this.finishFlights(true);
+    } finally {
+      this.jumpTarget = null;
+    }
     if (target === this.s) return;
     if (prefersReducedMotion()) {
       this.s = target;

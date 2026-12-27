@@ -380,6 +380,54 @@ describe("PrivatePdfReaderModal", () => {
     expect(close).not.toHaveBeenCalled();
   });
 
+  it("jumps to an exact page, clamps entry and lets Escape cancel without closing", async () => {
+    const close = vi.fn();
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Pages" pdf={samplePdf} onClose={close} />);
+    await waitFor(() => expect(folioMock.instances).toBe(1));
+    const field = screen.getByLabelText("Current page");
+    const slider = screen.getByRole("slider", { name: "Page slider" });
+    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+    field.focus();
+    fireEvent.change(field, { target: { value: "7" } });
+    expect(folioMock.lastPage).toBe(1);
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(folioMock.lastPage).toBe(7);
+    act(() => folioMock.onPageChange?.(6));
+    expect(field).toHaveValue("7");
+    expect(slider).toHaveValue("7");
+    field.focus();
+    fireEvent.change(field, { target: { value: "2" } });
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(field).toHaveValue("7");
+    expect(close).not.toHaveBeenCalled();
+    field.focus();
+    fireEvent.change(field, { target: { value: "999" } });
+    fireEvent.blur(field);
+    expect(field).toHaveValue("10");
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+  });
+
+  it("previews page drags before jumping and supports vertical slider keyboard changes", async () => {
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Pages" pdf={samplePdf} onClose={vi.fn()} />);
+    await waitFor(() => expect(folioMock.instances).toBe(1));
+    const pages = screen.getByLabelText("Page slider");
+    const zoom = screen.getByLabelText("Zoom level");
+    expect(zoom).toHaveAttribute("aria-orientation", "vertical");
+    pages.setPointerCapture = vi.fn();
+    fireEvent.pointerDown(pages, { pointerId: 1, button: 0 });
+    fireEvent.change(pages, { target: { value: "6" } });
+    expect(screen.getByLabelText("Current page")).toHaveValue("6");
+    expect(folioMock.lastPage).toBe(1);
+    fireEvent.pointerUp(pages, { pointerId: 1 });
+    expect(folioMock.lastPage).toBe(6);
+    fireEvent.change(zoom, { target: { value: "175" } });
+    expect(folioMock.lastZoom).toBe(1.75);
+    fireEvent.change(pages, { target: { value: "8" } });
+    expect(folioMock.lastPage).toBe(8);
+    fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+    expect(folioMock.lastPage).toBe(7);
+  });
+
   it("steps through both pages of a zoomed spread and keeps magnification", async () => {
     render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Pages" pdf={samplePdf} onClose={vi.fn()} />);
     await waitFor(() => expect(folioMock.instances).toBe(1));
@@ -513,7 +561,7 @@ describe("PrivatePdfReaderModal", () => {
     fireEvent.click(more);
     expect(more).toHaveAttribute("aria-expanded", "true");
     expect(controls).not.toHaveClass("hidden");
-    expect(controls).toContainElement(screen.getByRole("button", { name: /zoom in/i }));
+    expect(controls).not.toContainElement(screen.getByRole("button", { name: /zoom in/i }));
     expect(controls).toContainElement(screen.getByRole("button", { name: /export annotated pdf/i }));
     expect(screen.getByRole("button", { name: /switch to 2d pdf/i })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /daylight/i })).not.toBeInTheDocument();

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Reader mobile regression</title></head>
 <style>#browser-result { display: none; }</style>
-<script type="importmap">{"imports":{"/src/features/pdfs/FolioBookView.ts":"/tests/fixtures/reader-chrome-engine.ts"}}</script>
+<script type="importmap">{"imports":{"/src/features/pdfs/rangeTransport.ts":"/tests/fixtures/reader-chrome-data.ts","/src/features/pdfs/FolioBookView.ts":"/tests/fixtures/reader-chrome-engine.ts"}}</script>
 <body style="margin:0;background:#ddd"><div id="root"></div><script>
   const params = new URLSearchParams(location.search);
   if (params.has("frame")) {

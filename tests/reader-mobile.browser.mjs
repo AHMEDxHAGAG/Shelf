@@ -14,6 +14,7 @@ test("reader mobile header stays one row with accessible overflow at 320-480px",
       const result = browserResult(pages[index]);
       assert.equal(result.error, undefined);
       assert.equal(result.viewport, width);
+      assert.ok(result.rails, "vertical zoom and page controls must be visible on opposite sides");
       assert.ok(result.closedHeight <= 60, `header at ${width}px is ${result.closedHeight}px tall`);
       assert.equal(result.openHeight, result.closedHeight, "overflow must not squeeze the reading viewport");
       assert.deepEqual(result.closed.map((item) => item.label).sort(), ["Search in book", "Switch to 2D PDF", "More reader controls", "Close reader"].sort());
@@ -34,7 +35,8 @@ test("portrait Folio pinch pans without turning, releases context and reopens", 
     assert.equal(result.zoom, 1.5);
     assert.equal(result.panning, true);
     assert.deepEqual(result.gestureTurns, []);
-    assert.deepEqual(result.turns, [2]);
+    assert.deepEqual(result.turns, [2, 4]);
+    assert.equal(result.finalSpread, 2);
     assert.equal(result.zoomNavigation, true);
     assert.equal(result.lost, 1);
     assert.equal(result.cleaned, true);

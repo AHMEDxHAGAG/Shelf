@@ -47,14 +47,23 @@ export function FlatPdfPage({ doc, page, zoom, strokes, tool, color, onCommitStr
     if (!size.width) return;
     let stopped = false;
     let task: RenderTask | undefined;
+    let timer: number | undefined;
     const container = paper.current!;
     async function render() {
       const { aspect } = await sampleBookMetrics(doc);
       if (stopped) return;
+      const gutter = size.width < 640 ? 48 : 64;
+      const height = Math.max(1, Math.min((size.width - 2 * gutter) / aspect, size.height - 80)) * zoom;
+      // Scale the displayed sheet immediately and rasterize once the slider settles.
+      container.style.width = height * aspect + "px";
+      container.style.height = height + "px";
+      if (container.firstChild) {
+        await new Promise<void>(resolve => { timer = window.setTimeout(resolve, 100); });
+        if (stopped) return;
+      }
       const pdfPage = await doc.getPage(page);
       try {
         if (stopped) return;
-        const height = Math.max(1, Math.min((size.width - 24) / aspect, size.height - 80)) * zoom;
         const render = renderPageCanvas(pdfPage, aspect, height * Math.min(window.devicePixelRatio || 1, 2));
         const { canvas } = render;
         canvas.className = "absolute inset-0 h-full w-full";
@@ -62,8 +71,6 @@ export function FlatPdfPage({ doc, page, zoom, strokes, tool, color, onCommitStr
         await task.promise;
         task = undefined;
         if (stopped) return;
-        container.style.width = height * aspect + "px";
-        container.style.height = height + "px";
         container.replaceChildren(canvas);
         setFailed(false);
         setRaster(canvas);
@@ -78,7 +85,7 @@ export function FlatPdfPage({ doc, page, zoom, strokes, tool, color, onCommitStr
         onError(cause instanceof Error ? cause.message : "Could not render page.");
       }
     });
-    return () => { stopped = true; task?.cancel(); };
+    return () => { stopped = true; window.clearTimeout(timer); task?.cancel(); };
   }, [doc, page, size.width, size.height, zoom, onError]);
 
   function paintSavedInk() {
@@ -150,7 +157,7 @@ export function FlatPdfPage({ doc, page, zoom, strokes, tool, color, onCommitStr
   return (
     <div ref={host} data-testid="pdf-reader-2d" className="absolute inset-0 overflow-auto overscroll-contain bg-black/20">
       {!raster && !failed && <div role="status" className="absolute inset-0 grid place-items-center text-sm">Loading page…</div>}
-      <div className="flex min-h-full min-w-full w-max p-3 pb-16">
+      <div className="flex min-h-full min-w-full w-max px-12 pt-3 pb-16 sm:px-16">
         <div className="relative m-auto bg-white shadow-xl">
           <div ref={paper} className="relative" />
           {raster && <canvas ref={preview} width={raster.width} height={raster.height}

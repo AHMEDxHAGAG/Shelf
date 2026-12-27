@@ -8,7 +8,7 @@
   const result = { turns: [], lost: 0 };
   function open() {
     return new FolioBookView({
-      container, bookId: "touch", bookTitle: "Test", pageCount: 5, initialPage: 1,
+      container, bookId: "touch", bookTitle: "Test", pageCount: 20, initialPage: 1,
       lighting: "lamp", zoom: 1, maxCanvasDim: 2048, maxCanvasPixels: 4194304,
       onPageChange: page => result.turns.push(page),
       onZoomChange: zoom => result.zoom = zoom,
@@ -38,6 +38,10 @@
     canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
     view.dispose();
     const reopened = open();
+    reopened.goToPage(18);
+    reopened.goToPage(5);
+    reopened.updateFlights(2);
+    result.finalSpread = reopened.s;
     reopened.dispose();
     result.cleaned = container.childElementCount === 0;
   } catch (error) {
