@@ -145,6 +145,8 @@ describe("AuthProvider and SignInScreen", () => {
 
     const button = await screen.findByRole("button", { name: /continue with google/i });
     expect(document.querySelector('input[type="password"]')).toBeNull();
+    expect(screen.getByRole("link", { name: "Privacy policy" })).toHaveAttribute("href", "/privacy.html");
+    expect(screen.getByRole("link", { name: "Terms of service" })).toHaveAttribute("href", "/terms.html");
 
     fireEvent.click(button);
 
