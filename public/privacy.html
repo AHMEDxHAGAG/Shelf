@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Privacy policy · Shelf</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/policies.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="/"><img src="/shelf-mark.svg" alt="" width="24" height="26">Shelf</a>
+    <a href="/terms.html">Terms of service</a>
+  </header>
+  <main>
+    <h1>Privacy policy</h1>
+    <time datetime="2026-12-27">Updated December 27, 2026</time>
+    <p>Shelf helps people read and study together in shared spaces. This policy covers the service at shelf-blush-tau.vercel.app. People who host their own copy of Shelf manage their own data.</p>
+    <h2>Signing in</h2>
+    <p>We use Google sign-in through Neon Auth to identify your account, maintain your session and check your space memberships. This uses your account identifier, email address, name and profile picture. Other members can see your display name and avatar.</p>
+    <h2>What your space can see</h2>
+    <p>We store the books, contributions, activity and reading progress you save. Members can see shared content such as chat, reviews and whiteboards, your presence in the room and your last page in a book. Check your study settings for options to share study activity. Personal PDF ink and bookmarks are tied to your account. Exporting an annotated PDF puts your annotations in the copy.</p>
+    <p>Room voice starts with your microphone muted. If you unmute, your voice can reach other participants while you read or switch tabs. Peer connections can reveal network addresses to participants and connection services. Choose People → Leave voice to disconnect.</p>
+    <h2>Google Drive files and permissions</h2>
+    <p>Connecting Drive is separate from signing in. We request Google’s <code>drive.file</code> permission to create, read, edit and delete the specific files you use with Shelf. This gives Shelf access to specific files you create or select with it. It does not grant access to browse your entire Drive.</p>
+    <p>When a creator connects a space, Shelf creates a folder in their Drive. We keep the creator’s refresh token encrypted so members with upload rights can add PDFs using the creator’s quota even when the creator is away. We use this access to verify uploads, copy existing PDFs and manage individual file permissions. During migration, the creator’s browser transfers each file to Google Drive.</p>
+    <p>To open a Drive book, your browser sends a short-lived Google access token to Shelf to identify your Drive account and arrange access. The browser downloads the PDF from Google and checks it against the saved file digest. We store identifiers for accounts, folders, files and permissions, plus file details and checksums. Google sharing can reveal names and email addresses to the owner and readers.</p>
+    <p>We use Google data to provide these features. We do not sell it or use it for advertising. When we use or transfer information received from Google APIs, we follow the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including its Limited Use requirements.</p>
+    <h2>Storage and service providers</h2>
+    <p>Vercel hosts Shelf and serves cover images. Anyone with a public cover URL can view the image. Neon provides authentication and database storage. Spaces without Drive can use private object storage. A verified Drive migration can leave the original PDF in private storage for recovery. Providers may process IP addresses and request logs to operate and protect the service.</p>
+    <p>Catalog searches can send your search terms to book providers such as Open Library. External images, fonts and radio streams may connect your browser to their hosts. Shelf uses session cookies and browser storage for sign-in, preferences, progress and pending edits. Signing out clears unsynced drafts.</p>
+    <h2>Retention and your choices</h2>
+    <p>We keep account and reading data while you use Shelf. Under Account settings, choose Delete account to remove your profile and personal reading data. First transfer or delete spaces where you are the sole owner. Shared contributions can remain under a deleted account label. Cleanup records and provider backups can outlast deletion.</p>
+    <p>You can <a href="https://myaccount.google.com/connections">revoke Google access</a> at any time. This can interrupt uploads, reading or permission removal. Shelf queues removal of the viewer permissions it created when a member leaves or a book is removed. It may retain encrypted authorization to finish cleanup. Creators can check sharing and delete originals in Drive. Deleting a Shelf book or space leaves Drive files in place. Independent permissions and copies readers already saved can remain.</p>
+    <h2>Contact</h2>
+    <p>For privacy questions or requests to access, correct or delete your data, contact Shelf at <a href="mailto:ahmedheagag23@gmail.com">ahmedheagag23@gmail.com</a>. Please leave out passwords, access codes and private files.</p>
+  </main>
+  <footer><a href="/">Return to Shelf</a><a href="/terms.html">Terms of service</a></footer>
+</body>
+</html>
