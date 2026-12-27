@@ -1,3 +1,5 @@
+import { useFlatNavigation } from "./useFlatNavigation";
+import type { FolioPaperMood } from "./FolioBookView";
 import { finishDot, inkContact } from "./inkContact";
 import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
@@ -14,6 +16,11 @@ interface Props {
   cache?: Map<number, HTMLCanvasElement>;
   page: number;
   zoom: number;
+  direction: 1 | -1;
+  mood: FolioPaperMood;
+  bookmarked: boolean;
+  onZoom(value: number): void;
+  onStep(delta: number): void;
   strokes?: PDFAnnotationStroke[];
   tool: AnnotationTool;
   color: string;
@@ -25,7 +32,7 @@ interface Props {
 
 type Gesture = { contact?: ReturnType<typeof inkContact>; pointer: number; stroke?: PDFAnnotationStroke; erased: Set<string> };
 
-export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, strokes, tool, color, toolWidth, onCommitStroke, onEraseStrokes, onError }: Props) {
+export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, direction, mood, bookmarked, onZoom, onStep, strokes, tool, color, toolWidth, onCommitStroke, onEraseStrokes, onError }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const paper = useRef<HTMLDivElement>(null);
   const ink = useRef<HTMLCanvasElement>(null);
@@ -45,6 +52,20 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, s
     return () => observer.disconnect();
   }, []);
 
+  const sizeSheet = useFlatNavigation(host, paper, {
+    zoom, direction, onZoom, onStep, reading: tool === "read",
+    cancelInk() {
+      const active = gesture.current;
+      if (!active) return;
+      active.contact?.stop();
+      gesture.current = null;
+      cancelAnimationFrame(pendingPaint.current);
+      pendingPaint.current = 0;
+      if (active.stroke) paintPreview();
+      else paintSavedInk();
+    },
+  });
+
   // Both views use Folio's centered page box so ink aligns even on mixed-size PDFs.
   useEffect(() => {
     if (!size.width) return;
@@ -58,8 +79,7 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, s
       const gutter = size.width < 640 ? 48 : 64;
       const height = Math.max(1, Math.min((size.width - 2 * gutter) / aspect, size.height - 80)) * zoom;
       // Scale the displayed sheet immediately and rasterize once the slider settles.
-      container.style.width = height * aspect + "px";
-      container.style.height = height + "px";
+      sizeSheet(height * aspect, height);
       const target = height * Math.min(window.devicePixelRatio || 1, 2);
       const pixels = computeCappedScale(aspect, 1, target);
       const cached = cache?.get(page);
@@ -228,11 +248,15 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, s
   }
 
   return (
-    <div ref={host} data-testid="pdf-reader-2d" className="absolute inset-0 overflow-auto overscroll-contain bg-black/20">
+    <div ref={host} data-testid="pdf-reader-2d" className={`absolute inset-0 touch-none select-none overflow-auto overscroll-contain bg-black/20 [overflow-anchor:none] ${tool === "read" && zoom > 1 ? "cursor-grab active:cursor-grabbing" : ""}`}>
       {!raster && !failed && <div role="status" className="absolute inset-0 grid place-items-center text-sm">Loading page…</div>}
       <div className="flex min-h-full min-w-full w-max px-12 pt-3 pb-16 sm:px-16">
         <div className="relative isolate m-auto bg-white shadow-xl">
           <div ref={paper} className="relative" />
+          {mood && mood !== "bright" && <div aria-hidden="true" className="pointer-events-none absolute inset-0 mix-blend-multiply"
+            style={{ background: { wove: "#fffcf5", cream: "#fff1d3", aged: "#edd8b4" }[mood] }} />}
+          {bookmarked && tool === "read" && <span aria-hidden="true"
+            className={`pointer-events-none absolute -top-1 z-10 h-7 w-4 bg-[#a23829] shadow-sm [clip-path:polygon(0_0,100%_0,100%_100%,50%_76%,0_100%)] ${direction === 1 ? "right-4" : "left-4"}`} />}
           {raster && <canvas ref={preview} width={raster.width} height={raster.height}
             className="pointer-events-none absolute inset-0 z-10 h-full w-full mix-blend-multiply" />}
           {raster && <canvas ref={ink} width={raster.width} height={raster.height} aria-label={`PDF page ${page}`}

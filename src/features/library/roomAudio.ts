@@ -1,3 +1,4 @@
+import { microphoneInputs, openMicrophone } from "./microphone";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { floorY, type RoomPose } from "./navigation";
 import type { PresenceEntry, RoomPresenceValue, RoomRadio, VoiceLink } from "./useRoomPresence";
@@ -259,7 +260,7 @@ class VoiceRoom {
 }
 
 function readAudioPreferences(key: string) {
-  const defaults = { joined: true, muted: new Set<string>(), silent: false, volume: 0.38,
+  const defaults = { input: "auto", joined: true, muted: new Set<string>(), silent: false, volume: 0.38,
     voices: 1, levels: new Map<string, number>() };
   const level = (value: unknown, fallback: number) =>
     typeof value === "number" && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : fallback;
@@ -267,6 +268,7 @@ function readAudioPreferences(key: string) {
     const saved = JSON.parse(localStorage.getItem(key) ?? "null");
     if (!saved) return defaults;
     return {
+      input: typeof saved.input === "string" && saved.input ? saved.input : "auto",
       joined: saved.joined !== false,
       muted: new Set<string>(
         Array.isArray(saved.muted) ? saved.muted.filter((id: unknown) => typeof id === "string") : [],
@@ -292,7 +294,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   const [connected, setConnected] = useState(0);
   const preferencesKey = `shelf.room.audio.${uid}.${space}`;
   const [preferences, setPreferences] = useState(() => readAudioPreferences(preferencesKey));
-  const { joined, muted, silent, volume, voices, levels } = preferences;
+  const { input, joined, muted, silent, volume, voices, levels } = preferences;
   const [pageActive, setPageActive] = useState(true);
   const [error, setError] = useState("");
   const [enabled, setEnabled] = useState(false);
@@ -332,11 +334,11 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   const offset = useRef(0);
   useEffect(() => {
     try {
-      localStorage.setItem(preferencesKey, JSON.stringify({ joined, muted: [...muted], silent, volume, voices, levels: Object.fromEntries(levels) }));
+      localStorage.setItem(preferencesKey, JSON.stringify({ input, joined, muted: [...muted], silent, volume, voices, levels: Object.fromEntries(levels) }));
     } catch {
       /* Storage may be unavailable. */
     }
-  }, [preferencesKey, joined, muted, silent, volume, voices, levels]);
+  }, [preferencesKey, input, joined, muted, silent, volume, voices, levels]);
 
   useEffect(() => {
     if (presence.serverTime) offset.current = Date.parse(presence.serverTime) - Date.now();
@@ -419,6 +421,20 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     if (voiceId && presence.status === "live") voice.current?.sync(host, presence.roster, joined);
   }, [presence.status, presence.roster, voiceId, mic, host, joined, loop]);
 
+  const [inputs, setInputs] = useState<Awaited<ReturnType<typeof microphoneInputs>>>([]);
+  useEffect(() => {
+    if (!voiceId) return;
+    let active = true;
+    const refresh = () => void microphoneInputs().then(list => { if (active) setInputs(list); });
+    refresh();
+    const devices = navigator.mediaDevices;
+    devices?.addEventListener?.("devicechange", refresh);
+    return () => {
+      active = false;
+      devices?.removeEventListener?.("devicechange", refresh);
+    };
+  }, [voiceId]);
+
   const micRequest = useRef(0);
   function leave() {
     setPreferences(old => ({ ...old, joined: false }));
@@ -435,27 +451,31 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     setPreferences(old => ({ ...old, joined: true }));
     unlock();
   }
+  function selectInput(id: string) {
+    if (pending || id === input) return;
+    if (mic) void startMic(id);
+    else setPreferences(old => ({ ...old, input: id }));
+  }
   async function toggleMic() {
+    if (!mic) return startMic(input);
+    micRequest.current++;
+    voice.current?.setTrack();
+    setMic(false);
+    setPending(false);
+    setError("");
+  }
+  async function startMic(id: string) {
     const room = voice.current;
     if (!room || !joined || pending) return;
     const request = ++micRequest.current;
     setError("");
-    if (mic) {
-      room.setTrack();
-      setMic(false);
-      return;
-    }
     setPending(true);
+    const valid = () => !room.closed && request === micRequest.current;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
-        video: false,
-      });
-      const track = stream.getAudioTracks()[0]!;
-      if (room.closed || request !== micRequest.current) {
-        track.stop();
-        return;
-      }
+      const track = await openMicrophone(id, valid, setInputs);
+      if (!track) return;
+      if (!valid()) { track.stop(); return; }
+      if (track.readyState === "ended") throw new Error("Microphone disconnected");
       track.onended = () => {
         if (room.track === track) {
           room.setTrack();
@@ -463,9 +483,10 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
         }
       };
       room.setTrack(track);
+      setPreferences(old => ({ ...old, input: id }));
       setMic(true);
     } catch {
-      if (!room.closed && request === micRequest.current) setError("Microphone unavailable. Check site permission. You can still listen.");
+      if (!room.closed && request === micRequest.current) setError(room.track ? "Couldn’t switch inputs. Your previous microphone is still on." : "Microphone unavailable. Check site permission or choose another input.");
     } finally {
       if (!room.closed && request === micRequest.current) setPending(false);
     }
@@ -574,6 +595,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     join,
     leave,
     toggleMic,
+    input, inputs, selectInput, activeInput: mic ? voice.current?.track?.label : undefined,
     error,
     locate,
     station,

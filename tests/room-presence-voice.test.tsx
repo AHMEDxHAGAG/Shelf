@@ -229,6 +229,7 @@ describe("tab/program switch resilience and speaker-default voice", () => {
       join: vi.fn(),
       leave: vi.fn(),
       toggleMic: vi.fn(),
+      input: "auto", inputs: [], selectInput: vi.fn(), activeInput: undefined,
       error: "",
       locate: vi.fn(),
       station: "off" as const,

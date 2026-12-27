@@ -1,3 +1,4 @@
+import { MicrophonePicker } from "./AudioControls";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeftRight, BookOpen, ChevronDown, ChevronRight, Headphones, Library, Mic, MicOff, Radio, Search, Users, Volume2, VolumeX, X } from "lucide-react";
@@ -127,15 +128,16 @@ function Mixer({ desk }: { desk: ReaderDesk }) {
         <span className="desk-caption"><strong>Voices</strong><small>{audio.voiceId ? `${audio.connected} connected` : "Disconnected"}</small></span>
         <Level label="Voice volume" value={audio.voices} set={audio.setVoices} />
       </div>
+      {audio.voiceId && <MicrophonePicker audio={audio} />}
       <div className="desk-actions">
         <button type="button" aria-pressed={audio.silent} onClick={() => audio.setSilent(!audio.silent)}>
           {audio.silent ? <VolumeX size={16} /> : <Volume2 size={16} />}
           {audio.silent ? "Unmute sound" : "Mute sound"}
         </button>
         {audio.voiceId ? <>
-          <button type="button" disabled={audio.pending} aria-pressed={audio.mic} aria-label={audio.mic ? "Mute microphone" : "Unmute microphone"} onClick={audio.toggleMic}>
+          <button type="button" disabled={audio.pending && !audio.mic} aria-pressed={audio.mic} aria-label={audio.mic ? "Mute microphone" : "Unmute microphone"} onClick={audio.toggleMic}>
             {audio.mic ? <Mic size={16} /> : <MicOff size={16} />}
-            {audio.pending ? "Waiting…" : audio.mic ? "Mute mic" : "Unmute mic"}
+            {audio.pending && !audio.mic ? "Waiting…" : audio.mic ? "Mute mic" : "Unmute mic"}
           </button>
           <button type="button" onClick={audio.leave}>Leave voice</button>
         </> : <button type="button" disabled={!canJoin} onClick={audio.join}>Join voice</button>}
@@ -179,7 +181,7 @@ export function ReaderAudio() {
         onClick={() => { audio.unlock(); setOpen(true); }}>
         {audio.silent ? <VolumeX size={17} /> : <Headphones size={17} />}
       </button>
-      {audio.voiceId && <button type="button" data-live={audio.mic} disabled={audio.pending}
+      {audio.voiceId && <button type="button" data-live={audio.mic} disabled={audio.pending && !audio.mic}
         aria-label={audio.mic ? "Mute microphone" : "Unmute microphone"}
         title={audio.mic ? "Mute microphone" : "Unmute microphone"} onClick={audio.toggleMic}>
         {audio.mic ? <Mic size={16} /> : <MicOff size={16} />}

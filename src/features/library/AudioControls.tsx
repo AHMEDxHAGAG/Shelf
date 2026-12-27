@@ -13,6 +13,34 @@ import {
 import { stations, type useRoomAudio } from "./roomAudio";
 type Audio = ReturnType<typeof useRoomAudio>;
 
+export function MicrophonePicker({ audio }: { audio: Audio }) {
+  const inputs = audio.inputs?.filter(device => device.deviceId !== "default") ?? [];
+  const missing = audio.input && !["auto", "default"].includes(audio.input) &&
+    !inputs.some(device => device.deviceId === audio.input);
+  return (
+    <div className="my-3 min-w-0 text-xs">
+      <label className="flex items-center gap-3">
+        <span>Microphone</span>
+        <select className="min-w-0 flex-1 truncate rounded-lg border border-current/20 bg-transparent px-2 py-1.5 text-inherit [&>option]:bg-[Canvas] [&>option]:text-[CanvasText]"
+          value={audio.input ?? "auto"} disabled={audio.pending}
+          onChange={e => audio.selectInput(e.currentTarget.value)}>
+          <option value="auto">Automatic</option>
+          <option value="default">System default</option>
+          {missing && <option disabled value={audio.input}>Saved input unavailable</option>}
+          {inputs.map(({ deviceId, label }, i) => <option key={deviceId} value={deviceId}>
+            {label || `Microphone ${i + 1}`}
+          </option>)}
+        </select>
+      </label>
+      <small className="mt-1.5 block text-[11px] leading-relaxed opacity-80">
+        {audio.activeInput && <span className="block truncate" title={audio.activeInput}>Using {audio.activeInput}</span>}
+        {inputs.length ? "For clearer Bluetooth playback, use a built-in or USB mic." :
+          "Allow microphone access to see available inputs."}
+      </small>
+    </div>
+  );
+}
+
 export function RoomMic({
   audio,
   canJoin,
@@ -24,7 +52,7 @@ export function RoomMic({
   compact?: boolean;
   showError?: boolean;
 }) {
-  const label = audio.pending
+  const label = (audio.pending && !audio.mic)
     ? "Waiting for microphone permission"
     : audio.voiceId
       ? audio.mic
@@ -36,13 +64,13 @@ export function RoomMic({
       <button
         type="button"
         className="library-pill-btn room-mic-button"
-        disabled={audio.pending || (!audio.voiceId && !canJoin)}
+        disabled={(audio.pending && !audio.mic) || (!audio.voiceId && !canJoin)}
         onClick={audio.voiceId ? audio.toggleMic : audio.join}
         aria-label={label}
         data-mic-live={audio.mic}
         title={audio.voiceId ? label : "Join voice (speakers on, mic off)"}
       >
-        {audio.pending ? (
+        {(audio.pending && !audio.mic) ? (
           <LoaderCircle size={17} className="animate-spin" aria-hidden="true" />
         ) : audio.mic ? (
           <Mic size={17} aria-hidden="true" />
@@ -100,6 +128,7 @@ export function RoomSoundPanel({ audio }: { audio: Audio }) {
           {audio.error}
         </p>
       )}
+      {audio.voiceId && <MicrophonePicker audio={audio} />}
       <div className="room-sound-playback">
         <div className="flex min-w-0 items-center gap-2">
           <Radio size={15} className="shrink-0 text-muted" aria-hidden="true" />

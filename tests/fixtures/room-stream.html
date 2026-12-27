@@ -63,6 +63,25 @@ try{
     return samples.some(v=>Math.abs(v)>.01);
   }).map(m=>m.ctx)).size;
   await until(()=>loud()===2);
+  if (!late) {
+    // Use real MediaStreamTracks without opening physical hardware on CI.
+    const source = new AudioContext();
+    const captured = [];
+    navigator.mediaDevices.getUserMedia = async () => {
+      const stream = source.createMediaStreamDestination().stream;
+      captured.push(stream.getAudioTracks()[0]);
+      return stream;
+    };
+    await clients.listener.toggleMic();
+    await until(() => clients.listener.mic && loud() === 2);
+    clients.listener.selectInput("default");
+    await until(() => captured.length === 2 && captured[0].readyState === "ended");
+    await wait(350);
+    await until(() => clients.listener.mic && loud() === 2);
+    await clients.listener.toggleMic();
+    await until(() => !clients.listener.mic && captured[1].readyState === "ended" && loud() === 2);
+    await source.close();
+  }
   clients.host.leave();
   clients.listener.leave();
   await wait(600);
