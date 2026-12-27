@@ -161,7 +161,7 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 			voice_pick AS (
 				PARTITION BY m.user_id
 				ORDER BY
-					(r.host_voice IS NOT NULL AND l.pose->>'voice'=r.host_voice) DESC,
+					(r.host_voice IS NOT NULL AND COALESCE(l.pose->>'voice', '')=r.host_voice) DESC,
 					(COALESCE(l.pose->>'mic', 'false')='true') DESC,
 					(COALESCE(l.pose->>'voice', '')<>'') DESC,
 					l.session_id ASC
