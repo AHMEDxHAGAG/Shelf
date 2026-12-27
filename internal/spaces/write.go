@@ -2,7 +2,6 @@ package spaces
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -89,7 +88,7 @@ func (r routes) updateMember(w http.ResponseWriter, req *http.Request) {
 	}
 	version, ok := httpx.ParseVersion(input.Version, false)
 	flags, complete := input.Flags.flags()
-	if !ok || !complete || input.Owner == nil || *input.Owner && !(flags.Add && flags.Edit && flags.Trash && flags.Invite && flags.Track) {
+	if !ok || !complete || input.Owner == nil || *input.Owner {
 		httpx.WriteError(w, req, httpx.Invalid("version", "is_owner", "flags"))
 		return
 	}
@@ -97,18 +96,16 @@ func (r routes) updateMember(w http.ResponseWriter, req *http.Request) {
 	target := req.PathValue("userId")
 	var updated policy.Member
 	err := r.memberWrite(req, id, target, &version, func(ctx context.Context, tx pgx.Tx, current policy.Member) (bool, error) {
-		if current.Owner == *input.Owner && current.Flags == flags {
+		if current.Owner {
+			return false, httpx.Forbidden
+		}
+		if current.Flags == flags {
 			updated = current
 			return false, nil
 		}
-		if current.Owner && !*input.Owner {
-			if err := replaceWitness(ctx, tx, id, target); err != nil {
-				return false, err
-			}
-		}
-		_, err := tx.Exec(ctx, `UPDATE shelf.members SET is_owner=$3, can_add_books=$4, can_edit_books=$5,
-			can_delete_books=$6, can_invite=$7, can_track_progress=$8, version=version+1
-			WHERE space_id=$1 AND user_id=$2`, id, target, *input.Owner, flags.Add, flags.Edit, flags.Trash, flags.Invite, flags.Track)
+		_, err := tx.Exec(ctx, `UPDATE shelf.members SET can_add_books=$3, can_edit_books=$4,
+			can_delete_books=$5, can_invite=$6, can_track_progress=$7, version=version+1
+			WHERE space_id=$1 AND user_id=$2`, id, target, flags.Add, flags.Edit, flags.Trash, flags.Invite, flags.Track)
 		if err != nil {
 			return false, err
 		}
@@ -154,9 +151,7 @@ func (r routes) depart(w http.ResponseWriter, req *http.Request, target string, 
 	id, _ := httpx.PathUUID(req, "spaceId")
 	err := r.memberWrite(req, id, target, version, func(ctx context.Context, tx pgx.Tx, current policy.Member) (bool, error) {
 		if current.Owner {
-			if err := replaceWitness(ctx, tx, id, target); err != nil {
-				return false, err
-			}
+			return false, &httpx.Error{Status: 409, Code: "last_owner", Message: "Transfer ownership before leaving."}
 		}
 		_, err := tx.Exec(ctx, `UPDATE shelf.members SET left_at=now(), room_slot=NULL, is_owner=false,
 			can_add_books=false, can_edit_books=false, can_delete_books=false,
@@ -206,20 +201,6 @@ func (r routes) memberWrite(req *http.Request, spaceID uuid.UUID, target string,
 		}
 		return db.BumpRevision(ctx, tx, spaceID)
 	})
-}
-
-func replaceWitness(ctx context.Context, tx pgx.Tx, id uuid.UUID, departing string) error {
-	var successor string
-	err := tx.QueryRow(ctx, `SELECT user_id FROM shelf.members WHERE space_id=$1 AND user_id<>$2
-		AND left_at IS NULL AND is_owner ORDER BY joined_at, user_id LIMIT 1`, id, departing).Scan(&successor)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return &httpx.Error{Status: 409, Code: "last_owner", Message: "The space must have an active owner."}
-	}
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `UPDATE shelf.spaces SET owner_witness=$3 WHERE id=$1 AND owner_witness=$2`, id, departing, successor)
-	return err
 }
 
 func revokeOutstanding(ctx context.Context, tx pgx.Tx, id uuid.UUID, creator string) error {

@@ -24,6 +24,8 @@ type routeRule struct {
 // routeRules mirrors x-shelf-permission. Session verification, token validation,
 // and creator checks are performed by their owning handlers.
 var routeRules = map[string]routeRule{
+	"GET " + space + "/drive/transfer":                    {"M", Membership},
+	"POST " + space + "/drive/transfer":                   {"M", Membership},
 	"GET " + space + "/drive":                             {"O", Manage},
 	"POST " + space + "/drive/connect":                    {"O", Manage},
 	"POST " + space + "/drive/copy":                       {"O", Manage},

@@ -1022,7 +1022,7 @@ paths:
       summary: Transfer space ownership
       operationId: transferSpaceOwnership
       x-shelf-permission: O
-      description: Atomically promotes an active recipient to owner, updates the active owner witness, bumps the space revision, and applies previous_owner_action to the actor.
+      description: Only the current owner can initiate a transfer. Drive-backed spaces require acceptance by the recipient and verification of all PDF copies before the owner changes.
       requestBody:
         required: true
         content:
@@ -1031,7 +1031,7 @@ paths:
               $ref: '#/components/schemas/TransferOwnership'
       responses:
         '200':
-          description: Ownership transferred. space is null when previous_owner_action is leave.
+          description: For Drive spaces pending is true until the recipient finishes copying. Otherwise space is null when the previous owner leaves.
           content:
             application/json:
               schema:
@@ -3360,6 +3360,58 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/drive/transfer:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [pdfs]
+      summary: Check the signed-in member’s pending ownership transfer
+      operationId: getDriveTransfer
+      x-shelf-permission: M
+      responses:
+        '200':
+          description: Private Drive operation result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DriveTransfer'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [pdfs]
+      summary: Accept, resume or cancel a named ownership transfer
+      operationId: continueDriveTransfer
+      x-shelf-permission: M
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, id]
+              properties:
+                id: { type: string, format: uuid }
+                action: { type: string, enum: [accept, next, cancel] }
+                code: { type: string, writeOnly: true }
+                verifier: { type: string, writeOnly: true }
+      responses:
+        '200':
+          description: Private Drive operation result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DriveTransfer'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
         default:
           $ref: '#/components/responses/Error'
   /spaces/{spaceId}/drive:
@@ -6079,6 +6131,17 @@ components:
           items:
             $ref: '#/components/schemas/Chapter'
           maxItems: 1000
+    DriveTransfer:
+      type: object
+      additionalProperties: false
+      required: [connected, copied, total, finished]
+      properties:
+        id: { type: string, format: uuid }
+        target: { type: string }
+        connected: { type: boolean }
+        copied: { type: integer }
+        total: { type: integer }
+        finished: { type: boolean }
     DriveStorage:
       type: object
       additionalProperties: false
@@ -7083,12 +7146,15 @@ components:
           $ref: '#/components/schemas/Version'
         previous_owner_action:
           type: string
-          enum: [reader, leave, stay_owner]
+          enum: [reader, leave]
     TransferOwnershipResult:
       type: object
       additionalProperties: false
       required: [space, successor]
       properties:
+        pending:
+          type: boolean
+          description: The current owner stays in control while the target accepts and verifies Drive migration.
         space:
           oneOf:
             - $ref: '#/components/schemas/Space'
@@ -7097,7 +7163,7 @@ components:
           $ref: '#/components/schemas/Member'
     UpdateMember:
       type: object
-      description: An owner has all flags enabled. Demotion supplies explicit replacement flags.
+      description: Only non-owner roles can be edited. Ownership changes require a dedicated transfer.
       additionalProperties: false
       required: [version, is_owner, flags]
       properties:
@@ -7105,6 +7171,7 @@ components:
           $ref: '#/components/schemas/Version'
         is_owner:
           type: boolean
+          const: false
         flags:
           $ref: '#/components/schemas/Flags'
     CreateInvite:

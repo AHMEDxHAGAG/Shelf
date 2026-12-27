@@ -34,6 +34,8 @@ func newWithStore(store Store, objects ObjectStore) *Handler {
 func Register(mux policy.Registrar, h *Handler) {
 	const drive = "/api/v1/spaces/{spaceId}/drive"
 	mux.HandleFunc("GET "+drive, h.handleDrive)
+	mux.HandleFunc("GET "+drive+"/transfer", h.driveTransfer)
+	mux.HandleFunc("POST "+drive+"/transfer", h.driveTransfer)
 	mux.HandleFunc("POST "+drive+"/connect", h.handleDrive)
 	mux.HandleFunc("POST "+drive+"/read", h.handleDrive)
 	mux.HandleFunc("POST "+drive+"/copy", h.handleDrive)

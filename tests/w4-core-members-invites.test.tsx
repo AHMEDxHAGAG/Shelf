@@ -234,10 +234,11 @@ describe("MembersPanel", () => {
     expect(onRefresh).toHaveBeenCalledTimes(1);
   });
 
-  it("skips no-op preset clicks, disables all actions while busy, and confirms owner demotion", async () => {
+  it("protects the owner and assigns admin without promoting a second owner", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const req = input as Request;
       const body = await req.json();
+      expect(body).toMatchObject({ is_owner: false, flags: { can_invite: true } });
       return Response.json({
         ...ownerMember,
         is_owner: body.is_owner,
@@ -264,17 +265,12 @@ describe("MembersPanel", () => {
     fireEvent.click(readerGroup.querySelectorAll("button")[2]!); // Reader preset
     expect(fetchMock).not.toHaveBeenCalled();
 
-    // Demoting an owner via switch asks for confirmation first.
-    fireEvent.click(screen.getByRole("switch", { name: "Invite members for Maya Lin" }));
-    expect(screen.getByRole("region", { name: "Confirm owner demotion" })).toBeInTheDocument();
-    expect(fetchMock).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByRole("region", { name: "Confirm owner demotion" })).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("switch", { name: "Invite members for Maya Lin" }));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm demote" }));
+    expect(screen.queryByRole("switch", { name: "Invite members for Maya Lin" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Role presets for Maya Lin" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Owner" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Admin" }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(fetchMock.mock.calls[0]![0]).toBeInstanceOf(Request);
   });
 
   it("transfers ownership to the selected member and stays as a Reader", async () => {
@@ -480,7 +476,7 @@ describe("MembersPanel", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: /transfer ownership/i }));
-    fireEvent.click(screen.getByRole("radio", { name: "Stay as an Owner" }));
+    expect(screen.queryByRole("radio", { name: "Stay as an Owner" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /confirm transfer/i }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/changed elsewhere/i);
@@ -512,7 +508,7 @@ describe("MembersPanel", () => {
           revision: "11",
           target_user_id: "u-reader",
           target_version: "2",
-          previous_owner_action: "stay_owner",
+          previous_owner_action: "reader",
         });
         return Response.json({
           space: {
@@ -540,7 +536,7 @@ describe("MembersPanel", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: /transfer ownership/i }));
-    fireEvent.click(screen.getByRole("radio", { name: "Stay as an Owner" }));
+    expect(screen.queryByRole("radio", { name: "Stay as an Owner" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /confirm transfer/i }));
 
     await waitFor(() => {
@@ -552,7 +548,7 @@ describe("MembersPanel", () => {
           my_membership: { ...ownerMember, version: "2" },
         },
         successor,
-        previousOwnerAction: "stay_owner",
+        previousOwnerAction: "reader",
       });
     });
   });
@@ -573,7 +569,7 @@ describe("MembersPanel", () => {
     expect(screen.getByRole("button", { name: /confirm transfer/i })).toBeDisabled();
   });
 
-  it("hides transfer from non-owners and keeps direct leave for a co-owner", async () => {
+  it("hides transfer from non-owners and keeps direct leave for admins", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const req = input as Request;
       const path = new URL(req.url).pathname;
@@ -584,9 +580,9 @@ describe("MembersPanel", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const coOwnerMember: Member = {
+    const adminMember: Member = {
       ...readerMember,
-      is_owner: true,
+      is_owner: false,
       flags: { ...ownerMember.flags },
     };
     const onLeftSpace = vi.fn();
@@ -606,9 +602,9 @@ describe("MembersPanel", () => {
       <MembersPanel
         spaceId="s1"
         spaceRevision="7"
-        members={[ownerMember, coOwnerMember]}
-        currentUserId="u-owner"
-        canManage
+        members={[ownerMember, adminMember]}
+        currentUserId="u-reader"
+        canManage={false}
         onLeftSpace={onLeftSpace}
       />,
     );

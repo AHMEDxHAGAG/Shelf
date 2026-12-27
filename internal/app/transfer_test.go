@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	migrations "github.com/AHMEDxHAGAG/Shelf/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/invites"
 	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
 	"github.com/AHMEDxHAGAG/Shelf/internal/spaces"
@@ -291,44 +292,14 @@ func TestTransferOwnershipActionsAndInvites(t *testing.T) {
 		readErrorDetails(t, 409, p.expect("POST", path+"/leave", "reader", 409, "").Body.Bytes(), "last_owner")
 	})
 
-	t.Run("stay_owner keeps actor and invites intact for non-owner and co-owner targets", func(t *testing.T) {
+	t.Run("stay_owner cannot create a second owner", func(t *testing.T) {
 		p := setupPhase4(t)
 		p.profiles("owner", "reader")
-		space, path := p.createSpace("owner")
+		_, path := p.createSpace("owner")
 		p.joinReader(path, "owner", "reader")
-		invite := readJSON[createdInvite](t, p.expect("POST", path+"/invites", "owner", 201, `{"max_uses":2,"hours":24}`))
 		current := readJSON[spaces.Space](t, p.expect("GET", path, "owner", 200, ""))
-
-		// First transfer: promote reader while staying owner.
-		first := readJSON[spaces.TransferResult](t, p.expect("POST", path+"/transfer-ownership", "owner", 200,
-			transferBody(current.Revision, "reader", "1", "stay_owner")))
-		if first.Space == nil || !first.Space.Membership.Owner || !allFlags(first.Space.Membership) || first.Space.Membership.Version != "1" {
-			t.Fatalf("unexpected actor state after stay_owner: %+v", first.Space)
-		}
-		if !first.Successor.Owner || !allFlags(first.Successor) || first.Successor.Version != "2" {
-			t.Fatalf("unexpected successor after stay_owner: %+v", first.Successor)
-		}
-		var revoked bool
-		if err := p.database.QueryRow(t.Context(), "SELECT revoked_at IS NOT NULL FROM shelf.invites WHERE id=$1", invite.Invite.ID).Scan(&revoked); err != nil {
-			t.Fatal(err)
-		}
-		if revoked {
-			t.Fatal("stay_owner must not revoke actor's active invite")
-		}
-
-		// Second transfer back to existing co-owner: target version stays unchanged while revision bumps.
-		second := readJSON[spaces.TransferResult](t, p.expect("POST", path+"/transfer-ownership", "reader", 200,
-			transferBody(first.Space.Revision, "owner", "1", "stay_owner")))
-		if second.Space == nil || second.Space.Revision != "4" || second.Successor.Version != "1" || !second.Successor.Owner {
-			t.Fatalf("unexpected co-owner stay_owner transfer result: %+v", second)
-		}
-		var witness string
-		if err := p.database.QueryRow(t.Context(), "SELECT owner_witness FROM shelf.spaces WHERE id=$1", space.ID).Scan(&witness); err != nil {
-			t.Fatal(err)
-		}
-		if witness != "owner" {
-			t.Fatalf("owner_witness = %q, want owner", witness)
-		}
+		p.expect("POST", path+"/transfer-ownership", "owner", 422, transferBody(current.Revision, "reader", "1", "stay_owner"))
+		p.expect("PATCH", path+"/members/owner", "reader", 403, memberPatch("1", false, false, false, false, false, true))
 	})
 }
 
@@ -436,4 +407,68 @@ func TestTransferOwnershipConcurrencyAndRollback(t *testing.T) {
 			t.Fatal("invite revocation should have rolled back")
 		}
 	})
+}
+
+func TestDriveTransferRequiresNamedRecipient(t *testing.T) {
+	p := setupPhase4(t)
+	p.profiles("owner", "reader", "admin")
+	space, path := p.createSpace("owner")
+	p.joinReader(path, "owner", "reader")
+	p.joinReader(path, "owner", "admin")
+	p.expect("PATCH", path+"/members/admin", "owner", 200, memberPatch("1", false, true, true, true, true, true))
+	_, err := p.database.Exec(t.Context(), `INSERT INTO shelf.drive_spaces(space_id,owner_id,google_id,folder_id,credential) VALUES($1,'owner','first','folder','fake')`, space.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := p.database.Exec(context.Background(), "DELETE FROM shelf.drive_spaces WHERE space_id=$1", space.ID); err != nil {
+			t.Error(err)
+		}
+	})
+	current := readJSON[spaces.Space](t, p.expect("GET", path, "owner", 200, ""))
+	body := transferBody(current.Revision, "reader", "1", "leave")
+	p.expect("POST", path+"/transfer-ownership", "admin", 403, body)
+	res := readJSON[spaces.TransferResult](t, p.expect("POST", path+"/transfer-ownership", "owner", 200, body))
+	if !res.Pending || res.Successor.Owner {
+		t.Fatal("owner changed before Drive acceptance")
+	}
+	p.expect("POST", path+"/transfer-ownership", "owner", 409, transferBody(current.Revision, "admin", "2", "leave"))
+	var valid bool
+	err = p.database.QueryRow(t.Context(), `SELECT s.owner_witness='owner' AND t.target_id='reader' AND NOT d.suspended
+ FROM shelf.spaces s JOIN shelf.drive_transfers t ON t.space_id=s.id JOIN shelf.drive_spaces d ON d.space_id=s.id WHERE s.id=$1`, space.ID).Scan(&valid)
+	if err != nil || !valid {
+		t.Fatalf("invalid pending state: %v", err)
+	}
+}
+
+func TestSingleOwnerMigrationPreservesAdmins(t *testing.T) {
+	p := setupPhase4(t)
+	ctx := t.Context()
+	p.profiles("creator", "other")
+	space, path := p.createSpace("creator")
+	p.joinReader(path, "creator", "other")
+	migrate := func(direction string) {
+		t.Helper()
+		script, err := migrations.Migrations.ReadFile("migrations/0034_single_owner." + direction + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = p.database.Exec(ctx, string(script)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	migrate("down")
+	if _, err := p.database.Exec(ctx, `UPDATE shelf.members SET is_owner=true,can_add_books=true,can_edit_books=true,
+ can_delete_books=true,can_invite=true,can_track_progress=true WHERE space_id=$1 AND user_id='other'`, space.ID); err != nil {
+		t.Fatal(err)
+	}
+	migrate("up")
+	var valid bool
+	err := p.database.QueryRow(ctx, `SELECT s.owner_witness='creator' AND c.is_owner AND NOT a.is_owner
+ AND a.can_add_books AND a.can_edit_books AND a.can_delete_books AND a.can_invite AND a.can_track_progress
+ FROM shelf.spaces s JOIN shelf.members c ON c.space_id=s.id AND c.user_id='creator'
+ JOIN shelf.members a ON a.space_id=s.id AND a.user_id='other' WHERE s.id=$1`, space.ID).Scan(&valid)
+	if err != nil || !valid {
+		t.Fatalf("invalid owner migration: %v", err)
+	}
 }

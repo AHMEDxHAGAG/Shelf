@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.0
+
+- Reopen a verified Drive PDF in the same signed-in tab without another download. Shelf still checks your access. Up to six PDFs fit in a 96 MiB memory budget.
+- Each space has one owner. The Admin preset lets members manage books and invite others while the owner keeps control over roles and storage.
+- Transfer a Drive-backed space from Members. The recipient accepts, connects their Drive and verifies the copies before ownership changes. The original files remain in the previous owner’s Drive.
+
+### Upgrade notes
+
+Apply `0034_single_owner` before deploying. It retains the recorded owner and converts other owners to admins, preserving their library and invite permissions. Resolve any mismatch between the stored owner and connected Drive first. Finish or cancel pending transfers before rolling back. The down migration does not restore former co-owners.
+
 ## 0.10.0
 
 ### Books and PDFs

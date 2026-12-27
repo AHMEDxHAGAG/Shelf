@@ -238,15 +238,23 @@ func TestGoalsAndRereadsIntegration(t *testing.T) {
 	if _, err := database.Exec(ctx, `UPDATE shelf.books SET deleted_at = NULL, deleted_by = NULL WHERE space_id = $1 AND id = $2`, spaceID, bookID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.Exec(ctx, `
+	swap, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer swap.Rollback(ctx)
+	if _, err := swap.Exec(ctx, `UPDATE shelf.members SET is_owner = false, left_at = now() WHERE space_id = $1 AND user_id = $2`, spaceID, userID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := swap.Exec(ctx, `
 		INSERT INTO shelf.members (space_id, user_id, is_owner, can_add_books, can_edit_books, can_delete_books, can_invite, can_track_progress)
 		VALUES ($1,$2,true,true,true,true,true,true)`, spaceID, otherID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.Exec(ctx, `UPDATE shelf.spaces SET owner_witness = $2 WHERE id = $1`, spaceID, otherID); err != nil {
+	if _, err := swap.Exec(ctx, `UPDATE shelf.spaces SET owner_witness = $2 WHERE id = $1`, spaceID, otherID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.Exec(ctx, `UPDATE shelf.members SET is_owner = false, left_at = now() WHERE space_id = $1 AND user_id = $2`, spaceID, userID); err != nil {
+	if err := swap.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	leftSumRec := doJSON(me, http.MethodGet, "/api/v1/me/reading-goals?year=2026", "")

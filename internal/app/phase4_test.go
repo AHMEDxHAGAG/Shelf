@@ -199,35 +199,27 @@ func TestPhase4OwnerInvariant(t *testing.T) {
 			bobPath := path + "/members/bob"
 			p.expect("PATCH", bobPath, "alice", 422, memberPatch("1", true, true, true, true, false, true))
 			p.expect("PATCH", bobPath, "alice", 422, `{"version":"1","is_owner":false,"flags":{"can_track_progress":true}}`)
-			p.expect("PATCH", bobPath, "alice", 200, memberPatch("1", true, true, true, true, true, true))
+			p.expect("PATCH", bobPath, "alice", 422, memberPatch("1", true, true, true, true, true, true))
+			p.expect("PATCH", bobPath, "alice", 200, memberPatch("1", false, true, true, true, true, true))
 			failure(t, p.expect("DELETE", bobPath+"?version=1", "alice", 409, ""), "stale_version")
-			a, b := func() *httptest.ResponseRecorder {
+			p.expect("POST", path+"/invites", "bob", 201, `{"max_uses":2,"hours":24}`)
+			a := func() *httptest.ResponseRecorder {
 				return p.request("PATCH", path+"/members/alice", "alice", memberPatch("1", false, false, false, false, false, true))
-			}, func() *httptest.ResponseRecorder {
+			}
+			b := func() *httptest.ResponseRecorder {
 				switch operation {
 				case "demote":
-					return p.request("PATCH", bobPath, "bob", memberPatch("2", false, false, false, false, false, true))
+					return p.request("PATCH", path+"/members/alice", "bob", memberPatch("1", false, false, false, false, false, true))
 				case "leave":
-					return p.request("POST", path+"/leave", "bob", "")
+					return p.request("POST", path+"/leave", "alice", "")
 				default:
-					return p.request("DELETE", bobPath+"?version=2", "bob", "")
+					return p.request("DELETE", path+"/members/alice?version=1", "bob", "")
 				}
 			}
-			result := raceRequests(a, b)
-			conflicts, successes := 0, 0
-			for _, out := range result {
-				switch out.Code {
-				case 409:
-					failure(t, out, "last_owner")
-					conflicts++
-				case 200, 204:
-					successes++
-				default:
-					t.Fatalf("unexpected owner race status %d: %s", out.Code, out.Body)
+			for _, out := range raceRequests(a, b) {
+				if out.Code != 403 && !(operation == "leave" && out.Code == 409) {
+					t.Fatalf("unexpected owner change %d %s", out.Code, out.Body)
 				}
-			}
-			if conflicts != 1 || successes != 1 {
-				t.Fatalf("owner race had %d successes and %d conflicts", successes, conflicts)
 			}
 			var count int
 			var witness string
