@@ -1,9 +1,9 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api } from "@/api/client";
+import { ApiError, api } from "@/api/client";
 import { RadioDial, RoomMic } from "@/features/library/AudioControls";
-import { useRoomAudio } from "@/features/library/roomAudio";
+import { attenuation, radioPoint, useRoomAudio } from "@/features/library/roomAudio";
 import { useRoomPresence, type RoomPresenceValue } from "@/features/library/useRoomPresence";
 import { LiveLibraryView } from "@/features/library/LiveLibraryView";
 import { ToastProvider } from "@/ui";
@@ -426,5 +426,621 @@ describe("tab/program switch resilience and speaker-default voice", () => {
     fireEvent.click(screen.getByRole("button",{name:"Loop"}));
     expect(audio.playLoop).toHaveBeenCalledWith("https://example.org/mine.mp3");
     expect(tune).not.toHaveBeenCalled();
+  });
+
+  it("keeps autoplay listeners armed until AudioContext runs and recovers blocked radio without stopping broadcasts", async () => {
+    const state = { current: "suspended" };
+    const ctxListeners = new Set<() => void>();
+    const resume = vi.fn(async () => {});
+    const mediaListeners = new Map<string, Set<(err?: unknown) => void>>();
+    let allowMediaPlay = false;
+    const media = Object.assign(document.createElement("audio"), {
+      play: vi.fn(async () => {
+        if (!allowMediaPlay) {
+          throw Object.assign(new Error("Autoplay blocked"), { name: "NotAllowedError" });
+        }
+      }),
+      pause: vi.fn(),
+      load: vi.fn(),
+      addEventListener: vi.fn((type: string, fn: (err?: unknown) => void) => {
+        let set = mediaListeners.get(type);
+        if (!set) mediaListeners.set(type, (set = new Set()));
+        set.add(fn);
+      }),
+      removeEventListener: vi.fn((type: string, fn: (err?: unknown) => void) => {
+        mediaListeners.get(type)?.delete(fn);
+      }),
+    });
+    vi.stubGlobal("Audio", class { constructor() { return media; } });
+    const node = () => ({
+      connect: vi.fn(() => node()),
+      disconnect: vi.fn(),
+      gain: { value: 0, setTargetAtTime: vi.fn() },
+      frequency: { setTargetAtTime: vi.fn() },
+    });
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        get state() {
+          return state.current;
+        }
+        sampleRate = 48000;
+        currentTime = 0;
+        resume = resume;
+        suspend = vi.fn(async () => {});
+        close = vi.fn(async () => {});
+        addEventListener = vi.fn((type: string, fn: () => void) => {
+          if (type === "statechange") ctxListeners.add(fn);
+        });
+        removeEventListener = vi.fn((type: string, fn: () => void) => {
+          if (type === "statechange") ctxListeners.delete(fn);
+        });
+        createMediaElementSource = node;
+        createMediaStreamDestination = () => ({ stream: { getAudioTracks: () => [{ stop: vi.fn() }] } });
+        createGain = node;
+        createBiquadFilter = node;
+      },
+    );
+    vi.stubGlobal("RTCPeerConnection", class {});
+
+    const command = vi.fn<NonNullable<RoomPresenceValue["command"]>>(async () => true);
+    const presence: RoomPresenceValue = {
+      roster: [],
+      onlineCount: 1,
+      status: "live",
+      voiceLeaseValid: true,
+      hasPose: true,
+      myState: "browsing",
+      manualReading: false,
+      pdfReading: false,
+      serverTime: new Date().toISOString(),
+      radio: { station: "lofi", tuned_at: new Date().toISOString() },
+      startManualReading: vi.fn(),
+      stopManualReading: vi.fn(),
+      setPdfReadingActive: vi.fn(),
+      command,
+      retry: vi.fn(),
+    };
+    const hook = renderHook(() => useRoomAudio(presence, "autoplay-u", "autoplay-s"));
+    try {
+      // Initial mount unlock ran without a user gesture, so state stays suspended.
+      await act(async () => { await Promise.resolve(); });
+      expect(hook.result.current.enabled).toBe(false);
+      expect(media.play).not.toHaveBeenCalled();
+
+      // First gesture resolves while still suspended -> must keep listeners armed.
+      await act(async () => {
+        fireEvent.pointerDown(window);
+        await Promise.resolve();
+      });
+      expect(hook.result.current.enabled).toBe(false);
+
+      // Next gesture actually starts AudioContext, while radio element still hits NotAllowedError.
+      await act(async () => {
+        state.current = "running";
+        fireEvent.pointerDown(window);
+        await Promise.resolve();
+      });
+      expect(media.play).toHaveBeenCalledTimes(1);
+      expect(hook.result.current.enabled).toBe(false);
+      expect(hook.result.current.error).toBe("Tap to enable audio.");
+      expect(hook.result.current.station).toBe("lofi");
+      expect(command).not.toHaveBeenCalled();
+
+      // Subsequent gesture replays the blocked radio element synchronously and clears the prompt.
+      allowMediaPlay = true;
+      await act(async () => {
+        fireEvent.pointerDown(window);
+        await Promise.resolve();
+      });
+      expect(media.play).toHaveBeenCalledTimes(2);
+      expect(hook.result.current.enabled).toBe(true);
+      expect(hook.result.current.error).toBe("");
+
+      // Transient suspension flips enabled=false without tearing down the radio element.
+      await act(async () => {
+        state.current = "interrupted";
+        for (const fn of ctxListeners) fn();
+        await Promise.resolve();
+      });
+      expect(hook.result.current.enabled).toBe(false);
+      expect(media.pause).not.toHaveBeenCalled();
+    } finally {
+      hook.unmount();
+      localStorage.removeItem("shelf.room.audio.autoplay-u.autoplay-s");
+    }
+  });
+
+  it("preserves a live file broadcast when element.play hits NotAllowedError", async () => {
+    const media = Object.assign(document.createElement("audio"), {
+      play: vi.fn(async () => {
+        throw Object.assign(new Error("Autoplay blocked"), { name: "NotAllowedError" });
+      }),
+      pause: vi.fn(),
+      load: vi.fn(),
+    });
+    vi.stubGlobal("Audio", class { constructor() { return media; } });
+    vi.stubGlobal("URL", Object.assign(URL, {
+      createObjectURL: vi.fn(() => "blob:test-audio"),
+      revokeObjectURL: vi.fn(),
+    }));
+    const node = () => ({
+      connect: vi.fn(() => node()),
+      disconnect: vi.fn(),
+      gain: { value: 0, setTargetAtTime: vi.fn() },
+      frequency: { setTargetAtTime: vi.fn() },
+    });
+    vi.stubGlobal("AudioContext", class {
+      state = "running";
+      sampleRate = 48000;
+      currentTime = 0;
+      resume = vi.fn(async () => {});
+      close = vi.fn(async () => {});
+      createMediaElementSource = node;
+      createMediaStreamDestination = () => ({ stream: { getAudioTracks: () => [{ stop: vi.fn() }] } });
+      createGain = node;
+      createBiquadFilter = node;
+    });
+    vi.stubGlobal("RTCPeerConnection", class {});
+
+    const command = vi.fn<NonNullable<RoomPresenceValue["command"]>>(async () => true);
+    const basePresence: RoomPresenceValue = {
+      roster: [],
+      onlineCount: 1,
+      status: "live",
+      voiceLeaseValid: true,
+      hasPose: true,
+      myState: "browsing",
+      manualReading: false,
+      pdfReading: false,
+      serverTime: new Date().toISOString(),
+      startManualReading: vi.fn(),
+      stopManualReading: vi.fn(),
+      setPdfReadingActive: vi.fn(),
+      command,
+      retry: vi.fn(),
+    };
+    const hook = renderHook(
+      ({ radio }: { radio?: RoomPresenceValue["radio"] }) =>
+        useRoomAudio({ ...basePresence, radio }, "host-u", "host-s"),
+      { initialProps: { radio: undefined as RoomPresenceValue["radio"] } },
+    );
+    try {
+      act(() => {
+        hook.result.current.locate(radioPoint);
+      });
+      const hostVoice = hook.result.current.transportId!;
+      hook.rerender({
+        radio: { station: "local", host_user: "host-u", host_voice: hostVoice, tuned_at: new Date().toISOString() },
+      });
+      const file = new File([new Uint8Array([1, 2, 3])], "clip.wav", { type: "audio/wav" });
+      await act(async () => {
+        await hook.result.current.playLoop(file);
+        await Promise.resolve();
+      });
+      expect(hook.result.current.loop).toBe(file);
+      expect(hook.result.current.error).toBe("Tap to enable audio.");
+      expect(command).toHaveBeenCalledTimes(1);
+      expect(command).toHaveBeenCalledWith({ station: "local" });
+    } finally {
+      hook.unmount();
+      localStorage.removeItem("shelf.room.audio.host-u.host-s");
+    }
+  });
+
+  it("orders pose before signaling, ignores chat 429s, skips stripped broadcasts in voice, recovers 409, and guards stale GETs", async () => {
+    vi.useFakeTimers();
+    const channels: Array<{ onmessage?: (event: MessageEvent) => void; postMessage: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }> = [];
+    vi.stubGlobal(
+      "BroadcastChannel",
+      class {
+        onmessage?: (event: MessageEvent) => void;
+        postMessage = vi.fn();
+        close = vi.fn();
+        constructor() {
+          channels.push(this);
+        }
+      },
+    );
+
+    const makeSnap = (members: RoomPresenceValue["roster"]) => ({
+      data: { members, server_time: "2026-12-27T00:00:00Z", lease_ttl_seconds: 45 },
+      response: new Response(null, { status: 200 }),
+    });
+    const rateLimited = (retryAfter: string) =>
+      new ApiError(
+        new Response(null, { status: 429, headers: { "Retry-After": retryAfter } }),
+        { code: "rate_limited", message: "Slow down", request_id: "r1" },
+      );
+    const staleError = () =>
+      new ApiError(
+        new Response(null, { status: 409 }),
+        { code: "stale_version", message: "Session changed", request_id: "r2", details: { current_version: "1" } },
+      );
+
+    const put = vi.spyOn(api, "PUT").mockResolvedValue(makeSnap([]) as never);
+    const del = vi.spyOn(api, "DELETE").mockResolvedValue({ response: new Response(null, { status: 204 }) } as never);
+    const get = vi.spyOn(api, "GET").mockResolvedValue(makeSnap([]) as never);
+    const pose = { x: 4, z: 5, yaw: 0, zone: "desks" as const };
+    const link = { from: "voice_session_0001", to: "peer_voice_00001", id: "offer_id_0000001", type: "offer" as const, sdp: "v=0\r\n" };
+
+    const { result, unmount } = renderHook(() => useRoomPresence({ spaceId: "sp-order", enabled: true }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(result.current.hasPose).toBe(false);
+
+    // Signaling before pose must be rejected locally without hitting the server.
+    let sent = true;
+    await act(async () => {
+      sent = await result.current.command!({ links: { peer: link } });
+    });
+    expect(sent).toBe(false);
+    expect(put).toHaveBeenCalledTimes(1);
+
+    // Share voice before pose, then first pose publishes immediately (no 850ms wait).
+    act(() => {
+      result.current.share!({ voice: "voice_session_0001", mic: true });
+    });
+    expect(put).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      result.current.updatePose!(pose);
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(result.current.hasPose).toBe(true);
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(put.mock.calls[1]?.[1]).toMatchObject({
+      body: { pose: { x: 4, z: 5, voice: "voice_session_0001", mic: true } },
+    });
+
+    // Mismatched link.from is filtered locally without sending a doomed 422.
+    await act(async () => {
+      sent = await result.current.command!({ links: { peer: { ...link, from: "stale_voice_0001" } } });
+    });
+    expect(sent).toBe(false);
+    expect(put).toHaveBeenCalledTimes(2);
+
+    // Chat 429 cooldown must not block subsequent voice signaling PUTs.
+    put.mockRejectedValueOnce(rateLimited("3")).mockResolvedValueOnce(makeSnap([
+      { user_id: "peer", state: "browsing", slot: 1, link },
+    ]) as never);
+    await act(async () => {
+      const ok = await result.current.sendMessage!("hello");
+      expect(ok).toBe(false);
+    });
+    await act(async () => {
+      sent = await result.current.command!({ links: { peer: link } });
+    });
+    expect(sent).toBe(true);
+    expect(result.current.roster[0]?.link).toEqual(link);
+
+    // Link-stripped BroadcastChannel snapshots are ignored while voice is active.
+    act(() => {
+      channels[0]?.onmessage?.({
+        data: {
+          type: "snapshot",
+          sender: "other-tab",
+          snapshot: { server_time: "2026-12-27T00:00:01Z", lease_ttl_seconds: 45, members: [{ user_id: "peer", state: "browsing", slot: 1 }] },
+          at: Date.now(),
+        },
+      } as MessageEvent);
+    });
+    expect(result.current.roster[0]?.link).toEqual(link);
+
+    // A 409 stale_version rotates cleanly to a fresh session ID.
+    const oldSession = (put.mock.calls[0]?.[1] as unknown as { params: { path: { sessionId: string } } }).params.path.sessionId;
+    put.mockRejectedValueOnce(staleError()).mockResolvedValueOnce(makeSnap([]) as never);
+    await act(async () => {
+      await result.current.command!({ links: { peer: link } });
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    const newSession = (put.mock.calls.at(-1)?.[1] as unknown as { params: { path: { sessionId: string } } }).params.path.sessionId;
+    expect(newSession).not.toBe(oldSession);
+
+    // A GET started before an accepted PUT is discarded; one started before a failed PUT is accepted.
+    let resolveStaleGet!: (v: unknown) => void;
+    get.mockImplementationOnce(() => new Promise((r) => { resolveStaleGet = r; }) as never);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2200); });
+    put.mockResolvedValueOnce(makeSnap([{ user_id: "fresh", state: "browsing", slot: 2 }]) as never);
+    await act(async () => { await result.current.command!({ links: { peer: link } }); });
+    await act(async () => { resolveStaleGet(makeSnap([{ user_id: "stale", state: "browsing", slot: 3 }])); });
+    expect(result.current.roster.map((m) => m.user_id)).toEqual(["fresh"]);
+
+    unmount();
+    expect(del).toHaveBeenCalled();
+  });
+
+  it("gates offers on hasPose, stands down on multi-tab takeover, backs off retries, isolates batch failures, and keeps space prefs separate", async () => {
+    vi.useFakeTimers();
+    const createdPcs: FakePC[] = [];
+    class FakePC {
+      connectionState = "new";
+      iceConnectionState = "new";
+      signalingState = "stable";
+      iceGatheringState = "complete";
+      localDescription: { sdp: string } | null = null;
+      ontrack: ((e: unknown) => void) | null = null;
+      onconnectionstatechange: (() => void) | null = null;
+      oniceconnectionstatechange: (() => void) | null = null;
+      setRemoteDescription = vi.fn(async () => { this.signalingState = "have-remote-offer"; });
+      setLocalDescription = vi.fn(async () => {
+        this.signalingState = this.signalingState === "have-remote-offer" ? "stable" : "have-local-offer";
+        this.localDescription = { sdp: "v=0\r\nfake-sdp" };
+      });
+      addTransceiver = vi.fn(() => ({ direction: "sendrecv", sender: { replaceTrack: vi.fn(async () => {}) } }));
+      getTransceivers = vi.fn(() => [
+        { direction: "sendrecv", sender: { replaceTrack: vi.fn(async () => {}) } },
+        { direction: "sendrecv", sender: { replaceTrack: vi.fn(async () => {}) } },
+      ]);
+      addEventListener = vi.fn();
+      removeEventListener = vi.fn();
+      close = vi.fn(() => { this.signalingState = "closed"; });
+      constructor() { createdPcs.push(this); }
+    }
+    vi.stubGlobal("RTCPeerConnection", FakePC);
+    vi.stubGlobal("MediaStream", class { constructor(public tracks: unknown[]) {} });
+    vi.stubGlobal("Audio", class {
+      autoplay = false;
+      muted = false;
+      paused = false;
+      srcObject: unknown = null;
+      setAttribute = vi.fn();
+      play = vi.fn(async () => {});
+      pause = vi.fn();
+    });
+    const gainCalls: Array<unknown[]> = [];
+    const node = () => ({
+      connect: vi.fn(() => node()),
+      disconnect: vi.fn(),
+      gain: { value: 0, setTargetAtTime: (...args: unknown[]) => gainCalls.push(args) },
+      frequency: { setTargetAtTime: vi.fn() },
+    });
+    vi.stubGlobal("AudioContext", class {
+      state = "running";
+      sampleRate = 48000;
+      currentTime = 0;
+      resume = vi.fn(async () => {});
+      close = vi.fn(async () => {});
+      createMediaStreamSource = node;
+      createGain = node;
+      createBiquadFilter = node;
+    });
+
+    // Save distinct preferences for space A and space B and corrupt levels on space B.
+    localStorage.setItem("shelf.room.audio.me.space-a", JSON.stringify({ volume: 0.2, voices: 0.5 }));
+    localStorage.setItem("shelf.room.audio.me.space-b", JSON.stringify({ volume: 0.8, voices: 0.9, levels: "broken" }));
+
+    const command = vi.fn<NonNullable<RoomPresenceValue["command"]>>(async () => true);
+    const makePresence = (overrides: Partial<RoomPresenceValue>): RoomPresenceValue => ({
+      roster: [],
+      onlineCount: 1,
+      status: "live",
+      voiceLeaseValid: true,
+      hasPose: false,
+      myState: "browsing",
+      manualReading: false,
+      pdfReading: false,
+      serverTime: null,
+      startManualReading: vi.fn(),
+      stopManualReading: vi.fn(),
+      setPdfReadingActive: vi.fn(),
+      command,
+      retry: vi.fn(),
+      ...overrides,
+    });
+
+    const hook = renderHook(
+      ({ presence, space }: { presence: RoomPresenceValue; space: string }) =>
+        useRoomAudio(presence, "me", space),
+      {
+        initialProps: {
+          space: "space-a",
+          presence: makePresence({
+            hasPose: false,
+            roster: [{ user_id: "z-peer", state: "browsing", slot: 1, pose: { x: 4, z: 5, yaw: 0, zone: "desks", voice: "peer_voice_00001", mic: true } }],
+          }),
+        },
+      },
+    );
+    try {
+      // No RTCPeerConnection created while hasPose is false.
+      expect(createdPcs).toHaveLength(0);
+
+      // Switching space prop without unmount preserves space-b's saved prefs and handles corrupted levels.
+      hook.rerender({
+        space: "space-b",
+        presence: makePresence({ hasPose: true, roster: [] }),
+      });
+      expect(hook.result.current.volume).toBe(0.8);
+      expect(hook.result.current.voices).toBe(0.9);
+      expect(hook.result.current.levels.size).toBe(0);
+      expect(JSON.parse(localStorage.getItem("shelf.room.audio.me.space-a")!).volume).toBe(0.2);
+
+      // Multi-tab takeover: if self entry advertises a different voice ID, stand down cleanly.
+      const myVoice = hook.result.current.transportId!;
+      hook.rerender({
+        space: "space-b",
+        presence: makePresence({
+          hasPose: true,
+          roster: [
+            { user_id: "me", state: "browsing", slot: 0, pose: { x: 4, z: 5, yaw: 0, zone: "desks", voice: "other_tab_voice1" } },
+            { user_id: "z-peer", state: "browsing", slot: 1, pose: { x: 4, z: 5, yaw: 0, zone: "desks", voice: "peer_voice_00001", mic: true } },
+          ],
+        }),
+      });
+      expect(createdPcs).toHaveLength(0);
+      expect(hook.result.current.error).toMatch(/another tab or device/i);
+
+      // Once our tab owns voice, connect and verify retry backoff on failure.
+      hook.rerender({
+        space: "space-b",
+        presence: makePresence({
+          hasPose: true,
+          roster: [
+            { user_id: "me", state: "browsing", slot: 0, pose: { x: 4, z: 5, yaw: 0, zone: "desks", voice: myVoice } },
+            { user_id: "z-peer", state: "browsing", slot: 1, pose: { x: 4, z: 5, yaw: 0, zone: "desks", voice: "peer_voice_00001", mic: true } },
+          ],
+        }),
+      });
+      expect(createdPcs).toHaveLength(1);
+      const firstPc = createdPcs[0]!;
+
+      // Incoming remote track immediately applies spatial mix before waiting 100ms.
+      act(() => {
+        hook.result.current.locate({ x: 4, z: 5, yaw: 0, zone: "desks" });
+        firstPc.ontrack?.({ track: {}, transceiver: firstPc.getTransceivers()[0] });
+      });
+      expect(gainCalls.length).toBeGreaterThan(0);
+
+      // Simulate connection failure -> backs off 2s before retrying even when roster updates.
+      act(() => {
+        firstPc.connectionState = "failed";
+        firstPc.onconnectionstatechange?.();
+      });
+      expect(hook.result.current.error).toMatch(/connection failed/i);
+      hook.rerender({
+        space: "space-b",
+        presence: makePresence({
+          hasPose: true,
+          roster: [
+            { user_id: "me", state: "browsing", slot: 0, pose: { x: 4, z: 5, yaw: 0, zone: "desks", voice: myVoice } },
+            { user_id: "z-peer", state: "browsing", slot: 1, pose: { x: 4, z: 5, yaw: 0, zone: "desks", voice: "peer_voice_00001", mic: true } },
+          ],
+        }),
+      });
+      expect(createdPcs).toHaveLength(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(2050); });
+      expect(createdPcs).toHaveLength(2);
+
+      // Brief disconnection on an established call does not tear it down immediately.
+      const secondPc = createdPcs[1]!;
+      act(() => {
+        secondPc.connectionState = "connected";
+        secondPc.onconnectionstatechange?.();
+      });
+      act(() => {
+        secondPc.connectionState = "disconnected";
+        secondPc.onconnectionstatechange?.();
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(secondPc.close).not.toHaveBeenCalled();
+      act(() => {
+        secondPc.connectionState = "connected";
+        secondPc.onconnectionstatechange?.();
+      });
+      expect(secondPc.close).not.toHaveBeenCalled();
+
+      // Multi-peer signaling batch failure splits into single-item attempts so healthy peer still succeeds.
+      command.mockReset();
+      command.mockResolvedValueOnce(false).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      hook.rerender({
+        space: "space-b",
+        presence: makePresence({
+          hasPose: true,
+          roster: [
+            { user_id: "me", state: "browsing", slot: 0, pose: { x: 4, z: 5, yaw: 0, zone: "desks", voice: myVoice } },
+            { user_id: "z-peer-a", state: "browsing", slot: 1, pose: { x: 4, z: 5, yaw: 0, zone: "desks", voice: "peer_voice_00002", mic: true } },
+            { user_id: "z-peer-b", state: "browsing", slot: 2, pose: { x: 4, z: 5, yaw: 0, zone: "desks", voice: "peer_voice_00003", mic: true } },
+          ],
+        }),
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      expect(Object.keys(command.mock.calls[0]?.[0]?.links ?? {})).toHaveLength(2);
+      expect(Object.keys(command.mock.calls[1]?.[0]?.links ?? {})).toHaveLength(1);
+
+      expect(attenuation(NaN)).toBe(0);
+      expect(attenuation(Infinity)).toBe(0);
+    } finally {
+      hook.unmount();
+      localStorage.removeItem("shelf.room.audio.me.space-a");
+      localStorage.removeItem("shelf.room.audio.me.space-b");
+    }
+  });
+
+  it("ignores repeated stale failed offers on the callee until the caller sends a new offer id", async () => {
+    vi.useFakeTimers();
+    const createdPcs: FakePC[] = [];
+    class FakePC {
+      connectionState = "new";
+      iceConnectionState = "new";
+      signalingState = "stable";
+      iceGatheringState = "complete";
+      localDescription: { sdp: string } | null = null;
+      ontrack: ((e: unknown) => void) | null = null;
+      onconnectionstatechange: (() => void) | null = null;
+      oniceconnectionstatechange: (() => void) | null = null;
+      setRemoteDescription = vi.fn(async () => { this.signalingState = "have-remote-offer"; });
+      setLocalDescription = vi.fn(async () => {
+        this.signalingState = "stable";
+        this.localDescription = { sdp: "v=0\r\nanswer" };
+      });
+      addTransceiver = vi.fn();
+      getTransceivers = vi.fn(() => [
+        { direction: "sendrecv", sender: { replaceTrack: vi.fn(async () => {}) } },
+        { direction: "sendrecv", sender: { replaceTrack: vi.fn(async () => {}) } },
+      ]);
+      addEventListener = vi.fn();
+      removeEventListener = vi.fn();
+      close = vi.fn(() => { this.signalingState = "closed"; });
+      constructor() { createdPcs.push(this); }
+    }
+    vi.stubGlobal("RTCPeerConnection", FakePC);
+    vi.stubGlobal("AudioContext", class {
+      state = "running";
+      sampleRate = 48000;
+      currentTime = 0;
+      resume = vi.fn(async () => {});
+      close = vi.fn(async () => {});
+    });
+
+    const command = vi.fn<NonNullable<RoomPresenceValue["command"]>>(async () => true);
+    const makePresence = (roster: RoomPresenceValue["roster"]): RoomPresenceValue => ({
+      roster,
+      onlineCount: roster.length,
+      status: "live",
+      voiceLeaseValid: true,
+      hasPose: true,
+      myState: "browsing",
+      manualReading: false,
+      pdfReading: false,
+      serverTime: null,
+      startManualReading: vi.fn(),
+      stopManualReading: vi.fn(),
+      setPdfReadingActive: vi.fn(),
+      command,
+      retry: vi.fn(),
+    });
+    const hook = renderHook(
+      ({ roster }: { roster: RoomPresenceValue["roster"] }) =>
+        useRoomAudio(makePresence(roster), "z-callee", "stale-offer-space"),
+      { initialProps: { roster: [] as RoomPresenceValue["roster"] } },
+    );
+    try {
+      const myVoice = hook.result.current.transportId!;
+      const callerEntry = (offerId: string) => [
+        {
+          user_id: "a-caller",
+          state: "browsing" as const,
+          slot: 0,
+          pose: { x: 4, z: 5, yaw: 0, zone: "desks" as const, voice: "caller_voice_001", mic: true },
+          link: { from: "caller_voice_001", to: myVoice, id: offerId, type: "offer" as const, sdp: "v=0\r\noffer" },
+        },
+      ];
+      hook.rerender({ roster: callerEntry("offer_id_0000001") });
+      expect(createdPcs).toHaveLength(1);
+      act(() => {
+        createdPcs[0]!.connectionState = "failed";
+        createdPcs[0]!.onconnectionstatechange?.();
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      hook.rerender({ roster: callerEntry("offer_id_0000001") });
+      expect(createdPcs).toHaveLength(1);
+
+      // Fresh offer ID immediately resets backoff and connects.
+      hook.rerender({ roster: callerEntry("offer_id_0000002") });
+      expect(createdPcs).toHaveLength(2);
+    } finally {
+      hook.unmount();
+      localStorage.removeItem("shelf.room.audio.z-callee.stale-offer-space");
+    }
   });
 });

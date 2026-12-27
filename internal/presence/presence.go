@@ -130,25 +130,56 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 	if err := q.QueryRow(ctx, `SELECT now(), (SELECT jsonb_build_object('station',CASE WHEN station IN ('quiet','lofi') THEN station ELSE 'off' END,'tuned_at',tuned_at,'host_user',host_user,'host_voice',host_voice) FROM shelf.room_radio WHERE space_id=$1)`, spaceID).Scan(&serverNow, &radio); err != nil {
 		return Snapshot{}, err
 	}
-	rows, err := q.Query(ctx, `WITH active AS (
+	rows, err := q.Query(ctx, `WITH radio_info AS (
+		SELECT host_user, host_voice
+		FROM shelf.room_radio
+		WHERE space_id=$1
+	),
+	active AS (
 		SELECT m.user_id, m.room_slot, l.state, l.pose,
-            CASE WHEN (l.connections->$2::text->>'sent')::timestamptz > now()-interval '25 seconds'
-              THEN l.connections->$2::text->'link' END AS private_link,
+			bool_or(l.state='reading') OVER by_user AS effective_reading,
 			first_value(l.message) OVER bubble AS message,
 			first_value(l.message_at) OVER bubble AS sent,
+			first_value(l.pose) OVER voice_pick AS voice_pose,
+			first_value(
+				CASE WHEN (l.connections->$2::text->>'sent')::timestamptz > now()-interval '25 seconds'
+					AND l.connections->$2::text->'link'->>'from' = l.pose->>'voice'
+					THEN l.connections->$2::text->'link' END
+			) OVER voice_pick AS voice_link,
 			row_number() OVER (
 				PARTITION BY m.user_id
 				ORDER BY (l.state='reading') DESC, l.updated_at DESC, l.session_id
 			) AS priority
 		FROM shelf.presence_leases l
 		JOIN shelf.members m ON m.space_id=l.space_id AND m.user_id=l.user_id
+		LEFT JOIN radio_info r ON r.host_user=l.user_id AND r.host_voice IS NOT NULL AND r.host_voice<>''
 		WHERE l.space_id=$1 AND m.left_at IS NULL
 			AND l.membership_joined_at=m.joined_at AND l.expires_at>now()
-		WINDOW bubble AS (PARTITION BY m.user_id ORDER BY l.message_at DESC NULLS LAST)
+		WINDOW
+			by_user AS (PARTITION BY m.user_id),
+			bubble AS (PARTITION BY m.user_id ORDER BY l.message_at DESC NULLS LAST),
+			voice_pick AS (
+				PARTITION BY m.user_id
+				ORDER BY
+					(r.host_voice IS NOT NULL AND l.pose->>'voice'=r.host_voice) DESC,
+					(COALESCE(l.pose->>'mic', 'false')='true') DESC,
+					(COALESCE(l.pose->>'voice', '')<>'') DESC,
+					l.session_id ASC
+			)
 	)
-	SELECT user_id, state, room_slot, pose, private_link,
-		CASE WHEN state='browsing' AND sent>now()-interval '10 seconds' THEN message END,
-		CASE WHEN state='browsing' AND sent>now()-interval '10 seconds' AND message IS NOT NULL
+	SELECT user_id,
+		CASE WHEN effective_reading THEN 'reading' ELSE 'browsing' END,
+		room_slot,
+		CASE
+			WHEN pose IS NULL OR jsonb_typeof(pose)<>'object' THEN voice_pose
+			WHEN COALESCE(voice_pose->>'voice', '')='' THEN pose - 'voice' - 'mic'
+			WHEN COALESCE(voice_pose->>'mic', 'false')='true'
+				THEN (pose - 'voice' - 'mic') || jsonb_build_object('voice', voice_pose->'voice', 'mic', true)
+			ELSE (pose - 'voice' - 'mic') || jsonb_build_object('voice', voice_pose->'voice')
+		END,
+		voice_link,
+		CASE WHEN NOT effective_reading AND sent>now()-interval '10 seconds' THEN message END,
+		CASE WHEN NOT effective_reading AND sent>now()-interval '10 seconds' AND message IS NOT NULL
 			THEN sent+interval '10 seconds' END
 	FROM active WHERE priority=1
 	ORDER BY room_slot NULLS LAST, user_id`, spaceID, viewer)
@@ -397,6 +428,7 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 					SELECT session_id FROM shelf.presence_leases
 					WHERE space_id = $1 AND user_id = $2 AND expires_at > now()
 					ORDER BY COALESCE(message_at > now() - interval '3 seconds', false) DESC,
+						(COALESCE(pose->>'mic', 'false') = 'true') DESC,
 						updated_at DESC, session_id DESC
 					OFFSET $3
 				)`, spaceID, sub, maxSessionsPerUser); err != nil {
