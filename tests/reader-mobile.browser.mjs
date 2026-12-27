@@ -67,6 +67,7 @@ test("2D PDF and saved ink remain aligned at page fit and 2× zoom", { timeout: 
     for (const zoom of [1, 2]) {
       assert.deepEqual(result[zoom].page, [255, 0, 0, 255]);
       assert.deepEqual(result[zoom].ink, [0, 0, 255, 255]);
+      assert.ok(result.taps[1] > result.taps[0]);
       assert.equal(result[zoom].width, result[zoom].inkWidth);
     }
     assert.ok(result[1].width > 0 && result[1].width <= 360);

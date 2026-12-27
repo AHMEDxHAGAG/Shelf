@@ -1,3 +1,4 @@
+import { finishDot, inkContact } from "./inkContact";
 import { renderPageCanvas } from "./pageScale";
 import * as THREE from "three";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
@@ -370,7 +371,7 @@ export class FolioBookView {
   private toolWidth?: number;
   private inkColor: string = TOOL_DEFAULTS.pen.color;
   private inkLayers = new Map<number, InkLayerRecord>();
-  private liveStroke: { page: number; stroke: PDFAnnotationStroke } | null = null;
+  private liveStroke: { contact: ReturnType<typeof inkContact>; page: number; stroke: PDFAnnotationStroke } | null = null;
   private lastErasedId: string | null = null;
 
   private pointerState: {
@@ -1116,6 +1117,7 @@ export class FolioBookView {
       // Resolve the old gesture before changing its coordinate system.
       if (this.pointerState?.mode === "turn-drag") this.releaseDrag(true);
       this.pointerState = null;
+      this.liveStroke?.contact.stop();
       this.liveStroke = null;
       this.finishFlights(true);
       this.hover.target = 0;
@@ -1709,7 +1711,7 @@ export class FolioBookView {
     if (this.disposed) return;
     const touch = this.pointers.get(e.pointerId);
     if (touch) {
-      const other = [...this.pointers.values()].find(p => p !== touch);
+      const other = this.pinching && [...this.pointers.values()].find(p => p !== touch);
       if (this.pinching && other && this.pointers.size === 2) {
         const before = Math.hypot(touch.x - other.x, touch.y - other.y);
         const after = Math.hypot(e.clientX - other.x, e.clientY - other.y);
@@ -1740,17 +1742,21 @@ export class FolioBookView {
       st.lastT = now;
 
       if (st.mode === "ink" && this.liveStroke && st.inkLeaf && st.inkPage != null) {
+        this.liveStroke.contact.update(e);
         const events = typeof e.getCoalescedEvents === "function" ? e.getCoalescedEvents() : [];
         const samples = events.length > 0 ? events : [e];
         let added = false;
-        for (const ev of samples) {
+        // Bound triangle intersections per event, always including the newest point.
+        const count = Math.min(samples.length, this.constrained ? 2 : 6);
+        for (let i = 1; i <= count; i++) {
+          const ev = samples[Math.ceil(i * samples.length / count) - 1]!;
           const hit = this.hitPage(ev.clientX, ev.clientY, st.inkLeaf);
           if (!hit || hit.leaf !== st.inkLeaf || hit.front !== st.inkFront || hit.page !== st.inkPage) {
             continue;
           }
           const pts = this.liveStroke.stroke.points;
           const prev = pts[pts.length - 1];
-          if (!prev || Math.hypot(hit.u - prev[0]!, hit.v - prev[1]!) >= 0.0012) {
+          if (!prev || Math.hypot(hit.u - prev[0]!, hit.v - prev[1]!) >= 0.00025) {
             pts.push([hit.u, hit.v]);
             // Bound live memory even with coalesced pointer samples. Compact in
             // batches so long strokes continue to the pointer, without repeatedly
@@ -1859,6 +1865,7 @@ export class FolioBookView {
   private onPointerDown = (e: PointerEvent) => {
     if (this.disposed || !this.canTurn()) return;
 
+    if (this.pointerState?.mode === "ink" && !this.pointers.size && e.pointerType === "touch") return;
     if (e.pointerType === "touch") {
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, t: performance.now() });
       try { this.renderer.domElement.setPointerCapture(e.pointerId); } catch { /* Synthetic touch */ }
@@ -1866,6 +1873,7 @@ export class FolioBookView {
         if (this.pointerState?.mode === "turn-drag") this.releaseDrag(true);
         if (this.pointerState?.mode === "erase") this.finishEraseGesture(true);
         if (this.liveStroke) this.markInkDirty(this.liveStroke.page);
+        this.liveStroke?.contact.stop();
         this.liveStroke = null;
         this.pointerState = null;
         this.pinching = true;
@@ -1941,7 +1949,8 @@ export class FolioBookView {
             opacity: defaults.opacity,
             points: [[hit.u, hit.v]],
           };
-          this.liveStroke = { page: hit.page, stroke };
+          this.liveStroke = { page: hit.page, stroke,
+            contact: inkContact(stroke, e, () => this.markInkDirty(hit.page)) };
           this.markInkDirty(hit.page);
           this.pointerState = {
             pointerId: e.pointerId,
@@ -2035,6 +2044,8 @@ export class FolioBookView {
     }
     if (this.disposed || !this.pointerState || e.pointerId !== this.pointerState.pointerId) return;
     const st = this.pointerState;
+    if (st.mode === "ink" && e.type === "pointerup" &&
+        (e.clientX !== st.lastX || e.clientY !== st.lastY)) this.onPointerMove(e);
     this.pointerState = null;
     try {
       this.renderer.domElement.releasePointerCapture(e.pointerId);
@@ -2043,9 +2054,11 @@ export class FolioBookView {
     }
     if (st.mode === "ink") {
       const live = this.liveStroke;
+      this.liveStroke?.contact.stop();
       this.liveStroke = null;
       if (live) {
-        if (e.type !== "pointercancel" && live.stroke.points.length >= 2) {
+        if (e.type === "pointerup") {
+          finishDot(live.stroke);
           this.onCommitStroke?.(live.page, {
             ...live.stroke,
             points: boundStrokePoints(live.stroke.points),
@@ -2080,6 +2093,10 @@ export class FolioBookView {
       this.turnBy(st.dir);
     }
     this.invalidate(6);
+  };
+
+  private onContextMenu = (e: MouseEvent) => {
+    if (this.tool !== "read") e.preventDefault();
   };
 
   private onDoubleClick = (e: MouseEvent) => {
@@ -2148,6 +2165,7 @@ export class FolioBookView {
     el.addEventListener("pointerup", this.onPointerUp);
     el.addEventListener("pointercancel", this.onPointerUp);
     el.addEventListener("pointerleave", this.onPointerLeave);
+    el.addEventListener("contextmenu", this.onContextMenu);
     el.addEventListener("dblclick", this.onDoubleClick);
     el.addEventListener("wheel", this.onWheel, { passive: false });
     window.addEventListener("resize", this.onWindowResize);
@@ -2160,6 +2178,7 @@ export class FolioBookView {
     el.removeEventListener("pointerup", this.onPointerUp);
     el.removeEventListener("pointercancel", this.onPointerUp);
     el.removeEventListener("pointerleave", this.onPointerLeave);
+    el.removeEventListener("contextmenu", this.onContextMenu);
     el.removeEventListener("dblclick", this.onDoubleClick);
     el.removeEventListener("wheel", this.onWheel);
     window.removeEventListener("resize", this.onWindowResize);
@@ -2300,6 +2319,7 @@ export class FolioBookView {
   }
 
   dispose() {
+    this.liveStroke?.contact.stop();
     if (this.disposed) return;
     this.disposed = true;
     this.active = false;

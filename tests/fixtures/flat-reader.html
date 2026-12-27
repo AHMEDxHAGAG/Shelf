@@ -20,14 +20,24 @@
     const task = pdfjsLib.getDocument({ data: await source.save() });
     const doc = await task.promise;
     const strokes = [{ id: "test", tool: "pen", color: "#0000ff", opacity: 1, width: 0.01, points: [[0, 0.5], [1, 0.5]] }];
+    result.taps = [];
     for (const zoom of [1, 2]) {
       await new Promise((resolve, reject) => {
-        root.render(createElement(FlatPdfPage, { doc, page: 1, zoom, strokes, tool: "read",
+        root.render(createElement(FlatPdfPage, { doc, page: 1, zoom, strokes, tool: "pen", color: "#000000", toolWidth: 0.004,
+          onCommitStroke: (_, stroke) => result.taps.push(stroke.width),
           onError: message => message ? reject(new Error(message)) : resolve() }));
       });
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const page = document.querySelector("canvas");
       const ink = document.querySelector('canvas[aria-label="PDF page 1"]');
+      const rect = ink.getBoundingClientRect();
+      const tap = type => ink.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, pointerId: 2, pointerType: "touch", button: 0,
+        clientX: rect.left + 25, clientY: rect.top + 25,
+      }));
+      tap("pointerdown");
+      if (zoom === 2) await new Promise(resolve => setTimeout(resolve, 400));
+      tap("pointerup");
       const center = canvas => [...canvas.getContext("2d").getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data];
       result[zoom] = { page: center(page), ink: center(ink), width: page.clientWidth, inkWidth: ink.clientWidth };
     }

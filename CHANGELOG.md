@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0
+
+- Save each reader’s PDF page and show shared positions in book details and Bookmarks. Apply migration `0029_pdf_positions` before deployment.
+- Fit landscape pages on first open, keep quick touch marks and use pressure or a hold to adjust ink weight. No new dependencies.
+
 ## 0.6.0
 
 - Switch between flat 2D pages and the 3D book. Adjust zoom and navigate from the side controls, or select another book without leaving your seat.

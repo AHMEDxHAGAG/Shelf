@@ -1,3 +1,4 @@
+import { finishDot, inkContact } from "./inkContact";
 import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { PDFAnnotationStroke } from "./api";
@@ -22,7 +23,7 @@ interface Props {
   onError(message: string | null): void;
 }
 
-type Gesture = { pointer: number; stroke?: PDFAnnotationStroke; erased: Set<string> };
+type Gesture = { contact?: ReturnType<typeof inkContact>; pointer: number; stroke?: PDFAnnotationStroke; erased: Set<string> };
 
 export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, strokes, tool, color, toolWidth, onCommitStroke, onEraseStrokes, onError }: Props) {
   const host = useRef<HTMLDivElement>(null);
@@ -135,17 +136,29 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, s
   }, [raster, strokes]);
 
   // A separate live layer keeps drawing cost independent of saved stroke count.
+  // Only clear the previous mark's bounds, even on a zoomed multi-megapixel page.
+  const bounds = useRef({ left: 1, top: 1, right: 0, bottom: 0 });
   function paintPreview(stroke?: PDFAnnotationStroke) {
     const el = preview.current!;
     const ctx = el.getContext("2d");
     if (!ctx) return;
-    ctx.clearRect(0, 0, el.width, el.height);
+    const b = bounds.current;
+    const pad = Math.ceil(Math.max(el.width, el.height) * Math.min(0.08, toolWidth * 2.5)) + 2;
+    ctx.clearRect(Math.floor(b.left * el.width) - pad, Math.floor(b.top * el.height) - pad,
+      Math.ceil((b.right - b.left) * el.width) + 2 * pad,
+      Math.ceil((b.bottom - b.top) * el.height) + 2 * pad);
     if (stroke) renderStrokesOnCanvas(ctx, el.width, el.height, [stroke]);
   }
 
   // Pointer samples can arrive much faster than the display refresh rate.
   const pendingPaint = useRef(0);
-  useLayoutEffect(() => () => cancelAnimationFrame(pendingPaint.current), []);
+  useLayoutEffect(() => () => {
+    gesture.current?.contact?.stop();
+    if (gesture.current?.stroke && preview.current) paintPreview();
+    gesture.current = null;
+    cancelAnimationFrame(pendingPaint.current);
+    pendingPaint.current = 0;
+  }, [page, tool]);
   function queuePaint(active: Gesture) {
     if (pendingPaint.current) return;
     pendingPaint.current = requestAnimationFrame(() => {
@@ -164,9 +177,15 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, s
     const y = (e.clientY - rect.top) / rect.height;
     if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return;
     if (active.stroke) {
+      active.contact?.update(e);
       const points = active.stroke.points;
       const last = points.at(-1);
-      if (last && Math.hypot(x - last[0]!, y - last[1]!) < 0.0012) return;
+      if (last && Math.hypot(x - last[0]!, y - last[1]!) < 0.00025) return;
+      const b = bounds.current;
+      b.left = Math.min(b.left, x);
+      b.top = Math.min(b.top, y);
+      b.right = Math.max(b.right, x);
+      b.bottom = Math.max(b.bottom, y);
       points.push([x, y]);
       if (points.length >= MAX_STROKE_POINTS * 2) active.stroke.points = boundStrokePoints(points);
       queuePaint(active);
@@ -180,20 +199,27 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, s
 
   function begin(e: PointerEvent<HTMLCanvasElement>) {
     if (tool === "read" || gesture.current || e.button !== 0) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* Contact already ended. */ }
+    bounds.current = { left: 1, top: 1, right: 0, bottom: 0 };
     gesture.current = { pointer: e.pointerId, erased: new Set(),
       stroke: tool === "eraser" ? undefined : { ...TOOL_DEFAULTS[tool], width: toolWidth, color, tool, id: generateStrokeId(), points: [] } };
+    const active = gesture.current;
+    if (active.stroke) active.contact = inkContact(active.stroke, e, () => queuePaint(active));
     sample(e);
   }
 
   function finish(e: PointerEvent<HTMLCanvasElement>) {
     const active = gesture.current;
     if (!active || active.pointer !== e.pointerId) return;
+    if (e.type === "pointerup" && active.stroke) sample(e);
+    active.contact?.stop();
     cancelAnimationFrame(pendingPaint.current);
     pendingPaint.current = 0;
     gesture.current = null;
     if (e.type === "pointerup") {
       const { stroke, erased } = active;
+      if (stroke) finishDot(stroke);
       if (stroke && stroke.points.length >= 2) onCommitStroke(page, { ...stroke, points: boundStrokePoints(stroke.points) });
       if (erased.size) onEraseStrokes(new Map([[page, erased]]));
     }
@@ -211,7 +237,7 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, s
             className="pointer-events-none absolute inset-0 z-10 h-full w-full mix-blend-multiply" />}
           {raster && <canvas ref={ink} width={raster.width} height={raster.height} aria-label={`PDF page ${page}`}
             className={`absolute inset-0 h-full w-full mix-blend-multiply ${tool === "read" ? "" : "touch-none cursor-crosshair"}`}
-            onPointerDown={begin} onPointerMove={sample} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish} />}
+            onContextMenu={e => { if (tool !== "read") e.preventDefault(); }} onPointerDown={begin} onPointerMove={sample} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish} />}
         </div>
       </div>
     </div>

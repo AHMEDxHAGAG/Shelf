@@ -48,6 +48,12 @@
       mouse("pointermove", inside);
       mouse("pointerup", inside);
     }
+    view.setTool("pen", "#15803d", 0.004);
+    for (const pressure of [0.2, 0.8]) {
+      mouse("pointerdown", { ...inside, pointerType: "touch", pressure });
+      mouse("pointerup", { ...inside, pointerType: "touch" });
+    }
+    result.taps = result.strokes.splice(3);
   } catch (error) {
     result.error = String(error);
   } finally {
