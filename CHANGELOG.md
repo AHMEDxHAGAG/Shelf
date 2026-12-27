@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+- Switch between flat 2D pages and the 3D book. Adjust zoom and navigate from the side controls, or select another book without leaving your seat.
+- Adjust each drawing tool separately. Highlights stay translucent across colors and PDF exports. Drawing near corners no longer turns pages.
+- Mix radio, voices and individual readers from the book. Reader audio keeps a consistent tone while people move around the library.
+- Reuse recently viewed 2D pages and adapt 3D detail during motion on slower devices. No database migration or new dependencies are required.
+
 ## 0.5.0
 
 - Attach a private PDF when adding a book. Navigate one page at a time when zoomed and switch between 2× and a full spread on mobile.

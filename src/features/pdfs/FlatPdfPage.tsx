@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { PDFAnnotationStroke } from "./api";
 import {
@@ -6,10 +6,11 @@ import {
   renderStrokesOnCanvas, TOOL_DEFAULTS, type AnnotationTool,
 } from "./annotations";
 import { sampleBookMetrics } from "./folioAnalysis";
-import { renderPageCanvas } from "./pageScale";
+import { computeCappedScale, MAX_CANVAS_PIXELS, renderPageCanvas } from "./pageScale";
 
 interface Props {
   doc: PDFDocumentProxy;
+  cache?: Map<number, HTMLCanvasElement>;
   page: number;
   zoom: number;
   strokes?: PDFAnnotationStroke[];
@@ -23,7 +24,7 @@ interface Props {
 
 type Gesture = { pointer: number; stroke?: PDFAnnotationStroke; erased: Set<string> };
 
-export function FlatPdfPage({ doc, page, zoom, strokes, tool, color, toolWidth, onCommitStroke, onEraseStrokes, onError }: Props) {
+export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, strokes, tool, color, toolWidth, onCommitStroke, onEraseStrokes, onError }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const paper = useRef<HTMLDivElement>(null);
   const ink = useRef<HTMLCanvasElement>(null);
@@ -58,6 +59,22 @@ export function FlatPdfPage({ doc, page, zoom, strokes, tool, color, toolWidth, 
       // Scale the displayed sheet immediately and rasterize once the slider settles.
       container.style.width = height * aspect + "px";
       container.style.height = height + "px";
+      const target = height * Math.min(window.devicePixelRatio || 1, 2);
+      const pixels = computeCappedScale(aspect, 1, target);
+      const cached = cache?.get(page);
+      if (cached && cache) {
+        cache.delete(page);
+        cache.set(page, cached);
+        if (container.firstChild !== cached) {
+          container.replaceChildren(cached);
+          setRaster(cached);
+        }
+        if (pixels && Math.round(pixels) === cached.height) {
+          setFailed(false);
+          onError(null);
+          return;
+        }
+      }
       if (container.firstChild) {
         await new Promise<void>(resolve => { timer = window.setTimeout(resolve, 100); });
         if (stopped) return;
@@ -65,13 +82,27 @@ export function FlatPdfPage({ doc, page, zoom, strokes, tool, color, toolWidth, 
       const pdfPage = await doc.getPage(page);
       try {
         if (stopped) return;
-        const render = renderPageCanvas(pdfPage, aspect, height * Math.min(window.devicePixelRatio || 1, 2));
+        const render = renderPageCanvas(pdfPage, aspect, target);
         const { canvas } = render;
         canvas.className = "absolute inset-0 h-full w-full";
         task = render.task;
         await task.promise;
         task = undefined;
         if (stopped) return;
+        // Cache paper only. Personal marks always come from the current history.
+        // One full-size raster budget, up to three pages, scoped to this reader.
+        if (cache) {
+          cache.delete(page);
+          cache.set(page, canvas);
+          let total = 0;
+          for (const item of cache.values()) total += item.width * item.height;
+          for (const [id, item] of cache) {
+            if (id === page || (cache.size <= 3 && total <= MAX_CANVAS_PIXELS)) break;
+            total -= item.width * item.height;
+            cache.delete(id);
+            item.width = item.height = 1;
+          }
+        }
         container.replaceChildren(canvas);
         setFailed(false);
         setRaster(canvas);
@@ -87,7 +118,7 @@ export function FlatPdfPage({ doc, page, zoom, strokes, tool, color, toolWidth, 
       }
     });
     return () => { stopped = true; window.clearTimeout(timer); task?.cancel(); };
-  }, [doc, page, size.width, size.height, zoom, onError]);
+  }, [doc, cache, page, size.width, size.height, zoom, onError]);
 
   function paintSavedInk() {
     const el = ink.current!;
@@ -112,6 +143,19 @@ export function FlatPdfPage({ doc, page, zoom, strokes, tool, color, toolWidth, 
     if (stroke) renderStrokesOnCanvas(ctx, el.width, el.height, [stroke]);
   }
 
+  // Pointer samples can arrive much faster than the display refresh rate.
+  const pendingPaint = useRef(0);
+  useLayoutEffect(() => () => cancelAnimationFrame(pendingPaint.current), []);
+  function queuePaint(active: Gesture) {
+    if (pendingPaint.current) return;
+    pendingPaint.current = requestAnimationFrame(() => {
+      pendingPaint.current = 0;
+      if (gesture.current !== active) return;
+      if (active.stroke) paintPreview(active.stroke);
+      else paintSavedInk();
+    });
+  }
+
   function sample(e: PointerEvent<HTMLCanvasElement>) {
     const active = gesture.current;
     if (!active || active.pointer !== e.pointerId) return;
@@ -125,12 +169,12 @@ export function FlatPdfPage({ doc, page, zoom, strokes, tool, color, toolWidth, 
       if (last && Math.hypot(x - last[0]!, y - last[1]!) < 0.0012) return;
       points.push([x, y]);
       if (points.length >= MAX_STROKE_POINTS * 2) active.stroke.points = boundStrokePoints(points);
-      paintPreview(active.stroke);
+      queuePaint(active);
     } else {
       const id = hitTestStroke(strokes ?? [], x, y, toolWidth / 2, active.erased, rect.width / rect.height);
       if (!id) return;
       active.erased.add(id);
-      paintSavedInk();
+      queuePaint(active);
     }
   }
 
@@ -145,6 +189,8 @@ export function FlatPdfPage({ doc, page, zoom, strokes, tool, color, toolWidth, 
   function finish(e: PointerEvent<HTMLCanvasElement>) {
     const active = gesture.current;
     if (!active || active.pointer !== e.pointerId) return;
+    cancelAnimationFrame(pendingPaint.current);
+    pendingPaint.current = 0;
     gesture.current = null;
     if (e.type === "pointerup") {
       const { stroke, erased } = active;
@@ -170,4 +216,4 @@ export function FlatPdfPage({ doc, page, zoom, strokes, tool, color, toolWidth, 
       </div>
     </div>
   );
-}
+});

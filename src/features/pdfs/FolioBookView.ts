@@ -316,6 +316,11 @@ export class FolioBookView {
     ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4;
   private readingRatio = 1;
   private motionRatio = 1;
+  private motionScale = 1;
+  private slowFrames = 0;
+  private fastFrames = 0;
+  private wasMoving = false;
+  private activePage = 0;
   private bookmarks: FolioBookmarkEntry[] = [];
   private flags: FolioFlagItem[] = [];
   private flagMeshes = new Map<string, THREE.Mesh>();
@@ -716,6 +721,11 @@ export class FolioBookView {
         }
       }
       if (live) renderStrokesOnCanvas(ctx, canvas.width, canvas.height, [live]);
+      // A live overlay is uploaded every frame. Rebuild its mip chain once
+      // when the gesture ends, including cancellation and the last erase.
+      const editing = !!live || !!this.erasedStrokes.get(page)?.size;
+      layer.tex.generateMipmaps = !editing;
+      layer.tex.minFilter = editing ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter;
       layer.tex.needsUpdate = true;
       layer.dirty = false;
     }
@@ -745,6 +755,7 @@ export class FolioBookView {
 
   setTool(tool: AnnotationTool, color: string, width?: number) {
     if (this.disposed) return;
+    const settling = this.hover.target || this.hoveredFlagKey || this.pointerState;
     this.tool = tool;
     if (tool !== "read") {
       this.hover.target = 0;
@@ -756,7 +767,7 @@ export class FolioBookView {
     this.inkColor = color;
     this.renderer.domElement.style.cursor =
       tool !== "read" ? "crosshair" : this.zoomed ? "grab" : "default";
-    this.invalidate(2);
+    if (settling) this.invalidate(2);
   }
 
   ageLeaf(leaf: Leaf, k: number | null = leaf.k) {
@@ -1454,6 +1465,7 @@ export class FolioBookView {
     const next = this.renderQueue.sort((a, b) => a.priority - b.priority).shift();
     if (!next) return;
     this.renderRunning = true;
+    this.activePage = next.page;
     void this.renderPageJob(next)
       .catch((cause: unknown) => {
         if (this.disposed || next.visit !== this.visit) return;
@@ -1464,6 +1476,7 @@ export class FolioBookView {
         );
       })
       .finally(() => {
+        this.activePage = 0;
         this.renderRunning = false;
         if (!this.disposed && this.renderQueue.length > 0) {
           this.pumpRenderQueue();
@@ -1518,7 +1531,7 @@ export class FolioBookView {
       const leaf = this.leafOf.get(this.leafWith(job.page));
       if (leaf) this.assignLeafTextures(leaf);
       this.evictPages();
-      this.invalidate(4);
+      if (leaf) this.invalidate(1);
     } finally {
       pdfPage.cleanup();
     }
@@ -1535,6 +1548,13 @@ export class FolioBookView {
     const { left, right } = pagesAt(this.d.from, this.d.pages, s);
     const keepMin = (left ?? right ?? 1) - 4;
     const keepMax = (right ?? left ?? 1) + 4;
+    // A long jump should not queue behind a complex offscreen PDF raster.
+    if (this.activePage && (this.activePage < keepMin || this.activePage > keepMax) &&
+        !this.leafOf.has(this.leafWith(this.activePage))) {
+      const record = this.pages.get(this.activePage);
+      if (record) record.pending = 0;
+      for (const task of this.activeTasks) task.cancel();
+    }
     this.renderQueue = this.renderQueue.filter(job => {
       if (job.page >= keepMin && job.page <= keepMax) return true;
       const record = this.pages.get(job.page);
@@ -1675,8 +1695,7 @@ export class FolioBookView {
     return { x: this._hit.x, y: this._hit.y };
   }
 
-  private hitEdge(clientX: number, clientY: number): 1 | -1 | 0 {
-    const bp = this.bookPoint(clientX, clientY);
+  private hitEdge(clientX: number, clientY: number, bp = this.bookPoint(clientX, clientY)): 1 | -1 | 0 {
     if (!bp || Math.abs(bp.y) > this.d.Hp / 2 + 1.0) return 0;
     const halfW = this.d.Wp + this.d.ov + this.reach;
     const ax = Math.abs(bp.x);
@@ -1811,8 +1830,8 @@ export class FolioBookView {
       return;
     }
 
-    const edge = this.hitEdge(e.clientX, e.clientY);
     const bp = this.bookPoint(e.clientX, e.clientY);
+    const edge = this.hitEdge(e.clientX, e.clientY, bp);
     if (!edge || !bp) {
       if (this.hover.target !== 0) {
         this.hover.target = 0;
@@ -1976,14 +1995,13 @@ export class FolioBookView {
     }
 
     const hit = this.hitPage(e.clientX, e.clientY);
-    const edge = this.hitEdge(e.clientX, e.clientY);
     const dir: 1 | -1 | 0 = hit
       ? hit.uvx > 0.25
         ? hit.front
           ? 1
           : -1
         : 0
-      : edge;
+      : this.hitEdge(e.clientX, e.clientY);
     if (!dir || (dir > 0 && this.s >= spreadOf(this.d.from, this.d.pages))) return;
 
     this.pointerState = {
@@ -2159,7 +2177,7 @@ export class FolioBookView {
     // Let a settled page sleep until input or an asset update invalidates it.
     this.rafId = 0;
     const now = performance.now() / 1000;
-    const dt = clamp(now - this.lastTime, 0, 0.05);
+    const dt = clamp(now - this.lastTime, 0, this.wasMoving ? 0.09 : 0.05);
     this.lastTime = now;
     if (!this.dirty && !this.lightFps && !this.zoomSettleAt && !this.model.job &&
         !this.flights.length && !this.fan && (this.lifted || (!this.rigStale && !this.lightStale))) return;
@@ -2171,12 +2189,13 @@ export class FolioBookView {
     const nextPanX = smoothDamp(this.pan.x, this.panTarget.x, this.panVelX, 0.12, dt);
     const nextPanY = smoothDamp(this.pan.y, this.panTarget.y, this.panVelY, 0.12, dt);
     const nextPitch = smoothDamp(this.pitch, this.pitchTarget, this.pitchVel, 0.14, dt);
-    if (
+    const cameraMoved = (
       Math.abs(nextZoom - this.zoomLevel) > 1e-4 ||
       Math.abs(nextPanX - this.pan.x) > 1e-4 ||
       Math.abs(nextPanY - this.pan.y) > 1e-4 ||
       Math.abs(nextPitch - this.pitch) > 1e-4
-    ) {
+    );
+    if (cameraMoved) {
       this.zoomLevel = nextZoom;
       this.pan.set(nextPanX, nextPanY);
       this.pitch = nextPitch;
@@ -2235,8 +2254,21 @@ export class FolioBookView {
     }
 
     // Reduce fill cost during motion only. Keep the full text textures for settling.
-    const moving = wasTurning || hoverMoved || this.zoomSettleAt > 0 || this.pointerState;
-    const ratio = moving ? this.motionRatio : this.readingRatio;
+    const moving = !!(wasTurning || hoverMoved || cameraMoved || this.zoomSettleAt > 0 || this.pointerState);
+    // Adapt in coarse steps only after sustained pressure. Ignore wake-up
+    // latency and hold the reading resolution whenever the camera settles.
+    if (moving && this.wasMoving) {
+      this.slowFrames = dt > 0.032 ? this.slowFrames + 1 : 0;
+      this.fastFrames = dt < 0.019 ? this.fastFrames + 1 : 0;
+      if (this.slowFrames >= 4 || this.fastFrames >= 60) {
+        this.motionScale = clamp(this.motionScale + (this.slowFrames ? -0.2 : 0.2), 0.6, 1);
+        this.slowFrames = this.fastFrames = 0;
+      }
+    } else {
+      this.slowFrames = this.fastFrames = 0;
+    }
+    this.wasMoving = moving;
+    const ratio = moving ? this.motionRatio * this.motionScale : this.readingRatio;
     if (this.renderer.getPixelRatio() !== ratio) {
       this.renderer.setDrawingBufferSize(this.app.width, this.app.height, ratio);
       this.invalidate(1);

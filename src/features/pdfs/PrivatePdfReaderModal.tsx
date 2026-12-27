@@ -370,7 +370,9 @@ export default function PrivatePdfReaderModal({
   const isOpenPage = (n: number) => flat ? n === page : n === left || n === right;
   const isCurrentPageBookmarked = annotations.bookmarks.some(bm => isOpenPage(bm.page));
 
+  const flatPages = useRef(new Map<number, HTMLCanvasElement>());
   const purgeVisualResources = useCallback(() => {
+    flatPages.current.clear();
     searchControllerRef.current?.abort();
     searchControllerRef.current = null;
     outlineControllerRef.current?.abort();
@@ -1502,7 +1504,7 @@ export default function PrivatePdfReaderModal({
           onWheelCapture={() => setHintVisible(false)}
         >
           {!error && flat && !loading && docRef.current && (
-            <FlatPdfPage key={page} doc={docRef.current} page={page} zoom={zoom}
+            <FlatPdfPage key={page} cache={flatPages.current} doc={docRef.current} page={page} zoom={zoom}
               strokes={annotations.pages[page]} tool={canEditAnnotations ? tool : "read"}
               color={inkColor} toolWidth={toolWidth} onError={setRenderError} {...inkHandlers} />
           )}

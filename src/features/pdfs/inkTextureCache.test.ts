@@ -40,10 +40,12 @@ describe("Folio ink texture cache", () => {
       view.flushInkLayers();
     }
     expect(ctx.stroke).toHaveBeenCalledTimes(50 + 10);
+    expect(view.inkLayers.get(1)!.tex.generateMipmaps).toBe(false);
     view.liveStroke = null;
     view.markInkDirty(1);
     view.flushInkLayers();
     expect(ctx.stroke).toHaveBeenCalledTimes(50 + 10 + 50);
+    expect(view.inkLayers.get(1)!.tex.generateMipmaps).toBe(true);
   });
 
   it("disposes offscreen GPU/canvas storage and recreates saved ink when revisiting the page", () => {

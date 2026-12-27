@@ -356,29 +356,53 @@ describe("tab/program switch resilience and speaker-default voice", () => {
       play: vi.fn(async () => {}), pause: vi.fn(), load: vi.fn(),
     });
     vi.stubGlobal("Audio", class { constructor() { return media; } });
+    const gain = vi.fn();
+    const cutoff = vi.fn();
     const node = () => ({
-      connect: vi.fn(() => node()), disconnect: vi.fn(), gain: {value: 0},
+      connect: vi.fn(() => node()), disconnect: vi.fn(), gain: {value: 0, setTargetAtTime: gain},
+      frequency: {setTargetAtTime: cutoff},
     });
     vi.stubGlobal("AudioContext", class {
       resume = vi.fn(async () => {});
       close = vi.fn(async () => {});
+      sampleRate = 48000;
+      currentTime = 0;
       createMediaElementSource = node;
       createGain = node;
       createBiquadFilter = node;
     });
     const presence = { roster: [], status: "live", command: vi.fn() } as unknown as RoomPresenceValue;
-    const hook = renderHook(() => useRoomAudio(presence, "local", "music", false));
+    const hook = renderHook((pdfReading: boolean) => useRoomAudio({ ...presence, pdfReading }, "local", "music", false), { initialProps: false });
     await act(async () => hook.result.current.playLoop("https://example.org/watch?v=1"));
     expect(hook.result.current.loop).toBeNull();
     expect(hook.result.current.error).toMatch(/direct HTTPS/);
     await act(async () => hook.result.current.playLoop("https://example.org/mine.mp3"));
     expect(media.loop).toBe(true);
     expect(media.crossOrigin).toBe("anonymous");
+    expect(gain).toHaveBeenCalledWith(0.38, 0, 0.055);
+    expect(cutoff).toHaveBeenCalledWith(24000, 0, 0.07);
+    hook.rerender(true);
+    act(() => hook.result.current.setSilent(true));
+    expect(gain).toHaveBeenLastCalledWith(0, 0, 0.004);
     expect(media.play).toHaveBeenCalledOnce();
     await act(async () => hook.result.current.playLoop(null));
     expect(media.pause).toHaveBeenCalledOnce();
     expect(media.hasAttribute("src")).toBe(false);
     expect(presence.command).not.toHaveBeenCalled();
+
+    presence.radio = { station: "quiet", tuned_at: new Date().toISOString() };
+    act(() => {
+      hook.result.current.locate({ x: 0, z: 0, yaw: 0, zone: "desks" });
+      hook.result.current.setSilent(false);
+    });
+    expect(gain).toHaveBeenLastCalledWith(0.38, 0, 0.055);
+    hook.rerender(false);
+    expect(cutoff.mock.lastCall![0]).toBeLessThan(16000);
+    expect(gain.mock.lastCall![0]).toBeLessThan(0.38);
+    hook.rerender(true);
+    expect(cutoff).toHaveBeenLastCalledWith(24000, 0, 0.07);
+    expect(gain).toHaveBeenLastCalledWith(0.38, 0, 0.055);
+    expect(media.play).toHaveBeenCalledTimes(2);
   });
 
   it("keeps personal loops separate from room stations", () => {

@@ -680,6 +680,17 @@ describe("PrivatePdfReaderModal", () => {
     expect(pdfMock.cancelledTasks).toBe(2);
   });
 
+  it("reuses recently read 2D pages without requesting another PDF render", async () => {
+    localStorage.setItem("shelf.pdf.view", "2d");
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} onClose={vi.fn()} />);
+    await screen.findByLabelText("PDF page 1");
+    fireEvent.keyDown(window, { key: "PageDown" });
+    await screen.findByLabelText("PDF page 2");
+    fireEvent.keyDown(window, { key: "PageUp" });
+    await screen.findByLabelText("PDF page 1");
+    expect(pdfMock.renderedPages).toEqual([1, 2]);
+  });
+
   it("offers the same document in 2D when WebGL fails", async () => {
     folioMock.throwWebGL = true;
     render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} onClose={vi.fn()} />);

@@ -26,6 +26,8 @@ try {
     stable = view.dirty || view.model.job ? 0 : stable+1;
   }
   result.idleTicks = result.idleDraws = 0;
+  view.setTool("pen", "#15803d", 0.01);
+  view.setTool("read", "#15803d");
   for(let i=0;i<12;i++) await frame();
   const {idleTicks, idleDraws} = result;
   result.sleeping = view.rafId === 0;
