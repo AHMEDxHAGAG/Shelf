@@ -126,3 +126,17 @@ test("space cards and seated book selection fit phone, tablet and desktop", {tim
     });
   } finally {await server.stop();}
 });
+
+test("login and account settings fit touch screens and restore keyboard focus", { timeout: 120_000 }, async () => {
+  const server = await startVite();
+  try {
+    const views = [[360,800], [390,844], [844,390], [768,1024], [1024,768]];
+    const docs = await renderBrowsers(views.map(([width,height]) => ({
+      url: server.url + "/tests/fixtures/account-mobile.html", width, height,
+      screenshot: "test-results/account-" + width + ".png",
+    })));
+    for (const doc of docs) assert.deepEqual(browserResult(doc), {
+      login: true, loginAudit: [], settings: true, settingsAudit: [], trapped: true,
+    });
+  } finally { await server.stop(); }
+});
