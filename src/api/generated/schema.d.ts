@@ -466,6 +466,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/spaces/{spaceId}/whiteboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get shared room whiteboard
+         * @description Returns the shared Excalidraw whiteboard elements and permission flag for the space.
+         */
+        get: operations["getSpaceWhiteboard"];
+        put?: never;
+        post?: never;
+        /**
+         * Clear shared room whiteboard
+         * @description Removes all elements from the shared whiteboard and resets the background color. Allowed for editors and space owners.
+         */
+        delete: operations["clearSpaceWhiteboard"];
+        options?: never;
+        head?: never;
+        /**
+         * Update shared room whiteboard elements
+         * @description Merges Excalidraw element changes. Any member can add or update their own items; editors and owners can modify or delete any item and change the board background.
+         */
+        patch: operations["patchSpaceWhiteboard"];
+        trace?: never;
+    };
     "/spaces/{spaceId}/members": {
         parameters: {
             query?: never;
@@ -1927,6 +1958,39 @@ export interface components {
             server_time: string;
             lease_ttl_seconds: number;
             members: components["schemas"]["PresenceEntry"][];
+        };
+        WhiteboardElementRecord: {
+            id: string;
+            created_by: string;
+            version: number;
+            version_nonce: number;
+            is_deleted: boolean;
+            data: {
+                [key: string]: unknown;
+            };
+        };
+        WhiteboardElementInput: {
+            id: string;
+            version: number;
+            version_nonce: number;
+            is_deleted: boolean;
+            data: {
+                [key: string]: unknown;
+            };
+        };
+        PatchWhiteboardRequest: {
+            background_color?: string;
+            upserts?: components["schemas"]["WhiteboardElementInput"][];
+        };
+        WhiteboardSnapshot: {
+            revision: string;
+            reset_revision: string;
+            background_color: string;
+            can_delete_any: boolean;
+            unchanged?: boolean;
+            reset?: boolean;
+            elements: components["schemas"]["WhiteboardElementRecord"][];
+            rejected_ids?: string[];
         };
         /** @description Uses never exceeds max_uses. Expiration is within 720 hours of creation. */
         Invite: {
@@ -4522,6 +4586,108 @@ export interface operations {
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getSpaceWhiteboard: {
+        parameters: {
+            query?: {
+                /** @description Return an unchanged marker when the board revision has not advanced. */
+                since_revision?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current shared whiteboard snapshot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhiteboardSnapshot"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    clearSpaceWhiteboard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Empty whiteboard snapshot after clearing. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhiteboardSnapshot"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    patchSpaceWhiteboard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchWhiteboardRequest"];
+            };
+        };
+        responses: {
+            /** @description Authoritative whiteboard snapshot after applying permitted changes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhiteboardSnapshot"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
             422: components["responses"]["InvalidInput"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];

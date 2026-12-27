@@ -114,6 +114,7 @@ vi.mock("./FolioBookView", () => ({
           }
         }
       },
+      focusPage: vi.fn(),
       goToPage: (p: number) => {
         folioMock.lastPage = p;
       },
@@ -377,6 +378,19 @@ describe("PrivatePdfReaderModal", () => {
     fireEvent.pointerDown(document.body);
     expect(button(/book settings/i)).toHaveAttribute("aria-expanded", "false");
     expect(close).not.toHaveBeenCalled();
+  });
+
+  it("steps through both pages of a zoomed spread and keeps magnification", async () => {
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Pages" pdf={samplePdf} onClose={vi.fn()} />);
+    await waitFor(() => expect(folioMock.instances).toBe(1));
+    fireEvent.click(screen.getByRole("button", { name: "Zoom to page" }));
+    for (const page of [2,3,4,3]) {
+      fireEvent.click(screen.getByRole("button", { name: page === 3 && folioMock.lastPage === 4 ? "Previous" : "Next" }));
+      expect(screen.getByText("Page "+page+" of 10")).toBeInTheDocument();
+      expect(screen.getByText("200%")).toBeInTheDocument();
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Fit spread" }));
+    expect(screen.getByText("Pages 2–3 of 10")).toBeInTheDocument();
   });
 
   it("persists RTL per book and reverses arrows while keeping Next and PageDown logical", async () => {

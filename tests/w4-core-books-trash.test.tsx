@@ -1,3 +1,4 @@
+import { pdfUploadManager } from "../src/features/pdfs/uploadManager";
 import "./setup-jest-dom";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -74,6 +75,34 @@ afterEach(() => {
   cleanup();
   clearAccessToken();
   vi.unstubAllGlobals();
+});
+
+it("queues the selected PDF for the new edition only after confirmation and creation", async () => {
+  vi.doMock("../src/features/pdfs/pdfRuntime", () => ({
+    pdfjsLib: { getDocument: () => ({ promise: Promise.resolve({ numPages: 23 }), destroy: async () => {} }) },
+  }));
+  const upload = vi.spyOn(pdfUploadManager, "startUpload").mockResolvedValue(null);
+  try {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(baseBook, { status: 201 })));
+    render(<AddBookDialog open currentUserId="test-reader" spaceId="s1" onClose={() => {}} />);
+    const file = new File(["%PDF-"], "notes.pdf", { type: "application/pdf" });
+    Object.defineProperty(file, "slice", {value: () => ({text: async () => "%PDF-"})});
+    Object.defineProperty(file, "arrayBuffer", { value: async () => new ArrayBuffer(5) });
+    fireEvent.change(screen.getByLabelText(/^title/i), { target: { value: "Dune" } });
+    fireEvent.change(screen.getByLabelText(/^author/i), { target: { value: "Frank Herbert" } });
+    fireEvent.change(screen.getByLabelText("Attach PDF"), {target:{files:[file]}});
+    const add = screen.getByRole("button", { name: /^add book$/i });
+    expect(add).toBeDisabled();
+    fireEvent.click(screen.getByLabelText(/legal right/i));
+    expect(upload).not.toHaveBeenCalled();
+    fireEvent.click(add);
+    await waitFor(() => expect(upload).toHaveBeenCalledWith(expect.objectContaining({
+      bookId: "b1", editionId: "e1", pageCount: 23, legalAttestation: true, file,
+    })));
+  } finally {
+    upload.mockRestore();
+    vi.doUnmock("../src/features/pdfs/pdfRuntime");
+  }
 });
 
 describe("AddBookDialog duplicate handling", () => {

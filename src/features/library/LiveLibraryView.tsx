@@ -78,6 +78,7 @@ import {
   type RoomManifest,
 } from "./manifest";
 import type { RoomPresenceValue } from "./useRoomPresence";
+import { fetchSpaceWhiteboard } from "./whiteboardApi";
 import "./library.css";
 
 const LazyLiveLibraryCanvas = lazy(() => import("./LiveLibraryCanvas"));
@@ -260,6 +261,12 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   });
   const [looking, setLooking] = useState(false);
   const [whiteboardOpen, setWhiteboardOpen] = useState(false);
+  const boardRevisionRef = useRef<string | undefined>(undefined);
+  const canDeleteWhiteboardAny = Boolean(
+    isOwner ||
+      membersById[currentUserId]?.flags.can_edit_books ||
+      space.my_membership?.flags.can_edit_books,
+  );
   const [study,setStudy] = useState("");
   const [draftStudy,setDraftStudy] = useState("");
   const guideKey = "shelf.guide.v2." + currentUserId;
@@ -289,6 +296,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
   useEffect(() => {
     setWhiteboardOpen(false);
+    boardRevisionRef.current = undefined;
     seenOnlineRef.current = { spaceId: space.id, initialized: false, ids: new Set() };
   }, [space.id]);
 
@@ -871,6 +879,45 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   useEffect(() => {
     onRoomUnavailableChange?.(roomFailed);
   }, [onRoomUnavailableChange, roomFailed]);
+
+  // Keep the 3D whiteboard synced with shared room edits while the modal is closed.
+  useEffect(() => {
+    if (!browsing || readingBookId || !sceneReady || roomFailed || whiteboardOpen) return;
+    const controller = new AbortController();
+    let timer: number | null = null;
+    let cancelled = false;
+    const schedule = () => {
+      if (cancelled) return;
+      timer = window.setTimeout(async () => {
+        if (cancelled) return;
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+          schedule();
+          return;
+        }
+        try {
+          const snapshot = await fetchSpaceWhiteboard(
+            space.id,
+            boardRevisionRef.current,
+            controller.signal,
+          );
+          if (!cancelled && snapshot && !snapshot.unchanged) {
+            boardRevisionRef.current = snapshot.revision;
+            canvasRef.current?.applyWhiteboardSnapshot?.(space.id, snapshot);
+          }
+        } catch {
+          // Ignore transient network errors while browsing the room.
+        } finally {
+          schedule();
+        }
+      }, 4_000);
+    };
+    schedule();
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [browsing, readingBookId, roomFailed, sceneReady, space.id, whiteboardOpen]);
   const sectionRange = layout?.sectionRange(section);
   const totalBooksCount = allBooks?.length ?? 0;
 
@@ -2283,8 +2330,13 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           <LazyWhiteboardModal
             spaceId={space.id}
             spaceName={space.name}
+            currentUserId={currentUserId}
+            initialCanDeleteAny={canDeleteWhiteboardAny}
             onClose={() => setWhiteboardOpen(false)}
             onBoardUpdate={(canvas, bg) => canvasRef.current?.updateWhiteboardCanvas(canvas, bg)}
+            onSnapshot={(snapshot) => {
+              boardRevisionRef.current = snapshot.revision;
+            }}
           />
         </Suspense>
       )}

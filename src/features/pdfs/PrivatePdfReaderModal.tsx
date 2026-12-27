@@ -671,18 +671,20 @@ export default function PrivatePdfReaderModal({
     };
   }, [page, pdf.id, pdf.printed_page_offset, loading, error]);
 
-  const step = 2;
+  const singlePage = zoom > 1.01;
+  const step = singlePage ? 1 : 2;
 
   const navigate = useCallback(
     (delta: number) => {
       if (delta === 0) return;
       hasNavigatedRef.current = true;
       setPage((p) => {
+        if (singlePage) return Math.max(1, Math.min(numPages, p + Math.sign(delta)));
         const nextSpread = Math.max(0, Math.min(spreadOf(1, numPages), spreadOf(1, p) + Math.sign(delta)));
         return pageOf(1, numPages, nextSpread);
       });
     },
-    [numPages],
+    [numPages, singlePage],
   );
 
   const jumpToPage = useCallback(
@@ -790,9 +792,11 @@ export default function PrivatePdfReaderModal({
       maxCanvasDim: MAX_CANVAS_DIM,
       maxCanvasPixels: MAX_CANVAS_PIXELS,
       onPageChange: (nextPage) => {
-        folioSyncedPageRef.current = nextPage;
+        folioSyncedPageRef.current = zoomRef.current > 1.01 ? null : nextPage;
         hasNavigatedRef.current = true;
-        setPage(nextPage);
+        // Folio reports a spread's first page even when going back to its second.
+        setPage(current => zoomRef.current > 1.01 && spreadOf(1, current) === spreadOf(1, nextPage)
+          ? current : nextPage);
       },
       onZoomChange: (nextZoom) => {
         folioSyncedZoomRef.current = nextZoom;
@@ -1236,7 +1240,7 @@ export default function PrivatePdfReaderModal({
             <Search className="h-4 w-4" aria-hidden="true" />
           </button>
           <button ref={moreTrigger} type="button" aria-label="More reader controls" aria-controls="reader-more-controls" aria-expanded={moreOpen} onClick={() => { setMoreOpen((open) => !open); setBookMenuOpen(false); }} className={`rounded-lg px-2 lg:hidden ${chrome.btnIdle}`}><MoreHorizontal size={18} aria-hidden="true" /></button>
-          <div id="reader-more-controls" aria-label="Additional reader controls" className={`${moreOpen ? "flex" : "hidden"} absolute inset-x-2 top-full z-30 max-h-[75dvh] flex-wrap items-center gap-1 overflow-y-auto rounded-xl border p-2 shadow-xl lg:static lg:flex lg:max-h-none lg:flex-nowrap lg:overflow-visible lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none ${chrome.bar}`}>
+          <div id="reader-more-controls" aria-label="Additional reader controls" className={`${moreOpen ? "flex" : "hidden"} absolute inset-x-2 top-full z-30 max-h-[65dvh] flex-wrap items-center justify-center gap-1 max-lg:[&_button]:min-h-11 max-lg:[&_button]:min-w-11 overflow-y-auto rounded-xl border p-2 shadow-xl lg:static lg:flex lg:max-h-none lg:flex-nowrap lg:overflow-visible lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none ${chrome.bar}`}>
           <button
             type="button"
             onClick={handleToggleBookmark}
@@ -1279,37 +1283,39 @@ export default function PrivatePdfReaderModal({
             Bookmarks ({annotations.bookmarks.length})
           </button>
 
-          <button
-            type="button"
-            onClick={() =>
-              setZoom((z) => {
-                const delta = z > 2 ? ZOOM_STEP_HIGH : ZOOM_STEP;
-                return Math.max(MIN_ZOOM, Number((z - delta).toFixed(2)));
-              })
-            }
-            disabled={zoom <= MIN_ZOOM}
-            aria-label="Zoom out"
-            className={`rounded-lg p-1.5 transition disabled:opacity-35 ${chrome.btnIdle}`}
-          >
-            <ZoomOut className="h-4 w-4" aria-hidden="true" />
-          </button>
-          <span className={`min-w-9 text-center text-xs tabular-nums ${chrome.muted}`}>
-            {Math.round(zoom * 100)}%
-          </span>
-          <button
-            type="button"
-            onClick={() =>
-              setZoom((z) => {
-                const delta = z >= 2 ? ZOOM_STEP_HIGH : ZOOM_STEP;
-                return Math.min(MAX_ZOOM, Number((z + delta).toFixed(2)));
-              })
-            }
-            disabled={zoom >= MAX_ZOOM}
-            aria-label="Zoom in"
-            className={`rounded-lg p-1.5 transition disabled:opacity-35 ${chrome.btnIdle}`}
-          >
-            <ZoomIn className="h-4 w-4" aria-hidden="true" />
-          </button>
+          <div role="group" aria-label="Magnification" className="flex shrink-0 items-center gap-1 max-lg:w-full max-lg:justify-center max-lg:rounded-xl max-lg:bg-white/5 max-lg:[&_button]:grid max-lg:[&_button]:place-items-center">
+            <button
+              type="button"
+              onClick={() =>
+                setZoom((z) => {
+                  const delta = z > 2 ? ZOOM_STEP_HIGH : ZOOM_STEP;
+                  return Math.max(MIN_ZOOM, Number((z - delta).toFixed(2)));
+                })
+              }
+              disabled={zoom <= MIN_ZOOM}
+              aria-label="Zoom out"
+              className={`rounded-lg p-1.5 transition disabled:opacity-35 ${chrome.btnIdle}`}
+            >
+              <ZoomOut className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <span className={`min-w-9 text-center text-xs tabular-nums ${chrome.muted}`}>
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                setZoom((z) => {
+                  const delta = z >= 2 ? ZOOM_STEP_HIGH : ZOOM_STEP;
+                  return Math.min(MAX_ZOOM, Number((z + delta).toFixed(2)));
+                })
+              }
+              disabled={zoom >= MAX_ZOOM}
+              aria-label="Zoom in"
+              className={`rounded-lg p-1.5 transition disabled:opacity-35 ${chrome.btnIdle}`}
+            >
+              <ZoomIn className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
 
           <button
             type="button"
@@ -1937,36 +1943,49 @@ export default function PrivatePdfReaderModal({
         ) : null}
       </div>
 
-      <footer dir={appearance.readingDirection} className={`flex min-h-10 flex-wrap items-center justify-center gap-4 border-t px-4 py-1.5 text-xs ${chrome.bar}`}>
+      <footer dir={appearance.readingDirection} className={`relative flex shrink-0 items-center justify-center gap-1 border-t px-2 pt-1 pb-[max(.25rem,env(safe-area-inset-bottom))] text-xs sm:gap-4 sm:px-4 ${chrome.bar}`}>
         <Button
           size="sm"
           variant="ghost"
           disabled={page <= 1 || Boolean(error) || webglUnavailable}
           onClick={() => navigate(-step)}
           aria-keyshortcuts={appearance.readingDirection === "rtl" ? "ArrowRight" : "ArrowLeft"}
-          className={chrome.btnText}
+          className={`min-h-11 min-w-11 touch-manipulation ${chrome.btnText}`}
         >
           <ChevronLeft className={`h-4 w-4 ${appearance.readingDirection === "rtl" ? "rotate-180" : ""}`} aria-hidden="true" />
-          <span>Previous</span>
+          <span className="max-sm:sr-only">Previous</span>
         </Button>
-        <span dir="ltr" className={`tabular-nums ${chrome.muted}`}>
-          {left && right
+        <button type="button" className={`min-h-11 min-w-14 rounded-lg px-2 font-medium lg:hidden ${chrome.btnIdle}`}
+          aria-label={singlePage ? "Fit spread" : "Zoom to page"}
+          disabled={Boolean(error) || webglUnavailable}
+          onClick={() => {
+            if (singlePage) {
+              setZoom(1);
+              folioViewRef.current?.resetView();
+            } else {
+              setZoom(2);
+              folioViewRef.current?.setZoom(2);
+              folioViewRef.current?.focusPage(page);
+            }
+          }}>{singlePage ? "Fit" : "2×"}</button>
+        <span dir="ltr" aria-live="polite" className={`whitespace-nowrap tabular-nums ${chrome.muted}`}>
+          {!singlePage && left && right
             ? `Pages ${left}–${right} of ${numPages}`
             : `Page ${page} of ${numPages}`}
         </span>
         <Button
           size="sm"
           variant="ghost"
-          disabled={spread >= spreadOf(1, numPages) || Boolean(error) || webglUnavailable}
+          disabled={(singlePage ? page >= numPages : spread >= spreadOf(1, numPages)) || Boolean(error) || webglUnavailable}
           onClick={() => navigate(step)}
           aria-keyshortcuts={appearance.readingDirection === "rtl" ? "ArrowLeft" : "ArrowRight"}
-          className={chrome.btnText}
+          className={`min-h-11 min-w-11 touch-manipulation ${chrome.btnText}`}
         >
-          <span>Next</span>
+          <span className="max-sm:sr-only">Next</span>
           <ChevronRight className={`h-4 w-4 ${appearance.readingDirection === "rtl" ? "rotate-180" : ""}`} aria-hidden="true" />
         </Button>
         {closingFlush || annPersist.saving ? (
-          <span className={chrome.subtle}>Saving marks…</span>
+          <span className={`absolute bottom-full rounded px-2 py-1 ${chrome.bar}`}>Saving marks…</span>
         ) : null}
         {annPersist.status === "load_error" && annPersist.error ? (
           <span role="alert" className={`flex items-center gap-2 ${chrome.matchPage}`}>

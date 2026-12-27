@@ -33,7 +33,9 @@ test("portrait Folio pinch pans without turning, releases context and reopens", 
     assert.equal(result.error, undefined);
     assert.equal(result.zoom, 1.5);
     assert.equal(result.panning, true);
-    assert.deepEqual(result.turns, []);
+    assert.deepEqual(result.gestureTurns, []);
+    assert.deepEqual(result.turns, [2]);
+    assert.equal(result.zoomNavigation, true);
     assert.equal(result.lost, 1);
     assert.equal(result.cleaned, true);
   } finally { await server.stop(); }

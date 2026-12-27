@@ -120,7 +120,7 @@ The GLBs contain embedded images. Three.js uses fetch on blob URLs to decode tho
 
 ## 6. Migration order and rollback
 
-Apply migrations through `0027_room_stream` before deploying the new API. Roll back in reverse order. Reverting `0019` removes the reassignment triggers and functions and leaves assigned slots in place.
+Apply migrations through `0028_whiteboard` before deploying the new API. Roll back in reverse order. Reverting `0019` removes the reassignment triggers and functions and leaves assigned slots in place.
 
 The original migration files are listed below.
 - Up: `db/migrations/0018_live_library_presence.up.sql`

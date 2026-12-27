@@ -974,11 +974,22 @@ export class FolioBookView {
     this.invalidate(10);
   }
 
+  focusPage(page: number) {
+    if (this.zoomTarget <= 1.01) return;
+    const side = (page - this.d.from) % 2 === 0 ? 1 : -1;
+    this.panTarget.x = readingSign(this.look.readingDirection) * side * this.d.Wp / 2;
+    this.panTarget.y = Math.max(0, this.d.Hc / 2 - this.worldPerPx(this.zoomTarget) * this.app.height * .44);
+    this.clampPan();
+    this.invalidate(8);
+  }
+
   goToPage(page: number) {
     if (this.disposed) return;
     const target = clamp(spreadOf(this.d.from, Math.max(1, page)), 0, this.d.leaves);
-    if (target === this.s) return;
+    this.focusPage(page);
+    if (target === this.s && !this.flights.length) return;
     this.finishFlights(true);
+    if (target === this.s) return;
     if (prefersReducedMotion()) {
       this.s = target;
       this.onSpreadChanged();

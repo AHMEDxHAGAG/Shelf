@@ -38,6 +38,20 @@ interface Actions {
   stand: () => void;
 }
 
+function movementKey(e: KeyboardEvent): string {
+  if (e.key.startsWith("Arrow")) return e.key;
+  if (e.code) return e.code;
+  const lower = e.key.toLowerCase();
+  if (lower === "w" || lower === "a" || lower === "s" || lower === "d") {
+    return "Key" + lower.toUpperCase();
+  }
+  return "";
+}
+
+function isModifierKey(key: string): boolean {
+  return key === "Meta" || key === "Control" || key === "Alt";
+}
+
 export class RoomControls {
   private player?: Player;
   private walk?: RoomWalk;
@@ -50,6 +64,7 @@ export class RoomControls {
   private stairTarget?: number;
   private approachingRadio = false;
   private approachingWhiteboard = false;
+  private fast = false;
   private stride = 0;
   private autoSeat?: SeatAnchor;
   private flight?: { axis: number; progress: number; ascending: boolean; start: Point };
@@ -64,13 +79,16 @@ export class RoomControls {
     private actions: Actions,
   ) {
     window.addEventListener("keydown", this.down, true);
-    window.addEventListener("keyup", this.up);
+    window.addEventListener("keyup", this.up, true);
     window.addEventListener("blur", this.clear);
+    window.addEventListener("contextmenu", this.clear);
+    window.addEventListener("pagehide", this.clear);
     document.addEventListener("focusin", this.focus);
     document.addEventListener("visibilitychange", this.clear);
   }
 
   private clear = () => {
+    this.fast = false;
     this.keys.clear();
     this.approachingRadio = false;
     this.approachingWhiteboard = false;
@@ -83,10 +101,24 @@ export class RoomControls {
     if (isEditableTarget(e.target)) this.clear();
   };
   private up = (e: KeyboardEvent) => {
-    this.keys.delete(e.key.startsWith("Arrow") ? e.key : e.code);
+    if (e.key === "Shift" || e.code.startsWith("Shift")) this.fast = false;
+    if (isModifierKey(e.key)) {
+      this.keys.clear();
+      return;
+    }
+    const normalized = movementKey(e);
+    if (normalized) this.keys.delete(normalized);
+    if (e.code) this.keys.delete(e.code);
+    if (e.key) this.keys.delete(e.key);
+    if (e.key.length === 1) this.keys.delete("Key" + e.key.toUpperCase());
   };
   private down = (e: KeyboardEvent) => {
-    const code = e.key.startsWith("Arrow") ? e.key : e.code;
+    if (e.key === "Shift" || e.code.startsWith("Shift")) this.fast = true;
+    if (isModifierKey(e.key) && this.keys.size) {
+      this.keys.clear();
+      return;
+    }
+    const code = movementKey(e);
     if (
       !this.walk ||
       this.blocked ||
@@ -104,6 +136,7 @@ export class RoomControls {
     if (code.startsWith("Arrow") && this.actions.bayFocused?.() &&
       e.target instanceof Element && e.target.closest("[data-bay-book], [data-row]")) return;
     if (movementKeys.has(code)) {
+      if (e.shiftKey) this.fast = true;
       e.preventDefault();
       // Repeats from a held movement key must not pop us out of a chair
       // after E, or restart walking after closing chat or switching tabs.
@@ -114,6 +147,8 @@ export class RoomControls {
       }
       // Cancel immediately, even if a quick tap ends before the next frame.
       this.walk.cancel();
+      this.approachingRadio = false;
+      this.approachingWhiteboard = false;
       this.autoSeat = undefined;
       this.stairTarget = undefined;
       this.keys.add(code);
@@ -519,7 +554,7 @@ export class RoomControls {
         this.walk.spawnNear(landing(f.axis, upper), p.yaw, upper);
       } else this.walk.pose = p;
       this.actions.orientView?.(p.yaw, f.ascending ? -.15 : -.47);
-    } else if (!this.walk.advance(this.keys, Math.atan2(-forward.x, -forward.z), dt)) return;
+    } else if (!this.walk.advance(this.keys, Math.atan2(-forward.x, -forward.z), dt, this.fast)) return;
     const { x, z, zone } = this.walk.pose;
     this.stride += Math.hypot(x - before.x, z - before.z);
     if (this.stride >= .72) {
@@ -572,8 +607,10 @@ export class RoomControls {
   dispose() {
     for (const el of this.bubbles.values()) el.remove();
     window.removeEventListener("keydown", this.down, true);
-    window.removeEventListener("keyup", this.up);
+    window.removeEventListener("keyup", this.up, true);
     window.removeEventListener("blur", this.clear);
+    window.removeEventListener("contextmenu", this.clear);
+    window.removeEventListener("pagehide", this.clear);
     document.removeEventListener("focusin", this.focus);
     document.removeEventListener("visibilitychange", this.clear);
   }

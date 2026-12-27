@@ -17,6 +17,7 @@ export interface LiveLibraryCanvasHandle {
   goRadio: () => void;
   goWhiteboard: () => void;
   updateWhiteboardCanvas: (canvas: HTMLCanvasElement | null, backgroundColor?: string) => void;
+  applyWhiteboardSnapshot: (spaceId: string, snapshot: import("./whiteboardApi").WhiteboardSnapshot) => void;
   goToStairs: () => void;
   focusBay: (bayId: string, rowId?: string, immediate?: boolean) => void;
   focusBook: (placement: BookPlacement) => void;
@@ -91,6 +92,7 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
         goRadio: () => controllerRef.current?.goRadio(),
         goWhiteboard: () => controllerRef.current?.goWhiteboard(),
         updateWhiteboardCanvas: (canvas, bg) => controllerRef.current?.updateWhiteboardCanvas(canvas, bg),
+        applyWhiteboardSnapshot: (spaceId, snapshot) => controllerRef.current?.applyWhiteboardSnapshot?.(spaceId, snapshot),
         goToStairs: () => controllerRef.current?.goToStairs(),
         interact: () => controllerRef.current?.interact() ?? false,
         stopMoving: () => controllerRef.current?.stopMoving(),

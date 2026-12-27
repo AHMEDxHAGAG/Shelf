@@ -252,7 +252,7 @@ export class RoomWalk {
     if (this.clear(anchor, goal)) this.path.push(goal);
   }
 
-  advance(keys: ReadonlySet<string>, cameraYaw: number, dt: number): boolean {
+  advance(keys: ReadonlySet<string>, cameraYaw: number, dt: number, fast = false): boolean {
     if (!keys.size && !this.path.length) return false;
     if (keys.size) {
       this.cancel();
@@ -262,7 +262,7 @@ export class RoomWalk {
     const goal = this.path[0];
     const dir = direction(keys, cameraYaw);
     const len = goal ? distance(p, goal) : 1;
-    const step = Math.min(0.1, dt) * 2.35;
+    const step = Math.min(0.1, dt) * (fast && keys.size ? 4.1 : 2.35);
     const delta = goal ? Math.min(1, step / (len || 1)) : step;
     const dx = goal ? goal.x - p.x : dir.x;
     const dz = goal ? goal.z - p.z : dir.z;

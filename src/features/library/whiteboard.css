@@ -212,6 +212,55 @@
   font-weight: 500;
 }
 
+.whiteboard-sync-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 1.7rem;
+  padding: 0 0.55rem;
+  border-radius: 999px;
+  border: 1px solid rgba(102, 187, 166, 0.38);
+  background: rgba(31, 95, 86, 0.28);
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: #d7f0e9;
+  white-space: nowrap;
+}
+
+.whiteboard-sync-chip[data-status="offline"] {
+  border-color: rgba(226, 152, 92, 0.48);
+  background: rgba(145, 76, 30, 0.35);
+  color: #f8dec5;
+}
+
+.whiteboard-sync-chip[data-status="loading"],
+.whiteboard-sync-chip[data-status="syncing"] {
+  border-color: rgba(216, 184, 120, 0.4);
+  background: rgba(120, 92, 42, 0.28);
+  color: #f3e4c3;
+}
+
+.whiteboard-notice {
+  position: absolute;
+  left: 50%;
+  bottom: 1rem;
+  z-index: 20;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  max-width: calc(100% - 2rem);
+  padding: 0.48rem 0.85rem;
+  border-radius: 999px;
+  border: 1px solid rgba(235, 206, 158, 0.38);
+  background: rgba(27, 21, 17, 0.94);
+  color: #f6efe3;
+  font-size: 0.78rem;
+  font-weight: 500;
+  box-shadow: 0 12px 28px -10px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+
 @media (max-width: 767px) {
   .whiteboard-overlay {
     padding: 0;
