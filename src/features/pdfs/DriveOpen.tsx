@@ -56,6 +56,31 @@ function authorize(subject: string, signal: AbortSignal) {
   });
 }
 
+// Picker checks the embedding origin against the API key's website restrictions.
+// Its frame is created asynchronously after setVisible. Permit only the origin
+// during startup, then restore Shelf's policy even if Picker fails or is closed.
+function allowPickerOrigin() {
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="referrer"]');
+  if (!meta || meta.content !== "no-referrer") return () => {};
+  const restore = () => {
+    observer.disconnect();
+    clearTimeout(timer);
+    if (meta.content === "strict-origin") meta.content = "no-referrer";
+  };
+  const observer = new MutationObserver(() => {
+    if (document.querySelector('iframe[src^="https://docs.google.com/picker"]')) restore();
+  });
+  const timer = setTimeout(restore, 5000);
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["src"],
+  });
+  meta.content = "strict-origin";
+  return restore;
+}
+
 async function selectBook(id: string, token: string, signal: AbortSignal) {
   await load("https://apis.google.com/js/api.js");
   await new Promise<void>((resolve, reject) =>
@@ -69,6 +94,7 @@ async function selectBook(id: string, token: string, signal: AbortSignal) {
   signal.throwIfAborted();
   await new Promise<void>((resolve, reject) => {
     const cancel = () => {
+      restore();
       picker.dispose();
       reject(new Error("Select this book in Drive to continue."));
     };
@@ -80,6 +106,7 @@ async function selectBook(id: string, token: string, signal: AbortSignal) {
       .setTitle("Allow Shelf to open this book")
       .addView(new google.picker.DocsView().setFileIds(id))
       .setCallback((result) => {
+        restore();
         if (String(result.action) === "loaded") return;
         signal.removeEventListener("abort", cancel);
         if (result.action !== google.picker.Action.PICKED || result.docs?.[0]?.id !== id) return cancel();
@@ -88,7 +115,15 @@ async function selectBook(id: string, token: string, signal: AbortSignal) {
       })
       .build();
     signal.addEventListener("abort", cancel, { once: true });
-    picker.setVisible(true);
+    const restore = allowPickerOrigin();
+    try {
+      picker.setVisible(true);
+    } catch (error) {
+      signal.removeEventListener("abort", cancel);
+      restore();
+      picker.dispose();
+      reject(error);
+    }
   });
 }
 
