@@ -307,46 +307,67 @@ func TestCoverHandlersCheckPermissionAndStageOrCleanUp(t *testing.T) {
 }
 
 func TestOpenLibraryCopyFallsBackFromLargeToMedium(t *testing.T) {
-	database := coverDatabase(t)
-	space := coverSpaces(t, database)[0]
-	var requested []string
-	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		pathname := r.URL.Query().Get("pathname")
-		_, _ = io.Copy(io.Discard, r.Body)
-		fmt.Fprintf(w, `{"url":%q,"pathname":%q}`, "https://shelf-test.public.blob.vercel-storage.com/"+pathname, pathname)
-	}))
-	defer mock.Close()
-	blob := NewBlobClient("test-token", "shelf-test.public.blob.vercel-storage.com")
-	blob.endpoint = mock.URL
-	pngData := pngBytes(t, image.NewNRGBA(image.Rect(0, 0, 4, 4)))
-	handler := New(database, blob, nil, "covers@example.test")
-	handler.download.Transport = coverTransport(func(r *http.Request) (*http.Response, error) {
-		requested = append(requested, r.URL.String())
-		if strings.Contains(r.URL.Path, "-L.jpg") {
-			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("missing"))}, nil
-		}
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Body:       io.NopCloser(bytes.NewReader(pngData)),
-			Header:     http.Header{"Content-Type": {"image/png"}},
-		}, nil
-	})
-	mux := http.NewServeMux()
-	Register(mux, handler)
-	api := auth.Authenticate(coverVerifier{}, mux)
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/spaces/"+space.String()+"/covers/copy",
-		strings.NewReader(`{"provider":"ol","cover_ref":"99"}`))
-	req.Header.Set("Authorization", "Bearer owner")
-	req.Header.Set("Content-Type", "application/json")
-	res := httptest.NewRecorder()
-	api.ServeHTTP(res, req)
-	if res.Code != http.StatusCreated {
-		t.Fatalf("fallback copy = %d %s", res.Code, res.Body)
-	}
-	if len(requested) != 2 ||
-		requested[0] != "https://covers.openlibrary.org/b/id/99-L.jpg?default=false" ||
-		requested[1] != "https://covers.openlibrary.org/b/id/99-M.jpg?default=false" {
-		t.Fatalf("unexpected OL cover sequence: %v", requested)
+	for _, tc := range []struct {
+		name   string
+		status int
+		size   int64
+		want   int
+	}{
+		{"missing", 404, 0, 201},
+		{"too large", 200, maxDownloadBytes + 1, 201},
+		{"corrupt", 200, 0, 201},
+		{"throttled", 429, 0, 429},
+		{"unavailable", 503, 0, 503},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database := coverDatabase(t)
+			space := coverSpaces(t, database)[0]
+			var requested []string
+			mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				pathname := r.URL.Query().Get("pathname")
+				_, _ = io.Copy(io.Discard, r.Body)
+				fmt.Fprintf(w, `{"url":%q,"pathname":%q}`, "https://shelf-test.public.blob.vercel-storage.com/"+pathname, pathname)
+			}))
+			defer mock.Close()
+			blob := NewBlobClient("test-token", "shelf-test.public.blob.vercel-storage.com")
+			blob.endpoint = mock.URL
+			pngData := pngBytes(t, image.NewNRGBA(image.Rect(0, 0, 4, 4)))
+			handler := New(database, blob, nil, "covers@example.test")
+			handler.download.Transport = coverTransport(func(r *http.Request) (*http.Response, error) {
+				requested = append(requested, r.URL.String())
+				if strings.Contains(r.URL.Path, "-L.jpg") {
+					return &http.Response{StatusCode: tc.status, ContentLength: tc.size, Body: io.NopCloser(strings.NewReader("missing"))}, nil
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(bytes.NewReader(pngData)),
+					Header:     http.Header{"Content-Type": {"image/png"}},
+				}, nil
+			})
+			mux := http.NewServeMux()
+			Register(mux, handler)
+			api := auth.Authenticate(coverVerifier{}, mux)
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/spaces/"+space.String()+"/covers/copy",
+				strings.NewReader(`{"provider":"ol","cover_ref":"99"}`))
+			req.Header.Set("Authorization", "Bearer owner")
+			req.Header.Set("Content-Type", "application/json")
+			res := httptest.NewRecorder()
+			api.ServeHTTP(res, req)
+			if res.Code != tc.want {
+				t.Fatalf("fallback copy = %d %s", res.Code, res.Body)
+			}
+			if tc.want != http.StatusCreated {
+				if len(requested) != 1 {
+					t.Fatalf("unexpected retry: %v", requested)
+				}
+				return
+			}
+			if len(requested) != 2 ||
+				requested[0] != "https://covers.openlibrary.org/b/id/99-L.jpg?default=false" ||
+				requested[1] != "https://covers.openlibrary.org/b/id/99-M.jpg?default=false" {
+				t.Fatalf("unexpected OL cover sequence: %v", requested)
+			}
+		})
 	}
 }
 

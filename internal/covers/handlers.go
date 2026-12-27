@@ -152,8 +152,16 @@ func (h *Handler) HandleCopy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jpeg, err := h.downloadImage(ctx, source, input.Provider == "ol")
-	if errors.Is(err, httpx.Unavailable) && fallbackSource != "" {
-		jpeg, err = h.downloadImage(ctx, fallbackSource, true)
+	// Open Library stores sizes independently. An absent, broken or oversized
+	// large rendition can have a usable medium sibling. Respect backoff.
+	var upstream *httpx.Error
+	if fallbackSource != "" && ctx.Err() == nil && (errors.Is(err, httpx.Unavailable) ||
+		errors.Is(err, coverDownloadFailure) ||
+		(errors.As(err, &upstream) && upstream.Status == http.StatusRequestEntityTooLarge)) {
+		medium, retryErr := h.downloadImage(ctx, fallbackSource, true)
+		if !errors.Is(retryErr, httpx.Unavailable) {
+			jpeg, err = medium, retryErr
+		}
 	}
 	if err != nil {
 		var rl *upstreamRateLimitError
