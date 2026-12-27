@@ -49,6 +49,7 @@ jobs:
           go run ./cmd/migrate -dir up
           go run ./cmd/migrate -dir down
           go run ./cmd/migrate -dir up
+          go run ./cmd/migrate -dir down -version 0027_room_stream
           go run ./cmd/migrate -dir down -version 0026_shelf_order
           go run ./cmd/migrate -dir down -version 0025_radio_xsong
           go run ./cmd/migrate -dir down -version 0024_study_room
@@ -67,6 +68,7 @@ jobs:
           go run ./cmd/migrate -dir up -version 0024_study_room
           go run ./cmd/migrate -dir up -version 0025_radio_xsong
           go run ./cmd/migrate -dir up -version 0026_shelf_order
+          go run ./cmd/migrate -dir up -version 0027_room_stream
 
       - name: Create isolated empty databases for Go integration tests
         env:
@@ -109,6 +111,9 @@ jobs:
 
       - name: Typecheck
         run: npm run typecheck
+
+      - name: Check shared audio and idle reader in Chromium
+        run: node --test --test-concurrency=1 tests/room-stream.browser.mjs tests/folio-idle.browser.mjs
 
       - name: Check mobile reader header in Chromium
         run: npm run test:reader-mobile

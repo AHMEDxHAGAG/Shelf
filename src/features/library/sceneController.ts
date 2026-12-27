@@ -4,7 +4,7 @@ import type { ActionKey } from "./actionKey";
 import { createRoomEnclosure } from "./roomEnclosure";
 import { CarriedBook } from "./carriedBook";
 import * as THREE from "three";
-import { roomLoader } from "./roomLoader";
+import { optimizeRoom, roomLoader } from "./roomLoader";
 import { lightFloor, RoomLamps } from "./roomLighting";
 import type { components } from "@/api/generated/schema";
 import { atmosphere, deskBookCamera, interior, readingCamera } from "./atmosphere";
@@ -185,6 +185,7 @@ export class LibrarySceneController {
   private readerManager: LibraryReaderManager | null = null;
   private catalog?: LibraryCatalogLayout;
   private lastBooks: BookPlacement[] = [];
+  private visualKey?: string;
   private lastPresence: {
     scopeKey: string;
     roster: PresenceEntry[];
@@ -220,6 +221,7 @@ export class LibrarySceneController {
   private lastFrameTs = 0;
   private frameTimes: number[] = [];
   private walkingUntil = 0;
+  private lastMotion = -Infinity;
   private wasPulling = false;
   private readonly lamps: RoomLamps;
   private contextLossCount = 0;
@@ -369,6 +371,7 @@ export class LibrarySceneController {
       const room = await loadRoomModel(this.manifest.assets.room_glb, this.renderer.capabilities.getMaxAnisotropy());
       if (this.disposed) return;
 
+      optimizeRoom(room);
       this.roomRoot.add(room);
       this.renderer.shadowMap.needsUpdate = true;
       this.railMeshes = [];
@@ -582,8 +585,21 @@ export class LibrarySceneController {
     const pickedUp = player?.carrying && !this.player?.carrying;
     const changedLook = Boolean(player?.looking) !== Boolean(this.player?.looking);
     const leavingDesk = this.player?.firstPerson && !player?.firstPerson;
+    // Audio signalling and lease renewals do not change any pixels. Ignore
+    // server echoes of our own pose, which the walk controller already owns.
+    const visualKey = JSON.stringify([scopeKey, player && [player.id, player.slot, player.reading,
+      player.firstPerson, player.looking, player.carrying, player.pdfReading],
+      roster.map(e => {
+        const profile = membersById[e.user_id]?.profile;
+        const p = e.user_id !== player?.id && e.pose;
+        return [e.user_id, e.slot, e.state, profile?.avatar_url, profile?.display_name,
+          p && [p.x,p.z,p.zone,p.yaw,p.seat,p.stair,p.carrying,p.book_id],
+          e.message, e.message_until, !!e.message_until && Date.parse(e.message_until) > Date.parse(player?.serverTime ?? "")];
+      })]);
     this.player = player;
     this.lastPresence = { scopeKey, roster, membersById };
+    if (visualKey === this.visualKey) return;
+    this.visualKey = visualKey;
     this.syncReaders();
     if (changedLook && player?.firstPerson && this.activeSeat && !player.pdfReading) {
       if (player.looking) {
@@ -1031,6 +1047,7 @@ export class LibrarySceneController {
         const dy = e.clientY - this.pointerLastPos.y;
         this.walkAround();
         if (this.controls?.climbing) return;
+        this.lastMotion = performance.now();
         this.walkYaw -= dx * 0.004;
         this.walkPitch = THREE.MathUtils.clamp(this.walkPitch - dy * 0.004, -1.41, 1.18);
         this.placeWalkingCamera();
@@ -1074,11 +1091,11 @@ export class LibrarySceneController {
     this.raycaster.setFromCamera(this.pointerNdc, this.activeCamera);
 
     // Overview / preset hover picking for avatars, interactive furniture, and bays
-    const roomDistance = roomOcclusionDistance(this.raycaster, this.roomRoot);
-    this.readerManager?.group.updateWorldMatrix(true, true);
-    const readerHit = this.readerManager
-      ? firstVisibleHit(this.raycaster.intersectObject(this.readerManager.group, true), roomDistance)
-      : null;
+    // Only check line of sight if the ray would actually hit a control.
+    let obstruction: number | undefined;
+    const limit = () => obstruction ??= roomOcclusionDistance(this.raycaster, this.roomRoot);
+    const candidate = this.readerManager ? this.readerManager.pick(this.raycaster) : null;
+    const readerHit = candidate && candidate.distance <= limit() + .002 ? candidate : null;
     if (readerHit) {
       const uid = this.readerManager?.getUserIdFromHit(readerHit.object);
       if (uid) {
@@ -1094,11 +1111,8 @@ export class LibrarySceneController {
     }
 
     this.whiteboard.group.updateWorldMatrix(true, true);
-    const wbHover = firstVisibleHit(
-      this.raycaster.intersectObject(this.whiteboard.group, true),
-      roomDistance + 0.01,
-    );
-    if (wbHover) {
+    const wbHover = firstVisibleHit(this.raycaster.intersectObject(this.whiteboard.group, true));
+    if (wbHover && wbHover.distance <= limit() + .012) {
       this.renderer.domElement.style.cursor = "pointer";
       this.emitHoverHint({
         label: "Whiteboard",
@@ -1110,7 +1124,7 @@ export class LibrarySceneController {
     this.pickVolumesGroup.updateWorldMatrix(true, true);
     const volumeHit = this.raycaster
       .intersectObjects(this.pickVolumesGroup.children, false)
-      .find((hit) => hit.distance <= roomDistance + 0.002 && hit.object.visible);
+      .find((hit) => hit.object.visible && hit.distance <= limit() + 0.002);
     if (volumeHit) {
       const hitData = volumeHit.object.userData as {
         pickKind?: string;
@@ -1384,14 +1398,14 @@ export class LibrarySceneController {
       if (this.wasPulling && !pulling) this.renderer.shadowMap.needsUpdate = true;
       if (pulling || this.wasPulling) this.needsRender = true;
       this.wasPulling = pulling;
-      if (this.readerManager?.setView(this.activeCamera, this.activeViewId === "walking" && this.walkPitch < -.82)) this.needsRender = true;
+
       const deskProgress = this.deskStartedAt === null ? undefined
         : this.cameraGoal ? this.cameraGoal.elapsed / this.cameraGoal.duration : 1;
       if (this.readerManager?.update(dt, deskProgress)) {
         this.needsRender = true;
       }
 
-      const walking = this.activeViewId === "walking" && (moved || (this.pointerMoved && this.activePointerId !== null));
+      const walking = this.activeViewId === "walking" && (moved || now - this.lastMotion < 55);
       const inMotion = this.walkingUntil !== 0;
       if (walking) this.walkingUntil = now + 300;
       else if (now >= this.walkingUntil || this.activeViewId !== "walking") this.walkingUntil = 0;
@@ -1406,6 +1420,7 @@ export class LibrarySceneController {
 
       animated = this.needsRender;
       if (this.needsRender) {
+        this.readerManager?.setView(this.activeCamera, this.activeViewId === "walking" && this.walkPitch < -.82);
         this.lamps.update(this.activeCamera.position);
         this.scene.fog = this.fog;
         this.renderer.render(this.scene, this.activeCamera);

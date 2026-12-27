@@ -828,6 +828,8 @@
 .library-walk-help { display: flex; align-items: center; gap: .35rem; padding: .16rem .4rem; }
 .library-marker {
   position: absolute;
+  left: 0;
+  top: 0;
   transform: translate(-50%, -50%);
   width: 42px;
   height: 42px;

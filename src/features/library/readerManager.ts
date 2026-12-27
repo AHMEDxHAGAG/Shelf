@@ -355,6 +355,25 @@ export class LibraryReaderManager {
     this.reconcileRoster();
   }
 
+  // Three raycasts hidden meshes too. Reject entire avatars outside the ray
+  // before visiting their many animated parts and morph targets.
+  pick(ray: THREE.Raycaster) {
+    const sphere = new THREE.Sphere(new THREE.Vector3(), 1.65);
+    const hits: THREE.Intersection[] = [];
+    this.group.updateWorldMatrix(true, false);
+    for (const reader of this.readers.values()) {
+      if (!reader.root.visible) continue;
+      reader.root.getWorldPosition(sphere.center);
+      sphere.center.y += .85;
+      if (!ray.ray.intersectsSphere(sphere)) continue;
+      reader.root.updateWorldMatrix(false, true);
+      reader.root.traverseVisible(node => {
+        if (node instanceof THREE.Mesh) node.raycast(ray, hits);
+      });
+    }
+    return hits.sort((a,b) => a.distance-b.distance).find(hit => isWorldVisible(hit.object));
+  }
+
   getUserIdFromHit(object: THREE.Object3D | null): string | null {
     if (object && !isWorldVisible(object)) return null;
     let cur: THREE.Object3D | null = object;

@@ -38,8 +38,10 @@ type VoiceLink struct {
 	SDP  string `json:"sdp"`
 }
 type Radio struct {
-	Station string    `json:"station"`
-	TunedAt time.Time `json:"tuned_at"`
+	HostUser  string    `json:"host_user,omitempty"`
+	HostVoice string    `json:"host_voice,omitempty"`
+	Station   string    `json:"station"`
+	TunedAt   time.Time `json:"tuned_at"`
 }
 
 type Pose struct {
@@ -125,7 +127,7 @@ func validState(s string) bool {
 func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer string) (Snapshot, error) {
 	var serverNow time.Time
 	var radio *Radio
-	if err := q.QueryRow(ctx, `SELECT now(), (SELECT jsonb_build_object('station',CASE WHEN station IN ('quiet','lofi') THEN station ELSE 'off' END,'tuned_at',tuned_at) FROM shelf.room_radio WHERE space_id=$1)`, spaceID).Scan(&serverNow, &radio); err != nil {
+	if err := q.QueryRow(ctx, `SELECT now(), (SELECT jsonb_build_object('station',CASE WHEN station IN ('quiet','lofi') THEN station ELSE 'off' END,'tuned_at',tuned_at,'host_user',host_user,'host_voice',host_voice) FROM shelf.room_radio WHERE space_id=$1)`, spaceID).Scan(&serverNow, &radio); err != nil {
 		return Snapshot{}, err
 	}
 	rows, err := q.Query(ctx, `WITH active AS (
@@ -163,6 +165,18 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 	}
 	if entries == nil {
 		entries = []Entry{}
+	}
+	// Only expose a local station while its original membership and audio session are live.
+	if radio != nil && radio.HostVoice != "" {
+		for _, e := range entries {
+			if e.UserID == radio.HostUser && e.Pose != nil && e.Pose.Voice == radio.HostVoice {
+				radio.Station = "local"
+				break
+			}
+		}
+		if radio.Station != "local" {
+			radio.HostUser, radio.HostVoice = "", ""
+		}
 	}
 	return Snapshot{
 		Radio: radio, ServerTime: serverNow.UTC(),
@@ -217,9 +231,13 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	var invalid []string
+	remoteStop := false
 	if input.Station != "" {
 		p := input.Pose
-		if (input.Station != "quiet" && input.Station != "lofi" && input.Station != "off") || p == nil || p.X == nil || p.Z == nil || p.Zone != "lounge" || math.Hypot(*p.X-8.55, *p.Z-7.81) > 2.5 {
+		near := p != nil && p.X != nil && p.Z != nil && p.Zone == "lounge" && math.Hypot(*p.X-8.55, *p.Z-7.81) <= 2.5
+		remoteStop = !near && input.Station == "off" && p != nil && p.Voice != ""
+		validStation := input.Station == "quiet" || input.Station == "lofi" || input.Station == "off" || (input.Station == "local" && p != nil && p.Voice != "")
+		if !validStation || (!near && !remoteStop) {
 			invalid = append(invalid, "station")
 		}
 	}
@@ -324,9 +342,28 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 
-		if input.Station != "" {
-			_, err = tx.Exec(ctx, `INSERT INTO shelf.room_radio(space_id,station) VALUES($1,$2)
-                ON CONFLICT(space_id) DO UPDATE SET station=EXCLUDED.station,tuned_at=now()`, spaceID, input.Station)
+		if remoteStop {
+			// A broadcaster can end their own stream from anywhere, even if a
+			// different member has retuned the radio since their last snapshot.
+			result, err := tx.Exec(ctx, `UPDATE shelf.room_radio SET host_user=NULL, host_voice=NULL, tuned_at=now()
+      WHERE space_id=$1 AND host_user=$2 AND host_voice=$3`, spaceID, sub, input.Pose.Voice)
+			if err != nil {
+				return err
+			}
+			if result.RowsAffected() == 0 {
+				return httpx.Invalid("station")
+			}
+		} else if input.Station != "" {
+			station := input.Station
+			var user, voice *string
+			if station == "local" {
+				station = "off"
+				user = &sub
+				voice = &input.Pose.Voice
+			}
+			_, err = tx.Exec(ctx, `INSERT INTO shelf.room_radio(space_id,station,host_user,host_voice) VALUES($1,$2,$3,$4)
+                ON CONFLICT(space_id) DO UPDATE SET station=EXCLUDED.station,host_user=EXCLUDED.host_user,
+                host_voice=EXCLUDED.host_voice,tuned_at=now()`, spaceID, station, user, voice)
 			if err != nil {
 				return err
 			}

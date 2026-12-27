@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- Share a looping local audio file across the room with independent volume and microphone controls. Direct links remain private. Apply migration `0027_room_stream` before deployment.
+- Reduce room geometry, pointer processing and layout work. Let the PDF reader sleep on a stationary page.
+
 ## 0.3.0
 
 - Editors can move a book within a row or across rows and bays. See the neighboring covers before saving. Apply migration `0026_shelf_order` before deployment.

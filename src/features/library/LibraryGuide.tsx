@@ -92,7 +92,7 @@ export function LibraryGuide(props: GuideProps) {
       name: "Radio",
       icon: Radio,
       title: "Find the globe radio",
-      hint: "Downstairs, approach the wooden radio beside the globe. Tune the shared station or loop your own audio privately from a file or direct link. Music fades as you walk away.",
+      hint: "Downstairs, approach the wooden radio beside the globe. Stations fade with distance. Share a file to loop it across the whole space, or use a direct link for private listening.",
       label: !upstairs && !seated ? "Walk to radio" : "",
       action: props.goRadio,
     },

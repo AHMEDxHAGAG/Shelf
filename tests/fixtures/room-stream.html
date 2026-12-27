@@ -1,0 +1,82 @@
+<!doctype html>
+<meta charset="utf-8">
+<div id="root"></div>
+<script type="module">
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { radioPoint, useRoomAudio } from "/src/features/library/roomAudio.ts";
+// Two clients with real WebRTC and audio graphs. Only signalling is in memory.
+const late = location.search === "?late";
+if (late) {
+  for(const id of ["host", "listener"])
+    localStorage.setItem("shelf.room.audio."+id+".stream-test", JSON.stringify({joined:false}));
+}
+const clients = {}, commands = {}, messages = {}, meters = [];
+let radio;
+const root = createRoot(document.querySelector("#root"));
+window.RTCPeerConnection = class extends RTCPeerConnection { constructor() { super({iceServers: []}); } };
+const connect = AudioNode.prototype.connect;
+AudioNode.prototype.connect = function (target, ...args) {
+  if (target === this.context.destination && this instanceof GainNode) {
+    const meter = this.context.createAnalyser();
+    meters.push({meter, ctx:this.context});
+    connect.call(this,meter);
+  }
+  return connect.call(this,target,...args);
+};
+function Client({id}) {
+  const roster = Object.keys(clients).map(user_id=>({
+    user_id, pose:{...radioPoint, voice:clients[user_id].transportId}, link:messages[id]?.[user_id],
+  }));
+  const command = commands[id] ??= async ({station,links})=>{
+    if(station) radio = {station,tuned_at:new Date().toISOString(),host_user:station==="local"?id:null,host_voice:clients[id].transportId};
+    for(const [to,link] of Object.entries(links??{})) (messages[to]??={})[id]=link;
+    render();
+    return true;
+  };
+  const audio=useRoomAudio({command,roster,status:"live",radio},id,"stream-test");
+  clients[id]=audio;
+  React.useEffect(()=>{if(id==="host") audio.setDial(true); audio.locate(id==="host"?radioPoint:{...radioPoint,x:0,z:-5})},[]);
+  return null;
+}
+function render(){root.render((late && !radio ? ["host"] : ["host","listener"]).map(id=>React.createElement(Client,{key:id,id})))}
+const wait = ms=>new Promise(r=>setTimeout(r,ms));
+async function until(fn) {
+  for(let i=0;i<90;i++){if(fn())return;await wait(100)}
+  throw Error("Timed out "+String(fn)+" "+Object.values(clients).map(c=>c.error+" "+c.connected));
+}
+const output=document.createElement("pre");
+try{
+  render();
+  await until(()=>clients.host?.near && clients.host.transportId && (late || clients.listener?.voiceId));
+  // Mono PCM diagnostic tone, half a second.
+  const bytes = new Uint8Array(8044), view=new DataView(bytes.buffer);
+  for (const [i,s] of [[0,"RIFF"],[8,"WAVEfmt "],[36,"data"]]) bytes.set(new TextEncoder().encode(s),i);
+  for (const [i,n] of [[4,8036],[16,16],[24,8000],[28,16000],[40,8000]]) view.setUint32(i,n,true);
+  for (const [i,n] of [[20,1],[22,1],[32,2],[34,16]]) view.setUint16(i,n,true);
+  for(let i=0;i<4000;i++)view.setInt16(44+2*i,12000*Math.sin(i*.4),true);
+  await clients.host.playLoop(new File([bytes],"test.wav",{type:"audio/wav"}));
+  const timer=setInterval(render,150);
+  const loud=()=>new Set(meters.filter(({meter})=>{
+    const samples=new Float32Array(512);
+    meter.getFloatTimeDomainData(samples);
+    return samples.some(v=>Math.abs(v)>.01);
+  }).map(m=>m.ctx)).size;
+  await until(()=>loud()===2);
+  clients.host.leave();
+  clients.listener.leave();
+  await wait(600);
+  if (clients.host.voiceId || clients.listener.voiceId) throw Error("Voice still connected");
+  await until(()=>loud()===2);
+  clients.listener.setSilent(true);
+  await until(()=>loud()===1);
+  clients.listener.setSilent(false);
+  await until(()=>loud()===2);
+  await clients.host.playLoop(null);
+  await until(()=>loud()===0 && clients.listener.station==="off");
+  clearInterval(timer);
+  output.textContent=JSON.stringify({ok:true,mic:clients.host.mic||clients.listener.mic});
+}catch(e){output.textContent=JSON.stringify({error:String(e)})}
+output.id="browser-result";
+document.body.append(output);
+</script>

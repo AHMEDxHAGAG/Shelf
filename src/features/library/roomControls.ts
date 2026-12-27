@@ -536,6 +536,7 @@ export class RoomControls {
   }
 
   project(camera: THREE.Camera) {
+    if (!this.bubbles.size) return;
     const hostWidth = this.host.clientWidth;
     const hostHeight = this.host.clientHeight;
     const clampY = (el: HTMLElement, rawTopPct: number, padTop: number) => {
@@ -549,14 +550,17 @@ export class RoomControls {
     };
     const place = (el: HTMLElement, point: THREE.Vector3 | null, padTop = 84) => {
       point?.project(camera);
-      el.hidden = !point || Math.abs(point.z) > 1 || Math.abs(point.x) > 1 || Math.abs(point.y) > 1;
+      const hidden = !point || Math.abs(point.z) > 1 || Math.abs(point.x) > 1 || Math.abs(point.y) > 1;
+      if (hidden !== el.hidden) el.hidden = hidden;
       if (!point || el.hidden) return;
       const rawLeftPct = (point.x + 1) * 50;
       const rawTopPct = (1 - point.y) * 50;
       if (hostWidth > 0 && hostHeight > 0) {
         const halfW = Math.max(48, Math.min(el.offsetWidth / 2 + 12, hostWidth * 0.4));
         const pxX = Math.max(halfW, Math.min(hostWidth - halfW, (rawLeftPct / 100) * hostWidth));
-        el.style.left = `${pxX}px`;
+        el.style.translate = `${pxX}px ${clampY(el, rawTopPct, padTop)}`;
+        el.style.left = el.style.top = "0px";
+        return;
       } else {
         el.style.left = `${Math.max(12, Math.min(88, rawLeftPct))}%`;
       }

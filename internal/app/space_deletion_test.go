@@ -87,6 +87,7 @@ func lifecycleDB(t *testing.T) *db.DB {
 		"0024_study_room",
 		"0025_radio_xsong",
 		"0026_shelf_order",
+		"0027_room_stream",
 	} {
 		execSQL(version + ".up.sql")
 	}
@@ -94,6 +95,7 @@ func lifecycleDB(t *testing.T) *db.DB {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		for _, version := range []string{
+			"0027_room_stream",
 			"0026_shelf_order",
 			"0025_radio_xsong",
 			"0024_study_room",
@@ -744,7 +746,9 @@ func TestSpaceDeletionConcurrency(t *testing.T) {
 		_, path := p.createSpace("owner")
 		results := raceRequests(
 			func() *httptest.ResponseRecorder { return p.request("DELETE", path+"?revision=1", "owner", "") },
-			func() *httptest.ResponseRecorder { return p.request("PATCH", path, "owner", `{"name":"Renamed","revision":"1"}`) },
+			func() *httptest.ResponseRecorder {
+				return p.request("PATCH", path, "owner", `{"name":"Renamed","revision":"1"}`)
+			},
 		)
 		delCode, renameCode := results[0].Code, results[1].Code
 		switch {
