@@ -2050,6 +2050,19 @@ export interface components {
             type: "offer" | "answer";
             sdp: string;
         };
+        /** @enum {string} */
+        EmoteKind: "wave" | "cheer" | "shush" | "bonk";
+        EmoteInput: {
+            kind: components["schemas"]["EmoteKind"];
+            /** @description Required only for bonk; must identify another nearby browsing member in the same space. */
+            target_user_id?: string;
+        };
+        EmoteEvent: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["EmoteKind"];
+            target_user_id?: string;
+        };
         PutPresenceRequest: {
             /** @enum {string} */
             station?: "quiet" | "lofi" | "local" | "off";
@@ -2061,6 +2074,9 @@ export interface components {
             pose?: components["schemas"]["RoomPose"];
             /** @description One plain text bubble while browsing. At most one every 3 seconds per member. */
             message?: string;
+            emote?: components["schemas"]["EmoteInput"];
+            /** @description When true, blocks targeted book bonks aimed at this member. */
+            block_targeted_emotes?: boolean;
         };
         PresenceEntry: {
             user_id: string;
@@ -2070,6 +2086,11 @@ export interface components {
             message?: string;
             /** Format: date-time */
             message_until?: string;
+            emote?: components["schemas"]["EmoteEvent"];
+            /** Format: date-time */
+            emote_until?: string;
+            /** @description True when this member has opted out of targeted book bonks. */
+            no_bonks?: boolean;
             link?: components["schemas"]["VoiceLink"];
         };
         PresenceSnapshot: {

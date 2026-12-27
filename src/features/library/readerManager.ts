@@ -1,4 +1,6 @@
 import { CarriedBook } from "./carriedBook";
+import { LibraryEmoteAnimator } from "./emoteAnimator";
+import type { EmoteEvent } from "./emotes";
 import type { RoomPose } from "./navigation";
 import { bindReach, reachTarget, standYaw } from "./readerReach";
 import type { BookPlacement } from "./layout";
@@ -199,6 +201,7 @@ export class LibraryReaderManager {
   private readonly shadowMat: THREE.MeshBasicMaterial;
   private readonly onFurnitureChange?: () => void;
   private readonly onNeedsRender: () => void;
+  private readonly emoteAnimator: LibraryEmoteAnimator;
 
   private template: ReaderTemplate | null = null;
   private readers = new Map<string, ActiveReader>();
@@ -221,6 +224,8 @@ export class LibraryReaderManager {
   constructor(params: {
     manifest: RoomManifest;
     roomRoot: THREE.Object3D;
+    host?: HTMLElement | null;
+    onEmotePlayed?: (actorId: string, emote: EmoteEvent) => void;
     onNeedsRender: () => void;
     onFurnitureChange?: () => void;
   }) {
@@ -228,7 +233,12 @@ export class LibraryReaderManager {
     this.manifest = params.manifest;
     this.roomRoot = params.roomRoot;
     this.onNeedsRender = params.onNeedsRender;
+    this.emoteAnimator = new LibraryEmoteAnimator({
+      host: params.host,
+      onEmotePlayed: params.onEmotePlayed,
+    });
     this.group.name = "LiveReaders";
+    this.group.add(this.emoteAnimator.fxGroup);
 
     this.shadowGeo = new THREE.PlaneGeometry(0.68, 0.68);
     this.shadowTex = createContactShadowTexture();
@@ -285,6 +295,7 @@ export class LibraryReaderManager {
 
   setReducedMotion(reduced: boolean) {
     this.reducedMotion = reduced;
+    this.emoteAnimator.setReducedMotion(reduced);
     if (reduced) {
       for (const reader of this.readers.values()) {
         if (reader.walkWeight > 0) {
@@ -294,6 +305,14 @@ export class LibraryReaderManager {
       }
       this.onNeedsRender();
     }
+  }
+
+  setEmotePreferences(viewerId: string | null, noBonks: boolean) {
+    this.emoteAnimator.setViewerPreferences(viewerId, noBonks);
+  }
+
+  projectEmotes(camera: THREE.Camera) {
+    this.emoteAnimator.project(camera, (userId) => this.head(userId));
   }
 
   catalog?: ReadonlyMap<string, BookPlacement>;
@@ -344,15 +363,20 @@ export class LibraryReaderManager {
     scopeKey: string;
     roster: PresenceEntry[];
     membersById: Readonly<Record<string, Member>>;
+    serverTime?: string | null;
   }) {
     if (this.scopeKey !== params.scopeKey) {
       this.scopeKey = params.scopeKey;
       this.clearAllReaders();
       this.faceCache.invalidateAll();
     }
+    this.emoteAnimator.reset(params.scopeKey);
     this.latestRoster = params.roster;
     this.latestMembersById = params.membersById;
     this.reconcileRoster();
+    if (this.emoteAnimator.syncRoster(params.roster, params.serverTime ?? null, (id) => this.readers.get(id))) {
+      this.onNeedsRender();
+    }
   }
 
   // Three raycasts hidden meshes too. Reject entire avatars outside the ray
@@ -817,7 +841,8 @@ export class LibraryReaderManager {
         this.applyPdfDivePose(reader, 0);
       }
       const walking = this.isReaderWalking(reader);
-      const distant = !firstPerson && !carrying && !reader.transition && !walking && (camera instanceof THREE.OrthographicCamera
+      const emoting = this.emoteAnimator.isEmoting(reader.userId);
+      const distant = !firstPerson && !carrying && !emoting && !reader.transition && !walking && (camera instanceof THREE.OrthographicCamera
         ? (camera.right - camera.left) / camera.zoom > 8
         : camera.position.distanceToSquared(worldPosition) > (reader.distant ? 2.7 ** 2 : 3.3 ** 2));
       if (distant && (!reader.distantPose || reader.distantState !== reader.state)) {
@@ -980,6 +1005,7 @@ export class LibraryReaderManager {
       }
 
       if (this.reducedMotion || reader.distant || !reader.root.visible) continue;
+      if (this.emoteAnimator.isEmoting(reader.userId)) continue;
 
       // 2. Hold -> occasional accent -> hold (no continuous bobbing!)
       if (!reader.accentActive) {
@@ -1040,10 +1066,15 @@ export class LibraryReaderManager {
       }
     }
 
+    if (this.emoteAnimator.update(dt, (id) => this.readers.get(id))) {
+      dirty = true;
+    }
+
     return dirty;
   }
 
   private disposeReader(reader: ActiveReader) {
+    this.emoteAnimator.removeReader(reader.userId, reader);
     this.group.remove(reader.root);
     reader.mixer?.stopAllAction();
     reader.faceRelease?.();
@@ -1068,6 +1099,7 @@ export class LibraryReaderManager {
   dispose() {
     this.disposed = true;
     this.clearAllReaders();
+    this.emoteAnimator.dispose();
     this.faceCache.invalidateAll();
     this.poseCache.dispose();
     this.shadowGeo.dispose();

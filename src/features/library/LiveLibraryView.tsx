@@ -3,6 +3,9 @@ import type { RoomAction } from "./roomControls";
 import { savedActionKey, type ActionKey } from "./actionKey";
 import { LibraryGuide } from "./LibraryGuide";
 import { RoomChat } from "./RoomChat";
+import { EmotePicker } from "./EmotePicker";
+import { formatEmoteAnnouncement, type EmoteEvent } from "./emotes";
+import type { RoomPose } from "./navigation";
 import type { useRoomAudio } from "./roomAudio";
 import { RoomMic, RoomSoundPanel, RadioDial } from "./AudioControls";
 import { EmptyState, LoadingState } from "@/ui/Feedback";
@@ -279,6 +282,19 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const [upstairs, setUpstairs] = useState(false);
   const [action, setAction] = useState<RoomAction | null>(null);
   const [actionKey, setActionKey] = useState<ActionKey>(savedActionKey);
+  const [localPose, setLocalPose] = useState<RoomPose | undefined>(undefined);
+  const [emoteAnnouncement, setEmoteAnnouncement] = useState<string | null>(null);
+  const handleEmotePlayed = useCallback((actorId: string, emote: EmoteEvent) => {
+    const actorName = actorId === currentUserId
+      ? "You"
+      : membersById[actorId]?.profile.display_name ?? "A reader";
+    const targetName = emote.target_user_id
+      ? emote.target_user_id === currentUserId
+        ? "you"
+        : membersById[emote.target_user_id]?.profile.display_name ?? "a friend"
+      : undefined;
+    setEmoteAnnouncement(formatEmoteAnnouncement(actorName, emote, targetName));
+  }, [currentUserId, membersById]);
   const [moved, setMoved] = useState(false);
   const startPosition = useRef<{x: number; z: number} | null>(null);
   const [walking, setWalking] = useState(false);
@@ -297,6 +313,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   useEffect(() => {
     setWhiteboardOpen(false);
     boardRevisionRef.current = undefined;
+    setLocalPose(undefined);
+    setEmoteAnnouncement(null);
     seenOnlineRef.current = { spaceId: space.id, initialized: false, ids: new Set() };
   }, [space.id]);
 
@@ -975,8 +993,13 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           </div>
         </div>
         {sceneReady && !roomFailed && (
-          <RoomChat key={space.id} presence={presence} members={membersById} currentUserId={currentUserId}
-            hidden={Boolean(readingBookId) || player.reading} />
+          <>
+            <RoomChat key={space.id} presence={presence} members={membersById} currentUserId={currentUserId}
+              hidden={Boolean(readingBookId) || player.reading} />
+            <EmotePicker key={`emotes:${space.id}`} presence={presence} members={membersById}
+              currentUserId={currentUserId} localPose={localPose} announcement={emoteAnnouncement}
+              hidden={Boolean(readingBookId) || player.reading} />
+          </>
         )}
       </div>
 
@@ -1169,6 +1192,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               }
               setUpstairs(pose.zone === "gallery");
               setLocalSeat(pose.seat);
+              setLocalPose(pose);
               presence.updatePose?.(pose);
             }}
             onStand={() => {
@@ -1176,6 +1200,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               presence.stopManualReading();
             }}
             roster={presence.roster}
+            noBonks={presence.blockTargetedEmotes}
+            onEmotePlayed={handleEmotePlayed}
             membersById={membersById}
             hoveredBookId={hoveredBookId}
             focusedBookId={focusedBookId}

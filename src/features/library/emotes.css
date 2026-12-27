@@ -1,0 +1,228 @@
+/* Compact desktop & touch emote picker and floating comic badges */
+
+.library-room-emotes {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+}
+
+.library-room-emotes > button {
+  height: 100%;
+}
+
+.shelf-toolbar .library-room-emotes > button {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  color: inherit;
+  min-height: 2.5rem;
+  padding-inline: 0.7rem;
+  font-size: 0.8125rem;
+}
+
+.shelf-toolbar .library-room-emotes > button:is(:hover, [aria-expanded="true"]) {
+  background: #fff5e616;
+  color: #fff9ef;
+}
+
+@media (max-width: 1099px) {
+  .shelf-toolbar .library-room-emotes > button {
+    padding-inline: 0.45rem;
+  }
+  .shelf-toolbar .library-room-emotes > button > .library-desktop-only {
+    display: none;
+  }
+}
+
+.library-emote-panel {
+  position: absolute;
+  inset-inline-start: 0;
+  top: calc(100% + 0.6rem);
+  z-index: calc(var(--z-hud, 20) + 12);
+  width: min(17.5rem, calc(100vw - 1.5rem));
+  border-radius: var(--library-radius-surface, 0.75rem);
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.shelf-toolbar .library-emote-panel {
+  top: calc(100% + 1.25rem);
+}
+
+.library-emote-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.library-emote-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.library-emote-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  min-height: 3.4rem;
+  padding: 0.5rem 0.4rem;
+  border-radius: var(--library-radius-control, 0.5rem);
+  border: 1px solid var(--shelf-line, rgba(235, 215, 184, 0.16));
+  background: var(--shelf-canvas, rgba(24, 20, 16, 0.54));
+  color: var(--shelf-ink, #f4efe6);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.15;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 120ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.library-emote-btn:hover:not(:disabled) {
+  border-color: var(--shelf-accent, #a5cd98);
+  background: color-mix(in srgb, var(--shelf-accent, #a5cd98) 14%, var(--shelf-canvas, rgba(24, 20, 16, 0.54)));
+}
+
+.library-emote-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.library-emote-btn:focus-visible {
+  outline: 2px solid var(--shelf-accent, #a5cd98);
+  outline-offset: 2px;
+}
+
+.library-emote-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.library-emote-symbol {
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+.library-emote-target {
+  font-size: 0.68rem;
+  font-weight: 500;
+  color: var(--shelf-muted, #ccc3b3);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-emote-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--shelf-line, rgba(235, 215, 184, 0.16));
+  font-size: 0.75rem;
+  color: var(--shelf-ink, #f4efe6);
+}
+
+.library-emote-switch {
+  display: inline-flex;
+  align-items: center;
+  min-width: 2.85rem;
+  min-height: 1.75rem;
+  padding: 0.15rem;
+  border-radius: 999px;
+  border: 1px solid var(--shelf-line, rgba(235, 215, 184, 0.24));
+  background: rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.library-emote-switch[aria-checked="true"] {
+  background: var(--shelf-accent, #a5cd98);
+  border-color: var(--shelf-accent, #a5cd98);
+}
+
+.library-emote-switch-thumb {
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 50%;
+  background: #fff9ef;
+  transform: translateX(0);
+  transition: transform 140ms ease;
+}
+
+.library-emote-switch[aria-checked="true"] .library-emote-switch-thumb {
+  transform: translateX(1.1rem);
+  background: #14231b;
+}
+
+.library-emote-badge {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 19;
+  pointer-events: none;
+  padding: 0.22rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 232, 179, 0.65);
+  background: rgba(28, 20, 15, 0.88);
+  color: #fff6e0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42);
+}
+
+.library-emote-badge--bonk {
+  border: 2px solid #2b1810;
+  background: linear-gradient(135deg, #ffd859 0%, #ff8b59 100%);
+  color: #2b1810;
+  font-family: ui-rounded, system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  transform-origin: center;
+}
+
+.library-emote-badge[data-reduced="true"] {
+  transition: opacity 180ms ease;
+}
+
+@media (max-width: 767px) {
+  .shelf-toolbar .library-emote-panel {
+    top: calc(100% + 0.5rem);
+  }
+  .library-emote-btn {
+    min-height: 3.75rem;
+  }
+  .library-emote-switch {
+    min-height: 2.15rem;
+    min-width: 3.1rem;
+    width: 3.1rem;
+    padding: 0.2rem;
+  }
+  .library-emote-switch-thumb {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+  .library-emote-switch[aria-checked="true"] .library-emote-switch-thumb {
+    transform: translateX(1.1rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .library-emote-btn,
+  .library-emote-switch,
+  .library-emote-switch-thumb {
+    transition: none;
+  }
+  .library-emote-btn:active:not(:disabled) {
+    transform: none;
+  }
+}
