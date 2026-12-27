@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { ensureExcalidrawAssetPath } from "./excalidrawAssets";
 import { roomLoader } from "./roomLoader";
 import { fetchSpaceWhiteboard, type WhiteboardSnapshot } from "./whiteboardApi";
 import {
@@ -157,6 +158,7 @@ export class LibraryWhiteboard {
     }
 
     try {
+      ensureExcalidrawAssetPath();
       const { exportToCanvas } = await import("@excalidraw/excalidraw");
       if (this.disposed || token !== this.renderToken) return;
       const rendered = await exportToCanvas({

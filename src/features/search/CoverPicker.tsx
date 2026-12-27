@@ -134,10 +134,16 @@ export function CoverPicker({
       if (seq !== requestSeqRef.current) return;
       const missing = error instanceof ApiError && error.status === 404;
       const retryable = !(error instanceof ApiError) || error.status === 429 || error.status >= 500;
+      const baseMessage = formatError(
+        error,
+        "Could not save the provider cover. You can keep the text cover or upload an image.",
+      );
       setCopyError({
         message: missing
           ? `${providerName} has no image for this cover. You can upload one or keep the text cover.`
-          : formatError(error, "Could not save the provider cover. You can keep the text cover or upload an image."),
+          : retryable && !/upload|text cover/i.test(baseMessage)
+            ? `${baseMessage} You can retry, upload one, or keep the text cover.`
+            : baseMessage,
         retryable,
       });
     } finally {

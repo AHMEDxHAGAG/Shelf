@@ -92,6 +92,16 @@ var googleCoverID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 const maxCopyBodyBytes = 4 << 10
 
+func shouldFallbackOpenLibraryCover(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if errors.Is(err, httpx.Unavailable) {
+		return true
+	}
+	return (errors.Is(err, httpx.Temporary) || errors.Is(err, coverDownloadFailure)) && hasCoverRetryBudget(ctx)
+}
+
 func (h *Handler) HandleCopy(w http.ResponseWriter, r *http.Request) {
 	spaceID, sub, err := h.actor(r)
 	if err != nil {
@@ -152,7 +162,7 @@ func (h *Handler) HandleCopy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jpeg, err := h.downloadImage(ctx, source, input.Provider == "ol")
-	if errors.Is(err, httpx.Unavailable) && fallbackSource != "" {
+	if fallbackSource != "" && shouldFallbackOpenLibraryCover(ctx, err) {
 		jpeg, err = h.downloadImage(ctx, fallbackSource, true)
 	}
 	if err != nil {

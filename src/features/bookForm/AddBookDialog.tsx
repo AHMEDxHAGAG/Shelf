@@ -70,6 +70,7 @@ type ConflictState =
   | {
       kind: "duplicate_book";
       matchedBy: "ol_work_id" | "isbn13" | "ol_edition_id";
+      matchedValue?: string;
       candidates: Candidate[];
       actions: ("track_existing" | "add_edition")[];
     }
@@ -174,6 +175,7 @@ export function AddBookDialog({
   const isbnId = useId();
   const olEditionIdId = useId();
   const pagesId = useId();
+  const conflictHintId = useId();
 
   function resetDraftFields() {
     setTitle("");
@@ -339,7 +341,10 @@ export function AddBookDialog({
   }
 
   useEffect(() => {
-    if (conflict) conflictRef.current?.focus();
+    if (conflict) {
+      conflictRef.current?.focus();
+      conflictRef.current?.scrollIntoView?.({ block: "nearest" });
+    }
   }, [conflict]);
 
   async function submitDraft(decision?: Decision) {
@@ -400,9 +405,17 @@ export function AddBookDialog({
       if (cause instanceof ApiError && cause.status === 409) {
         const { payload } = cause;
         if (payload.code === "duplicate_book") {
+          const matchedBy = payload.details.matched_by;
+          const matchedValue =
+            matchedBy === "ol_work_id"
+              ? draft.ol_work_id
+              : matchedBy === "isbn13"
+                ? draft.edition.isbn13
+                : draft.edition.ol_edition_id;
           setConflict({
             kind: "duplicate_book",
-            matchedBy: payload.details.matched_by,
+            matchedBy,
+            matchedValue: matchedValue ?? undefined,
             candidates: payload.details.candidates,
             actions: payload.details.actions,
           });
@@ -468,7 +481,17 @@ export function AddBookDialog({
       }
       onEditionAdded?.(bookId, data);
     } catch (cause) {
-      setError(cause instanceof ApiError ? cause.message : "Could not add another edition.");
+      if (cause instanceof ApiError && cause.code === "duplicate_book") {
+        setError(
+          "Another book or edition on this shelf already uses that ISBN-13 or Open Library edition ID. Update the edition details and try again.",
+        );
+      } else if (cause instanceof ApiError && cause.code === "identity_conflict") {
+        setError(
+          "Those edition identifiers conflict with another book on this shelf. Verify the ISBN-13 and Open Library edition ID.",
+        );
+      } else {
+        setError(cause instanceof ApiError ? cause.message : "Could not add another edition.");
+      }
     } finally {
       setPendingEditionBookId(null);
     }
@@ -508,7 +531,11 @@ export function AddBookDialog({
                   Already on this shelf
                 </h3>
                 <p className="text-sm text-ink/90">
-                  A book on this shelf matches this {describeMatchField(conflict.matchedBy)}.
+                  A book on this shelf matches this {describeMatchField(conflict.matchedBy)}
+                  {conflict.matchedValue ? ` (${conflict.matchedValue})` : ""}.
+                  {conflict.matchedBy !== "ol_work_id"
+                    ? " Change the identifier if you meant to add a different edition."
+                    : ""}
                 </p>
               </>
             ) : conflict.kind === "possible_duplicate" ? (
@@ -565,6 +592,7 @@ export function AddBookDialog({
 
                     <div className="flex flex-wrap gap-2">
                       {(conflict.kind === "duplicate_book" || conflict.kind === "possible_duplicate") &&
+                      conflict.actions.includes("track_existing") &&
                       canTrackProgress &&
                       onTrackExisting ? (
                         <Button
@@ -579,7 +607,10 @@ export function AddBookDialog({
                         </Button>
                       ) : null}
 
-                      {conflict.kind === "duplicate_book" && conflict.matchedBy === "ol_work_id" && canAttachEdition ? (
+                      {conflict.kind === "duplicate_book" &&
+                      conflict.matchedBy === "ol_work_id" &&
+                      conflict.actions.includes("add_edition") &&
+                      canAttachEdition ? (
                         <Button
                           size="sm"
                           variant="secondary"
@@ -592,7 +623,9 @@ export function AddBookDialog({
                         </Button>
                       ) : null}
 
-                      {conflict.kind === "deleted_match" && onRestoreDeleted ? (
+                      {conflict.kind === "deleted_match" &&
+                      conflict.actions.includes("restore") &&
+                      onRestoreDeleted ? (
                         <Button
                           size="sm"
                           variant="primary"
@@ -608,7 +641,8 @@ export function AddBookDialog({
             ) : null}
 
             <div className="flex flex-wrap gap-2 pt-1">
-              {conflict.kind === "possible_duplicate" ? (
+              {conflict.kind === "possible_duplicate" &&
+              conflict.actions.includes("confirm_distinct") ? (
                 <Button
                   size="sm"
                   variant="secondary"
@@ -624,7 +658,8 @@ export function AddBookDialog({
                 </Button>
               ) : null}
 
-              {conflict.kind === "deleted_match" ? (
+              {conflict.kind === "deleted_match" &&
+              conflict.actions.includes("create_new_after_delete") ? (
                 <Button
                   size="sm"
                   variant="secondary"
@@ -956,23 +991,31 @@ export function AddBookDialog({
               className="border-t border-line/80 pt-5"
             />
 
-            <div className="flex flex-col-reverse gap-2 border-t border-line/80 pt-4 sm:flex-row sm:justify-end">
-              <Button variant="secondary" onClick={onClose} disabled={submitting}>
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={
-                  submitting ||
-                  coverBusy ||
-                  compressingPdf ||
-                  Boolean(conflict) ||
-                  (!!effectivePdf && (!attested || effectivePdf.size > MAX_PDF_BYTES))
-                }
-              >
-                {submitting ? "Adding book..." : compressingPdf ? "Compressing PDF..." : "Add book"}
-              </Button>
+            <div className="space-y-2 border-t border-line/80 pt-4">
+              {conflict ? (
+                <p id={conflictHintId} className="text-xs text-muted sm:text-right">
+                  Resolve the duplicate notice above or click Edit details to continue.
+                </p>
+              ) : null}
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <Button variant="secondary" onClick={onClose} disabled={submitting}>
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  aria-describedby={conflict ? conflictHintId : undefined}
+                  disabled={
+                    submitting ||
+                    coverBusy ||
+                    compressingPdf ||
+                    Boolean(conflict) ||
+                    (!!effectivePdf && (!attested || effectivePdf.size > MAX_PDF_BYTES))
+                  }
+                >
+                  {submitting ? "Adding book..." : compressingPdf ? "Compressing PDF..." : "Add book"}
+                </Button>
+              </div>
             </div>
           </form>
         ) : null}
