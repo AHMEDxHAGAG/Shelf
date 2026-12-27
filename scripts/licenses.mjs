@@ -9,10 +9,20 @@ const outfile = "DEPENDENCIES.md";
 const sources = new Map();
 const entries = [];
 function collect(name, version, path, license = "See text") {
-  const notices = readdirSync(path).sort().filter(f => /^(license|licence|copyrightnotice|notice)(\..*)?$/i.test(f));
-  if (!notices.length) throw Error("Review missing notices for " + name);
-  const refs = notices.map(f => {
-    const body = read(join(path, f)).split("\n").map(line => line.trimEnd()).join("\n");
+  const notices = readdirSync(path).sort().filter(f => /^(license|licence|copyrightnotice|notice)([.-].*)?$/i.test(f));
+  const texts = notices.map(f => read(join(path, f)));
+  // Some whiteboard packages omit the upstream license file in their npm archive.
+  if (!texts.length) {
+    if (name === "@excalidraw/excalidraw") texts.push(read("scripts/licenses/excalidraw.txt"));
+    else if (name.startsWith("@radix-ui/")) texts.push(read("scripts/licenses/radix-ui.txt"));
+    else if (name === "fastdom" || name === "strictdom") {
+      const licenseText = read(join(path, "README.md")).split("## License").at(1)?.trim();
+      if (licenseText) texts.push(licenseText);
+    }
+  }
+  if (!texts.length) throw Error("Review missing notices for " + name);
+  const refs = texts.map(text => {
+    const body = text.split("\n").map(line => line.trimEnd()).join("\n");
     if (!sources.has(body)) sources.set(body, sources.size + 1);
     const id = sources.get(body);
     return "[Text " + id + "](#text-" + id + ")";

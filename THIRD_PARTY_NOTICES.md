@@ -104,6 +104,10 @@ The two MIT-licensed sketches credit [the original 3D Book Browsing CodePen by j
 - **License:** Creative Commons Attribution 4.0 International (`CC-BY-4.0`, `http://creativecommons.org/licenses/by/4.0/`)
 - **Adapted in:** `public/library/whiteboard.glb` (via `scripts/extract-whiteboard-glb.mjs`): extracted the `WBoard_V1` rolling whiteboard frame and `WBoard_V1_Markers` mesh; stripped baked texture maps; grounded at `y = 0`; added clean UV-mapped front/back writing surfaces and library-matched PBR materials.
 
+## Whiteboard editor
+
+The editor uses [Excalidraw 0.18.1](https://github.com/excalidraw/excalidraw/tree/v0.18.1) and [Radix Primitives](https://github.com/radix-ui/primitives). Their npm archives omit the standalone licenses. The notice generator uses copies of the upstream [Excalidraw license](https://github.com/excalidraw/excalidraw/blob/v0.18.1/LICENSE) and [Radix license](https://github.com/radix-ui/primitives/blob/main/LICENSE) in `scripts/licenses`. See [Dependency licenses](DEPENDENCIES.md) for the texts.
+
 ## Bundled frontend dependencies
 
 ### React, React DOM, and Scheduler

@@ -117,9 +117,9 @@ class VoiceRoom {
   mix(pose: RoomPose | null, roster: PresenceEntry[], muted: Set<string>, silent: boolean) {
     for (const [uid, p] of this.peers) {
       const other = roster.find((m) => m.user_id === uid)?.pose;
-      // Speakers default on: keep every unmuted speaker clearly audible across the room.
+      // Keep the connection while walking. Distance changes the mix, not the mic.
       const audible = !silent && !muted.has(uid) && Boolean(other?.mic);
-      p.source?.mix(0, audible ? 1 : 0);
+      p.source?.mix(pose && other ? distance(pose, other) : Infinity, audible ? 1 : 0);
     }
   }
 
@@ -323,7 +323,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
 
   // Save the choice to listen, never permission or intent to transmit.
   useEffect(() => {
-    if (!pageActive || !joined || !hasSlot) {
+    if (!pageActive || !joined || !hasSlot || presence.voiceLeaseValid === false) {
       if (voice.current) disconnect();
       return;
     }
@@ -341,7 +341,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     } catch {
       setError("Voice unavailable. Check your audio settings and try again.");
     }
-  }, [pageActive, joined, hasSlot, presence.status, presence.command, uid, space, disconnect, unlock]);
+  }, [pageActive, joined, hasSlot, presence.voiceLeaseValid, presence.status, presence.command, uid, space, disconnect, unlock]);
 
   useEffect(() => {
     if (voiceId && presence.status === "live") voice.current?.sync(pose.current, presence.roster);

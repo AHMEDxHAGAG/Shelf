@@ -18,6 +18,7 @@ export interface RoomPresenceValue {
   roster: PresenceEntry[];
   onlineCount: number;
   status: PresenceConnectionStatus;
+  voiceLeaseValid?: boolean;
   myState: PresenceState;
   manualReading: boolean;
   pdfReading: boolean;
@@ -76,6 +77,7 @@ export function useRoomPresence({
   enabled: boolean;
   onUnauthorizedSpace?: () => void;
 }): RoomPresenceValue {
+  const [voiceLeaseValid, setVoiceLeaseValid] = useState(false);
   const [roster, setRoster] = useState<PresenceEntry[]>([]);
   const [status, setStatus] = useState<PresenceConnectionStatus>("connecting");
   const [serverTime, setServerTime] = useState<string | null>(null);
@@ -148,6 +150,7 @@ export function useRoomPresence({
       const controller = new AbortController();
       const current = () => !disposed && !controller.signal.aborted;
       const signal = () => AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
+      let leaseTimer: number | undefined;
       let heartbeatTimer: number | undefined;
       let pollTimer: number | undefined;
       let poseTimer: number | undefined;
@@ -185,6 +188,8 @@ export function useRoomPresence({
         if (controller.signal.aborted) return;
         active.current = null;
         controller.abort();
+        window.clearTimeout(leaseTimer);
+        setVoiceLeaseValid(false);
         window.clearTimeout(heartbeatTimer);
         window.clearTimeout(pollTimer);
         window.clearTimeout(poseTimer);
@@ -312,6 +317,13 @@ export function useRoomPresence({
             });
             if (!current() || pollSeq !== seq || !data) return;
             pollFailures = 0;
+            // Only this tab's own successful PUT renews its right to transmit.
+            // GETs and snapshots broadcast by another tab do not renew this lease.
+            window.clearTimeout(leaseTimer);
+            setVoiceLeaseValid(true);
+            leaseTimer = window.setTimeout(() => {
+              if (current()) setVoiceLeaseValid(false);
+            }, data.lease_ttl_seconds * 1000);
             accept(data, true);
           } catch (cause) {
             if (!current() || terminal(cause)) return;
@@ -377,6 +389,7 @@ export function useRoomPresence({
     roster,
     onlineCount: roster.length,
     status,
+    voiceLeaseValid,
     myState,
     manualReading,
     pdfReading,

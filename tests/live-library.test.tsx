@@ -721,8 +721,24 @@ describe("useRoomPresence", () => {
     await advance(15000);
     expect(put).toHaveBeenCalledTimes(2);
     expect(result.current.status).toBe("live");
+    expect(result.current.voiceLeaseValid).toBe(true);
     await advance(15000);
     expect(result.current.status).toBe("unavailable");
+    expect(result.current.voiceLeaseValid).toBe(false);
+  });
+
+  it("expires the local voice lease even when other roster reads still succeed", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(api, "DELETE").mockResolvedValue(response);
+    vi.spyOn(api, "GET").mockResolvedValue(response);
+    vi.spyOn(api, "PUT").mockResolvedValueOnce(response).mockRejectedValue(failure(503));
+    const { result } = renderHook(() => useRoomPresence({ spaceId: "s", enabled: true }));
+    await advance(1);
+    act(() => result.current.share?.({ voice: "voice-session", mic: true }));
+    await advance(44000);
+    expect(result.current.voiceLeaseValid).toBe(true);
+    await advance(1000);
+    expect(result.current.voiceLeaseValid).toBe(false);
   });
 
   it("aborts pre-hide movement and ignores late responses from an old session", async () => {
