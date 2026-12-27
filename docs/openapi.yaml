@@ -26,6 +26,8 @@ tags:
     description: View members and manage their access.
   - name: presence
     description: Temporary live room presence leases for active space members.
+  - name: whiteboard
+    description: Shared Excalidraw whiteboard state for active space members.
   - name: invites
     description: Create, revoke and accept invitations.
   - name: providers
@@ -1148,6 +1150,114 @@ paths:
           $ref: '#/components/responses/Unavailable'
         '422':
           $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/whiteboard:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [whiteboard]
+      summary: Get shared room whiteboard
+      operationId: getSpaceWhiteboard
+      x-shelf-permission: M
+      description: Returns the shared Excalidraw whiteboard elements and permission flag for the space.
+      parameters:
+        - name: since_revision
+          in: query
+          required: false
+          schema:
+            type: string
+            pattern: '^(0|[1-9][0-9]*)$'
+          description: Return an unchanged marker when the board revision has not advanced.
+      responses:
+        '200':
+          description: Current shared whiteboard snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WhiteboardSnapshot'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      tags: [whiteboard]
+      summary: Update shared room whiteboard elements
+      operationId: patchSpaceWhiteboard
+      x-shelf-permission: M
+      description: Merges Excalidraw element changes. Any member can add or update their own items; editors and owners can modify or delete any item and change the board background.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchWhiteboardRequest'
+      responses:
+        '200':
+          description: Authoritative whiteboard snapshot after applying permitted changes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WhiteboardSnapshot'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [whiteboard]
+      summary: Clear shared room whiteboard
+      operationId: clearSpaceWhiteboard
+      x-shelf-permission: E | O
+      description: Removes all elements from the shared whiteboard and resets the background color. Allowed for editors and space owners.
+      responses:
+        '200':
+          description: Empty whiteboard snapshot after clearing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WhiteboardSnapshot'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -5147,6 +5257,87 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PresenceEntry'
+    WhiteboardElementRecord:
+      type: object
+      additionalProperties: false
+      required: [id, created_by, version, version_nonce, is_deleted, data]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        created_by:
+          type: string
+          minLength: 1
+        version:
+          type: integer
+          minimum: 0
+        version_nonce:
+          type: integer
+        is_deleted:
+          type: boolean
+        data:
+          type: object
+          additionalProperties: true
+    WhiteboardElementInput:
+      type: object
+      additionalProperties: false
+      required: [id, version, version_nonce, is_deleted, data]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        version:
+          type: integer
+          minimum: 0
+        version_nonce:
+          type: integer
+        is_deleted:
+          type: boolean
+        data:
+          type: object
+          additionalProperties: true
+    PatchWhiteboardRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        background_color:
+          type: string
+          pattern: '^#[0-9a-fA-F]{6}$'
+        upserts:
+          type: array
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/WhiteboardElementInput'
+    WhiteboardSnapshot:
+      type: object
+      additionalProperties: false
+      required: [revision, reset_revision, background_color, can_delete_any, elements]
+      properties:
+        revision:
+          type: string
+          pattern: '^(0|[1-9][0-9]*)$'
+        reset_revision:
+          type: string
+          pattern: '^(0|[1-9][0-9]*)$'
+        background_color:
+          type: string
+          pattern: '^#[0-9a-fA-F]{6}$'
+        can_delete_any:
+          type: boolean
+        unchanged:
+          type: boolean
+        reset:
+          type: boolean
+        elements:
+          type: array
+          items:
+            $ref: '#/components/schemas/WhiteboardElementRecord'
+        rejected_ids:
+          type: array
+          items:
+            type: string
     Invite:
       type: object
       description: Uses never exceeds max_uses. Expiration is within 720 hours of creation.

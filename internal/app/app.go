@@ -30,6 +30,7 @@ import (
 	"github.com/AHMEDxHAGAG/Shelf/internal/reviews"
 	"github.com/AHMEDxHAGAG/Shelf/internal/spaces"
 	"github.com/AHMEDxHAGAG/Shelf/internal/study"
+	"github.com/AHMEDxHAGAG/Shelf/internal/whiteboard"
 )
 
 type verifyFunc func(context.Context, string) (string, error)
@@ -47,6 +48,8 @@ type RateLimitConfig struct {
 	HeavyMutation  httpx.RateLimitRule
 	Presence       httpx.RateLimitRule
 	PresenceIP     httpx.RateLimitRule
+	Whiteboard     httpx.RateLimitRule
+	WhiteboardIP   httpx.RateLimitRule
 	PdfRange       httpx.RateLimitRule
 	PdfAnnotations httpx.RateLimitRule
 }
@@ -62,6 +65,8 @@ func DefaultRateLimitConfig() RateLimitConfig {
 		HeavyMutation:  httpx.RateLimitRule{Name: "heavy_mutation", Limit: 60, Window: time.Minute},
 		Presence:       httpx.RateLimitRule{Name: "presence", Limit: 360, Window: time.Minute},
 		PresenceIP:     httpx.RateLimitRule{Name: "presence_ip", Limit: 6000, Window: time.Minute},
+		Whiteboard:     httpx.RateLimitRule{Name: "whiteboard", Limit: 240, Window: time.Minute},
+		WhiteboardIP:   httpx.RateLimitRule{Name: "whiteboard_ip", Limit: 6000, Window: time.Minute},
 		PdfRange:       httpx.RateLimitRule{Name: "pdf_range", Limit: 1200, Window: time.Minute},
 		PdfAnnotations: httpx.RateLimitRule{Name: "pdf_annotations", Limit: 120, Window: time.Minute},
 	}
@@ -220,6 +225,8 @@ func matchRateLimitRule(cfg RateLimitConfig, r *http.Request) (httpx.RateLimitRu
 		return cfg.ProviderSearch, true
 	case strings.HasPrefix(p, "/api/v1/spaces/") && (strings.HasSuffix(p, "/presence") || strings.Contains(p, "/presence/")):
 		return cfg.Presence, true
+	case strings.HasPrefix(p, "/api/v1/spaces/") && strings.HasSuffix(p, "/whiteboard"):
+		return cfg.Whiteboard, true
 	case isHeavyMutation(m, p):
 		return cfg.HeavyMutation, true
 	default:
@@ -291,6 +298,8 @@ func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerif
 			if rule, ok := matchRateLimitRule(rlConfig, r); ok {
 				if rule == rlConfig.Presence {
 					rule = rlConfig.PresenceIP
+				} else if rule == rlConfig.Whiteboard {
+					rule = rlConfig.WhiteboardIP
 				}
 				if allowed, retryAfter := limiter.Allow(rule, httpx.ClientIP(r)); !allowed {
 					httpx.WriteRateLimited(w, r, retryAfter)
@@ -370,6 +379,7 @@ func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *htt
 		router := policy.Router{Mux: api, DB: database, Subject: auth.Subject}
 		spaces.Register(router, database)
 		presence.Register(router, database)
+		whiteboard.Register(router, database)
 		activity.Register(router, database)
 		books.Register(router, database)
 		progress.Register(router, database)
@@ -441,7 +451,7 @@ func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *htt
 // The outer IP budget still bounds unauthenticated traffic and aggregate abuse.
 func presenceMemberRateLimit(cfg RateLimitConfig, limiter *httpx.RateLimiter, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if rule, ok := matchRateLimitRule(cfg, r); ok && rule == cfg.Presence {
+		if rule, ok := matchRateLimitRule(cfg, r); ok && (rule == cfg.Presence || rule == cfg.Whiteboard) {
 			space, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/api/v1/spaces/"), "/")
 			if allowed, retry := limiter.Allow(rule, strings.ToLower(space)+"\x00"+auth.Subject(r.Context())); !allowed {
 				httpx.WriteRateLimited(w, r, retry)

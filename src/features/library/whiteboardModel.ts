@@ -1,12 +1,15 @@
 import * as THREE from "three";
 import { roomLoader } from "./roomLoader";
+import { fetchSpaceWhiteboard, type WhiteboardSnapshot } from "./whiteboardApi";
 import {
   WHITEBOARD_BOARD_COLOR,
   WHITEBOARD_CANVAS_HEIGHT,
   WHITEBOARD_CANVAS_WIDTH,
   WHITEBOARD_PLACEMENT,
+  clearWhiteboardState,
   drawWelcomeBoard,
   loadWhiteboardState,
+  saveWhiteboardState,
 } from "./whiteboardStore";
 
 export const WHITEBOARD_GLB_URL = "/library/whiteboard.glb";
@@ -38,6 +41,7 @@ export class LibraryWhiteboard {
   private disposed = false;
   private loaded = false;
   private renderToken = 0;
+  private lastRevision: string | null = null;
 
   constructor(
     anisotropy: number,
@@ -138,15 +142,17 @@ export class LibraryWhiteboard {
     this.onNeedsRender();
   }
 
-  /** Lazily hydrates saved Excalidraw elements for the active space onto the 3D board. */
-  async loadSpaceBoard(spaceId: string): Promise<void> {
-    const token = ++this.renderToken;
-    const saved = loadWhiteboardState(spaceId);
-    const liveElements = saved?.elements.filter(
+  private async renderElements(
+    elements: readonly unknown[],
+    backgroundColor: string,
+    files: Record<string, unknown>,
+    token: number,
+  ): Promise<void> {
+    const liveElements = elements.filter(
       (el) => el && typeof el === "object" && (el as { isDeleted?: boolean }).isDeleted !== true,
     );
-    if (!saved || !liveElements || liveElements.length === 0) {
-      this.resetToWelcome();
+    if (liveElements.length === 0) {
+      if (!this.disposed && token === this.renderToken) this.resetToWelcome();
       return;
     }
 
@@ -156,18 +162,58 @@ export class LibraryWhiteboard {
       const rendered = await exportToCanvas({
         elements: liveElements as Parameters<typeof exportToCanvas>[0]["elements"],
         appState: {
-          viewBackgroundColor: saved.backgroundColor || WHITEBOARD_BOARD_COLOR,
+          viewBackgroundColor: backgroundColor || WHITEBOARD_BOARD_COLOR,
           exportWithDarkMode: false,
           exportBackground: true,
         },
-        files: saved.files as Parameters<typeof exportToCanvas>[0]["files"],
+        files: files as Parameters<typeof exportToCanvas>[0]["files"],
         maxWidthOrHeight: WHITEBOARD_CANVAS_WIDTH,
       });
       if (this.disposed || token !== this.renderToken) return;
-      this.updateFromCanvas(rendered, saved.backgroundColor);
+      this.updateFromCanvas(rendered, backgroundColor);
     } catch {
-      if (this.disposed || token !== this.renderToken) return;
+      if (!this.disposed && token === this.renderToken) this.resetToWelcome();
+    }
+  }
+
+  async applySnapshot(spaceId: string, snapshot: WhiteboardSnapshot): Promise<void> {
+    if (this.disposed || snapshot.unchanged) return;
+    if (this.lastRevision === snapshot.revision) return;
+    this.lastRevision = snapshot.revision;
+    const token = ++this.renderToken;
+    const activeElements = snapshot.elements
+      .filter((el) => !el.is_deleted)
+      .map((el) => el.data);
+    if (activeElements.length === 0) {
+      clearWhiteboardState(spaceId);
       this.resetToWelcome();
+      return;
+    }
+    saveWhiteboardState(spaceId, {
+      backgroundColor: snapshot.background_color || WHITEBOARD_BOARD_COLOR,
+      elements: activeElements,
+      files: {},
+    });
+    await this.renderElements(activeElements, snapshot.background_color, {}, token);
+  }
+
+  /** Renders cached state immediately, then hydrates the shared board from the server. */
+  async loadSpaceBoard(spaceId: string): Promise<void> {
+    this.lastRevision = null;
+    const token = ++this.renderToken;
+    const cached = loadWhiteboardState(spaceId);
+    if (cached && cached.elements.length > 0) {
+      await this.renderElements(cached.elements, cached.backgroundColor, cached.files, token);
+    } else {
+      this.resetToWelcome();
+    }
+
+    try {
+      const remote = await fetchSpaceWhiteboard(spaceId);
+      if (this.disposed || token !== this.renderToken || !remote) return;
+      await this.applySnapshot(spaceId, remote);
+    } catch {
+      // Offline / unavailable — keep cached or welcome board visible.
     }
   }
 
