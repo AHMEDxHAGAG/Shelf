@@ -104,7 +104,7 @@ export function RoomMic({
   );
 }
 
-export function RoomSoundPanel({ audio }: { audio: Audio }) {
+export function RoomSoundPanel({ audio, onOpenMusic }: { audio: Audio; onOpenMusic?: () => void }) {
   const muteLabel = audio.silent ? "Unmute library" : "Mute library";
   return (
     <section className="room-sound" aria-label="Library audio">
@@ -163,11 +163,20 @@ export function RoomSoundPanel({ audio }: { audio: Audio }) {
       {audio.silent && (
         <p className="text-xs text-accent">Playback muted.{audio.mic && " Your mic is on."}</p>
       )}
+      {onOpenMusic && (
+        <button
+          type="button"
+          className="mt-2.5 inline-flex w-full items-center justify-center rounded-lg border border-line bg-canvas/60 px-2.5 py-2 text-xs font-medium text-ink hover:border-accent/60 hover:text-accent"
+          onClick={onOpenMusic}
+        >
+          Open personal music (only you)
+        </button>
+      )}
     </section>
   );
 }
 
-export function RadioDial({ audio }: { audio: Audio }) {
+export function RadioDial({ audio, onOpenMusic }: { audio: Audio; onOpenMusic?: () => void }) {
   return (
     <section className="room-dial library-plaque" aria-label="Globe radio">
       <div className="flex items-center gap-2">
@@ -241,6 +250,15 @@ export function RadioDial({ audio }: { audio: Audio }) {
         <p role="status" className="mt-2 text-xs">
           {audio.error}
         </p>
+      )}
+      {onOpenMusic && (
+        <button
+          type="button"
+          className="mt-3 w-full rounded-lg border border-line px-3 py-2 text-xs font-medium text-accent hover:bg-white/5"
+          onClick={onOpenMusic}
+        >
+          Search free personal music (private)
+        </button>
       )}
     </section>
   );

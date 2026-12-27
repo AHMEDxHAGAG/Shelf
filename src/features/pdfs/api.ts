@@ -112,6 +112,8 @@ export async function getEditionPdf(
   return data ?? null;
 }
 
+export type PdfUploadStage = "validating" | "initializing" | "uploading" | "finalizing";
+
 export async function uploadEditionPdf(params: {
   spaceId: string;
   bookId: string;
@@ -121,11 +123,14 @@ export async function uploadEditionPdf(params: {
   pageCount: number;
   printedPageOffset?: number;
   signal?: AbortSignal;
+  onStage?: (stage: PdfUploadStage) => void;
 }): Promise<EditionPDF> {
   if (!params.legalAttestation) {
     throw new Error("You must confirm your legal right to upload this PDF.");
   }
+  params.onStage?.("validating");
   const validated = await validatePdfFile(params.file);
+  params.onStage?.("initializing");
   const { data: intent } = await api.POST(
     "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/upload-intent",
     {
@@ -160,6 +165,7 @@ export async function uploadEditionPdf(params: {
     headers.set("Content-Type", "application/pdf");
   }
 
+  params.onStage?.("uploading");
   const putResponse = await fetch(intent.upload.url, {
     method: "PUT",
     headers,
@@ -174,6 +180,7 @@ export async function uploadEditionPdf(params: {
     throw new Error(`Private storage upload failed (HTTP ${putResponse.status}).`);
   }
 
+  params.onStage?.("finalizing");
   const { data: completed } = await api.POST(
     "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/complete",
     {
@@ -220,20 +227,33 @@ export async function getEditionPdfAnnotations(
   pdfId: string,
   signal?: AbortSignal,
 ): Promise<PDFAnnotations> {
-  const { data } = await api.GET(
-    "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/annotations",
-    {
-      params: {
-        path: { spaceId, bookId, editionId },
-        query: { pdf_id: pdfId },
+  let result: PDFAnnotations | undefined;
+  let after = 0;
+  // Read bounded groups of complete pages. Never mix two concurrent edits.
+  for (;;) {
+    const { data } = await api.GET(
+      "/spaces/{spaceId}/books/{bookId}/editions/{editionId}/pdf/annotations",
+      {
+        params: {
+          path: { spaceId, bookId, editionId },
+          query: { pdf_id: pdfId, after_page: after },
+        },
+        signal,
       },
-      signal,
-    },
-  );
-  if (!data) {
-    throw new Error("Could not load personal PDF annotations.");
+    );
+    if (!data || data.pdf_id !== pdfId) throw new Error("Could not load personal PDF annotations.");
+    if (result && data.version !== result.version) {
+      throw new Error("Marks changed while loading. Retry to get the latest version.");
+    }
+    const { next_page_after: next, ...chunk } = data;
+    if (!result) result = chunk;
+    else Object.assign(result.pages, data.pages);
+    if (next === undefined) return result;
+    if (next <= after || !Object.hasOwn(data.pages, String(next))) {
+      throw new Error("Could not load the next pages of annotations.");
+    }
+    after = next;
   }
-  return data;
 }
 
 export async function putEditionPdfAnnotations(

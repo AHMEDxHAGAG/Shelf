@@ -4,6 +4,7 @@ export const APP_TITLE = "Shelf";
 
 const PANEL_LABELS: Record<string, string> = {
   add: "Add Book",
+  "bulk-pdfs": "Bulk Import PDFs",
   members: "Members",
   invites: "Invites",
   trash: "Trash",

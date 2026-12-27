@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Book board regression</title>
+    <style>
+      #browser-result {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import "/src/styles.css";
+      import { createElement } from "react";
+      import { createRoot } from "react-dom/client";
+      import { api, confirmSession, setAccessToken } from "/src/api/client.ts";
+      import { PrivateNotesBoard } from "/src/features/notes/PrivateNotesBoard.tsx";
+      const result = document.createElement("pre");
+      result.id = "browser-result";
+      const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      async function waitFor(f) {
+        for (let i = 0; i < 100; ++i) {
+          const value = f();
+          if (value) return value;
+          await pause(75);
+        }
+        throw Error("Waiting for " + f + " in " + document.body.innerText.slice(-250));
+      }
+      try {
+        const sub = "reader";
+        const claims = btoa(JSON.stringify({ sub, exp: Math.floor(Date.now() / 1000) + 600 }));
+        confirmSession(sub, setAccessToken("header." + claims + ".signature", sub));
+        let saved;
+        api.GET = async () => ({ data: { revision: "0", elements: [] } });
+        api.PATCH = async (_, options) => {
+          saved = options.body;
+          return { data: { revision: "1", elements: [] } };
+        };
+        const root = createRoot(document.querySelector("#root"));
+        root.render(
+          createElement(PrivateNotesBoard, {
+            subject: sub,
+            spaceId: "room",
+            bookId: "book",
+            bookTitle: "Test notes",
+            onClose() {},
+          }),
+        );
+        const canvas = await waitFor(() => document.querySelector(".excalidraw canvas.interactive"));
+        const button = await waitFor(() =>
+          Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Highlight"),
+        );
+        button.click();
+        await pause(200);
+        const { x, y, width, height } = canvas.getBoundingClientRect();
+        const cx = x + width * 0.5,
+          cy = y + height * 0.55;
+        for (let i = 0; i <= 14; ++i) {
+          const kind = i === 0 ? "pointerdown" : i === 14 ? "pointerup" : "pointermove";
+          const target = i === 0 ? canvas : window;
+          target.dispatchEvent(
+            new PointerEvent(kind, {
+              bubbles: true,
+              pointerId: 1,
+              pointerType: "pen",
+              isPrimary: true,
+              clientX: cx + i * 3,
+              clientY: cy + i,
+              button: 0,
+              buttons: i === 14 ? 0 : 1,
+              pressure: 0.6,
+            }),
+          );
+          await pause(20);
+        }
+        const line = await waitFor(() => saved?.elements?.[0]);
+        await waitFor(() => document.body.innerText.includes("Saved"));
+        result.textContent = JSON.stringify({
+          width,
+          height,
+          tool: line.type,
+          opacity: line.opacity,
+          points: line.points.length,
+        });
+      } catch (error) {
+        result.textContent = JSON.stringify({ error: String(error) });
+      }
+      document.body.append(result);
+    </script>
+  </body>
+</html>

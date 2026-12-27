@@ -1,3 +1,5 @@
+import { PrivateNotesBoard } from "@/features/notes/PrivateNotesBoard";
+import { StudyControls } from "@/features/study/StudyControls";
 import { SelectMenu } from "@/ui/SelectMenu";
 import { ReaderAudio, ShelfPicker } from "../library/ReaderTools";
 import { DeskReadyContext, ReaderDeskContext } from "../library/deskTransition";
@@ -23,6 +25,7 @@ import {
   Highlighter,
   ListTree,
   MoreHorizontal,
+  NotebookPen,
   Pen,
   Pencil,
   Redo2,
@@ -69,6 +72,7 @@ import {
   INK_COLORS,
   TOOL_DEFAULTS,
   createAnnotationHistory,
+  compactInk,
   eraseStrokesFromPages,
   pushAnnotationHistory,
   redoAnnotationHistory,
@@ -96,7 +100,7 @@ const DriveOpen = lazy(() => import("./DriveOpen").then(module => ({ default: mo
 
 // Locked to the single warm desk banker's lamp matching the seated 3D library desk.
 const DESK_LIGHTING: FolioLightingPreset = "lamp";
-type SidePanel = "none" | "search" | "outline" | "bookmarks";
+type SidePanel = "notes" | "none" | "search" | "outline" | "bookmarks";
 
 const APPEARANCE_STORAGE_PREFIX = "shelf.folio.appearance.v2.";
 
@@ -834,6 +838,7 @@ export default function PrivatePdfReaderModal({
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent) => {
       if (document.querySelector(".desk-popup[open]")) return;
+      if (panel === "notes" && event.target instanceof Element && event.target.closest('[aria-label="Private notes"][role="dialog"]')) return;
       if (event.key === "Escape" && event.target instanceof Element &&
           event.target.closest("[data-ink-size]")?.querySelector('[aria-expanded="true"]')) return;
       if (event.key === "Escape") {
@@ -915,7 +920,7 @@ export default function PrivatePdfReaderModal({
           ...prev,
           pages: {
             ...prev.pages,
-            [key]: [...list, stroke],
+            [key]: [...list, compactInk(stroke)],
           },
         };
       });
@@ -1368,7 +1373,7 @@ export default function PrivatePdfReaderModal({
           </ShelfPicker>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="reader-actions flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={() => togglePanel("search")}
@@ -1387,8 +1392,21 @@ export default function PrivatePdfReaderModal({
             className={`min-w-10 rounded-lg border px-2 py-1 text-xs font-semibold ${chrome.btnIdle}`}>
             {flat ? "3D" : "2D"}
           </button>
+          <StudyControls bookId={bookId} onSwitchBook={desk ? id => void requestClose(id) : undefined} />
           <button ref={moreTrigger} type="button" aria-label="More reader controls" aria-controls="reader-more-controls" aria-expanded={moreOpen} onClick={() => { setMoreOpen((open) => !open); setBookMenuOpen(false); }} className={`rounded-lg px-2 lg:hidden ${chrome.btnIdle}`}><MoreHorizontal size={18} aria-hidden="true" /></button>
           <div id="reader-more-controls" aria-label="Additional reader controls" className={`${moreOpen ? "flex" : "hidden"} absolute inset-x-2 top-full z-30 max-h-[65dvh] flex-wrap items-center justify-center gap-1 max-lg:[&_button]:min-h-11 max-lg:[&_button]:min-w-11 overflow-y-auto rounded-xl border p-2 shadow-xl lg:static lg:flex lg:max-h-none lg:flex-nowrap lg:overflow-visible lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none ${chrome.bar}`}>
+          {currentUserId && (
+            <button
+              type="button"
+              onClick={() => togglePanel("notes")}
+              aria-label="Private notes"
+              aria-expanded={panel === "notes"}
+              title="Private notes"
+              className={`rounded-lg p-1.5 transition ${panel === "notes" ? chrome.btnAccent : chrome.btnIdle}`}
+            >
+              <NotebookPen size={16} aria-hidden />
+            </button>
+          )}
           <button
             type="button"
             onClick={handleToggleBookmark}
@@ -1620,7 +1638,11 @@ export default function PrivatePdfReaderModal({
         </div>
       </header>
 
-      <div className="relative flex flex-1 overflow-hidden">
+      <div className={`relative flex min-h-0 flex-1 overflow-hidden ${panel === "notes" ? "md:pr-[min(54%,56rem)]" : ""}`}>
+        {panel === "notes" && currentUserId && (
+          <PrivateNotesBoard key={bookId} spaceId={spaceId} subject={currentUserId}
+            bookId={bookId} bookTitle={bookTitle} onClose={() => setPanel("none")} />
+        )}
         {/* PDF reader stage */}
         <div
           className="relative flex flex-1 items-center justify-center overflow-hidden"
@@ -1635,7 +1657,7 @@ export default function PrivatePdfReaderModal({
               color={inkColor} toolWidth={toolWidth} onError={setRenderError} {...inkHandlers} />
           )}
           {flat && !error && !loading && hintVisible && tool === "read" && (
-            <div className={`pointer-events-none absolute top-3 left-1/2 max-w-[96%] -translate-x-1/2 truncate rounded-full px-3 py-1 text-[11px] whitespace-nowrap ${chrome.hint}`}>
+            <div className={`reader-hint pointer-events-none absolute top-3 left-1/2 max-w-[96%] -translate-x-1/2 truncate rounded-full px-3 py-1 text-[11px] whitespace-nowrap ${chrome.hint}`}>
               <span className="pointer-coarse:hidden">Click edges or drag to turn · Scroll or double-click to zoom</span>
               <span className="hidden pointer-coarse:inline">Swipe to turn · Pinch or double-tap to zoom</span>
             </div>
@@ -1648,7 +1670,7 @@ export default function PrivatePdfReaderModal({
                 className="h-full w-full touch-none"
               />
               {!loading && hintVisible ? (
-                <div className={`pointer-events-none pointer-coarse:hidden max-w-[95%] truncate absolute top-3 left-1/2 -translate-x-1/2 rounded-full px-3.5 py-1 text-[11px] whitespace-nowrap ${chrome.hint}`}>
+                <div className={`reader-hint pointer-events-none pointer-coarse:hidden max-w-[95%] truncate absolute top-3 left-1/2 -translate-x-1/2 rounded-full px-3.5 py-1 text-[11px] whitespace-nowrap ${chrome.hint}`}>
                   {tool !== "read"
                     ? "Drag on page to mark · Shift+drag to tilt · Scroll to zoom · Press 0 to reset"
                     : "Drag corners to turn · Shift+drag to tilt · Scroll or double-click to zoom · Press 0 to reset"}
@@ -1791,9 +1813,9 @@ export default function PrivatePdfReaderModal({
             <div className={`absolute inset-0 flex items-center justify-center text-sm ${chrome.loadingOverlay}`}>
               {pdf.drive && !driveBytes ? (
                 <Suspense fallback="Preparing Google Drive…">
-                  <DriveOpen spaceId={spaceId} subject={currentUserId ?? ""} pdf={pdf} ready={setDriveBytes} />
+                  <DriveOpen key={pdf.id} spaceId={spaceId} bookId={bookId} pdf={pdf} ready={setDriveBytes} />
                 </Suspense>
-              ) : "Streaming private PDF…"}
+              ) : pdf.drive ? "Rendering PDF…" : "Streaming private PDF…"}
             </div>
           ) : null}
 
@@ -1817,7 +1839,7 @@ export default function PrivatePdfReaderModal({
         </div>
 
         {/* Side panel: Search / Outline / Bookmarks */}
-        {panel !== "none" && !error ? (
+        {panel !== "none" && panel !== "notes" && !error ? (
           <aside
             aria-label={
               panel === "search"

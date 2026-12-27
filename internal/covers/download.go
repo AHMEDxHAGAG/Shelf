@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"mime"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
@@ -62,13 +64,65 @@ func isTimeoutError(err error) bool {
 	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
+const minCoverRetryBudget = 4 * time.Second
+
+var coverRetryDelay = 100 * time.Millisecond
+
+func hasCoverRetryBudget(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	deadline, ok := ctx.Deadline()
+	return !ok || time.Until(deadline) > minCoverRetryBudget
+}
+
+func isRetryableTransportError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || isTimeoutError(err) {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED) ||
+		errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "connection reset") ||
+		strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "unexpected eof") ||
+		strings.Contains(msg, "http2: server sent goaway") ||
+		strings.Contains(msg, "stream error:")
+}
+
+func waitCoverRetry(ctx context.Context) bool {
+	if coverRetryDelay <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(coverRetryDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func logCoverDownloadFailure(ctx context.Context, host, reason string, status int) {
+	slog.WarnContext(ctx, "provider cover download failed",
+		"request_id", httpx.RequestIDFromContext(ctx),
+		"host", host,
+		"reason", reason,
+		"status", status,
+	)
+}
+
 var (
 	coverDownloadFailure = &httpx.Error{Status: http.StatusBadGateway, Code: "provider_failure",
 		Message: "The provider cover could not be downloaded."}
 	olCoverPath      = regexp.MustCompile(`^/b/id/[1-9][0-9]*-[ML]\.jpg$`)
-	archiveCoverPath = regexp.MustCompile(`^/download/[sml]_covers_[A-Za-z0-9_-]+/[A-Za-z0-9_./-]+\.jpe?g$`)
+	archiveCoverPath = regexp.MustCompile(`^/download/(?:[sml]_covers_[A-Za-z0-9_-]+|olcovers[0-9]+)/[A-Za-z0-9_./-]+\.jpe?g$`)
 	archiveCoverFile = regexp.MustCompile(`^[A-Za-z0-9_-]+-[SML]\.jpe?g$`)
-	archiveCoverZip  = regexp.MustCompile(`^(?:/[A-Za-z0-9_.-]+)*/[sml]_covers_[A-Za-z0-9_-]+\.(?:zip|tar)$`)
+	archiveCoverZip  = regexp.MustCompile(`^(?:/[A-Za-z0-9_.-]+)*/(?:[sml]_covers_[A-Za-z0-9_-]+|olcovers[0-9]+(?:-[SML])?)\.(?:zip|tar)$`)
 )
 
 func newCoverDownloader() *http.Client {
@@ -201,58 +255,80 @@ func (h *Handler) downloadImage(ctx context.Context, rawURL string, ol bool) ([]
 		ol && u.Hostname() != "covers.openlibrary.org" {
 		return nil, coverDownloadFailure
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return nil, coverDownloadFailure
-	}
-	req.Header.Set("User-Agent", h.userAgent)
-	req.Header.Set("Accept", "image/jpeg, image/webp, image/png")
-	res, err := h.download.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if isTimeoutError(err) {
-			return nil, httpx.Temporary
-		}
-		return nil, coverDownloadFailure
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 16<<10))
-		switch res.StatusCode {
-		case http.StatusNotFound:
-			return nil, httpx.Unavailable
-		case http.StatusTooManyRequests:
-			return nil, &upstreamRateLimitError{retryAfter: parseCoverRetryAfter(res.Header.Get("Retry-After"))}
-		case http.StatusServiceUnavailable:
-			return nil, httpx.Temporary
-		default:
+	host := u.Hostname()
+	var body []byte
+	var rawCT string
+	for attempt := 0; attempt < 2; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+		if err != nil {
 			return nil, coverDownloadFailure
 		}
-	}
-	if res.ContentLength > maxDownloadBytes {
-		return nil, imageTooLarge(maxDownloadBytes)
-	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, maxDownloadBytes+1))
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		// Force a fresh connection on retry so a reset keep-alive socket is not reused.
+		req.Close = attempt > 0
+		req.Header.Set("User-Agent", h.userAgent)
+		req.Header.Set("Accept", "image/jpeg, image/webp, image/png")
+		res, err := h.download.Do(req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if isTimeoutError(err) {
+				logCoverDownloadFailure(ctx, host, "timeout", 0)
+				return nil, httpx.Temporary
+			}
+			if attempt == 0 && isRetryableTransportError(err) && hasCoverRetryBudget(ctx) && waitCoverRetry(ctx) {
+				continue
+			}
+			logCoverDownloadFailure(ctx, host, "transport_error", 0)
+			return nil, coverDownloadFailure
 		}
-		if isTimeoutError(err) {
-			return nil, httpx.Temporary
+		if res.StatusCode != http.StatusOK {
+			_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 16<<10))
+			_ = res.Body.Close()
+			switch res.StatusCode {
+			case http.StatusNotFound:
+				return nil, httpx.Unavailable
+			case http.StatusTooManyRequests:
+				return nil, &upstreamRateLimitError{retryAfter: parseCoverRetryAfter(res.Header.Get("Retry-After"))}
+			case http.StatusServiceUnavailable:
+				return nil, httpx.Temporary
+			default:
+				logCoverDownloadFailure(ctx, host, "http_status", res.StatusCode)
+				return nil, coverDownloadFailure
+			}
 		}
-		return nil, coverDownloadFailure
+		if res.ContentLength > maxDownloadBytes {
+			_ = res.Body.Close()
+			return nil, imageTooLarge(maxDownloadBytes)
+		}
+		rawCT = strings.TrimSpace(res.Header.Get("Content-Type"))
+		body, err = io.ReadAll(io.LimitReader(res.Body, maxDownloadBytes+1))
+		_ = res.Body.Close()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if isTimeoutError(err) {
+				logCoverDownloadFailure(ctx, host, "body_timeout", res.StatusCode)
+				return nil, httpx.Temporary
+			}
+			if attempt == 0 && isRetryableTransportError(err) && hasCoverRetryBudget(ctx) && waitCoverRetry(ctx) {
+				continue
+			}
+			logCoverDownloadFailure(ctx, host, "body_read_error", res.StatusCode)
+			return nil, coverDownloadFailure
+		}
+		break
 	}
 	if len(body) > maxDownloadBytes {
 		return nil, imageTooLarge(maxDownloadBytes)
 	}
 	sniffed := http.DetectContentType(body)
-	rawCT := strings.TrimSpace(res.Header.Get("Content-Type"))
 	mediaType := ""
 	if rawCT != "" {
 		parsed, _, parseErr := mime.ParseMediaType(rawCT)
 		if parseErr != nil {
+			logCoverDownloadFailure(ctx, host, "invalid_content_type", http.StatusOK)
 			return nil, coverDownloadFailure
 		}
 		mediaType = parsed
@@ -263,18 +339,22 @@ func (h *Handler) downloadImage(ctx context.Context, rawURL string, ol bool) ([]
 	switch mediaType {
 	case "", "application/octet-stream", "binary/octet-stream":
 		if sniffed != "image/jpeg" && sniffed != "image/webp" && sniffed != "image/png" {
+			logCoverDownloadFailure(ctx, host, "unsupported_content_type", http.StatusOK)
 			return nil, coverDownloadFailure
 		}
 		mediaType = sniffed
 	case "image/jpeg", "image/webp", "image/png":
 		if sniffed != mediaType {
+			logCoverDownloadFailure(ctx, host, "content_type_mismatch", http.StatusOK)
 			return nil, coverDownloadFailure
 		}
 	default:
+		logCoverDownloadFailure(ctx, host, "unsupported_content_type", http.StatusOK)
 		return nil, coverDownloadFailure
 	}
 	jpegBytes, err := processImageBytes(body, mediaType)
 	if err != nil {
+		logCoverDownloadFailure(ctx, host, "decode_failed", http.StatusOK)
 		return nil, coverDownloadFailure
 	}
 	return jpegBytes, nil

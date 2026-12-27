@@ -102,7 +102,7 @@ export function SpaceStudyLeaderboard({
         <div className="flex flex-col gap-2.5 rounded-r-lg border-l-2 border-l-line bg-surface/65 py-3 pl-3.5 pr-4 text-xs text-muted sm:flex-row sm:items-center sm:justify-between sm:gap-4">
           <span className="flex min-w-0 flex-1 items-center gap-2">
             <EyeOff size={14} className="shrink-0" aria-hidden="true" />
-            <span>Your study time is private. Only this space&apos;s totals are shared if you opt in.</span>
+            <span>Your study time is private. If you opt in, each space sees its own totals.</span>
           </span>
           {onOptIn ? (
             <Button

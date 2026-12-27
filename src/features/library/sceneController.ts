@@ -17,6 +17,7 @@ import { LibraryBookRenderer } from "./bookRenderer";
 import type { BookPlacement, LibraryCatalogLayout } from "./layout";
 import type { CameraSpec, InteractiveVolume, RoomManifest, SeatAnchor } from "./manifest";
 import { LibraryReaderManager } from "./readerManager";
+import type { EmoteEvent } from "./emotes";
 import { firstVisibleHit, roomOcclusionDistance } from "./picking";
 import type { PresenceEntry } from "./useRoomPresence";
 
@@ -41,6 +42,7 @@ export interface SceneCallbacks {
   onSelectBook: (bookId: string, rect: { left: number; top: number; width: number; height: number } | null) => void;
   onSelectReader: (userId: string) => void;
   onInteractiveAction: (action: InteractiveVolume["action"], volumeId: string) => void;
+  onEmotePlayed?: (actorId: string, emote: EmoteEvent) => void;
   onContextLost: (permanent: boolean) => void;
   onDeskReady?: (surface: import("./deskTransition").DeskSurface) => void;
   onReady: () => void;
@@ -132,6 +134,7 @@ export class LibrarySceneController {
   private readonly carryScene = new THREE.Scene();
   private readonly carryCamera = new THREE.PerspectiveCamera(62, 16 / 9, 0.05, 4);
   private carriedCoverKey?: string;
+  private carriedBookId?: string;
   private walkYaw = 0;
   private walkPitch = 0;
   private roomAction: RoomAction | null = null;
@@ -194,6 +197,7 @@ export class LibrarySceneController {
     scopeKey: string;
     roster: PresenceEntry[];
     membersById: Readonly<Record<string, Member>>;
+    noBonks?: boolean;
   } | null = null;
 
   private readonly raycaster = new THREE.Raycaster();
@@ -388,6 +392,8 @@ export class LibrarySceneController {
       this.readerManager = new LibraryReaderManager({
         manifest: this.manifest,
         roomRoot: this.roomRoot,
+        host: this.container,
+        onEmotePlayed: (actorId, emote) => this.callbacks.onEmotePlayed?.(actorId, emote),
         onFurnitureChange: () => { this.renderer.shadowMap.needsUpdate = true; },
         onNeedsRender: () => {
           this.needsRender = true;
@@ -415,7 +421,7 @@ export class LibrarySceneController {
         walkView: (faceAisle) => this.walkAround(faceAisle),
         actionKey: this.callbacks.actionKey,
         shelf: id => {
-          this.focusBay(id);
+          if (this.controls?.pose?.seat === undefined) this.focusBay(id);
           this.callbacks.onSelectBay(id);
         },
         orientView: (yaw, pitch) => {
@@ -562,7 +568,8 @@ export class LibrarySceneController {
     if (Math.abs(this.bottomInsetPx - px) < 1 && this.rightInsetPx === right) return;
     this.rightInsetPx = right;
     this.bottomInsetPx = Math.max(0, px);
-    if (this.focusedBayId) this.focusBay(this.focusedBayId, this.focusedRowId, true);
+    // Measuring a newly opened sheet must not snap a moving camera to its destination.
+    if (this.focusedBayId) this.focusBay(this.focusedBayId, this.focusedRowId, !this.cameraGoal);
     this.updateCameraProjection();
     this.needsRender = true;
   }
@@ -585,26 +592,28 @@ export class LibrarySceneController {
     this.needsRender = true;
   }
 
-  updatePresence(scopeKey: string, roster: PresenceEntry[], membersById: Readonly<Record<string, Member>>, player?: Player) {
+  updatePresence(scopeKey: string, roster: PresenceEntry[], membersById: Readonly<Record<string, Member>>, player?: Player, noBonks = false) {
     const pickedUp = player?.carrying && !this.player?.carrying;
     const changedLook = Boolean(player?.looking) !== Boolean(this.player?.looking);
     const leavingDesk = this.player?.firstPerson && !player?.firstPerson;
     // Audio signalling and lease renewals do not change any pixels. Ignore
     // server echoes of our own pose, which the walk controller already owns.
-    const visualKey = JSON.stringify([scopeKey, player && [player.id, player.slot, player.reading,
+    const visualKey = JSON.stringify([scopeKey, noBonks, player && [player.id, player.slot, player.reading,
       player.firstPerson, player.looking, player.carrying, player.pdfReading],
       roster.map(e => {
         const profile = membersById[e.user_id]?.profile;
         const p = e.user_id !== player?.id && e.pose;
         return [e.user_id, e.slot, e.state, profile?.avatar_url, profile?.display_name,
           p && [p.x,p.z,p.zone,p.yaw,p.seat,p.stair,p.carrying,p.book_id],
-          e.message, e.message_until, !!e.message_until && Date.parse(e.message_until) > Date.parse(player?.serverTime ?? "")];
+          e.message, e.message_until, !!e.message_until && Date.parse(e.message_until) > Date.parse(player?.serverTime ?? ""),
+          e.typing_until, !!e.typing_until && Date.parse(e.typing_until) > Date.parse(player?.serverTime ?? ""), e.emote?.id, e.no_bonks];
       })]);
     this.player = player;
-    this.lastPresence = { scopeKey, roster, membersById };
+    this.lastPresence = { scopeKey, roster, membersById, noBonks };
     if (visualKey === this.visualKey) return;
     this.visualKey = visualKey;
     this.syncReaders();
+    this.needsRender = true;
     if (changedLook && player?.firstPerson && this.activeSeat && !player.pdfReading) {
       if (player.looking) {
         this.cameraGoal = null;
@@ -629,7 +638,8 @@ export class LibrarySceneController {
       }
       roster = this.controls.sync(player, roster);
     }
-    this.readerManager.syncPresence({ ...this.lastPresence, roster });
+    this.readerManager.setEmotePreferences(player?.id ?? null, Boolean(this.lastPresence.noBonks));
+    this.readerManager.syncPresence({ ...this.lastPresence, roster, serverTime: player?.serverTime ?? null });
     this.readerManager.firstPerson = player?.firstPerson ? player.id : null;
     this.readerManager.localBrowsingViewer = player?.id ?? null;
     this.reportAction();
@@ -652,6 +662,7 @@ export class LibrarySceneController {
   }
 
   setCarriedBook(placement: BookPlacement | undefined) {
+    this.carriedBookId = placement?.bookId;
     const key = placement ? JSON.stringify([placement.bookId, placement.card.title, placement.card.book_size, placement.card.cover?.public_url]) : undefined;
     if (key === this.carriedCoverKey) return;
     this.carriedCoverKey = key;
@@ -1105,10 +1116,14 @@ export class LibrarySceneController {
       if (uid) {
         const memberName = this.lastPresence?.membersById[uid]?.profile.display_name ?? "Library member";
         const entry = this.lastPresence?.roster.find((r) => r.user_id === uid);
+        const canHand = Boolean(this.player?.carrying && !this.player.reading && uid !== this.player?.id);
+        const carriedTitle = canHand && this.carriedBookId ? this.catalog?.byBookId.get(this.carriedBookId)?.card.title : undefined;
         this.renderer.domElement.style.cursor = "pointer";
         this.emitHoverHint({
           label: memberName,
-          sublabel: entry?.state === "reading" ? "Reading in library" : "Browsing library",
+          sublabel: canHand
+            ? (carriedTitle ? `Offer “${carriedTitle}”` : "Offer carried book")
+            : entry?.state === "reading" ? "Reading in library" : "Browsing library",
         });
         return;
       }
@@ -1279,7 +1294,7 @@ export class LibrarySceneController {
         volumeId?: string;
       };
       if (hitData.pickKind === "bay" && hitData.bayId) {
-        this.focusBay(hitData.bayId);
+        if (this.controls?.pose?.seat === undefined) this.focusBay(hitData.bayId);
         this.callbacks.onSelectBay(hitData.bayId);
         return;
       }
@@ -1442,6 +1457,7 @@ export class LibrarySceneController {
           this.shareDesk();
         }
         this.controls?.project(this.activeCamera);
+        this.readerManager?.projectEmotes(this.activeCamera);
         if (this.controls) this.hints.update(this.activeCamera, this.controls, this.activeViewId === "walking",
           this.focusedRowId && this.focusedBayId ? this.lastBooks.filter(p => p.address.rowId === this.focusedRowId) : [],
           book => this.callbacks.onSelectBook(book.bookId, this.getBookScreenRect(book.bookId)),

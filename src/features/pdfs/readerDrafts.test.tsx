@@ -73,6 +73,40 @@ afterEach(async () => {
 });
 
 describe("reader changes on this device", () => {
+  function densePages() {
+    const points = Array.from({ length: 500 }, () => [0.12345, 0.67891]);
+    const page = Array.from({ length: 165 }, (_, i) => ({ ...stroke, id: String(i), points }));
+    return { "1": page, "2": page, "3": page };
+  }
+
+  it("checkpoints large edits and retries only the remaining pages", async () => {
+    const { ctrl, save } = reader();
+    await ctrl.load();
+    ctrl.enqueueEdit({ bookmarks: [], pages: densePages() });
+    save.mockResolvedValueOnce({ ...original, version: "4" }).mockRejectedValueOnce(new Error("offline"));
+    expect(await ctrl.flush()).toBe(false);
+    expect(await ctrl.stored()).toBe(true);
+    expect(await ctrl.retrySave()).toBe(true);
+    expect(save.mock.calls.map(([body]) => [body.version, Object.keys(body.pages)])).toEqual([
+      ["3", ["1"]], ["4", ["2"]], ["4", ["2"]], ["5", ["3"]],
+    ]);
+    expect(save.mock.calls[1]![0].bookmarks).toBeUndefined();
+    expect(ctrl.getState().dirty).toBe(false);
+  });
+
+  it("splits a closed book's offline ink and retains the unsent pages after disconnect", async () => {
+    const slot = draftSlot(scope, "marks");
+    await slot.read();
+    await slot.write({ pdf_id: scope.pdfId, version: "3", partial: true, pages: densePages() });
+    api.isCurrentSubject.mockReturnValue(true);
+    api.putEditionPdfAnnotations.mockResolvedValueOnce({ version: "4" }).mockRejectedValueOnce(new Error("offline"));
+    dispose.add(watchReaderDrafts(scope.userId));
+    await waitFor(() => expect(api.putEditionPdfAnnotations).toHaveBeenCalledTimes(2));
+    const left = await slot.read();
+    expect(Object.keys(left!.pages)).toEqual(["2", "3"]);
+    expect(left?.version).toBe("4");
+  });
+
   it("keeps a burst of edits local and sends only the changed page, then just the bookmarks", async () => {
     const { ctrl, save } = reader();
     await ctrl.load();

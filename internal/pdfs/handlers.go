@@ -271,10 +271,6 @@ func (h *Handler) HandleContent(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	if h.objects == nil {
-		httpx.WriteError(w, r, ErrStorageUnavailable)
-		return
-	}
 	var expectedPDFID uuid.UUID
 	if rawPDFID := strings.TrimSpace(r.URL.Query().Get("pdf_id")); rawPDFID != "" {
 		parsedID, ok := httpx.ParseUUID(rawPDFID)
@@ -298,10 +294,6 @@ func (h *Handler) HandleContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if pdf.Drive {
-		httpx.WriteError(w, r, httpx.Unavailable)
-		return
-	}
 	start, end, partial, err := parseByteRange(r.Header.Get("Range"), pdf.ByteSize, MaxDeliveryChunkBytes)
 	if err != nil {
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", pdf.ByteSize))
@@ -309,9 +301,22 @@ func (h *Handler) HandleContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, contentLen, err := h.objects.GetRange(r.Context(), pdf.StorageKey, pdf.StorageETag, start, end)
+	var body io.ReadCloser
+	var contentLen int64
+	etag := pdf.StorageETag
+	if pdf.Drive {
+		body, contentLen, err = h.drive.readRange(r.Context(), spaceID, pdf, start, end)
+		etag = `"` + pdf.SHA256 + `"`
+	} else if h.objects == nil {
+		err = ErrStorageUnavailable
+	} else {
+		body, contentLen, err = h.objects.GetRange(r.Context(), pdf.StorageKey, pdf.StorageETag, start, end)
+		if err != nil {
+			err = httpx.Temporary
+		}
+	}
 	if err != nil {
-		httpx.WriteError(w, r, httpx.Temporary)
+		httpx.WriteError(w, r, err)
 		return
 	}
 	defer body.Close()
@@ -323,7 +328,7 @@ func (h *Handler) HandleContent(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/pdf")
 	w.Header().Set("Content-Disposition", "inline")
 	w.Header().Set("Accept-Ranges", "bytes")
-	w.Header().Set("ETag", pdf.StorageETag)
+	w.Header().Set("ETag", etag)
 	w.Header().Set("X-Shelf-Pdf-Id", pdf.ID.String())
 	w.Header().Set("Content-Length", strconv.FormatInt(contentLen, 10))
 	if partial {

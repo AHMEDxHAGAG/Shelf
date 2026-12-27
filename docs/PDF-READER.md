@@ -1,6 +1,6 @@
 # Private PDF reader implementation
 
-For creator-owned Google Drive storage, see [Google Drive setup and migration](GOOGLE-DRIVE.md). The range proxy and object store instructions below apply to legacy PDFs.
+For creator-owned Google Drive storage, see [Google Drive setup and migration](GOOGLE-DRIVE.md). The range proxy handles both Drive and legacy PDFs. The object store instructions below apply to legacy PDFs.
 
 Reading direction is configurable as LTR or RTL in **Book & light** and saved
 per book in browser preferences. RTL reverses physical page placement, edge peels,
@@ -9,6 +9,15 @@ logical meaning. PDF page numbers, text orientation, and stored ink coordinates
 are unchanged, including for vertical CJK PDFs with right-to-left page order.
 
 Tracks [Shelf issue #54](https://github.com/AHMEDxHAGAG/Shelf/issues/54).
+
+## Handwriting and private notes
+
+In both PDF views, the reader saves changed pages and bookmarks separately from the PDF file. Google Drive and legacy object storage use the same annotation API. A **Retry save** warning means a server save is pending. Keep the reader open and export a marked copy before discarding edits or signing out. Signing out clears local drafts.
+
+- Each member can annotate up to 2,000 pages per PDF with up to 3,000 strokes per page and 60,000 in total. Each stroke retains up to 500 points. A page can hold 2 MiB of encoded strokes. PostgreSQL enforces a 24 MiB budget for the saved marks and bookmarks, measured as JSON text.
+- A PUT accepts up to 3 MiB. Large partial edits are sent in batches of whole pages. Background saves and reader saves advance the draft version after each successful batch. GET returns a page cursor when needed. Follow `next_page_after` using `after_page` and restart if the version changes.
+- Open **Private notes** on the book details page or in the reader toolbar. On narrow screens use **More reader controls**. The canvas belongs to the signed-in reader and the book, so replacing the PDF leaves these notes in place. The room board, other members and public profiles have no access.
+- Migration `0033_private_boards` stores each element separately. A drawing or text element may use up to 1 MiB. There is no overall note-count limit. File attachments and embeds are excluded. Local drafts sync on reconnect. Independent edits merge automatically and conflicting changes to the same element prompt for a choice.
 
 ## Implemented scope
 

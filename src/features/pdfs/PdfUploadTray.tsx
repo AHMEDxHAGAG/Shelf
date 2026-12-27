@@ -74,7 +74,15 @@ export function PdfUploadTray({ currentUserId, onOpenBook }: PdfUploadTrayProps)
               ) : (
                 job.bookTitle
               )}
-              {job.status === "uploading" ? " · Safe to browse while uploading" : null}
+              {job.status === "uploading"
+                ? job.stage === "validating"
+                  ? " · Validating locally"
+                  : job.stage === "initializing"
+                    ? " · Preparing private upload"
+                    : job.stage === "finalizing"
+                      ? " · Verifying & saving"
+                      : " · Safe to browse while uploading"
+                : null}
             </p>
             {job.status === "error" && job.error ? (
               <p className="mt-1 text-[11px] text-danger-text" role="alert">

@@ -7,6 +7,7 @@ import { LibrarySceneController, type SceneHoverHint, type SceneMetrics } from "
 import type { Player, RoomAction } from "./roomControls";
 import type { RoomPose } from "./navigation";
 import type { PresenceEntry } from "./useRoomPresence";
+import type { EmoteEvent } from "./emotes";
 
 type Member = components["schemas"]["Member"];
 
@@ -38,6 +39,8 @@ export interface LiveLibraryCanvasProps {
   scopeKey: string;
   roster: PresenceEntry[];
   player: Player;
+  noBonks?: boolean;
+  onEmotePlayed?: (actorId: string, emote: EmoteEvent) => void;
   carriedBookId?: string;
   footsteps: boolean;
   onWalk: () => void;
@@ -132,6 +135,7 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
           onSelectBook: (bookId, rect) => callbacksRef.current.onSelectBook(bookId, rect),
           onSelectReader: (userId) => callbacksRef.current.onSelectReader(userId),
           onInteractiveAction: (action, vol) => callbacksRef.current.onInteractiveAction(action, vol),
+          onEmotePlayed: (actorId, emote) => callbacksRef.current.onEmotePlayed?.(actorId, emote),
           onDeskReady: surface => callbacksRef.current.onDeskReady?.(surface),
           onReady: () => callbacksRef.current.onReady(),
           onError: (msg) => callbacksRef.current.onError(msg),
@@ -166,8 +170,8 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
     }, [props.carriedBookId, props.layout]);
 
     useEffect(() => {
-      controllerRef.current?.updatePresence(props.scopeKey, props.roster, props.membersById, props.player);
-    }, [props.membersById, props.roster, props.scopeKey, props.player]);
+      controllerRef.current?.updatePresence(props.scopeKey, props.roster, props.membersById, props.player, Boolean(props.noBonks));
+    }, [props.membersById, props.noBonks, props.roster, props.scopeKey, props.player]);
 
     useEffect(() => {
       controllerRef.current?.setHoveredBook?.(props.hoveredBookId);

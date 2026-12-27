@@ -308,9 +308,9 @@ export function StudyTimerPanel({
         className="flex items-center justify-between gap-4 border-t border-line/80 pt-4"
       >
         <div className="min-w-0">
-          <p className="text-sm font-medium text-ink">Share time on this space&apos;s leaderboard</p>
+          <p className="text-sm font-medium text-ink">Share time on space leaderboards</p>
           <p className="mt-0.5 text-xs text-muted">
-            Off by default. Only your total time in this space is visible; session names stay private.
+            Off by default. Each space sees its own totals. Session names stay private.
           </p>
         </div>
         <Switch checked={shareStudyTime} disabled={busy} ariaLabel="Share study time on leaderboards"

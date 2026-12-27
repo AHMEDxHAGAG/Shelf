@@ -14,11 +14,11 @@ test("reader mobile header stays one row with accessible overflow at 320-480px",
       const result = browserResult(pages[index]);
       assert.equal(result.error, undefined);
       assert.equal(result.viewport, width);
-      assert.ok(result.audioFits && result.shelfFits, "desk controls must fit the mobile viewport");
+      assert.ok(result.audioFits && result.shelfFits && result.studyFits && result.notesFit, "desk controls must fit the mobile viewport");
       assert.ok(result.rails, "vertical zoom and page controls must be visible on opposite sides");
       assert.ok(result.closedHeight <= 60, `header at ${width}px is ${result.closedHeight}px tall`);
       assert.equal(result.openHeight, result.closedHeight, "overflow must not squeeze the reading viewport");
-      assert.deepEqual(result.closed.map((item) => item.label).sort(), ["Switch book", "Search in book", "Switch to 2D PDF", "More reader controls", "Room audio", "Close reader"].sort());
+      assert.deepEqual(result.closed.map((item) => item.label).sort(), ["Start study timer", "Study timer, goals and leaderboard", "Switch book", "Search in book", "Switch to 2D PDF", "More reader controls", "Room audio", "Close reader"].sort());
       for (const control of result.closed) assert.ok(control.width >= 40 && control.height >= 40, `${control.label} is too small`);
       for (const control of result.overflow) assert.ok(control.visible, `${control.label} is missing from overflow`);
       assert.equal(result.scrollWidth, width, "header must not create horizontal scrolling");

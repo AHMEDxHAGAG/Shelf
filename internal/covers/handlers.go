@@ -92,6 +92,18 @@ var googleCoverID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 const maxCopyBodyBytes = 4 << 10
 
+func shouldFallbackOpenLibraryCover(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if errors.Is(err, httpx.Unavailable) {
+		return true
+	}
+	var upstream *httpx.Error
+	return hasCoverRetryBudget(ctx) && (errors.Is(err, coverDownloadFailure) ||
+		(errors.As(err, &upstream) && upstream.Status == http.StatusRequestEntityTooLarge))
+}
+
 func (h *Handler) HandleCopy(w http.ResponseWriter, r *http.Request) {
 	spaceID, sub, err := h.actor(r)
 	if err != nil {
@@ -152,8 +164,13 @@ func (h *Handler) HandleCopy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jpeg, err := h.downloadImage(ctx, source, input.Provider == "ol")
-	if errors.Is(err, httpx.Unavailable) && fallbackSource != "" {
-		jpeg, err = h.downloadImage(ctx, fallbackSource, true)
+	// Open Library stores sizes independently. An absent, broken or oversized
+	// large rendition can have a usable medium sibling. Respect backoff.
+	if fallbackSource != "" && shouldFallbackOpenLibraryCover(ctx, err) {
+		medium, retryErr := h.downloadImage(ctx, fallbackSource, true)
+		if !errors.Is(retryErr, httpx.Unavailable) {
+			jpeg, err = medium, retryErr
+		}
 	}
 	if err != nil {
 		var rl *upstreamRateLimitError

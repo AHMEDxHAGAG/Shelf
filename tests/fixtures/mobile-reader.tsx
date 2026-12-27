@@ -1,4 +1,6 @@
 import React from "react";
+import { api, confirmSession, setAccessToken } from "../../src/api/client";
+import { StudyScope } from "../../src/features/study/StudyScope";
 import { ReaderDeskContext, type ReaderDesk } from "../../src/features/library/deskTransition";
 import { useRoomAudio } from "../../src/features/library/roomAudio";
 import type { RoomPresenceValue } from "../../src/features/library/useRoomPresence";
@@ -8,6 +10,18 @@ import PrivatePdfReaderModal from "../../src/features/pdfs/PrivatePdfReaderModal
 import "../../src/styles.css";
 
 // Exercise the real chrome and styles without fetching any private user's PDF.
+const claims = btoa(JSON.stringify({ sub: "me", exp: Math.floor(Date.now() / 1000) + 600 })).replace(/=+$/, "");
+confirmSession("me", setAccessToken("header." + claims + ".signature", "me"));
+Object.assign(api, {
+  GET: async (path: string) => {
+    if (path.endsWith("/whiteboard")) return { data: { revision: "0", elements: [] } };
+    if (path.endsWith("/annotations")) return { data: { pdf_id: "fixture-pdf", version: "0", pages: {}, bookmarks: [] } };
+    if (path === "/study/active") return { data: { session: null, share_study_time: false } };
+    if (path === "/study/sessions") return { data: { sessions: [] } };
+    return {};
+  },
+});
+
 function Fixture() {
   const audio = useRoomAudio({ status: "unavailable", roster: [] } as unknown as RoomPresenceValue, "me", "fixture", false);
   const desk = {
@@ -21,12 +35,14 @@ function Fixture() {
     ],
     switchBook: (id: string) => { document.body.dataset.picked = id; },
   } as unknown as ReaderDesk;
-  return <ReaderDeskContext.Provider value={desk}><PrivatePdfReaderModal
+  return <ReaderDeskContext.Provider value={desk}>
+    <StudyScope spaceId="fixture-space" userId="me" books={[]} studying={0} openBook={() => {}}>
+    <PrivatePdfReaderModal currentUserId="me"
   spaceId="fixture-space" bookId="fixture-book" editionId="fixture-edition"
   bookTitle="A long book title that must fit on a narrow phone screen"
   pdf={{ id: "fixture-pdf", edition_id: "fixture-edition", original_filename: "sample.pdf", byte_size: bytes.length, page_count: 10, printed_page_offset: 0, sha256: "a".repeat(64), uploaded_by: "fixture-user", created_at: "2026-12-25T00:00:00Z", max_chunk_bytes: 524288 }}
   onClose={() => {}}
-/></ReaderDeskContext.Provider>;
+/></StudyScope></ReaderDeskContext.Provider>;
 }
 createRoot(document.getElementById("root")!).render(<Fixture />);
 
@@ -56,9 +72,19 @@ try {
   button("Switch book").click(); await pause(60);
   const shelfFits = popupFits() && document.activeElement?.getAttribute("aria-label") === "Search shelf books";
   button("Close switch book").click(); await pause(60);
+  button("Study timer, goals and leaderboard").click();
+  for (let i = 0; i < 80 && !button("Close study"); i++) await pause(50);
+  const studyFits = popupFits();
+  button("Close study").click(); await pause(60);
   button("More reader controls").click(); await pause(100);
-  const expected = ["PDF outline", "Personal bookmarks", "Export annotated PDF", "Book settings"];
+  const expected = ["Private notes", "PDF outline", "Personal bookmarks", "Export annotated PDF", "Book settings"];
   const overflow = expected.map((label) => ({ label, visible: Boolean(button(label) && visible(button(label))) }));
   const openHeight = header.getBoundingClientRect().height;
-  parent.postMessage({ audioFits, shelfFits, rails, viewport: innerWidth, closedHeight, openHeight, closed, overflow, scrollWidth: document.documentElement.scrollWidth }, location.origin);
+  button("Private notes").click();
+  for (let i = 0; i < 80 && !button("Close private notes"); i++) await pause(50);
+  const board = document.querySelector('[role="dialog"][aria-label="Private notes"]')!.getBoundingClientRect();
+  const notesFit = board.width === innerWidth && board.top >= closedHeight && board.bottom <= innerHeight;
+  button("Close private notes").click();
+  await pause(60);
+  parent.postMessage({ notesFit, studyFits, audioFits, shelfFits, rails, viewport: innerWidth, closedHeight, openHeight, closed, overflow, scrollWidth: document.documentElement.scrollWidth }, location.origin);
 } catch (error) { parent.postMessage({ error: String(error) }, location.origin); }

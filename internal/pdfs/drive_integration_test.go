@@ -12,7 +12,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
+	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
 )
 
 type driveTransport func(*http.Request) (*http.Response, error)
@@ -44,6 +46,7 @@ func TestDriveMigrationMemberUploadAndRevocation(t *testing.T) {
 	in := makeTestUploadInput("dune.pdf", 123)
 	badHash, manual := true, true
 	grants, deletes, uploads := 0, 0, 0
+	var badRange bool
 	d.client.Transport = driveTransport(func(r *http.Request) (*http.Response, error) {
 		status := 200
 		body := "{}"
@@ -97,6 +100,10 @@ func TestDriveMigrationMemberUploadAndRevocation(t *testing.T) {
 			}
 			status = 206
 			body = "%PDF-"
+			headers.Set("Content-Range", "bytes 0-4/123")
+			if badRange {
+				headers.Set("Content-Range", "bytes 1-5/123")
+			}
 		case strings.HasPrefix(path, "/drive/v3/files/book"):
 			digest := in.SHA256
 			if badHash {
@@ -106,7 +113,7 @@ func TestDriveMigrationMemberUploadAndRevocation(t *testing.T) {
 		default:
 			t.Fatalf("unexpected Google URL %s", path)
 		}
-		return &http.Response{StatusCode: status, Header: headers, Body: io.NopCloser(strings.NewReader(body))}, nil
+		return &http.Response{StatusCode: status, Header: headers, ContentLength: int64(len(body)), Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	a, err := f.store.AdmitUpload(ctx, f.spaceID, f.bookID, f.editionID, "owner", in)
 	check(err)
@@ -164,6 +171,38 @@ func TestDriveMigrationMemberUploadAndRevocation(t *testing.T) {
 	if !meta.Drive || meta.StorageETag != "drive:book0" || meta.ID != pdf.ID || len(meta.Positions) != 1 || meta.Positions[0].Page != 34 {
 		t.Fatal("lost PDF identity or page")
 	}
+	// The reader has only a Shelf session. No object store, Google sign-in,
+	// file picker or new direct file grant is involved.
+	mux := http.NewServeMux()
+	Register(policy.Router{Mux: mux, DB: f.database, Subject: auth.Subject}, &Handler{store: f.store, drive: d})
+	handler := auth.Authenticate(staticVerifier{}, mux)
+	read := func(subject string, want int) {
+		t.Helper()
+		path := fmt.Sprintf("/api/v1/spaces/%s/books/%s/editions/%s/pdf/content?pdf_id=%s", f.spaceID, f.bookID, f.editionID, pdf.ID)
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("Authorization", "Bearer "+subject)
+		req.Header.Set("Range", "bytes=0-4")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s: status %d, want %d: %s", subject, rec.Code, want, rec.Body)
+		}
+		if want == 206 && (rec.Body.String() != "%PDF-" || rec.Header().Get("X-Shelf-Pdf-Id") != pdf.ID.String() || rec.Header().Get("Content-Range") != "bytes 0-4/123" || strings.Contains(rec.Header().Get("ETag"), "book0")) {
+			t.Fatal("unexpected Drive response")
+		}
+	}
+	read("reader", 206)
+	read("owner", 206)
+	read("outsider", 404)
+	badHash = true
+	read("reader", 409)
+	badHash = false
+	badRange = true
+	read("reader", 503)
+	badRange = false
+	if grants != 0 {
+		t.Fatal("reading granted direct Drive access")
+	}
 	if _, err = d.action(ctx, f.spaceID, "outsider", "read", book); !errors.Is(err, httpx.Unavailable) {
 		t.Fatalf("outsider: %v", err)
 	}
@@ -194,6 +233,7 @@ func TestDriveMigrationMemberUploadAndRevocation(t *testing.T) {
 	if !next.Drive || deletes != 1 || next.UploadedBy != "reader" {
 		t.Fatal("replacement did not revoke old grant or preserve uploader")
 	}
+	read("reader", 409)
 	book.PDF = next.ID.String()
 	_, err = d.action(ctx, f.spaceID, "reader", "read", book)
 	check(err)

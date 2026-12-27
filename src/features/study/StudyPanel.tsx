@@ -1,3 +1,5 @@
+import { useStudy } from "./StudyScope";
+import { useToast } from "@/ui/Toast";
 import { useState } from "react";
 import { Timer, Trophy } from "lucide-react";
 import { cx } from "@/ui";
@@ -74,9 +76,7 @@ export function StudyPanel({
               onClick={() => setTab(item.id)}
               className={cx(
                 "inline-flex cursor-pointer items-center gap-1.5 border-b-2 px-0.5 pb-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
-                active
-                  ? "border-accent text-ink"
-                  : "border-transparent text-muted hover:text-ink",
+                active ? "border-accent text-ink" : "border-transparent text-muted hover:text-ink",
               )}
             >
               <Icon size={14} aria-hidden="true" />
@@ -111,5 +111,55 @@ export function StudyPanel({
         />
       )}
     </div>
+  );
+}
+
+export function WorkspaceStudyPanel({ initialTab }: { initialTab: StudyTab }) {
+  const study = useStudy();
+  const { showToast } = useToast();
+  const [leaderboardRefreshKey, setLeaderboardRefreshKey] = useState(0);
+  if (!study) return null;
+  const { timer: studyTimer, spaceId, userId, books } = study;
+  return (
+    <StudyPanel
+      initialTab={initialTab}
+      spaceId={spaceId}
+      currentUserId={userId}
+      session={studyTimer.session}
+      elapsedSeconds={studyTimer.elapsedSeconds}
+      shareStudyTime={studyTimer.shareStudyTime}
+      history={studyTimer.history.slice(0, 10)}
+      books={books.map(({ id, title }) => ({ id, title }))}
+      busy={studyTimer.busy || studyTimer.loading}
+      error={studyTimer.error}
+      refreshKey={leaderboardRefreshKey}
+      onStart={(label, bookId) => studyTimer.start(label, bookId)}
+      onPause={() => studyTimer.pause()}
+      onResume={() => studyTimer.resume()}
+      onFinish={async () => {
+        const finished = await studyTimer.finish();
+        if (finished) {
+          setLeaderboardRefreshKey((k) => k + 1);
+          showToast("Study session saved");
+        }
+        return finished;
+      }}
+      onDelete={async (sessionId) => {
+        const deleted = await studyTimer.remove(sessionId);
+        if (deleted) {
+          setLeaderboardRefreshKey((k) => k + 1);
+          showToast("Study session removed");
+        }
+        return deleted;
+      }}
+      onTogglePrivacy={async (nextShare) => {
+        const updated = await studyTimer.setPrivacy(nextShare);
+        if (updated !== null) {
+          setLeaderboardRefreshKey((k) => k + 1);
+          showToast(updated ? "Sharing study totals on leaderboards" : "Study time set to private");
+        }
+        return updated;
+      }}
+    />
   );
 }

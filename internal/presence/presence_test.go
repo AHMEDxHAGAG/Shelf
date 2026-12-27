@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 func TestPoseAndMessageBounds(t *testing.T) {
@@ -81,5 +83,95 @@ func TestStairHeightRequiresUnseatedPlayerAtStairs(t *testing.T) {
 	x = 2
 	if p.valid() {
 		t.Fatal("stair pose accepted off the stairs")
+	}
+}
+
+func TestHandoffRequestValidation(t *testing.T) {
+	x, z, yaw := 4.0, 2.0, 0.0
+	bookID := uuid.New()
+	otherBook := uuid.New()
+	validID := "handoff_id_0000001"
+	carrying := &Pose{X: &x, Z: &z, Yaw: &yaw, Zone: "desks", Carrying: true, BookID: &bookID}
+
+	offer := &HandoffRequest{ID: validID, To: "bob", BookID: &bookID, Status: "offer"}
+	if !offer.valid("alice", "browsing", carrying) {
+		t.Fatal("valid offer rejected")
+	}
+	if offer.valid("bob", "browsing", carrying) {
+		t.Fatal("self-handoff accepted")
+	}
+	if offer.valid("alice", "reading", carrying) {
+		t.Fatal("offer during reading accepted")
+	}
+	if offer.valid("alice", "browsing", nil) {
+		t.Fatal("offer without pose accepted")
+	}
+	if offer.valid("alice", "browsing", &Pose{X: &x, Z: &z, Yaw: &yaw, Zone: "desks", Carrying: false, BookID: &bookID}) {
+		t.Fatal("offer without carrying flag accepted")
+	}
+	if offer.valid("alice", "browsing", &Pose{X: &x, Z: &z, Yaw: &yaw, Zone: "desks", Carrying: true, BookID: &otherBook}) {
+		t.Fatal("offer with mismatched carried book accepted")
+	}
+
+	for _, bad := range []*HandoffRequest{
+		{ID: "short", To: "bob", BookID: &bookID, Status: "offer"},
+		{ID: validID, To: "", BookID: &bookID, Status: "offer"},
+		{ID: validID, To: "   ", BookID: &bookID, Status: "offer"},
+		{ID: validID, To: "bob\n", BookID: &bookID, Status: "offer"},
+		{ID: validID, To: strings.Repeat("a", 161), BookID: &bookID, Status: "offer"},
+		{ID: validID, To: "bob", BookID: nil, Status: "offer"},
+		{ID: validID, To: "bob", BookID: &uuid.Nil, Status: "offer"},
+		{ID: validID, To: "bob", BookID: &bookID, Status: "steal"},
+	} {
+		if bad.valid("alice", "browsing", carrying) {
+			t.Errorf("invalid handoff accepted: %+v", bad)
+		}
+	}
+
+	// Responses and cancels do not require carrying pose.
+	for _, status := range []string{"accepted", "declined", "cancelled"} {
+		req := &HandoffRequest{ID: validID, To: "alice", BookID: &bookID, Status: status}
+		if !req.valid("bob", "browsing", nil) {
+			t.Errorf("valid %s rejected", status)
+		}
+	}
+}
+
+func TestTypingValidationAndEntryPrivacy(t *testing.T) {
+	tr, fa := true, false
+	if !validTyping(nil, "browsing") || !validTyping(nil, "reading") {
+		t.Fatal("nil typing should be accepted in all states")
+	}
+	if !validTyping(&fa, "browsing") || !validTyping(&fa, "reading") {
+		t.Fatal("clearing typing should be accepted in all states")
+	}
+	if !validTyping(&tr, "browsing") {
+		t.Fatal("typing while browsing rejected")
+	}
+	if validTyping(&tr, "reading") {
+		t.Fatal("typing while reading accepted")
+	}
+	raw, err := json.Marshal(Entry{UserID: "u1", State: "browsing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "typing_until") {
+		t.Fatalf("empty typing_until should be omitted: %s", raw)
+	}
+}
+
+func TestVoicePoseValidation(t *testing.T) {
+	x, z, yaw := 4.0, 5.0, 0.0
+	p := Pose{X: &x, Z: &z, Yaw: &yaw, Zone: "desks", Mic: true}
+	if p.valid() {
+		t.Fatal("mic without voice session accepted")
+	}
+	p.Voice = "short"
+	if p.valid() {
+		t.Fatal("invalid voice session ID accepted")
+	}
+	p.Voice = "voice_channel_0001"
+	if !p.valid() {
+		t.Fatal("valid voice+mic pose rejected")
 	}
 }

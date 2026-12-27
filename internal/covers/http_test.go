@@ -16,8 +16,11 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 )
 
 type coverTransport func(*http.Request) (*http.Response, error)
@@ -29,6 +32,10 @@ func TestCoverRedirectAllowlist(t *testing.T) {
 	for _, target := range []string{
 		"https://archive.org/download/l_covers_0000/l_covers_0000_00.zip/0000000009-L.jpg",
 		"https://ia800000.us.archive.org/view_archive.php?archive=/1/items/l_covers_0000/l_covers_0000_00.zip&file=0000000009-L.jpg",
+		"https://archive.org/download/olcovers24/olcovers24-L.zip/245260-L.jpg",
+		"https://ia600603.us.archive.org/view_archive.php?archive=/35/items/olcovers24/olcovers24-L.zip&file=245260-L.jpg",
+		"https://archive.org/download/olcovers8/olcovers8-M.zip/86758-M.jpg",
+		"https://ia800508.us.archive.org/view_archive.php?archive=/16/items/olcovers8/olcovers8-S.zip&file=86758-S.jpg",
 	} {
 		req := httptest.NewRequest("GET", target, nil)
 		req.Header.Set("Cookie", "unneeded")
@@ -47,8 +54,11 @@ func TestCoverRedirectAllowlist(t *testing.T) {
 		"https://fakearchive.org/download/l_covers_0000/0000000009-L.jpg",
 		"https://archive.org.untrusted.test/download/l_covers_0000/0000000009-L.jpg",
 		"https://archive.org/download/another_item/0000000009-L.jpg", "https://archive.org:444/download/l_covers_0000/0000000009-L.jpg",
+		"https://archive.org/download/olcovers/245260-L.jpg",
+		"https://archive.org/download/olcovers24_extra/245260-L.jpg",
 		"http://covers.openlibrary.org/b/id/9-L.jpg", "https://user:secret@covers.openlibrary.org/b/id/9-L.jpg",
 		"https://archive.org/view_archive.php?archive=/other/file.zip&file=0000000009-L.jpg",
+		"https://archive.org/view_archive.php?archive=/35/items/olcovers24/olcovers24-X.zip&file=245260-L.jpg",
 	} {
 		req := httptest.NewRequest("GET", target, nil)
 		if err := checkCoverRedirect(req, []*http.Request{original}); err == nil {
@@ -328,4 +338,127 @@ func TestDownloadImageErrorClassificationAndSniffing(t *testing.T) {
 	oversized := bytes.NewReader(bytes.Repeat([]byte{0xff}, maxUploadBytes+10))
 	_, err = processImage(http.MaxBytesReader(w, io.NopCloser(oversized), maxUploadBytes), "image/jpeg", maxUploadBytes)
 	requireImageStatus(t, err, http.StatusRequestEntityTooLarge)
+}
+
+func TestDownloadImageRetriesConnectionResetAndRespectsSafetyGuards(t *testing.T) {
+	prevDelay := coverRetryDelay
+	coverRetryDelay = 0
+	t.Cleanup(func() { coverRetryDelay = prevDelay })
+
+	var validJPEG bytes.Buffer
+	if err := jpeg.Encode(&validJPEG, image.NewRGBA(image.Rect(0, 0, 8, 8)), nil); err != nil {
+		t.Fatal(err)
+	}
+	jpegData := validJPEG.Bytes()
+	const coverURL = "https://covers.openlibrary.org/b/id/42-L.jpg?default=false"
+
+	makeHandler := func(fn coverTransport) *Handler {
+		dl := newCoverDownloader()
+		dl.Transport = fn
+		return &Handler{download: dl, userAgent: buildUserAgent("")}
+	}
+
+	t.Run("transport-reset-recovers-with-fresh-connection", func(t *testing.T) {
+		attempts := 0
+		h := makeHandler(func(r *http.Request) (*http.Response, error) {
+			attempts++
+			if attempts == 1 {
+				if r.Close {
+					t.Errorf("first attempt unexpectedly disabled keep-alive")
+				}
+				return nil, &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}
+			}
+			if !r.Close {
+				t.Errorf("retry attempt did not force fresh connection (req.Close=false)")
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"image/jpeg"}},
+				Body:       io.NopCloser(bytes.NewReader(jpegData)),
+			}, nil
+		})
+		out, err := h.downloadImage(t.Context(), coverURL, true)
+		if err != nil || http.DetectContentType(out) != "image/jpeg" || attempts != 2 {
+			t.Fatalf("got attempts=%d err=%v ct=%s", attempts, err, http.DetectContentType(out))
+		}
+	})
+
+	t.Run("body-unexpected-eof-retries-once", func(t *testing.T) {
+		attempts := 0
+		h := makeHandler(func(*http.Request) (*http.Response, error) {
+			attempts++
+			if attempts == 1 {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"image/jpeg"}},
+					Body:       failingReadCloser{err: io.ErrUnexpectedEOF},
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"image/jpeg"}},
+				Body:       io.NopCloser(bytes.NewReader(jpegData)),
+			}, nil
+		})
+		out, err := h.downloadImage(t.Context(), coverURL, true)
+		if err != nil || http.DetectContentType(out) != "image/jpeg" || attempts != 2 {
+			t.Fatalf("got attempts=%d err=%v ct=%s", attempts, err, http.DetectContentType(out))
+		}
+	})
+
+	t.Run("redirect-allowlist-error-never-retries", func(t *testing.T) {
+		attempts := 0
+		h := makeHandler(func(*http.Request) (*http.Response, error) {
+			attempts++
+			return nil, errors.New("invalid provider cover redirect")
+		})
+		_, err := h.downloadImage(t.Context(), coverURL, true)
+		requireImageStatus(t, err, http.StatusBadGateway)
+		if attempts != 1 {
+			t.Fatalf("redirect error retried %d times, want 1", attempts)
+		}
+	})
+
+	t.Run("tight-deadline-skips-retry", func(t *testing.T) {
+		attempts := 0
+		h := makeHandler(func(*http.Request) (*http.Response, error) {
+			attempts++
+			return nil, io.EOF
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, err := h.downloadImage(ctx, coverURL, true)
+		requireImageStatus(t, err, http.StatusBadGateway)
+		if attempts != 1 {
+			t.Fatalf("tight deadline retried %d times, want 1", attempts)
+		}
+	})
+
+	t.Run("fallback-policy", func(t *testing.T) {
+		full := t.Context()
+		tight, cancelTight := context.WithTimeout(full, time.Second)
+		defer cancelTight()
+		canceled, cancel := context.WithCancel(full)
+		cancel()
+
+		if !shouldFallbackOpenLibraryCover(tight, httpx.Unavailable) {
+			t.Fatal("404 Unavailable must fall back even with tight deadline")
+		}
+		if shouldFallbackOpenLibraryCover(canceled, httpx.Unavailable) {
+			t.Fatal("canceled context must not fall back")
+		}
+		for _, err := range []error{imageTooLarge(maxDownloadBytes), coverDownloadFailure} {
+			if !shouldFallbackOpenLibraryCover(full, err) {
+				t.Fatalf("expected fallback with budget for %v", err)
+			}
+			if shouldFallbackOpenLibraryCover(tight, err) {
+				t.Fatalf("unexpected fallback without budget for %v", err)
+			}
+		}
+		for _, err := range []error{&upstreamRateLimitError{retryAfter: "10"}, httpx.Temporary} {
+			if shouldFallbackOpenLibraryCover(full, err) {
+				t.Fatalf("must not fall back for %v", err)
+			}
+		}
+	})
 }

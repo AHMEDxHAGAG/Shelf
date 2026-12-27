@@ -1106,6 +1106,35 @@ export interface paths {
         patch: operations["updateChapter"];
         trace?: never;
     };
+    "/spaces/{spaceId}/books/{bookId}/whiteboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read my private book notes
+         * @description Only the signed-in member's board is returned. Follow next and restart if the revision changes across pages.
+         */
+        get: operations["getPrivateBoard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Save changes to my private book notes
+         * @description Atomically apply a batch at the specified revision. Omitted elements are preserved. Deletions use isDeleted. Each element is limited to 1 MiB and the entire request to 2 MiB.
+         */
+        patch: operations["patchPrivateBoard"];
+        trace?: never;
+    };
     "/spaces/{spaceId}/books/{bookId}/progress": {
         parameters: {
             query?: never;
@@ -1490,7 +1519,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Grant read-only access to the current member’s Google account */
+        /**
+         * Grant direct read-only Google access for older readers
+         * @deprecated
+         */
         post: operations["openDriveBook"];
         delete?: never;
         options?: never;
@@ -1599,7 +1631,7 @@ export interface paths {
         };
         /**
          * Stream an authenticated byte range of a private edition PDF
-         * @description Rechecks active space membership on every request for immediate revocation and bounds each Range response to 2 MiB to stay below serverless response limits.
+         * @description Rechecks active space membership on every request for immediate revocation and bounds each Range response to 2 MiB to stay below serverless response limits. Drive books use the connected creator account and do not require reader Drive authorization.
          */
         get: operations["getEditionPdfContent"];
         put?: never;
@@ -2050,17 +2082,57 @@ export interface components {
             type: "offer" | "answer";
             sdp: string;
         };
+        /** @enum {string} */
+        BookHandoffStatus: "offer" | "accepted" | "declined" | "cancelled";
+        BookHandoffRequest: {
+            id: string;
+            to: string;
+            /** Format: uuid */
+            book_id: string;
+            status: components["schemas"]["BookHandoffStatus"];
+        };
+        BookHandoff: {
+            id: string;
+            from: string;
+            to: string;
+            /** Format: uuid */
+            book_id: string;
+            status: components["schemas"]["BookHandoffStatus"];
+            /** Format: date-time */
+            sent_at: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        /** @enum {string} */
+        EmoteKind: "wave" | "cheer" | "shush" | "bonk";
+        EmoteInput: {
+            kind: components["schemas"]["EmoteKind"];
+            /** @description Required only for bonk; must identify another nearby browsing member in the same space. */
+            target_user_id?: string;
+        };
+        EmoteEvent: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["EmoteKind"];
+            target_user_id?: string;
+        };
         PutPresenceRequest: {
             /** @enum {string} */
             station?: "quiet" | "lofi" | "local" | "off";
             links?: {
                 [key: string]: components["schemas"]["VoiceLink"];
             };
+            handoff?: components["schemas"]["BookHandoffRequest"];
             state: components["schemas"]["PresenceState"];
             seq: number;
             pose?: components["schemas"]["RoomPose"];
             /** @description One plain text bubble while browsing. At most one every 3 seconds per member. */
             message?: string;
+            /** @description Ephemeral typing indicator while browsing. Never carries typed content and expires automatically. */
+            typing?: boolean;
+            emote?: components["schemas"]["EmoteInput"];
+            /** @description When true, blocks targeted book bonks aimed at this member. */
+            block_targeted_emotes?: boolean;
         };
         PresenceEntry: {
             user_id: string;
@@ -2070,6 +2142,13 @@ export interface components {
             message?: string;
             /** Format: date-time */
             message_until?: string;
+            /** Format: date-time */
+            typing_until?: string;
+            emote?: components["schemas"]["EmoteEvent"];
+            /** Format: date-time */
+            emote_until?: string;
+            /** @description True when this member has opted out of targeted book bonks. */
+            no_bonks?: boolean;
             link?: components["schemas"]["VoiceLink"];
         };
         PresenceSnapshot: {
@@ -2081,10 +2160,25 @@ export interface components {
                 /** Format: date-time */
                 tuned_at: string;
             };
+            /** @description Recipient-only book handoff offers and responses addressed exclusively to the authenticated caller. */
+            handoffs?: components["schemas"]["BookHandoff"][];
             /** Format: date-time */
             server_time: string;
             lease_ttl_seconds: number;
             members: components["schemas"]["PresenceEntry"][];
+        };
+        /** @description An Excalidraw drawing or text element, or an id marked for deletion. */
+        PrivateBoardElement: {
+            id: string;
+            isDeleted?: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        PrivateBoardPage: {
+            revision: string;
+            elements: components["schemas"]["PrivateBoardElement"][];
+            /** @description Pass as after to fetch the next page. */
+            next?: string;
         };
         WhiteboardElementRecord: {
             id: string;
@@ -2333,6 +2427,7 @@ export interface components {
             pages: {
                 [key: string]: components["schemas"]["PDFAnnotationStroke"][];
             };
+            next_page_after?: number;
             /** Format: date-time */
             updated_at?: string;
         };
@@ -6259,6 +6354,84 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getPrivateBoard: {
+        parameters: {
+            query?: {
+                after?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Private scene elements at one revision. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivateBoardPage"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    patchPrivateBoard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    revision: string;
+                    elements: components["schemas"]["PrivateBoardElement"][];
+                };
+            };
+        };
+        responses: {
+            /** @description New revision with an empty elements array. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivateBoardPage"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
     getBookProgress: {
         parameters: {
             query?: never;
@@ -7204,6 +7377,8 @@ export interface operations {
     getEditionPdfAnnotations: {
         parameters: {
             query?: {
+                /** @description Resume after the last returned page. Combine only responses with the same PDF ID and version. */
+                after_page?: number;
                 /** @description Expected EditionPDF UUID; returns 409 stale_version if the edition's live PDF was replaced. */
                 pdf_id?: string;
             };
@@ -7258,7 +7433,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Saved annotations with incremented version. Partial writes return only submitted marks. GET returns the full document. */
+            /** @description Saved annotations with incremented version. Partial writes return only submitted marks. Follow next_page_after on GET to load all marks. */
             200: {
                 headers: {
                     [name: string]: unknown;

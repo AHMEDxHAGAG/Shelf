@@ -59,7 +59,7 @@ export function DriveSetup({ spaceId, name, close }: { spaceId: string; name: st
               Members who can add PDFs use your storage, even while you’re away.
             </p>
             <p>
-              Readers choose a Google account. You and readers may see each other’s names and email addresses.
+              Members can read PDFs through Shelf using this connection, even when you’re away.
               Keep the folder private. Removing a book from Shelf leaves your Drive copy in place.
             </p>
             {status.connected && status.remaining > 0 && (

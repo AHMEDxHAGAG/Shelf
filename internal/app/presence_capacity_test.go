@@ -344,3 +344,87 @@ func TestStudyRoomAudioAndStatus(t *testing.T) {
 		t.Fatal("released voice lease remained visible")
 	}
 }
+
+func TestMultiTabVoicePresenceAndRadioContinuity(t *testing.T) {
+	p := setupPhase4(t)
+	p.profiles("owner", "friend", "observer")
+	_, path := p.createSpace("owner")
+	p.joinReader(path, "owner", "friend")
+	p.joinReader(path, "owner", "observer")
+
+	// Friend joins voice so links addressed to friend are accepted.
+	p.expect("PUT", path+"/presence/friend_tab_000001", "friend", 200,
+		`{"state":"browsing","seq":1,"pose":{"x":6,"z":6,"yaw":0,"zone":"desks","voice":"friend_voice_0001"}}`)
+
+	// Owner Tab 1 reads seated without voice.
+	p.expect("PUT", path+"/presence/owner_tab_aaaa001", "owner", 200,
+		`{"state":"reading","seq":1,"pose":{"x":5.94,"z":2.89,"yaw":1.5,"zone":"desks","seat":0}}`)
+	// Owner Tab 2 joins voice with mic on and sends a private offer to friend.
+	p.expect("PUT", path+"/presence/owner_tab_zzzz002", "owner", 200,
+		`{"state":"browsing","seq":1,"pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002","mic":true},"links":{"friend":{"from":"owner_voice_0002","to":"friend_voice_0001","type":"offer","id":"multi_offer_0001","sdp":"v=0\r\nmulti-tab-offer"}}}`)
+
+	checkOwner := func(viewer string) presence.Entry {
+		t.Helper()
+		rec := p.expect("GET", path+"/presence", viewer, 200, "")
+		if strings.Contains(rec.Body.String(), "owner_tab_") {
+			t.Fatalf("leaked session_id: %s", rec.Body.String())
+		}
+		var snap presence.Snapshot
+		if err := json.Unmarshal(rec.Body.Bytes(), &snap); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range snap.Members {
+			if m.UserID == "owner" {
+				return m
+			}
+		}
+		t.Fatalf("owner missing from %s roster: %s", viewer, rec.Body.String())
+		return presence.Entry{}
+	}
+
+	// Reading wins for state and spatial seat while Tab 2 keeps voice, mic and private link.
+	forFriend := checkOwner("friend")
+	if forFriend.State != "reading" || forFriend.Pose == nil || forFriend.Pose.Seat == nil || *forFriend.Pose.Seat != 0 {
+		t.Fatalf("expected reading state with seat 0, got %+v", forFriend)
+	}
+	if forFriend.Pose.Voice != "owner_voice_0002" || !forFriend.Pose.Mic || forFriend.Link == nil || !strings.Contains(forFriend.Link.SDP, "multi-tab-offer") {
+		t.Fatalf("expected Tab 2 voice/mic/link preserved across Tab 1 reading, got %+v", forFriend)
+	}
+	forObserver := checkOwner("observer")
+	if forObserver.Link != nil {
+		t.Fatalf("observer leaked private offer: %+v", forObserver.Link)
+	}
+	if forObserver.Pose == nil || forObserver.Pose.Voice != "owner_voice_0002" || !forObserver.Pose.Mic {
+		t.Fatalf("observer missing owner voice metadata: %+v", forObserver)
+	}
+
+	// Opening an idle muted Tab 3 with a lexicographically smaller session ID must not hijack active mic.
+	p.expect("PUT", path+"/presence/owner_tab_0000003", "owner", 200,
+		`{"state":"browsing","seq":1,"pose":{"x":4,"z":4,"yaw":0,"zone":"desks","voice":"owner_voice_0003"}}`)
+	if got := checkOwner("friend"); got.Pose == nil || got.Pose.Voice != "owner_voice_0002" || !got.Pose.Mic {
+		t.Fatalf("muted tab hijacked active mic endpoint: %+v", got)
+	}
+
+	// Hosting local radio on Tab 2 survives muting Tab 2 and unmuting Tab 3.
+	p.expect("PUT", path+"/presence/owner_tab_zzzz002", "owner", 200,
+		`{"state":"browsing","seq":2,"station":"local","pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002"}}`)
+	p.expect("PUT", path+"/presence/owner_tab_0000003", "owner", 200,
+		`{"state":"browsing","seq":2,"pose":{"x":4,"z":4,"yaw":0,"zone":"desks","voice":"owner_voice_0003","mic":true}}`)
+	rec := p.expect("GET", path+"/presence", "friend", 200, "")
+	if !strings.Contains(rec.Body.String(), `"station":"local"`) || !strings.Contains(rec.Body.String(), `"host_voice":"owner_voice_0002"`) {
+		t.Fatalf("secondary tab killed active radio host: %s", rec.Body.String())
+	}
+
+	// Once radio stops and neither tab has mic on, heartbeats must not flap the chosen voice endpoint.
+	p.expect("PUT", path+"/presence/owner_tab_zzzz002", "owner", 200,
+		`{"state":"browsing","seq":3,"station":"off","pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002"}}`)
+	p.expect("PUT", path+"/presence/owner_tab_0000003", "owner", 200,
+		`{"state":"browsing","seq":3,"pose":{"x":4,"z":4,"yaw":0,"zone":"desks","voice":"owner_voice_0003"}}`)
+	first := checkOwner("friend").Pose.Voice
+	p.expect("PUT", path+"/presence/owner_tab_zzzz002", "owner", 200,
+		`{"state":"browsing","seq":4,"pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002"}}`)
+	second := checkOwner("friend").Pose.Voice
+	if first != second {
+		t.Fatalf("idle multi-tab voice flapped from %q to %q", first, second)
+	}
+}
