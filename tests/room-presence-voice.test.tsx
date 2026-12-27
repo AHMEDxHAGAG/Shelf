@@ -22,7 +22,7 @@ describe("tab/program switch resilience and speaker-default voice", () => {
   it("keeps room presence connected across tab/app visibility switches and refreshes on return", async () => {
     vi.useFakeTimers();
     const response = {
-      data: { members: [], server_time: "2026-12-27T00:00:00Z", ttl_seconds: 45 },
+      data: { members: [], server_time: "2026-12-27T00:00:00Z", lease_ttl_seconds: 45 },
       response: new Response(null, { status: 200 }),
     } as never;
     const put = vi.spyOn(api, "PUT").mockResolvedValue(response);
@@ -98,9 +98,9 @@ describe("tab/program switch resilience and speaker-default voice", () => {
     };
 
     const hook = renderHook(
-      ({ status }: { status: RoomPresenceValue["status"] }) =>
-        useRoomAudio({ ...basePresence, status }, "u-vis", "sp-vis-audio"),
-      { initialProps: { status: "live" as RoomPresenceValue["status"] } },
+      ({ status, voiceLeaseValid }: Pick<RoomPresenceValue, "status" | "voiceLeaseValid">) =>
+        useRoomAudio({ ...basePresence, status, voiceLeaseValid }, "u-vis", "sp-vis-audio"),
+      { initialProps: { status: "live", voiceLeaseValid: true } as Pick<RoomPresenceValue, "status" | "voiceLeaseValid"> },
     );
     try {
       await act(async () => {
@@ -137,6 +137,11 @@ describe("tab/program switch resilience and speaker-default voice", () => {
       Object.defineProperty(document, "hidden", { value: false, configurable: true });
       fireEvent(document, new Event("visibilitychange"));
       expect(resume).toHaveBeenCalled();
+
+      hook.rerender({ status: "live", voiceLeaseValid: false });
+      expect(track.stop).toHaveBeenCalledTimes(1);
+      expect(hook.result.current.voiceId).toBeUndefined();
+      expect(hook.result.current.mic).toBe(false);
     } finally {
       hook.unmount();
       localStorage.removeItem("shelf.room.audio.u-vis.sp-vis-audio");

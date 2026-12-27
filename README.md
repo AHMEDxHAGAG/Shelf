@@ -56,11 +56,11 @@ Populate `.env.local` with your branch credentials and settings (see the [Enviro
 go run ./cmd/migrate -dir up
 
 # Rehearse only the latest migration on an isolated preview database
-go run ./cmd/migrate -dir down -version 0024_study_room
-go run ./cmd/migrate -dir up -version 0024_study_room
+go run ./cmd/migrate -dir down -version 0025_radio_xsong
+go run ./cmd/migrate -dir up -version 0025_radio_xsong
 ```
 
-`0001_shelf` creates the core schema. `0002_cover_attempts` adds the shared admission and cleanup ledger for both cover endpoints. `0003_reader_portfolio` adds reader portfolio columns and public handle lookup. `0004_reading_page` adds current chapter page bookmarking. `0005_profile_identity` adds custom display names and 96 KB DB-stored profile avatars served via `/api/v1/avatars/{avatarId}`. `0006_indexes_and_handle_fix` adds missing foreign-key/maintenance indexes, updates `trash_order` with `id DESC`, and tightens the handle `CHECK` constraint to 3–40 characters. Apply all migrations through `0024_study_room` for multiplayer and study features. Omitting `-version` from a down migration rolls back every applied version.
+`0001_shelf` creates the core schema. `0002_cover_attempts` adds the shared admission and cleanup ledger for both cover endpoints. `0003_reader_portfolio` adds reader portfolio columns and public handle lookup. `0004_reading_page` adds current chapter page bookmarking. `0005_profile_identity` adds custom display names and 96 KB DB-stored profile avatars served via `/api/v1/avatars/{avatarId}`. `0006_indexes_and_handle_fix` adds missing foreign-key/maintenance indexes, updates `trash_order` with `id DESC`, and tightens the handle `CHECK` constraint to 3–40 characters. Apply all migrations through `0025_radio_xsong` for multiplayer, study features and the additional radio station. Omitting `-version` from a down migration rolls back every applied version.
 
 If Google sign-in completes but `POST /api/v1/me/sync` returns `500`, check that the matching database branch has all pending migrations applied. Profile sync requires the `custom_display_name` and `avatar_id` columns introduced by `0005_profile_identity`. Apply pending migrations with the command above before deploying the API; repeat this for each environment's database branch. Applied versions are recorded in `public.shelf_schema_migrations`.
 
@@ -182,10 +182,12 @@ Astra Call #2 covered account changes during token refresh, cover admission and 
 
 Migration `0002_cover_attempts` passed an up, down, and up rehearsal on Neon `preview-dev`. Before production, verify the managed OAuth callback and challenge handling on Preview and in a restricted production smoke test. Include Safari and confirm the callback verifier, cookies, and tokens are absent from application and ingress logs. See [the Astra Call ledger](./docs/PLAN.md#11-astra-call-ledger) and [ADR-013](./docs/DECISIONS.md#adr-013-phase-5-session-binding-cover-admission-and-invite-lifecycle).
 
-## Third-Party Notices
+## Private PDFs
 
 Shelf production is configured for private PDF uploads and reading. Active space members can open PDFs uploaded before they joined. Removing membership blocks subsequent reads.
 
 For self-hosting, configure dedicated private object storage using [the PDF setup guide](docs/PDF-READER.md). Uploads and content requests return HTTP 503 without it.
+
+## Third-Party Notices
 
 See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for license texts and attribution for adapted bookshelf references and bundled frontend dependencies.

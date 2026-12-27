@@ -82,7 +82,7 @@ export function RoomSoundPanel({ audio }: { audio: Audio }) {
     <section className="room-sound" aria-label="Library audio">
       <div className="room-sound-heading">
         <h3 className="flex min-w-0 items-center gap-2 text-sm font-semibold">
-          <Headphones size={16} className="shrink-0" aria-hidden="true" /> Room voice
+          <Headphones size={16} className="shrink-0" aria-hidden="true" /> Proximity voice
         </h3>
         {audio.voiceId && (
           <button type="button" className="room-voice-join" onClick={audio.leave}>
@@ -93,7 +93,7 @@ export function RoomSoundPanel({ audio }: { audio: Audio }) {
       <p role="status" className="mt-1 text-xs leading-relaxed text-muted">
         {audio.voiceId
           ? `${audio.connected} connected · Speakers ${audio.silent ? "muted" : "on"} · ${audio.mic ? "Mic on, even in other tabs" : "Mic muted"}. Direct connections can share your network address.`
-          : "Speakers are on by default so you hear everyone when you join. Your mic starts muted. Direct connections can share your network address."}
+          : "Nearby voices are louder. Speakers start on by default. Your mic starts muted. Direct connections can share your network address."}
       </p>
       {audio.error && (
         <p role="status" className="mt-2 text-xs text-ink">

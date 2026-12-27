@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2
+
+- Added a rolling whiteboard with Excalidraw and stylus pressure controls. Open it in the library or from More. Drawings are saved locally in this browser for the current space.
+- Added arrival alerts and a speaker toggle. Voices fade with distance and remain connected during short tab switches. Losing access or letting the room lease expire stops microphone capture.
+- Added a radio station. Apply migration `0025_radio_xsong` before deploying.
+
 ## 0.2.1
 
 - Open private PDFs on browsers without native Map upsert methods. Empty accessible editions now return 204 for metadata.
