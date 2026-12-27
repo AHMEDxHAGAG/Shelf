@@ -513,6 +513,11 @@ export function validateBulkItem(
     return errors;
   }
 
+  if (item.pendingAction.mode === "attach_existing") {
+    if (!item.pendingAction.targetEditionId) errors.push("Choose a destination edition.");
+    return errors;
+  }
+
   const label = item.editionLabel.trim();
   if (!label) {
     errors.push("Edition label is required.");
@@ -539,40 +544,38 @@ export function validateBulkItem(
     }
   }
 
-  if (item.pendingAction.mode !== "attach_existing") {
-    const isbnCheck = parseOptionalIsbn13(item.isbn13);
-    if (!isbnCheck.ok) {
-      errors.push(isbnCheck.error);
+  const isbnCheck = parseOptionalIsbn13(item.isbn13);
+  if (!isbnCheck.ok) {
+    errors.push(isbnCheck.error);
+  }
+  if (item.olEditionId.trim() && !canonicalEditionId(item.olEditionId)) {
+    errors.push("Open Library edition ID must look like OL12345M.");
+  }
+  if (item.pageCount > MAX_PAGES) {
+    errors.push(`Page count must be ${MAX_PAGES.toLocaleString()} or fewer.`);
+  }
+  if (item.includeChapters) {
+    const selected = item.chapters.filter((ch) => ch.selected && ch.title.trim().length > 0);
+    if (selected.length > MAX_CHAPTERS) {
+      errors.push(`At most ${MAX_CHAPTERS.toLocaleString()} chapters can be imported.`);
     }
-    if (item.olEditionId.trim() && !canonicalEditionId(item.olEditionId)) {
-      errors.push("Open Library edition ID must look like OL12345M.");
-    }
-    if (item.pageCount > MAX_PAGES) {
-      errors.push(`Page count must be ${MAX_PAGES.toLocaleString()} or fewer.`);
-    }
-    if (item.includeChapters) {
-      const selected = item.chapters.filter((ch) => ch.selected && ch.title.trim().length > 0);
-      if (selected.length > MAX_CHAPTERS) {
-        errors.push(`At most ${MAX_CHAPTERS.toLocaleString()} chapters can be imported.`);
+    for (let i = 0; i < selected.length; i += 1) {
+      const ch = selected[i]!;
+      if (Array.from(ch.title.trim()).length > MAX_CHAPTER_TITLE_LENGTH) {
+        errors.push(`Chapter ${i + 1} title exceeds ${MAX_CHAPTER_TITLE_LENGTH} characters.`);
+        break;
       }
-      for (let i = 0; i < selected.length; i += 1) {
-        const ch = selected[i]!;
-        if (Array.from(ch.title.trim()).length > MAX_CHAPTER_TITLE_LENGTH) {
-          errors.push(`Chapter ${i + 1} title exceeds ${MAX_CHAPTER_TITLE_LENGTH} characters.`);
-          break;
-        }
-        if (ch.startPage !== null && (ch.startPage < 1 || ch.startPage > item.pageCount)) {
-          errors.push(`Chapter ${i + 1} start page is outside 1–${item.pageCount}.`);
-          break;
-        }
-        if (ch.endPage !== null && (ch.endPage < 1 || ch.endPage > item.pageCount)) {
-          errors.push(`Chapter ${i + 1} end page is outside 1–${item.pageCount}.`);
-          break;
-        }
-        if (ch.startPage !== null && ch.endPage !== null && ch.endPage < ch.startPage) {
-          errors.push(`Chapter ${i + 1} end page is before its start page.`);
-          break;
-        }
+      if (ch.startPage !== null && (ch.startPage < 1 || ch.startPage > item.pageCount)) {
+        errors.push(`Chapter ${i + 1} start page is outside 1–${item.pageCount}.`);
+        break;
+      }
+      if (ch.endPage !== null && (ch.endPage < 1 || ch.endPage > item.pageCount)) {
+        errors.push(`Chapter ${i + 1} end page is outside 1–${item.pageCount}.`);
+        break;
+      }
+      if (ch.startPage !== null && ch.endPage !== null && ch.endPage < ch.startPage) {
+        errors.push(`Chapter ${i + 1} end page is before its start page.`);
+        break;
       }
     }
   }
