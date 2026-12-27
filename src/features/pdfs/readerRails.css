@@ -1,0 +1,69 @@
+.reader-rail {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  direction: ltr;
+  width: 48px;
+  height: min(348px, 55dvh, calc(100% - 112px));
+  padding: 4px 2px;
+  border: 1px solid #f5e4c02e;
+  border-radius: 24px;
+  color: #f5efe6;
+  background: #251f15e8;
+  box-shadow: 0 5px 18px #0c090430;
+  font: 600 12px/1.2 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.reader-zoom { left: max(12px, env(safe-area-inset-left)); }
+.reader-pages { right: max(12px, env(safe-area-inset-right)); }
+.reader-rail button, .reader-rail input {
+  width: 100%;
+  min-width: 0;
+  cursor: pointer;
+  border-radius: 18px;
+  touch-action: manipulation;
+}
+.reader-rail button {
+  display: grid;
+  height: 40px;
+  place-items: center;
+}
+.reader-rail button:first-child, .reader-rail input[type=text] {
+  color: #ffe5a8;
+  background: #ffe3a715;
+}
+.reader-rail button:enabled:hover, .reader-rail input[type=text]:focus { background: #ffe3a72b; }
+.reader-rail :disabled { opacity: .35; cursor: default; }
+.reader-rail :focus-visible { outline: 2px solid #ffe5a8; outline-offset: 1px; }
+.reader-rail input[type=text] {
+  height: 36px;
+  padding: 0;
+  text-align: center;
+  cursor: text;
+  font-size: 14px;
+}
+.reader-total { margin: 4px 0; color: #dcd1bc; font-size: 11px; }
+.reader-rail input[type=range] {
+  writing-mode: vertical-lr;
+  flex: 1;
+  min-height: 0;
+  margin: 5px 0;
+  accent-color: #ffda87;
+  color-scheme: dark;
+  touch-action: none;
+}
+@media (max-width: 640px) {
+  .reader-rail { width: 42px; font-size: 11px; }
+  .reader-zoom { left: max(2px, env(safe-area-inset-left)); }
+  .reader-pages { right: max(2px, env(safe-area-inset-right)); }
+  .reader-rail input[type=text]:focus { font-size: 16px; }
+}
+@media (max-height: 480px) {
+  .reader-rail { height: min(240px, calc(100% - 12px)); }
+  .reader-rail button, .reader-rail input[type=text] { height: 30px; }
+  .reader-total { margin: 1px 0; }
+}

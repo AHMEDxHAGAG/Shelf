@@ -147,21 +147,58 @@ export function hitTestStroke(
   strokes: readonly PDFAnnotationStroke[],
   normX: number,
   normY: number,
-  baseTolerance = 0.018,
+  radius = 0.018,
+  excluded?: ReadonlySet<string>,
+  aspect = 1,
 ): string | null {
+  // Stroke width and eraser diameter are fractions of the longer page edge.
+  const sx = Math.min(1, aspect);
+  const sy = Math.min(1, 1 / aspect);
+  const x = normX * sx, y = normY * sy;
   for (let i = strokes.length - 1; i >= 0; i -= 1) {
     const stroke = strokes[i]!;
-    const threshold = Math.max(baseTolerance, stroke.width * 0.75);
+    if (excluded?.has(stroke.id)) continue;
+    const threshold = radius + stroke.width / 2;
     const pts = stroke.points;
     for (let j = 1; j < pts.length; j += 1) {
       const a = pts[j - 1]!;
       const b = pts[j]!;
-      if (distancePointToSegment(normX, normY, a[0]!, a[1]!, b[0]!, b[1]!) <= threshold) {
+      const ax = a[0]! * sx, ay = a[1]! * sy, bx = b[0]! * sx, by = b[1]! * sy;
+      if (x < Math.min(ax, bx) - threshold || x > Math.max(ax, bx) + threshold ||
+          y < Math.min(ay, by) - threshold || y > Math.max(ay, by) + threshold) continue;
+      if (distancePointToSegment(x, y, ax, ay, bx, by) <= threshold) {
         return stroke.id;
       }
     }
   }
   return null;
+}
+
+// Apply grain only to graphite, while the tool is still known. Reuse the
+// tile for live previews and saved marks without adding another GPU texture.
+const graphite = new Map<string, CanvasPattern>();
+function pencilStyle(ctx: CanvasRenderingContext2D, color: string) {
+  const cached = graphite.get(color);
+  if (cached) return cached;
+  if (!ctx.createPattern) return color;
+  const tile = document.createElement("canvas");
+  tile.width = tile.height = 64;
+  const surface = tile.getContext("2d");
+  if (!surface) return color;
+  surface.fillStyle = color;
+  surface.fillRect(0, 0, 64, 64);
+  const data = surface.getImageData(0, 0, 64, 64);
+  let seed = 17;
+  for (let i = 3; i < data.data.length; i += 4) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    data.data[i] = 165 + (seed % 91);
+  }
+  surface.putImageData(data, 0, 0);
+  const pattern = ctx.createPattern(tile, "repeat");
+  if (!pattern) return color;
+  if (graphite.size >= 12) graphite.clear();
+  graphite.set(color, pattern);
+  return pattern;
 }
 
 /**
@@ -183,10 +220,11 @@ export function renderStrokesOnCanvas(
     ctx.lineJoin = "round";
     ctx.strokeStyle = stroke.color;
     ctx.globalAlpha = Math.max(0.05, Math.min(1, stroke.opacity));
-    ctx.lineWidth = Math.max(1, stroke.width * scaleRef);
+    ctx.lineWidth = stroke.width * scaleRef;
     if (stroke.tool === "highlighter") {
       ctx.globalCompositeOperation = "multiply";
     } else if (stroke.tool === "pencil") {
+      ctx.strokeStyle = pencilStyle(ctx, stroke.color);
       ctx.setLineDash([Math.max(1.5, stroke.width * scaleRef * 1.1), Math.max(0.6, stroke.width * scaleRef * 0.25)]);
     }
 

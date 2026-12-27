@@ -38,6 +38,14 @@ describe("stroke point budget", () => {
 });
 
 describe("annotation history and hit-testing", () => {
+  it("combines the eraser radius and visible stroke radius on rectangular pages", () => {
+    const strokes: PDFAnnotationStroke[] = [{ id: "wide", color: "#15803d", tool: "highlighter",
+      width: 0.04, opacity: 0.36, points: [[0.5, 0.1], [0.5, 0.9]] }];
+    expect(hitTestStroke(strokes, 0.56, 0.5, 0.005, undefined, 0.5)).toBeNull();
+    expect(hitTestStroke(strokes, 0.56, 0.5, 0.015, undefined, 0.5)).toBe("wide");
+    expect(hitTestStroke(strokes, 0.56, 0.5, 0.015, undefined, 1)).toBeNull();
+  });
+
   it("supports push, undo, redo, and clears redo on new branch", () => {
     let h = createAnnotationHistory();
     h = pushAnnotationHistory(h, {

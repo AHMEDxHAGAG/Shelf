@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { INK_COLORS, TOOL_DEFAULTS } from "../src/features/pdfs/annotations.ts";
 import { NIGHT_INK_GLSL } from "../src/features/pdfs/folio/inkcontrast.js";
-import { browserResult, renderBrowser } from "./browser-utils.mjs";
+import { browserResult, renderBrowser, startVite } from "./browser-utils.mjs";
 
 test("all six ink colors stay legible for pen, pencil, and highlighter on dark paper", { timeout: 60_000 }, async () => {
   const tools = ["pen", "pencil", "highlighter"].map((tool) => ({ tool, opacity: TOOL_DEFAULTS[tool].opacity }));
@@ -59,4 +59,21 @@ test("all six ink colors stay legible for pen, pencil, and highlighter on dark p
   assert.equal(result.error, undefined);
   assert.equal(result.samples.length, 18);
   for (const sample of result.samples) assert.ok(sample.contrast >= 2, `${sample.tool}/${sample.color} fades into dark paper (${sample.contrast.toFixed(2)}:1)`);
+});
+
+test("mouse gestures at the page corner only start turns in reading mode", { timeout: 90_000 }, async () => {
+  const server = await startVite();
+  try {
+    const result = browserResult(await renderBrowser({
+      url: server.url + "/tests/fixtures/folio-ink.html", width: 500, height: 340,
+    }));
+    assert.equal(result.error, undefined);
+    assert.deepEqual(result.turns, []);
+    assert.deepEqual(result.strokes, [[3, "pen", 0.0005], [3, "pencil", 0.005], [3, "highlighter", 0.08]]);
+    assert.equal(result.erased, 1);
+    assert.deepEqual(result.gestures, [
+      ["pen", 0, null], ["pencil", 0, null], ["highlighter", 0, null], ["eraser", 0, null],
+      ["read", 1, "turn-pending"],
+    ]);
+  } finally { await server.stop(); }
 });

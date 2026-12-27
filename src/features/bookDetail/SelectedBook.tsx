@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ReaderDeskContext } from "../library/deskTransition";
+import { useContext, useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { EditBookDialog } from "@/features/bookForm";
@@ -170,6 +171,10 @@ export function SelectedBook({
       : undefined,
   );
   const [loading, setLoading] = useState(!initialCached);
+  const desk = useContext(ReaderDeskContext);
+  useEffect(() => {
+    if (desk?.opening && !loading && !detail?.edition) desk.finishSwitch();
+  }, [desk, loading, detail?.edition]);
   const [error, setError] = useState<string>();
   const [writing, setWriting] = useState(false);
   const [editor, setEditor] = useState<"metadata" | "chapters">();

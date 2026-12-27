@@ -1,0 +1,190 @@
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { ArrowLeftRight, BookOpen, ChevronDown, ChevronRight, Headphones, Library, Mic, MicOff, Radio, Search, Users, Volume2, VolumeX, X } from "lucide-react";
+import { Avatar, BookCover } from "@/ui";
+import { ReaderDeskContext, type ReaderDesk } from "./deskTransition";
+import { stations } from "./roomAudio";
+import "./readerTools.css";
+
+function ReaderPopup({ title, onDismiss, children }: {
+  title: string; onDismiss(): void; children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current!;
+    const previous = document.activeElement;
+    dialog.showModal();
+    dialog.querySelector<HTMLInputElement>("input[type=search]")?.focus();
+    return () => {
+      dialog.close();
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
+  }, []);
+  return createPortal(
+    <dialog ref={ref} className="desk-popup" aria-label={title} aria-modal="true"
+      onCancel={onDismiss} onPointerDown={e => { if (e.target === e.currentTarget) onDismiss(); }}
+      onKeyDown={e => {
+        e.stopPropagation();
+        if (e.key === "Escape") { e.preventDefault(); onDismiss(); }
+      }}>
+      <div className="desk-popup-body">
+        <div className="desk-popup-title">
+          <h2>{title}</h2>
+          <button type="button" aria-label={`Close ${title.toLowerCase()}`} onClick={onDismiss}><X size={18} /></button>
+        </div>
+        {children}
+      </div>
+    </dialog>, document.body,
+  );
+}
+
+export function ShelfPicker({ bookId, onPick, children, disabled }: {
+  bookId: string; onPick?: (id: string) => void; children?: ReactNode; disabled?: boolean;
+}) {
+  const desk = useContext(ReaderDeskContext);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  if (!desk) return children ?? null;
+  const term = query.trim().toLocaleLowerCase();
+  const books = open ? desk.books.filter(book =>
+    !term || (book.title + " " + book.author).toLocaleLowerCase().includes(term)) : [];
+  const choose = (id: string) => {
+    setOpen(false);
+    (onPick ?? desk.switchBook)(id);
+  };
+  return (
+    <>
+      <button type="button" title="Switch book" aria-label="Switch book" aria-haspopup="dialog"
+        className={children ? "desk-current" : "library-icon"} disabled={disabled}
+        onClick={() => { setQuery(""); setOpen(true); }}>
+        {children ? <Library size={18} aria-hidden="true" /> : <ArrowLeftRight size={17} aria-hidden="true" />}
+        {children}
+        {children && <ChevronDown size={14} aria-hidden="true" />}
+      </button>
+      {open && <ReaderPopup title="Switch book" onDismiss={() => setOpen(false)}>
+        <label className="desk-filter">
+          <Search size={16} />
+          <input type="search" placeholder="Title or author" aria-label="Search shelf books" value={query}
+            onChange={e => setQuery(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing && books.length === 1 && books[0]!.id !== bookId) {
+                e.preventDefault();
+                choose(books[0]!.id);
+              }
+            }} />
+          <span>{books.length}</span>
+        </label>
+        <div className="desk-results" key={term}>
+          {books.map(book => {
+            const current = book.id === bookId;
+            const mine = book.readers.find(r => r.user_id === desk.userId);
+            return (
+              <button key={book.id} type="button" disabled={current} aria-current={current || undefined}
+                onClick={() => choose(book.id)}>
+                <BookCover id={book.id} title={book.title} cover={book.cover} decorative size="sm" />
+                <span className="desk-caption">
+                  <strong dir="auto">{book.title}</strong>
+                  {book.author && <small dir="auto">{book.author}</small>}
+                </span>
+                {current ? <span className="desk-active"><BookOpen size={14} />Reading</span> :
+                  <span className="desk-next">{mine?.current_page ? `p. ${mine.current_page}` : ""}<ChevronRight size={14} /></span>}
+              </button>
+            );
+          })}
+          {!books.length && <p role="status">{term ? "No matching books" : "No books on this shelf"}</p>}
+        </div>
+      </ReaderPopup>}
+    </>
+  );
+}
+
+function Level({ label, value, set, disabled }: {
+  label: string; value: number; set(value: number): void; disabled?: boolean;
+}) {
+  const percent = Math.round(value * 100);
+  return (
+    <label className="desk-level">
+      <input type="range" min={0} max={100} value={percent} disabled={disabled}
+        aria-label={label} aria-valuetext={percent + "%"} onChange={e => set(e.currentTarget.valueAsNumber / 100)} />
+      <span>{percent}%</span>
+    </label>
+  );
+}
+
+function Mixer({ desk }: { desk: ReaderDesk }) {
+  const { audio, roster, members, userId, canJoin } = desk;
+  const peers = roster.filter(p => p.user_id !== userId && p.pose?.voice);
+  const station = audio.loop ? "Personal audio" : stations[audio.station];
+  return (
+    <div className="desk-mixer">
+      <div className="desk-output">
+        <Radio size={17} />
+        <span className="desk-caption"><strong>Radio</strong><small>{station}</small></span>
+        <Level label="Radio volume" value={audio.volume} set={audio.setVolume} />
+      </div>
+      <div className="desk-output">
+        <Users size={17} />
+        <span className="desk-caption"><strong>Voices</strong><small>{audio.voiceId ? `${audio.connected} connected` : "Disconnected"}</small></span>
+        <Level label="Voice volume" value={audio.voices} set={audio.setVoices} />
+      </div>
+      <div className="desk-actions">
+        <button type="button" aria-pressed={audio.silent} onClick={() => audio.setSilent(!audio.silent)}>
+          {audio.silent ? <VolumeX size={16} /> : <Volume2 size={16} />}
+          {audio.silent ? "Unmute sound" : "Mute sound"}
+        </button>
+        {audio.voiceId ? <>
+          <button type="button" disabled={audio.pending} aria-pressed={audio.mic} aria-label={audio.mic ? "Mute microphone" : "Unmute microphone"} onClick={audio.toggleMic}>
+            {audio.mic ? <Mic size={16} /> : <MicOff size={16} />}
+            {audio.pending ? "Waiting…" : audio.mic ? "Mute mic" : "Unmute mic"}
+          </button>
+          <button type="button" onClick={audio.leave}>Leave voice</button>
+        </> : <button type="button" disabled={!canJoin} onClick={audio.join}>Join voice</button>}
+      </div>
+      {audio.loop && <button type="button" className="desk-stop" onClick={() => void audio.playLoop(null)}>
+        {audio.loop instanceof File ? "Stop sharing audio" : "Stop personal audio"}
+      </button>}
+      {audio.silent && audio.mic && <p role="status">Your microphone is still on.</p>}
+      {audio.error && <p role="status">{audio.error}</p>}
+      {!audio.voiceId && <p>Join with your mic off. Direct voice connections can share your network address.</p>}
+      {audio.voiceId && peers.length > 0 && <div className="desk-people">
+        <h3>In voice</h3>
+        {peers.map(({ user_id: id, pose }) => {
+          const profile = members[id]?.profile;
+          const name = profile?.display_name || "Member";
+          const muted = audio.muted.has(id);
+          return (
+            <div className="desk-output" key={id}>
+              <Avatar name={name} avatarUrl={profile?.avatar_url} size="sm" />
+              <span className="desk-caption"><strong dir="auto">{name}</strong><small>{muted ? "Muted for you" : pose?.mic ? "Mic on" : "Mic off"}</small></span>
+              <Level label={`${name} volume`} value={audio.levels.get(id) ?? 1}
+                set={value => audio.setLevel(id, value)} disabled={muted} />
+              <button type="button" aria-pressed={muted} aria-label={`${muted ? "Unmute" : "Mute"} ${name}`}
+                onClick={() => audio.toggleUser(id)}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button>
+            </div>
+          );
+        })}
+      </div>}
+    </div>
+  );
+}
+
+export function ReaderAudio() {
+  const desk = useContext(ReaderDeskContext);
+  const [open, setOpen] = useState(false);
+  if (!desk) return null;
+  const { audio } = desk;
+  return (
+    <div className="desk-audio">
+      <button type="button" title="Room audio" aria-label="Room audio" aria-haspopup="dialog"
+        onClick={() => { audio.unlock(); setOpen(true); }}>
+        {audio.silent ? <VolumeX size={17} /> : <Headphones size={17} />}
+      </button>
+      {audio.voiceId && <button type="button" data-live={audio.mic} disabled={audio.pending}
+        aria-label={audio.mic ? "Mute microphone" : "Unmute microphone"}
+        title={audio.mic ? "Mute microphone" : "Unmute microphone"} onClick={audio.toggleMic}>
+        {audio.mic ? <Mic size={16} /> : <MicOff size={16} />}
+      </button>}
+      {open && <ReaderPopup title="Room audio" onDismiss={() => setOpen(false)}><Mixer desk={desk} /></ReaderPopup>}
+    </div>
+  );
+}

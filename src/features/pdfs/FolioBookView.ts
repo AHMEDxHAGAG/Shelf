@@ -1,3 +1,4 @@
+import { renderPageCanvas } from "./pageScale";
 import * as THREE from "three";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import {
@@ -186,30 +187,6 @@ function prefersReducedMotion(): boolean {
   );
 }
 
-// Compute safe PDF render scale bounded by max dimension and total pixel budget.
-function computeCappedScale(
-  baseWidth: number,
-  baseHeight: number,
-  desiredScale: number,
-  maxDim: number,
-  maxPixels: number,
-): number | null {
-  if (
-    !Number.isFinite(baseWidth) ||
-    !Number.isFinite(baseHeight) ||
-    !Number.isFinite(desiredScale) ||
-    baseWidth <= 0 ||
-    baseHeight <= 0 ||
-    desiredScale <= 0
-  ) {
-    return null;
-  }
-  const maxDimScale = Math.min(maxDim / baseWidth, maxDim / baseHeight);
-  const maxAreaScale = Math.sqrt(maxPixels / (baseWidth * baseHeight));
-  const scale = Math.min(desiredScale, maxDimScale, maxAreaScale);
-  return Number.isFinite(scale) && scale > 0 ? scale : null;
-}
-
 function diveForInner(inner: number | null): number {
   if (inner == null) return 0.78;
   return lerp(0.22, 1, smoothstep(0.05, 0.09, inner));
@@ -334,7 +311,16 @@ export class FolioBookView {
   private renderRunning = false;
   private visit: object = {};
   private annotations: Record<string, PDFAnnotationStroke[]> = {};
-  private annStamp = "0";
+  private inkBase?: { page: number; canvas: HTMLCanvasElement };
+  private readonly constrained = navigator.hardwareConcurrency <= 4 ||
+    ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4;
+  private readingRatio = 1;
+  private motionRatio = 1;
+  private motionScale = 1;
+  private slowFrames = 0;
+  private fastFrames = 0;
+  private wasMoving = false;
+  private activePage = 0;
   private bookmarks: FolioBookmarkEntry[] = [];
   private flags: FolioFlagItem[] = [];
   private flagMeshes = new Map<string, THREE.Mesh>();
@@ -365,6 +351,7 @@ export class FolioBookView {
   private zoomSettleAt = 0;
   private lastReportedZoom = 1;
 
+  private jumpTarget: number | null = null;
   private onPageChange: (page: number) => void;
   private onZoomChange?: (zoom: number) => void;
   private onTiltChange?: (tiltDeg: number) => void;
@@ -378,9 +365,9 @@ export class FolioBookView {
   private disposed = false;
   private lifetime = new AbortController();
 
-  // Native 3D ink / pencil / highlighter / eraser overlays fed directly into Folio's
-  // `written()` paper-fibre shader (inkFront / inkBack) — mirrors folio/js/ink.js & gestures.js.
+  // Native 3D ink overlays for the front and back of each leaf.
   private tool: AnnotationTool = "read";
+  private toolWidth?: number;
   private inkColor: string = TOOL_DEFAULTS.pen.color;
   private inkLayers = new Map<number, InkLayerRecord>();
   private liveStroke: { page: number; stroke: PDFAnnotationStroke } | null = null;
@@ -458,7 +445,7 @@ export class FolioBookView {
 
     this.deskSurface = opts.deskSurface;
     const renderer = opts.deskSurface?.renderer ?? new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !this.constrained,
       alpha: true,
       powerPreference: "high-performance",
     });
@@ -468,7 +455,7 @@ export class FolioBookView {
     this.renderer = renderer;
 
     const maxAniso = Math.min(
-      8,
+      this.constrained ? 2 : 8,
       typeof renderer.capabilities?.getMaxAnisotropy === "function"
         ? renderer.capabilities.getMaxAnisotropy()
         : 1,
@@ -677,7 +664,7 @@ export class FolioBookView {
   }
 
   private inkTexture(page: number): THREE.CanvasTexture | null {
-    const strokes = this.annotations[String(page)]?.filter((stroke) => !this.erasedStrokes.get(page)?.has(stroke.id));
+    const strokes = this.annotations[String(page)];
     const hasLive = this.liveStroke && this.liveStroke.page === page;
     if ((!strokes || strokes.length === 0) && !hasLive) {
       const existing = this.inkLayers.get(page);
@@ -691,7 +678,7 @@ export class FolioBookView {
     let layer = this.inkLayers.get(page);
     if (!layer) {
       const aspect = this.d.Wp / Math.max(0.1, this.d.Hp);
-      const width = Math.min(1400, this.maxCanvasDim);
+      const width = Math.min(this.constrained ? 960 : 1400, this.maxCanvasDim, Math.floor(this.maxCanvasDim * aspect));
       const height = Math.max(1, Math.round(width / Math.max(0.25, aspect)));
       const canvas = document.createElement("canvas");
       canvas.width = width;
@@ -713,19 +700,39 @@ export class FolioBookView {
       if (!layer.dirty) continue;
       const { ctx, canvas } = layer;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      const strokes = this.annotations[String(page)]?.filter((stroke) => !this.erasedStrokes.get(page)?.has(stroke.id));
-      if (strokes && strokes.length > 0) {
-        renderStrokesOnCanvas(ctx, canvas.width, canvas.height, strokes);
+      const live = this.liveStroke?.page === page ? this.liveStroke.stroke : null;
+      if (live && this.inkBase?.page === page) {
+        ctx.drawImage(this.inkBase.canvas, 0, 0);
+      } else {
+        const erased = this.erasedStrokes.get(page);
+        const strokes = this.annotations[String(page)];
+        renderStrokesOnCanvas(ctx, canvas.width, canvas.height,
+          erased ? strokes?.filter(stroke => !erased.has(stroke.id)) : strokes);
+        if (live && strokes?.length) {
+          // Keep only one temporary snapshot, even on heavily annotated books.
+          const base = document.createElement("canvas");
+          base.width = canvas.width;
+          base.height = canvas.height;
+          const snapshot = base.getContext("2d");
+          if (snapshot) {
+            snapshot.drawImage(canvas, 0, 0);
+            this.inkBase = { page, canvas: base };
+          }
+        }
       }
-      if (this.liveStroke && this.liveStroke.page === page) {
-        renderStrokesOnCanvas(ctx, canvas.width, canvas.height, [this.liveStroke.stroke]);
-      }
+      if (live) renderStrokesOnCanvas(ctx, canvas.width, canvas.height, [live]);
+      // A live overlay is uploaded every frame. Rebuild its mip chain once
+      // when the gesture ends, including cancellation and the last erase.
+      const editing = !!live || !!this.erasedStrokes.get(page)?.size;
+      layer.tex.generateMipmaps = !editing;
+      layer.tex.minFilter = editing ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter;
       layer.tex.needsUpdate = true;
       layer.dirty = false;
     }
   }
 
   private clearInkLayers() {
+    this.inkBase = undefined;
     for (const layer of this.inkLayers.values()) {
       layer.tex.dispose();
       layer.canvas.width = layer.canvas.height = 1;
@@ -738,20 +745,29 @@ export class FolioBookView {
     if (layer) {
       layer.dirty = true;
     }
-    const leaf = this.leafOf.get(this.leafWith(page));
-    if (leaf) {
-      this.assignLeafTextures(leaf);
+    if (!this.liveStroke) this.inkBase = undefined;
+    if (!layer || !this.liveStroke) {
+      const leaf = this.leafOf.get(this.leafWith(page));
+      if (leaf) this.assignLeafTextures(leaf);
     }
-    this.invalidate(4);
+    this.invalidate(1);
   }
 
-  setTool(tool: AnnotationTool, color: string) {
+  setTool(tool: AnnotationTool, color: string, width?: number) {
     if (this.disposed) return;
+    const settling = this.hover.target || this.hoveredFlagKey || this.pointerState;
     this.tool = tool;
+    if (tool !== "read") {
+      this.hover.target = 0;
+      this.hoveredFlagKey = null;
+      if (this.pointerState?.mode === "turn-drag") this.releaseDrag(true);
+      if (this.pointerState?.mode.startsWith("turn-")) this.pointerState = null;
+    }
+    this.toolWidth = width;
     this.inkColor = color;
     this.renderer.domElement.style.cursor =
       tool !== "read" ? "crosshair" : this.zoomed ? "grab" : "default";
-    this.invalidate(2);
+    if (settling) this.invalidate(2);
   }
 
   ageLeaf(leaf: Leaf, k: number | null = leaf.k) {
@@ -775,7 +791,8 @@ export class FolioBookView {
     this.prefetchSpread(this.s, 0);
     this.evictInkLayers();
     const current = pageOf(this.d.from, this.d.pages, this.s);
-    this.onPageChange(current);
+    // Intermediate leaves in a multi-page jump must not replace the requested page.
+    if (!this.flights.length && (this.jumpTarget === null || this.s === this.jumpTarget)) this.onPageChange(current);
     this.lightStale = true;
     this.invalidate(6);
   }
@@ -803,7 +820,7 @@ export class FolioBookView {
     // and room above the head edge for bookmark flags.
     const lampPad = this.hasTableLamp() ? Math.max(20, H * 0.065) : 0;
     const flagPad = this.flags.length > 0 ? 18 : 0;
-    const padX = Math.max(36, W * 0.065);
+    const padX = Math.max(W <= 640 ? 46 : 62, W * 0.065);
     const padTop = Math.max(26, H * 0.055) + lampPad + flagPad;
     const padBottom = Math.max(24, H * 0.05);
     const availW = Math.max(120, W - 2 * padX);
@@ -922,7 +939,7 @@ export class FolioBookView {
     const onScreen =
       (this.d.Hp / (2 * Math.tan((this.camera.fov * DEG) / 2) * Math.max(10, fit.dist))) *
       this.app.height *
-      this.renderer.getPixelRatio();
+      this.readingRatio;
     const maxTex = Math.min(this.renderer.capabilities?.maxTextureSize || 2048, ZOOM_MAX_TEX_DIM);
     this.texMax = maxTex;
     this.texH = Math.round(clamp(onScreen * 1.45, 960, Math.min(this.maxCanvasDim, maxTex, 1850)));
@@ -987,8 +1004,14 @@ export class FolioBookView {
     if (this.disposed) return;
     const target = clamp(spreadOf(this.d.from, Math.max(1, page)), 0, this.d.leaves);
     this.focusPage(page);
-    if (target === this.s && !this.flights.length) return;
-    this.finishFlights(true);
+    if (target === this.s && !this.flights.length && !this.fan) return;
+    this.jumpTarget = target;
+    try {
+      if (this.fan) this.updateFlights(Number(this.fan.total));
+      this.finishFlights(true);
+    } finally {
+      this.jumpTarget = null;
+    }
     if (target === this.s) return;
     if (prefersReducedMotion()) {
       this.s = target;
@@ -1116,7 +1139,7 @@ export class FolioBookView {
   }
 
   setBookmarks(bookmarks: FolioBookmarkEntry[]) {
-    if (this.disposed) return;
+    if (this.disposed || this.bookmarks === bookmarks) return;
     this.bookmarks = bookmarks;
     this.rebuildFlagMeshes();
     this.placeReadingPose();
@@ -1125,24 +1148,21 @@ export class FolioBookView {
 
   setAnnotations(pages: Record<string, PDFAnnotationStroke[]>) {
     if (this.disposed) return;
+    const previous = this.annotations;
+    if (pages === previous) return;
     this.annotations = pages;
-    const nextStamp = JSON.stringify(
-      Object.entries(pages)
-        .filter(([, list]) => list.length > 0)
-        .sort(([a], [b]) => Number(a) - Number(b))
-        .map(([k, list]) => [
-          k,
-          list.length,
-          list[0]?.id ?? "",
-          list[list.length - 1]?.id ?? "",
-        ]),
-    );
-    if (nextStamp === this.annStamp) return;
-    this.annStamp = nextStamp;
-    for (const layer of this.inkLayers.values()) {
+    // History shares untouched arrays. Only repaint resident pages that changed.
+    for (const [page, layer] of this.inkLayers) {
+      if (previous[page] === pages[page]) continue;
+      if (this.inkBase?.page === page) this.inkBase = undefined;
       layer.dirty = true;
     }
-    this.refreshAllLeafTextures();
+    for (const leaf of this.leafOf.values()) {
+      if (this.sidesOf(leaf.k ?? -1).some(n => n && previous[n] !== pages[n])) {
+        this.assignLeafTextures(leaf);
+        this.invalidate(1);
+      }
+    }
   }
 
   setLighting(preset: FolioLightingPreset) {
@@ -1239,8 +1259,10 @@ export class FolioBookView {
     this.camera.updateProjectionMatrix();
     // Keep high-DPI text at normal reading sizes without allocating a
     // second oversized buffer when switching from the room to the desk.
-    const ratio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(4_200_000 / (w * h)));
-    this.renderer.setDrawingBufferSize(w, h, ratio);
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    this.readingRatio = Math.min(ratio, Math.sqrt((this.constrained ? 2_100_000 : 4_200_000) / (w * h)));
+    this.motionRatio = Math.min(this.readingRatio, Math.sqrt((this.constrained ? 640_000 : 1_500_000) / (w * h)));
+    this.renderer.setDrawingBufferSize(w, h, this.readingRatio);
     this.measureSoloMode();
     this.clampPan();
     this.placeReadingPose();
@@ -1402,10 +1424,14 @@ export class FolioBookView {
   }
 
   // ---- Page rendering (Shelf authenticated Range PDFDocumentProxy) ----
+  private get previewHeight() {
+    return this.constrained ? Math.min(800, this.texH) : this.texH;
+  }
+
   private pageTexture(n: number): THREE.Texture {
     const rec = this.pages.get(n);
     if (rec?.tex) return rec.tex;
-    this.requestPage(n, 3);
+    this.requestPage(n, 3, this.previewHeight);
     return this.placeholder;
   }
 
@@ -1418,11 +1444,13 @@ export class FolioBookView {
       this.pages.set(n, rec);
     }
     const enough = height * 0.9;
-    if (rec.height >= enough || rec.pending >= enough) {
+    if (rec.height >= enough) return;
+    const existing = this.renderQueue.find((j) => j.page === n);
+    if (rec.pending >= enough) {
+      if (existing) existing.priority = Math.min(existing.priority, priority);
       return;
     }
     rec.pending = height;
-    const existing = this.renderQueue.find((j) => j.page === n);
     if (existing) {
       existing.priority = Math.min(existing.priority, priority);
       existing.height = Math.max(existing.height, height);
@@ -1437,6 +1465,7 @@ export class FolioBookView {
     const next = this.renderQueue.sort((a, b) => a.priority - b.priority).shift();
     if (!next) return;
     this.renderRunning = true;
+    this.activePage = next.page;
     void this.renderPageJob(next)
       .catch((cause: unknown) => {
         if (this.disposed || next.visit !== this.visit) return;
@@ -1447,6 +1476,7 @@ export class FolioBookView {
         );
       })
       .finally(() => {
+        this.activePage = 0;
         this.renderRunning = false;
         if (!this.disposed && this.renderQueue.length > 0) {
           this.pumpRenderQueue();
@@ -1464,43 +1494,16 @@ export class FolioBookView {
     const pdfPage = await doc.getPage(job.page);
     try {
       if (this.disposed || job.visit !== this.visit) return;
-      const vp1 = pdfPage.getViewport({ scale: 1 });
-      const boxW = Math.round(job.height * (this.d.Wp / this.d.Hp));
-      const boxH = Math.round(job.height);
-      const desiredScale = Math.min(boxW / Math.max(1, vp1.width), boxH / Math.max(1, vp1.height));
+      const aspect = this.d.Wp / this.d.Hp;
       const pageMaxDim = job.height > this.maxCanvasDim ? Math.max(this.maxCanvasDim, this.texMax) : this.maxCanvasDim;
       const pageMaxPixels = job.height > this.maxCanvasDim ? Math.max(this.maxCanvasPixels, ZOOM_MAX_TEX_PIXELS) : this.maxCanvasPixels;
-      const scale = computeCappedScale(
-        vp1.width,
-        vp1.height,
-        desiredScale,
-        pageMaxDim,
-        pageMaxPixels,
-      );
-      if (scale === null) {
-        throw new Error("This PDF page has invalid dimensions and cannot be rendered.");
-      }
-      const vp = pdfPage.getViewport({ scale });
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.min(pageMaxDim, Math.max(1, boxW));
-      canvas.height = Math.min(pageMaxDim, Math.max(1, boxH));
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      const ox = Math.round((canvas.width - vp.width) / 2);
-      const oy = Math.round((canvas.height - vp.height) / 2);
-      ctx.save();
-      ctx.translate(ox, oy);
-      const task = pdfPage.render({ canvasContext: ctx, viewport: vp, canvas });
+      const { canvas, task } = renderPageCanvas(pdfPage, aspect, job.height, pageMaxDim, pageMaxPixels);
       this.activeTasks.add(task);
       try {
         await task.promise;
       } finally {
         this.activeTasks.delete(task);
       }
-      ctx.restore();
 
       if (this.disposed || job.visit !== this.visit) {
         canvas.width = canvas.height = 1;
@@ -1528,7 +1531,7 @@ export class FolioBookView {
       const leaf = this.leafOf.get(this.leafWith(job.page));
       if (leaf) this.assignLeafTextures(leaf);
       this.evictPages();
-      this.invalidate(4);
+      if (leaf) this.invalidate(1);
     } finally {
       pdfPage.cleanup();
     }
@@ -1545,15 +1548,28 @@ export class FolioBookView {
     const { left, right } = pagesAt(this.d.from, this.d.pages, s);
     const keepMin = (left ?? right ?? 1) - 4;
     const keepMax = (right ?? left ?? 1) + 4;
-    this.renderQueue = this.renderQueue.filter((j) => j.page >= keepMin && j.page <= keepMax);
+    // A long jump should not queue behind a complex offscreen PDF raster.
+    if (this.activePage && (this.activePage < keepMin || this.activePage > keepMax) &&
+        !this.leafOf.has(this.leafWith(this.activePage))) {
+      const record = this.pages.get(this.activePage);
+      if (record) record.pending = 0;
+      for (const task of this.activeTasks) task.cancel();
+    }
+    this.renderQueue = this.renderQueue.filter(job => {
+      if (job.page >= keepMin && job.page <= keepMax) return true;
+      const record = this.pages.get(job.page);
+      if (record) record.pending = 0;
+      return false;
+    });
     if (right) this.requestPage(right, priority);
     if (left) this.requestPage(left, priority);
+    const preview = this.previewHeight;
     const next = pagesAt(this.d.from, this.d.pages, s + 1);
-    if (next.left) this.requestPage(next.left, priority + 2);
-    if (next.right) this.requestPage(next.right, priority + 2);
+    if (next.left) this.requestPage(next.left, priority + 2, preview);
+    if (next.right) this.requestPage(next.right, priority + 2, preview);
     const prev = pagesAt(this.d.from, this.d.pages, s - 1);
-    if (prev.right) this.requestPage(prev.right, priority + 3);
-    if (prev.left) this.requestPage(prev.left, priority + 3);
+    if (prev.right) this.requestPage(prev.right, priority + 3, preview);
+    if (prev.left) this.requestPage(prev.left, priority + 3, preview);
   }
 
   private evictPages() {
@@ -1611,7 +1627,7 @@ export class FolioBookView {
     return this._ndc.set(x, y);
   }
 
-  private hitPage(clientX: number, clientY: number): {
+  private hitPage(clientX: number, clientY: number, target?: Leaf): {
     leaf: Leaf;
     page: number;
     front: boolean;
@@ -1621,7 +1637,7 @@ export class FolioBookView {
   } | null {
     const meshes: THREE.Mesh[] = [];
     for (const leaf of this.leafOf.values()) {
-      if (leaf.resting) meshes.push(leaf.mesh);
+      if (leaf.resting && (!target || leaf === target)) meshes.push(leaf.mesh);
     }
     if (meshes.length === 0) return null;
     this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.camera);
@@ -1645,9 +1661,9 @@ export class FolioBookView {
   }
 
   private tryEraseAt(page: number, u: number, v: number) {
-    const list = this.annotations[String(page)]?.filter((stroke) => !this.erasedStrokes.get(page)?.has(stroke.id));
+    const list = this.annotations[String(page)];
     if (!list || list.length === 0) return;
-    const id = hitTestStroke(list, u, v);
+    const id = hitTestStroke(list, u, v, (this.toolWidth ?? 0.036) / 2, this.erasedStrokes.get(page), this.d.Wp / this.d.Hp);
     if (id && id !== this.lastErasedId) {
       this.lastErasedId = id;
       const erased = this.erasedStrokes.get(page) ?? new Set<string>();
@@ -1679,8 +1695,7 @@ export class FolioBookView {
     return { x: this._hit.x, y: this._hit.y };
   }
 
-  private hitEdge(clientX: number, clientY: number): 1 | -1 | 0 {
-    const bp = this.bookPoint(clientX, clientY);
+  private hitEdge(clientX: number, clientY: number, bp = this.bookPoint(clientX, clientY)): 1 | -1 | 0 {
     if (!bp || Math.abs(bp.y) > this.d.Hp / 2 + 1.0) return 0;
     const halfW = this.d.Wp + this.d.ov + this.reach;
     const ax = Math.abs(bp.x);
@@ -1729,7 +1744,7 @@ export class FolioBookView {
         const samples = events.length > 0 ? events : [e];
         let added = false;
         for (const ev of samples) {
-          const hit = this.hitPage(ev.clientX, ev.clientY);
+          const hit = this.hitPage(ev.clientX, ev.clientY, st.inkLeaf);
           if (!hit || hit.leaf !== st.inkLeaf || hit.front !== st.inkFront || hit.page !== st.inkPage) {
             continue;
           }
@@ -1753,7 +1768,7 @@ export class FolioBookView {
       }
 
       if (st.mode === "erase" && st.inkLeaf) {
-        const hit = this.hitPage(e.clientX, e.clientY);
+        const hit = this.hitPage(e.clientX, e.clientY, st.inkLeaf);
         if (hit && hit.leaf === st.inkLeaf && hit.front === st.inkFront) {
           this.tryEraseAt(hit.page, hit.u, hit.v);
         }
@@ -1790,6 +1805,11 @@ export class FolioBookView {
       return;
     }
 
+    if (this.tool !== "read") {
+      this.renderer.domElement.style.cursor = "crosshair";
+      return;
+    }
+
     // Hover bookmark flag first (sticks out above the head edge).
     const flag = this.pickFlag(e.clientX, e.clientY);
     const nextFlagKey = flag ? flag.key : null;
@@ -1804,13 +1824,14 @@ export class FolioBookView {
     }
 
     if (this.zoomed) {
+      if (this.hover.target) this.invalidate();
       this.hover.target = 0;
       this.renderer.domElement.style.cursor = "grab";
       return;
     }
 
-    const edge = this.hitEdge(e.clientX, e.clientY);
     const bp = this.bookPoint(e.clientX, e.clientY);
+    const edge = this.hitEdge(e.clientX, e.clientY, bp);
     if (!edge || !bp) {
       if (this.hover.target !== 0) {
         this.hover.target = 0;
@@ -1822,6 +1843,7 @@ export class FolioBookView {
 
     const k = edge > 0 ? this.s : this.s - 1;
     if (k < 0 || k >= this.d.leaves) {
+      if (this.hover.target) this.invalidate();
       this.hover.target = 0;
       this.renderer.domElement.style.cursor = "default";
       return;
@@ -1878,8 +1900,7 @@ export class FolioBookView {
 
     if (e.button !== 0) return;
 
-    // Clicking a red paper bookmark flag jumps directly to that spread.
-    const flag = this.pickFlag(e.clientX, e.clientY);
+    const flag = this.tool === "read" && this.pickFlag(e.clientX, e.clientY);
     if (flag) {
       this.finishFlights(true);
       this.goToPage(flag.page);
@@ -1916,7 +1937,7 @@ export class FolioBookView {
             id: generateStrokeId(),
             tool: this.tool,
             color: this.inkColor || defaults.color,
-            width: defaults.width,
+            width: this.toolWidth ?? defaults.width,
             opacity: defaults.opacity,
             points: [[hit.u, hit.v]],
           };
@@ -1944,8 +1965,9 @@ export class FolioBookView {
         } catch {
           // Ignore synthetic capture failures.
         }
-        return;
       }
+      // Even misses near a corner belong to the marking tool.
+      return;
     }
 
     // Zoomed in: dragging anywhere pans smoothly instead of accidentally turning pages.
@@ -1973,14 +1995,13 @@ export class FolioBookView {
     }
 
     const hit = this.hitPage(e.clientX, e.clientY);
-    const edge = this.hitEdge(e.clientX, e.clientY);
     const dir: 1 | -1 | 0 = hit
       ? hit.uvx > 0.25
         ? hit.front
           ? 1
           : -1
         : 0
-      : edge;
+      : this.hitEdge(e.clientX, e.clientY);
     if (!dir || (dir > 0 && this.s >= spreadOf(this.d.from, this.d.pages))) return;
 
     this.pointerState = {
@@ -2062,7 +2083,7 @@ export class FolioBookView {
   };
 
   private onDoubleClick = (e: MouseEvent) => {
-    if (this.disposed) return;
+    if (this.disposed || this.tool !== "read") return;
     if (this.zoomed) {
       this.resetView();
       return;
@@ -2156,10 +2177,10 @@ export class FolioBookView {
     // Let a settled page sleep until input or an asset update invalidates it.
     this.rafId = 0;
     const now = performance.now() / 1000;
-    const dt = clamp(now - this.lastTime, 0, 0.05);
+    const dt = clamp(now - this.lastTime, 0, this.wasMoving ? 0.09 : 0.05);
     this.lastTime = now;
     if (!this.dirty && !this.lightFps && !this.zoomSettleAt && !this.model.job &&
-        !this.flights.length && !this.lifted && !this.fan && !this.rigStale && !this.lightStale) return;
+        !this.flights.length && !this.fan && (this.lifted || (!this.rigStale && !this.lightStale))) return;
     this.rafId = window.requestAnimationFrame(this.tick);
     this.app.clock += dt;
 
@@ -2168,12 +2189,13 @@ export class FolioBookView {
     const nextPanX = smoothDamp(this.pan.x, this.panTarget.x, this.panVelX, 0.12, dt);
     const nextPanY = smoothDamp(this.pan.y, this.panTarget.y, this.panVelY, 0.12, dt);
     const nextPitch = smoothDamp(this.pitch, this.pitchTarget, this.pitchVel, 0.14, dt);
-    if (
+    const cameraMoved = (
       Math.abs(nextZoom - this.zoomLevel) > 1e-4 ||
       Math.abs(nextPanX - this.pan.x) > 1e-4 ||
       Math.abs(nextPanY - this.pan.y) > 1e-4 ||
       Math.abs(nextPitch - this.pitch) > 1e-4
-    ) {
+    );
+    if (cameraMoved) {
       this.zoomLevel = nextZoom;
       this.pan.set(nextPanX, nextPanY);
       this.pitch = nextPitch;
@@ -2203,17 +2225,19 @@ export class FolioBookView {
       this.invalidate(2);
     }
 
-    const hoverMoved = this.updateHover(dt);
-    const wasTurning = Boolean(this.flights.length || this.lifted || this.fan);
+    // A stationary lifted corner can sleep. Input wakes it via invalidate().
+    const wasTurning = Boolean(this.flights.length || this.fan);
+    const hadLift = Boolean(this.lifted);
+    const hoverMoved = this.updateHover(dt) || hadLift !== Boolean(this.lifted);
     const flightMoved = this.updateFlights(dt);
     if (hoverMoved || flightMoved) {
       this.invalidate(2);
     }
-    if (this.dirty || wasTurning || this.rigStale || this.lightStale) {
+    if (wasTurning || hoverMoved || flightMoved || this.rigStale || this.lightStale) {
       this.layStacks();
       this.syncLeaves();
     }
-    if (wasTurning) this.evictInkLayers();
+    if (wasTurning || (hadLift && !this.lifted)) this.evictInkLayers();
     if (this.updateBookmarkFlags(dt)) {
       this.invalidate(2);
     }
@@ -2229,6 +2253,26 @@ export class FolioBookView {
       this.invalidate(2);
     }
 
+    // Reduce fill cost during motion only. Keep the full text textures for settling.
+    const moving = !!(wasTurning || hoverMoved || cameraMoved || this.zoomSettleAt > 0 || this.pointerState);
+    // Adapt in coarse steps only after sustained pressure. Ignore wake-up
+    // latency and hold the reading resolution whenever the camera settles.
+    if (moving && this.wasMoving) {
+      this.slowFrames = dt > 0.032 ? this.slowFrames + 1 : 0;
+      this.fastFrames = dt < 0.019 ? this.fastFrames + 1 : 0;
+      if (this.slowFrames >= 4 || this.fastFrames >= 60) {
+        this.motionScale = clamp(this.motionScale + (this.slowFrames ? -0.2 : 0.2), 0.6, 1);
+        this.slowFrames = this.fastFrames = 0;
+      }
+    } else {
+      this.slowFrames = this.fastFrames = 0;
+    }
+    this.wasMoving = moving;
+    const ratio = moving ? this.motionRatio * this.motionScale : this.readingRatio;
+    if (this.renderer.getPixelRatio() !== ratio) {
+      this.renderer.setDrawingBufferSize(this.app.width, this.app.height, ratio);
+      this.invalidate(1);
+    }
     if (this.dirty > 0 || lightFps > 0) {
       this.dirty = Math.max(0, this.dirty - 1);
       this.beforeRender();

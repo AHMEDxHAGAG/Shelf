@@ -8,7 +8,18 @@ import { onRight } from "./folio/leaves.js";
  * scan paper tone detection, and inner gutter margin estimation) plus paper bookmark flags.
  */
 
-export async function sampleBookMetrics(
+const metricsCache = new WeakMap<PDFDocumentProxy, ReturnType<typeof measureBook>>();
+
+export function sampleBookMetrics(doc: PDFDocumentProxy) {
+  let metrics = metricsCache.get(doc);
+  if (!metrics) {
+    metrics = measureBook(doc);
+    metricsCache.set(doc, metrics);
+  }
+  return metrics;
+}
+
+async function measureBook(
   doc: PDFDocumentProxy,
 ): Promise<{ aspect: number; scanTone: string | null; inner: number | null }> {
   const n = Math.max(1, doc.numPages);

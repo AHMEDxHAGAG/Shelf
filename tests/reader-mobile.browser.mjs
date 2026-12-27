@@ -14,9 +14,11 @@ test("reader mobile header stays one row with accessible overflow at 320-480px",
       const result = browserResult(pages[index]);
       assert.equal(result.error, undefined);
       assert.equal(result.viewport, width);
+      assert.ok(result.audioFits && result.shelfFits, "desk controls must fit the mobile viewport");
+      assert.ok(result.rails, "vertical zoom and page controls must be visible on opposite sides");
       assert.ok(result.closedHeight <= 60, `header at ${width}px is ${result.closedHeight}px tall`);
       assert.equal(result.openHeight, result.closedHeight, "overflow must not squeeze the reading viewport");
-      assert.deepEqual(result.closed.map((item) => item.label).sort(), ["Search in book", "More reader controls", "Close reader"].sort());
+      assert.deepEqual(result.closed.map((item) => item.label).sort(), ["Switch book", "Search in book", "Switch to 2D PDF", "More reader controls", "Room audio", "Close reader"].sort());
       for (const control of result.closed) assert.ok(control.width >= 40 && control.height >= 40, `${control.label} is too small`);
       for (const control of result.overflow) assert.ok(control.visible, `${control.label} is missing from overflow`);
       assert.equal(result.scrollWidth, width, "header must not create horizontal scrolling");
@@ -34,7 +36,8 @@ test("portrait Folio pinch pans without turning, releases context and reopens", 
     assert.equal(result.zoom, 1.5);
     assert.equal(result.panning, true);
     assert.deepEqual(result.gestureTurns, []);
-    assert.deepEqual(result.turns, [2]);
+    assert.deepEqual(result.turns, [2, 4]);
+    assert.equal(result.finalSpread, 2);
     assert.equal(result.zoomNavigation, true);
     assert.equal(result.lost, 1);
     assert.equal(result.cleaned, true);
@@ -51,5 +54,28 @@ test("private PDF ranges render without native Map upserts in the browser or wor
     assert.ok(result.requests > 1, "the reader must exercise multiple range requests");
     assert.equal(result.pages, 172);
     assert.equal(result.rendered, 172);
+  } finally { await server.stop(); }
+});
+
+test("2D PDF and saved ink remain aligned at page fit and 2× zoom", { timeout: 90_000 }, async () => {
+  const server = await startVite();
+  try {
+    const result = browserResult(await renderBrowser({
+      url: server.url + "/tests/fixtures/flat-reader.html", width: 360, height: 740,
+    }));
+    assert.equal(result.error, undefined);
+    for (const zoom of [1, 2]) {
+      assert.deepEqual(result[zoom].page, [255, 0, 0, 255]);
+      assert.deepEqual(result[zoom].ink, [0, 0, 255, 255]);
+      assert.equal(result[zoom].width, result[zoom].inkWidth);
+    }
+    assert.ok(result[1].width > 0 && result[1].width <= 360);
+    assert.equal(result[2].width, 2 * result[1].width);
+    assert.equal(result.markers.length, 6);
+    for (const { sparse, dense, print } of result.markers) {
+      assert.deepEqual(sparse, dense);
+      assert.ok(Math.min(...dense) < 240 && Math.min(...dense) > 140);
+      assert.deepEqual(print, [0, 0, 0, 255]);
+    }
   } finally { await server.stop(); }
 });

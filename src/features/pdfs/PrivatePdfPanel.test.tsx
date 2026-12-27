@@ -21,6 +21,7 @@ vi.mock("./api", async (importOriginal) => {
   };
 });
 
+import { ReaderDeskContext, type ReaderDesk } from "../library/deskTransition";
 import { PrivatePdfPanel } from "./PrivatePdfPanel";
 
 const samplePdf: EditionPDF = {
@@ -41,7 +42,26 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+vi.mock("./PrivatePdfReaderModal", () => ({
+  default: ({ bookTitle, initialPage }: { bookTitle: string; initialPage: number }) =>
+    <div role="dialog">{bookTitle} at {initialPage}</div>,
+}));
+
 describe("PrivatePdfPanel", () => {
+  it("opens a switched PDF at its saved page and stays at book details if no PDF exists", async () => {
+    const desk = { opening: true, finishSwitch: vi.fn() } as unknown as ReaderDesk;
+    const switched = (id: string) => <ReaderDeskContext.Provider value={desk}>
+      <PrivatePdfPanel key={id} spaceId="s1" bookId={id} editionId="e1" bookTitle={id}
+        initialPage={15} currentUserId="u1" canUpload={false} canManageAnyPdf={false} />
+    </ReaderDeskContext.Provider>;
+    panelApiMocks.getEditionPdf.mockResolvedValueOnce(samplePdf).mockResolvedValueOnce(null);
+    const view = render(switched("Dune"));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Dune at 15");
+    view.rerender(switched("Foundation"));
+    await waitFor(() => expect(desk.finishSwitch).toHaveBeenCalledOnce());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("lets a read-only member retry failed metadata without offering an upload", async () => {
     panelApiMocks.getEditionPdf.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(samplePdf);
     render(<PrivatePdfPanel spaceId="s1" bookId="b1" editionId="e2" bookTitle="Dune"

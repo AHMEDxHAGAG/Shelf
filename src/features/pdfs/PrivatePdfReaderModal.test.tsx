@@ -17,6 +17,7 @@ const folioMock = vi.hoisted(() => ({
   lastAppearance: { material: "cloth", cloth: "#5c1f22", paper: "wove", tiltDeg: 0, readingDirection: "ltr" },
   onEraseStrokes: null as null | ((erased: ReadonlyMap<number, ReadonlySet<string>>) => void),
   lastTool: "read",
+  lastWidth: 0,
   lastInkColor: "#1d4ed8",
   resetCalls: 0,
   onPageChange: null as null | ((page: number) => void),
@@ -127,7 +128,8 @@ vi.mock("./FolioBookView", () => ({
       setAppearance: (a: { material?: string; cloth?: string; paper?: string; tiltDeg?: number }) => {
         folioMock.lastAppearance = { ...folioMock.lastAppearance, ...a };
       },
-      setTool: (tool: string, color: string) => {
+      setTool: (tool: string, color: string, width: number) => {
+        folioMock.lastWidth = width;
         folioMock.lastTool = tool;
         folioMock.lastInkColor = color;
       },
@@ -262,6 +264,7 @@ vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => {
 });
 
 import { ApiError } from "@/api/client";
+import { ReaderDeskContext, type ReaderDesk } from "../library/deskTransition";
 import PrivatePdfReaderModal, { computeCappedScale } from "./PrivatePdfReaderModal";
 
 const samplePdf: EditionPDF = {
@@ -353,6 +356,102 @@ afterEach(() => {
 });
 
 describe("PrivatePdfReaderModal", () => {
+  function renderDesk() {
+    // jsdom lacks the platform dialog methods.
+    const original = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation(((tag: string) => {
+      const el = original(tag);
+      if (tag === "dialog") Object.assign(el, {
+        showModal: () => el.setAttribute("open", ""),
+        close: () => el.removeAttribute("open"),
+      });
+      return el;
+    }) as typeof document.createElement);
+    const onClose = vi.fn();
+    const onSyncPage = vi.fn<() => boolean | Promise<boolean>>(() => true);
+    const desk = {
+      books: [
+        { id: "b1", title: "Dune", author: "Herbert", readers: [] },
+        { id: "b2", title: "The Dispossessed", author: "Le Guin", readers: [] },
+      ],
+      switchBook: vi.fn(), userId: "me", canJoin: true,
+      members: { guest: { profile: { display_name: "Sam" } } },
+      roster: [{ user_id: "guest", pose: { voice: "v1", mic: true } }],
+      audio: { voiceId: "me", station: "quiet", unlock: vi.fn(), muted: new Set(), levels: new Map(),
+        voices: 1, volume: 0.4, setVoices: vi.fn(), setVolume: vi.fn(), setLevel: vi.fn(), toggleUser: vi.fn() },
+    } as unknown as ReaderDesk;
+    render(<ReaderDeskContext.Provider value={desk}>
+      <PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune"
+        pdf={samplePdf} onClose={onClose} onSyncPage={onSyncPage} />
+    </ReaderDeskContext.Provider>);
+    return { desk, onClose, onSyncPage };
+  }
+
+  it("mixes audio without changing pages and returns focus on Escape", async () => {
+    const { desk, onClose } = renderDesk();
+    const button = screen.getByRole("button", { name: "Room audio" });
+    button.focus();
+    fireEvent.click(button);
+    const mixer = screen.getByRole("dialog", { name: "Room audio" });
+    for (const [name, value] of [["Voice volume", "53"], ["Radio volume", "27"], ["Sam volume", "64"]]) {
+      fireEvent.change(within(mixer).getByLabelText(name!), { target: { value } });
+    }
+    expect(desk.audio.setVoices).toHaveBeenCalledWith(0.53);
+    expect(desk.audio.setVolume).toHaveBeenCalledWith(0.27);
+    expect(desk.audio.setLevel).toHaveBeenCalledWith("guest", 0.64);
+    fireEvent.click(within(mixer).getByLabelText("Mute Sam"));
+    expect(desk.audio.toggleUser).toHaveBeenCalledWith("guest");
+    fireEvent.keyDown(mixer, { key: "PageDown" });
+    fireEvent.keyDown(mixer, { key: "Escape" });
+    expect(button).toHaveFocus();
+    expect(screen.getByLabelText("Current page")).toHaveValue("1");
+    expect(onClose).not.toHaveBeenCalled();
+    await waitFor(() => expect(folioMock.instances).toBe(1));
+  });
+
+  it("saves marks and pending progress before switching books from the seat", async () => {
+    const { desk, onClose, onSyncPage } = renderDesk();
+    await waitFor(() => expect(screen.getByLabelText("Bookmark this page")).toBeEnabled());
+    fireEvent.click(screen.getByLabelText("Bookmark this page"));
+    fireEvent.click(screen.getByLabelText("Next"));
+    fireEvent.click(screen.getByRole("button", { name: "Switch book" }));
+    const picker = screen.getByRole("dialog", { name: "Switch book" });
+    expect(within(picker).getByRole("button", { name: /Dune/ })).toBeDisabled();
+    fireEvent.change(within(picker).getByRole("searchbox"), { target: { value: "guin" } });
+    expect(within(picker).queryByText("Dune")).toBeNull();
+    fireEvent.click(within(picker).getByText("The Dispossessed"));
+    await waitFor(() => expect(desk.switchBook).toHaveBeenCalledWith("b2"));
+    expect(apiMock.putAnnotations).toHaveBeenCalledOnce();
+    expect(onSyncPage).toHaveBeenCalledWith(2);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("keeps a new mark made while a book switch waits for progress", async () => {
+    const { desk, onSyncPage } = renderDesk();
+    let resolve!: (ok: boolean) => void;
+    onSyncPage.mockReturnValueOnce(new Promise<boolean>(done => { resolve = done; }));
+    await waitFor(() => expect(screen.getByLabelText("Bookmark this page")).toBeEnabled());
+    fireEvent.click(screen.getByLabelText("Next"));
+    fireEvent.click(screen.getByRole("button", { name: "Switch book" }));
+    fireEvent.click(screen.getByText("The Dispossessed"));
+    await waitFor(() => expect(onSyncPage).toHaveBeenCalled());
+    fireEvent.click(screen.getByLabelText("Bookmark this page"));
+    resolve(true);
+    await waitFor(() => expect(desk.switchBook).toHaveBeenCalledWith("b2"));
+    expect(apiMock.putAnnotations).toHaveBeenCalledOnce();
+  });
+
+  it("stays with the current book if its private marks cannot be flushed", async () => {
+    const { desk } = renderDesk();
+    apiMock.putAnnotations.mockRejectedValue(new Error("Offline"));
+    await waitFor(() => expect(screen.getByLabelText("Bookmark this page")).toBeEnabled());
+    fireEvent.click(screen.getByLabelText("Bookmark this page"));
+    fireEvent.click(screen.getByRole("button", { name: "Switch book" }));
+    fireEvent.click(screen.getByText("The Dispossessed"));
+    await screen.findByText(/Unsaved private marks/);
+    expect(desk.switchBook).not.toHaveBeenCalled();
+  });
+
   it("dismisses the top control first and recognizes a bookmark on the facing page", async () => {
     apiMock.getAnnotations.mockResolvedValueOnce({
       pdf_id: samplePdf.id, version: "1", pages: {},
@@ -378,6 +477,54 @@ describe("PrivatePdfReaderModal", () => {
     fireEvent.pointerDown(document.body);
     expect(button(/book settings/i)).toHaveAttribute("aria-expanded", "false");
     expect(close).not.toHaveBeenCalled();
+  });
+
+  it("jumps to an exact page, clamps entry and lets Escape cancel without closing", async () => {
+    const close = vi.fn();
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Pages" pdf={samplePdf} onClose={close} />);
+    await waitFor(() => expect(folioMock.instances).toBe(1));
+    const field = screen.getByLabelText("Current page");
+    const slider = screen.getByRole("slider", { name: "Page slider" });
+    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+    field.focus();
+    fireEvent.change(field, { target: { value: "7" } });
+    expect(folioMock.lastPage).toBe(1);
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(folioMock.lastPage).toBe(7);
+    act(() => folioMock.onPageChange?.(6));
+    expect(field).toHaveValue("7");
+    expect(slider).toHaveValue("7");
+    field.focus();
+    fireEvent.change(field, { target: { value: "2" } });
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(field).toHaveValue("7");
+    expect(close).not.toHaveBeenCalled();
+    field.focus();
+    fireEvent.change(field, { target: { value: "999" } });
+    fireEvent.blur(field);
+    expect(field).toHaveValue("10");
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+  });
+
+  it("previews page drags before jumping and supports vertical slider keyboard changes", async () => {
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Pages" pdf={samplePdf} onClose={vi.fn()} />);
+    await waitFor(() => expect(folioMock.instances).toBe(1));
+    const pages = screen.getByLabelText("Page slider");
+    const zoom = screen.getByLabelText("Zoom level");
+    expect(zoom).toHaveAttribute("aria-orientation", "vertical");
+    pages.setPointerCapture = vi.fn();
+    fireEvent.pointerDown(pages, { pointerId: 1, button: 0 });
+    fireEvent.change(pages, { target: { value: "6" } });
+    expect(screen.getByLabelText("Current page")).toHaveValue("6");
+    expect(folioMock.lastPage).toBe(1);
+    fireEvent.pointerUp(pages, { pointerId: 1 });
+    expect(folioMock.lastPage).toBe(6);
+    fireEvent.change(zoom, { target: { value: "175" } });
+    expect(folioMock.lastZoom).toBe(1.75);
+    fireEvent.change(pages, { target: { value: "8" } });
+    expect(folioMock.lastPage).toBe(8);
+    fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+    expect(folioMock.lastPage).toBe(7);
   });
 
   it("steps through both pages of a zoomed spread and keeps magnification", async () => {
@@ -455,6 +602,104 @@ describe("PrivatePdfReaderModal", () => {
     expect(screen.getByTestId("pdf-reader-3d-mount").querySelector("canvas")).not.toBeNull();
   });
 
+  it("remembers independent tool widths and applies them in 3D and saved flat strokes", async () => {
+    const modal = <PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} onClose={vi.fn()} />;
+    const view = render(modal);
+    await waitFor(() => expect(screen.getByLabelText("Pen tool")).toBeEnabled());
+    for (const [tool, size] of [["Pen", 0.5], ["Pencil", 2.3], ["Eraser", 120], ["Highlighter", 43.7]] as const) {
+      fireEvent.click(screen.getByLabelText(tool + " tool"));
+      fireEvent.click(screen.getByRole("button", { name: tool + " size" }));
+      const slider = screen.getByRole("slider", { name: tool + " size" });
+      fireEvent.change(slider, { target: { value: String(size) } });
+      expect(folioMock.lastWidth).toBe(size / 1000);
+      fireEvent.keyDown(slider, { key: "Escape" });
+      expect(screen.getByLabelText(tool + " tool")).toHaveAttribute("aria-pressed", "true");
+    }
+    fireEvent.click(screen.getByRole("button", { name: /switch to 2d/i }));
+    const ink = await screen.findByLabelText("PDF page 1");
+    ink.setPointerCapture = vi.fn();
+    vi.spyOn(ink, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 400));
+    fireEvent.pointerDown(ink, { pointerId: 1, button: 0, clientX: 45, clientY: 55 });
+    fireEvent.pointerMove(ink, { pointerId: 1, clientX: 250, clientY: 55 });
+    fireEvent.pointerUp(ink, { pointerId: 1 });
+    fireEvent.click(screen.getByLabelText("Close reader"));
+    await waitFor(() => expect(apiMock.putAnnotations).toHaveBeenCalledOnce());
+    expect(apiMock.putAnnotations.mock.calls[0]![3].pages["1"][0].width).toBe(43.7 / 1000);
+    view.unmount();
+    render(modal);
+    await waitFor(() => expect(screen.getByLabelText("Pencil tool")).toBeEnabled());
+    fireEvent.click(screen.getByLabelText("Pencil tool"));
+    const button = screen.getByRole("button", { name: "Pencil size" });
+    expect(button).toHaveTextContent("2.3");
+    fireEvent.click(button);
+    const field = screen.getByRole("spinbutton", { name: "Pencil size value" });
+    fireEvent.change(field, { target: { value: "150" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(button).toHaveTextContent("80");
+    fireEvent.click(button);
+    fireEvent.click(screen.getByLabelText("Reset size"));
+    expect(button).toHaveTextContent("2.8");
+  });
+
+  it("switches views without losing the current page, zoom or ink", async () => {
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} onClose={vi.fn()} />);
+    await waitFor(() => expect(pdfMock.renderedPages).toEqual([1, 2]));
+    fireEvent.click(screen.getByRole("button", { name: /switch to 2d/i }));
+    await screen.findByLabelText("PDF page 1");
+    expect(folioMock.disposed).toBe(1);
+    expect(localStorage.getItem("shelf.pdf.view")).toBe("2d");
+    fireEvent.keyDown(window, { key: "PageDown" });
+    await screen.findByLabelText("PDF page 2");
+    fireEvent.keyDown(window, { key: "PageDown" });
+    const ink = await screen.findByLabelText("PDF page 3");
+    expect(pdfMock.renderedPages.slice(2)).toEqual([1, 2, 3]);
+    ink.setPointerCapture = vi.fn();
+    vi.spyOn(ink, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 400));
+    fireEvent.click(screen.getByRole("button", { name: /pen tool/i }));
+    fireEvent.pointerDown(ink, { pointerId: 1, button: 0, clientX: 298, clientY: 2 });
+    fireEvent.pointerMove(ink, { pointerId: 1, clientX: 250, clientY: 40 });
+    fireEvent.pointerUp(ink, { pointerId: 1 });
+    fireEvent.click(screen.getByRole("button", { name: /zoom in/i }));
+    fireEvent.click(screen.getByRole("button", { name: /switch to 3d/i }));
+    await waitFor(() => expect(folioMock.instances).toBe(2));
+    expect(folioMock.lastPage).toBe(3);
+    expect(folioMock.lastZoom).toBe(1.25);
+    expect(folioMock.lastAnnotationsCount).toBe(1);
+    expect(folioMock.lastTool).toBe("pen");
+  });
+
+  it("opens directly in remembered 2D mode and cancels stale page renders", async () => {
+    localStorage.setItem("shelf.pdf.view", "2d");
+    pdfMock.deferRender = true;
+    const modal = render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} onClose={vi.fn()} />);
+    await waitFor(() => expect(pdfMock.renderedPages).toEqual([1]));
+    fireEvent.keyDown(window, { key: "PageDown" });
+    await waitFor(() => expect(pdfMock.renderedPages).toEqual([1, 2]));
+    expect(folioMock.instances).toBe(0);
+    modal.unmount();
+    expect(pdfMock.cancelledTasks).toBe(2);
+  });
+
+  it("reuses recently read 2D pages without requesting another PDF render", async () => {
+    localStorage.setItem("shelf.pdf.view", "2d");
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} onClose={vi.fn()} />);
+    await screen.findByLabelText("PDF page 1");
+    fireEvent.keyDown(window, { key: "PageDown" });
+    await screen.findByLabelText("PDF page 2");
+    fireEvent.keyDown(window, { key: "PageUp" });
+    await screen.findByLabelText("PDF page 1");
+    expect(pdfMock.renderedPages).toEqual([1, 2]);
+  });
+
+  it("offers the same document in 2D when WebGL fails", async () => {
+    folioMock.throwWebGL = true;
+    render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Read in 2D" }));
+    await screen.findByLabelText("PDF page 1");
+    expect(screen.queryByTestId("pdf-reader-webgl-fallback")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /pen tool/i })).toBeEnabled();
+  });
+
   it("opens and closes secondary reader controls without adding header rows", async () => {
     render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Dune" pdf={samplePdf} onClose={vi.fn()} />);
     await waitFor(() => expect(screen.queryByText(/streaming private pdf/i)).not.toBeInTheDocument());
@@ -465,9 +710,9 @@ describe("PrivatePdfReaderModal", () => {
     fireEvent.click(more);
     expect(more).toHaveAttribute("aria-expanded", "true");
     expect(controls).not.toHaveClass("hidden");
-    expect(controls).toContainElement(screen.getByRole("button", { name: /zoom in/i }));
+    expect(controls).not.toContainElement(screen.getByRole("button", { name: /zoom in/i }));
     expect(controls).toContainElement(screen.getByRole("button", { name: /export annotated pdf/i }));
-    expect(screen.queryByRole("button", { name: /2d mode/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /switch to 2d pdf/i })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /daylight/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /dark pages/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /candle/i })).not.toBeInTheDocument();
