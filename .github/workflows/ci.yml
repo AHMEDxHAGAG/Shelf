@@ -49,6 +49,7 @@ jobs:
           go run ./cmd/migrate -dir up
           go run ./cmd/migrate -dir down
           go run ./cmd/migrate -dir up
+          go run ./cmd/migrate -dir down -version 0026_shelf_order
           go run ./cmd/migrate -dir down -version 0025_radio_xsong
           go run ./cmd/migrate -dir down -version 0024_study_room
           go run ./cmd/migrate -dir down -version 0023_winter_garden
@@ -65,6 +66,7 @@ jobs:
           go run ./cmd/migrate -dir up -version 0023_winter_garden
           go run ./cmd/migrate -dir up -version 0024_study_room
           go run ./cmd/migrate -dir up -version 0025_radio_xsong
+          go run ./cmd/migrate -dir up -version 0026_shelf_order
 
       - name: Create isolated empty databases for Go integration tests
         env:

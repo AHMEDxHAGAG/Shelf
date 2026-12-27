@@ -765,7 +765,8 @@ export interface paths {
          * @description Membership is validated before evaluating the conditional request.
          */
         get: operations["getShelf"];
-        put?: never;
+        /** Arrange all books in one stack section */
+        put: operations["arrangeShelf"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1893,7 +1894,7 @@ export interface components {
         };
         PutPresenceRequest: {
             /** @enum {string} */
-            station?: "quiet" | "lofi" | "xsong" | "off";
+            station?: "quiet" | "lofi" | "off";
             links?: {
                 [key: string]: components["schemas"]["VoiceLink"];
             };
@@ -1916,7 +1917,7 @@ export interface components {
         PresenceSnapshot: {
             radio?: {
                 /** @enum {string} */
-                station: "quiet" | "lofi" | "xsong" | "off";
+                station: "quiet" | "lofi" | "off";
                 /** Format: date-time */
                 tuned_at: string;
             };
@@ -2289,6 +2290,8 @@ export interface components {
         Card: {
             /** @enum {string} */
             book_size?: "pocket" | "standard" | "large" | "landscape";
+            shelf_section?: number;
+            shelf_position?: number;
             shelf_bay_id?: string | null;
             /** @description Optional row of the requested bay, e.g. rear_bay_4_r3. */
             shelf_row_id?: string | null;
@@ -2307,6 +2310,8 @@ export interface components {
         DeletedCard: {
             /** @enum {string} */
             book_size?: "pocket" | "standard" | "large" | "landscape";
+            shelf_section?: number;
+            shelf_position?: number;
             shelf_bay_id?: string | null;
             /** @description Optional row of the requested bay, e.g. rear_bay_4_r3. */
             shelf_row_id?: string | null;
@@ -2328,6 +2333,8 @@ export interface components {
         Book: {
             /** @enum {string} */
             book_size?: "pocket" | "standard" | "large" | "landscape";
+            shelf_section?: number;
+            shelf_position?: number;
             shelf_bay_id?: string | null;
             /** @description Optional row of the requested bay, e.g. rear_bay_4_r3. */
             shelf_row_id?: string | null;
@@ -5131,6 +5138,46 @@ export interface operations {
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
             default: components["responses"]["Error"];
+        };
+    };
+    arrangeShelf: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    revision: string;
+                    section: number;
+                    /** @description Occupied row IDs mapped to book IDs in left-to-right order. West rows hold 17 books and other rows hold 18. */
+                    rows: {
+                        [key: string]: string[];
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Shelf arrangement saved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
         };
     };
     exportSpaceCatalog: {

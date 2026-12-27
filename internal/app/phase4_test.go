@@ -681,9 +681,43 @@ func TestShelfPlacementSharedAcrossMembers(t *testing.T) {
 	p.expect("POST", path+"/books", "owner", 422, strings.Replace(body, "rear_bay_4_r2", "rear_bay_1_r2", 1))
 	p.expect("POST", path+"/books", "owner", 201, body)
 	snapshot := readJSON[struct {
-		Books []books.Card `json:"books"`
+		Revision string
+		Books    []books.Card `json:"books"`
 	}](t, p.expect("GET", path+"/shelf", "reader", 200, ""))
 	if len(snapshot.Books) != 1 || snapshot.Books[0].BookSize == nil || *snapshot.Books[0].BookSize != "landscape" || snapshot.Books[0].ShelfBayID == nil || *snapshot.Books[0].ShelfBayID != "rear_bay_4" || snapshot.Books[0].ShelfRowID == nil || *snapshot.Books[0].ShelfRowID != "rear_bay_4_r2" {
 		t.Fatalf("missing placement: %+v", snapshot.Books)
+	}
+
+	move := fmt.Sprintf(`{"revision":%q,"section":0,"rows":{"west_bay_2_r1":[%q]}}`, snapshot.Revision, snapshot.Books[0].ID.String())
+	p.expect("PUT", path+"/shelf", "reader", 403, move)
+	p.expect("PUT", path+"/shelf", "owner", 422, strings.Replace(move, "west_bay_2_r1", "west_bay_2_r8", 1))
+	p.expect("PUT", path+"/shelf", "owner", 204, move)
+	p.expect("PUT", path+"/shelf", "owner", 409, move)
+	moved := readJSON[struct{ Books []books.Card }](t, p.expect("GET", path+"/shelf", "reader", 200, "")).Books[0]
+	if moved.ShelfRowID == nil || *moved.ShelfRowID != "west_bay_2_r1" || moved.ShelfPosition == nil || *moved.ShelfPosition != 0 {
+		t.Fatalf("move not shared: %+v", moved)
+	}
+
+	p.expect("POST", path+"/books", "owner", 201, draft("Another title", "", "", "", ""))
+	type shelfSnapshot struct {
+		Revision string
+		Books    []books.Card
+	}
+	readShelf := func() shelfSnapshot {
+		return readJSON[shelfSnapshot](t, p.expect("GET", path+"/shelf", "reader", 200, ""))
+	}
+	two := readShelf()
+	first, second := two.Books[0].ID.String(), two.Books[1].ID.String()
+	reorder := fmt.Sprintf(`{"revision":%q,"section":0,"rows":{"west_bay_2_r1":[%q,%q]}}`, two.Revision, second, first)
+	p.expect("PUT", path+"/shelf", "owner", 422, strings.Replace(reorder, second, first, 1))
+	p.expect("PUT", path+"/shelf", "owner", 204, reorder)
+	for _, card := range readShelf().Books {
+		expected := 0
+		if card.ID.String() == first {
+			expected = 1
+		}
+		if card.ShelfPosition == nil || *card.ShelfPosition != expected {
+			t.Fatalf("wrong position: %+v", card)
+		}
 	}
 }

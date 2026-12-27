@@ -1756,6 +1756,51 @@ paths:
   /spaces/{spaceId}/shelf:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
+    put:
+      tags: [books]
+      summary: Arrange all books in one stack section
+      operationId: arrangeShelf
+      x-shelf-permission: E
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, section, rows]
+              additionalProperties: false
+              properties:
+                revision: {type: string, pattern: '^[0-9]+$'}
+                section: {type: integer, minimum: 0}
+                rows:
+                  type: object
+                  description: Occupied row IDs mapped to book IDs in left-to-right order. West rows hold 17 books and other rows hold 18.
+                  minProperties: 1
+                  additionalProperties:
+                    type: array
+                    minItems: 1
+                    maxItems: 18
+                    uniqueItems: true
+                    items: {type: string, format: uuid}
+      responses:
+        '204':
+          description: Shelf arrangement saved.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
     get:
       tags: [books]
       summary: Get the shelf snapshot
@@ -5040,7 +5085,7 @@ components:
       additionalProperties: false
       required: [state, seq]
       properties:
-        station: { type: string, enum: [quiet, lofi, xsong, 'off'] }
+        station: { type: string, enum: [quiet, lofi, 'off'] }
         links:
           type: object
           maxProperties: 8
@@ -5087,7 +5132,7 @@ components:
           type: object
           required: [station, tuned_at]
           properties:
-            station: { type: string, enum: [quiet, lofi, xsong, 'off'] }
+            station: { type: string, enum: [quiet, lofi, 'off'] }
             tuned_at: { type: string, format: date-time }
         server_time:
           type: string
@@ -5987,6 +6032,8 @@ components:
       required: [id, title, author, cover, version, readers]
       properties:
         book_size: { type: string, enum: [pocket, standard, large, landscape] }
+        shelf_section: {type: integer, minimum: 0}
+        shelf_position: {type: integer, minimum: 0, maximum: 17}
         shelf_bay_id:
           type: [string, 'null']
           pattern: '^((rear|upper_r1)_bay_[1-8]|west_bay_[1-4])$'
@@ -6033,6 +6080,8 @@ components:
       required: [id, title, author, cover, version, readers, deleted_at, deleted_by]
       properties:
         book_size: { type: string, enum: [pocket, standard, large, landscape] }
+        shelf_section: {type: integer, minimum: 0}
+        shelf_position: {type: integer, minimum: 0, maximum: 17}
         shelf_bay_id:
           type: [string, 'null']
           pattern: '^((rear|upper_r1)_bay_[1-8]|west_bay_[1-4])$'
@@ -6086,6 +6135,8 @@ components:
       required: [id, title, author, cover, version, readers, description, ol_work_id, editions]
       properties:
         book_size: { type: string, enum: [pocket, standard, large, landscape] }
+        shelf_section: {type: integer, minimum: 0}
+        shelf_position: {type: integer, minimum: 0, maximum: 17}
         shelf_bay_id:
           type: [string, 'null']
           pattern: '^((rear|upper_r1)_bay_[1-8]|west_bay_[1-4])$'

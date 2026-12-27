@@ -23,19 +23,21 @@ type Cover struct {
 }
 
 type Card struct {
-	ShelfBayID   *string           `json:"shelf_bay_id,omitempty"`
-	BookSize     *string           `json:"book_size,omitempty"`
-	ShelfRowID   *string           `json:"shelf_row_id,omitempty"`
-	ID           uuid.UUID         `json:"id"`
-	Title        string            `json:"title"`
-	Author       string            `json:"author"`
-	Cover        *Cover            `json:"cover"`
-	Version      string            `json:"version"`
-	Readers      []progress.Reader `json:"readers"`
-	HasChapters  *bool             `json:"has_chapters,omitempty"`
-	Tags         []string          `json:"tags"`
-	SeriesName   *string           `json:"series_name"`
-	SeriesNumber *float64          `json:"series_number"`
+	ShelfPosition *int              `json:"shelf_position,omitempty"`
+	ShelfSection  *int              `json:"shelf_section,omitempty"`
+	ShelfBayID    *string           `json:"shelf_bay_id,omitempty"`
+	BookSize      *string           `json:"book_size,omitempty"`
+	ShelfRowID    *string           `json:"shelf_row_id,omitempty"`
+	ID            uuid.UUID         `json:"id"`
+	Title         string            `json:"title"`
+	Author        string            `json:"author"`
+	Cover         *Cover            `json:"cover"`
+	Version       string            `json:"version"`
+	Readers       []progress.Reader `json:"readers"`
+	HasChapters   *bool             `json:"has_chapters,omitempty"`
+	Tags          []string          `json:"tags"`
+	SeriesName    *string           `json:"series_name"`
+	SeriesNumber  *float64          `json:"series_number"`
 }
 
 type Book struct {
@@ -85,6 +87,7 @@ type routes struct{ database *db.DB }
 func Register(mux policy.Registrar, database *db.DB) {
 	r := routes{database}
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/shelf", r.shelf)
+	mux.HandleFunc("PUT /api/v1/spaces/{spaceId}/shelf", r.arrange)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/export", r.exportCatalog)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/books", r.list)
 	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/books", r.create)
@@ -112,7 +115,7 @@ func Register(mux policy.Registrar, database *db.DB) {
 	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/collections/{collectionId}/books/{bookId}", r.removeBookFromCollection)
 }
 
-const cardColumns = "b.id, b.title, b.author, b.version::text, c.id, c.public_url, b.tags, b.series_name, b.series_number::double precision, b.shelf_bay_id, b.shelf_row_id, b.book_size"
+const cardColumns = "b.id, b.title, b.author, b.version::text, c.id, c.public_url, b.tags, b.series_name, b.series_number::double precision, b.shelf_bay_id, b.shelf_row_id, b.book_size, b.shelf_position, b.shelf_section"
 const coverJoin = " LEFT JOIN shelf.covers c ON (c.space_id, c.id) = (b.space_id, b.cover_id)"
 const hasChaptersExpr = `EXISTS (
 	SELECT 1 FROM shelf.editions e
@@ -123,7 +126,7 @@ const hasChaptersExpr = `EXISTS (
 func scanCard(row pgx.Row, card *Card, extra ...any) error {
 	var id *uuid.UUID
 	var publicURL *string
-	err := row.Scan(append([]any{&card.ID, &card.Title, &card.Author, &card.Version, &id, &publicURL, &card.Tags, &card.SeriesName, &card.SeriesNumber, &card.ShelfBayID, &card.ShelfRowID, &card.BookSize}, extra...)...)
+	err := row.Scan(append([]any{&card.ID, &card.Title, &card.Author, &card.Version, &id, &publicURL, &card.Tags, &card.SeriesName, &card.SeriesNumber, &card.ShelfBayID, &card.ShelfRowID, &card.BookSize, &card.ShelfPosition, &card.ShelfSection}, extra...)...)
 	if err != nil {
 		return err
 	}

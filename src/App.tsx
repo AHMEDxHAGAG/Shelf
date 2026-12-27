@@ -1350,6 +1350,9 @@ function SpaceWorkspace({
           space={space}
           currentUserId={profile.id}
           allBooks={snapshot?.books}
+          shelfEditor={snapshot && flags.can_edit_books ? {
+            revision: snapshot.revision, refresh: invalidate,
+          } : undefined}
           filteredBooks={books}
           members={memberList}
           membersById={membersById}

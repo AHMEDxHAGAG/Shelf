@@ -462,8 +462,6 @@ export class FolioBookView {
       alpha: true,
       powerPreference: "high-performance",
     });
-    // The reader needs sharp text even when the room used a smaller walking buffer.
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     if (opts.deskSurface) renderer.toneMapping = THREE.NoToneMapping;
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1229,7 +1227,10 @@ export class FolioBookView {
     this.app.height = h;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h);
+    // Keep high-DPI text at normal reading sizes without allocating a
+    // second oversized buffer when switching from the room to the desk.
+    const ratio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(4_200_000 / (w * h)));
+    this.renderer.setDrawingBufferSize(w, h, ratio);
     this.measureSoloMode();
     this.clampPan();
     this.placeReadingPose();
@@ -1547,10 +1548,10 @@ export class FolioBookView {
 
   private evictPages() {
     this.evictInkLayers();
-    if (this.pages.size <= 10) return;
+    if (this.pages.size <= 6) return;
     const { left, right } = pagesAt(this.d.from, this.d.pages, this.s);
-    const lo = (left ?? right ?? 1) - 4;
-    const hi = (right ?? left ?? 1) + 4;
+    const lo = (left ?? right ?? 1) - 2;
+    const hi = (right ?? left ?? 1) + 2;
     for (const [n, rec] of this.pages) {
       if ((n < lo || n > hi) && !this.leafOf.has(this.leafWith(n))) {
         rec.tex?.dispose();
@@ -2192,8 +2193,10 @@ export class FolioBookView {
     if (hoverMoved || flightMoved) {
       this.invalidate(2);
     }
-    this.layStacks();
-    this.syncLeaves();
+    if (this.dirty || wasTurning || this.rigStale || this.lightStale) {
+      this.layStacks();
+      this.syncLeaves();
+    }
     if (wasTurning) this.evictInkLayers();
     if (this.updateBookmarkFlags(dt)) {
       this.invalidate(2);

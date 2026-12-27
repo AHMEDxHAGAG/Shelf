@@ -154,6 +154,23 @@ export function buildLibraryCatalogLayout(
     slots.push(index);
     bays.set(template.bay.id, slots);
   });
+  // Restore editor-arranged rows first. Compact gaps after deletion, and
+  // never let a stale position strand books in a removed overflow section.
+  const sectionCounts = new Map<number, number>();
+  const arranged = books.filter(card => card.shelf_position != null && card.shelf_section != null)
+    .sort((a, b) => a.shelf_position! - b.shelf_position!);
+  for (const card of arranged) {
+    const section = card.shelf_section!;
+    const start = section * slotsPerSection;
+    const count = sectionCounts.get(section) ?? 0;
+    if (start + count >= books.length) continue;
+    const local = bays.get(card.shelf_bay_id ?? "")?.find(i =>
+      templates[i]!.row.id === card.shelf_row_id && !taken.has(start + i));
+    if (local === undefined) continue;
+    reserve(card, start + local);
+    sectionCounts.set(section, count + 1);
+  }
+
   const requested = books.filter(card => card.shelf_bay_id && bays.has(card.shelf_bay_id));
   for (const exact of [true, false]) {
     for (const card of requested) {

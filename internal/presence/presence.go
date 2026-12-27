@@ -125,7 +125,7 @@ func validState(s string) bool {
 func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer string) (Snapshot, error) {
 	var serverNow time.Time
 	var radio *Radio
-	if err := q.QueryRow(ctx, `SELECT now(), (SELECT jsonb_build_object('station',station,'tuned_at',tuned_at) FROM shelf.room_radio WHERE space_id=$1)`, spaceID).Scan(&serverNow, &radio); err != nil {
+	if err := q.QueryRow(ctx, `SELECT now(), (SELECT jsonb_build_object('station',CASE WHEN station IN ('quiet','lofi') THEN station ELSE 'off' END,'tuned_at',tuned_at) FROM shelf.room_radio WHERE space_id=$1)`, spaceID).Scan(&serverNow, &radio); err != nil {
 		return Snapshot{}, err
 	}
 	rows, err := q.Query(ctx, `WITH active AS (
@@ -219,7 +219,7 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 	var invalid []string
 	if input.Station != "" {
 		p := input.Pose
-		if (input.Station != "quiet" && input.Station != "lofi" && input.Station != "xsong" && input.Station != "off") || p == nil || p.X == nil || p.Z == nil || p.Zone != "lounge" || math.Hypot(*p.X-8.55, *p.Z-7.81) > 2.5 {
+		if (input.Station != "quiet" && input.Station != "lofi" && input.Station != "off") || p == nil || p.X == nil || p.Z == nil || p.Zone != "lounge" || math.Hypot(*p.X-8.55, *p.Z-7.81) > 2.5 {
 			invalid = append(invalid, "station")
 		}
 	}
