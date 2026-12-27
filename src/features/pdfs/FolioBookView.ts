@@ -603,7 +603,6 @@ export class FolioBookView {
     this.bindEvents();
     this.lastTime = performance.now() / 1000;
     this.invalidate(10);
-    this.tick();
   }
 
   private setupBook() {
@@ -2137,14 +2136,20 @@ export class FolioBookView {
   // ---- Frame loop ----
   invalidate(frames = 2) {
     this.dirty = Math.max(this.dirty, frames);
+    if (!this.disposed && !this.rafId) this.rafId = window.requestAnimationFrame(this.tick);
   }
 
+  private lightFps = 0;
   private tick = () => {
     if (this.disposed) return;
-    this.rafId = window.requestAnimationFrame(this.tick);
+    // Let a settled page sleep until input or an asset update invalidates it.
+    this.rafId = 0;
     const now = performance.now() / 1000;
     const dt = clamp(now - this.lastTime, 0, 0.05);
     this.lastTime = now;
+    if (!this.dirty && !this.lightFps && !this.zoomSettleAt && !this.model.job &&
+        !this.flights.length && !this.lifted && !this.fan && !this.rigStale && !this.lightStale) return;
+    this.rafId = window.requestAnimationFrame(this.tick);
     this.app.clock += dt;
 
     // Smooth damped zoom, pan & camera viewing tilt.
@@ -2180,7 +2185,7 @@ export class FolioBookView {
       this.invalidate(2);
     }
 
-    const lightFps = this.app.lighting.update(dt);
+    const lightFps = this.lightFps = this.app.lighting.update(dt);
     const palMoved = this.app.palette.update(dt, this.app.lighting.evening);
     if (palMoved) {
       this.container.style.backgroundColor = `#${this.app.palette.bg.getHexString()}`;
@@ -2213,7 +2218,7 @@ export class FolioBookView {
       this.invalidate(2);
     }
 
-    if (this.dirty > 0 || lightFps > 0 || this.app.lighting.active.length > 0) {
+    if (this.dirty > 0 || lightFps > 0) {
       this.dirty = Math.max(0, this.dirty - 1);
       this.beforeRender();
       this.renderer.render(this.scene, this.camera);

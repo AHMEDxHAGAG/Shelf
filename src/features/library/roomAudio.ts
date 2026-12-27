@@ -3,7 +3,7 @@ import { floorY, type RoomPose } from "./navigation";
 import type { PresenceEntry, RoomPresenceValue, RoomRadio, VoiceLink } from "./useRoomPresence";
 
 export const radioPoint = { x: 8.55, z: 7.81, zone: "lounge", yaw: 0 } satisfies RoomPose;
-export const stations = { quiet: "Stillwater · felt piano", lofi: "After Hours · lo-fi", off: "Off" };
+export const stations = { quiet: "Stillwater · felt piano", lofi: "After Hours · lo-fi", local: "Live · room audio", off: "Off" };
 export function distance(a: RoomPose, b: RoomPose) {
   return Math.hypot(a.x - b.x, a.z - b.z, 1.7 * (floorY(a) - floorY(b)));
 }
@@ -15,6 +15,8 @@ export function attenuation(d: number) {
 class Source {
   gain: GainNode;
   filter: BiquadFilterNode;
+  private lastVolume = -1;
+  private lastAttenuation = -1;
   constructor(
     private ctx: AudioContext,
     private node: AudioNode,
@@ -25,10 +27,14 @@ class Source {
     node.connect(this.filter).connect(this.gain).connect(ctx.destination);
   }
   mix(d: number, level: number) {
-    const volume = attenuation(d) * level;
+    const factor = attenuation(d);
+    const volume = factor * level;
+    if (this.lastVolume === volume && (volume === 0 || factor === this.lastAttenuation)) return;
+    this.lastVolume = volume;
+    this.lastAttenuation = factor;
     if (volume === 0) this.gain.gain.setValueAtTime(0, this.ctx.currentTime);
     else this.gain.gain.setTargetAtTime(volume, this.ctx.currentTime, 0.055);
-    this.filter.frequency.setTargetAtTime(1600 + 15000 * attenuation(d), this.ctx.currentTime, 0.1);
+    this.filter.frequency.setTargetAtTime(1600 + 15000 * factor, this.ctx.currentTime, 0.1);
   }
   dispose() {
     this.node.disconnect();
@@ -40,6 +46,9 @@ class Source {
 type Peer = {
   pc: RTCPeerConnection;
   sender?: RTCRtpSender;
+  musicSender?: RTCRtpSender;
+  music?: Source;
+  musicSink?: HTMLAudioElement;
   target: string;
   id: string;
   started: number;
@@ -65,7 +74,7 @@ async function gather(pc: RTCPeerConnection) {
   });
 }
 
-// One audio transceiver per audible pair. Signalling uses the authenticated
+// Separate voice and file tracks per pair. Signalling uses the authenticated
 // presence lease. Audio remains on the peer connections.
 class VoiceRoom {
   peers = new Map<string, Peer>();
@@ -86,6 +95,15 @@ class VoiceRoom {
     this.count([...this.peers.values()].filter((p) => p.pc.connectionState === "connected").length);
   }
 
+  music?: MediaStreamTrack;
+
+  setMusic(track?: MediaStreamTrack) {
+    this.music?.stop();
+    this.music = track;
+    for (const peer of this.peers.values())
+      void peer.musicSender?.replaceTrack(track ?? null).catch(() => this.drop(peer));
+  }
+
   setTrack(track?: MediaStreamTrack) {
     this.track?.stop();
     this.track = track;
@@ -103,31 +121,35 @@ class VoiceRoom {
         peer.pc.close();
         if (peer.sink) peer.sink.srcObject = null;
         peer.source?.dispose();
+        if (peer.musicSink) peer.musicSink.srcObject = null;
+        peer.music?.dispose();
         this.notify();
       }
   }
 
   close() {
     this.closed = true;
+    this.music?.stop();
     clearTimeout(this.timer);
     this.track?.stop();
     for (const p of this.peers.values()) this.drop(p);
   }
 
-  mix(pose: RoomPose | null, roster: PresenceEntry[], muted: Set<string>, silent: boolean) {
+  mix(pose: RoomPose | null, roster: PresenceEntry[], muted: Set<string>, silent: boolean, listen: boolean, host: string | undefined, volume: number) {
     for (const [uid, p] of this.peers) {
       const other = roster.find((m) => m.user_id === uid)?.pose;
       // Keep the connection while walking. Distance changes the mix, not the mic.
-      const audible = !silent && !muted.has(uid) && Boolean(other?.mic);
+      const audible = listen && !silent && !muted.has(uid) && Boolean(other?.mic);
+      p.music?.mix(0, uid === host && !silent && !muted.has(uid) ? volume : 0);
       p.source?.mix(pose && other ? distance(pose, other) : Infinity, audible ? 1 : 0);
     }
   }
 
-  sync(_pose: RoomPose | null, roster: PresenceEntry[]) {
+  sync(host: string | undefined, roster: PresenceEntry[], listen: boolean) {
     const keep = new Set<string>();
     for (const { user_id: uid, pose: other, link } of roster) {
       const target = other?.voice;
-      if (uid === this.self || !other || !target || (!other.mic && !this.track))
+      if (uid === this.self || !other || !target || (!(listen && other.mic) && !this.track && !this.music && uid !== host))
         continue;
       keep.add(uid);
       const caller = this.self < uid;
@@ -152,16 +174,21 @@ class VoiceRoom {
           id: caller ? crypto.randomUUID() : incoming!.id,
         };
         this.peers.set(uid, created);
-        pc.ontrack = ({ track }) => {
-          created.source?.dispose();
+        pc.ontrack = ({ track, transceiver }) => {
+          const music = transceiver === pc.getTransceivers()[1];
+          const sourceKey = music ? "music" : "source";
+          const sinkKey = music ? "musicSink" : "sink";
+          created[sourceKey]?.dispose();
+          const previous = created[sinkKey];
+          if (previous) previous.srcObject = null;
           const stream = new MediaStream([track]);
           // Chromium requires an attached sink to feed remote streams into Web Audio.
-          const sink = (created.sink = new Audio());
+          const sink = (created[sinkKey] = new Audio());
           sink.muted = true;
           sink.srcObject = stream;
           void sink.play().catch(() => {});
           void this.ctx.resume?.().catch(() => {});
-          created.source = new Source(this.ctx, this.ctx.createMediaStreamSource(stream));
+          created[sourceKey] = new Source(this.ctx, this.ctx.createMediaStreamSource(stream));
         };
         pc.onconnectionstatechange = () => {
           if (pc.connectionState === "failed") this.failed(created);
@@ -194,6 +221,13 @@ class VoiceRoom {
     const transceiver = offer ? pc.getTransceivers()[0]! : pc.addTransceiver("audio");
     transceiver.direction = "sendrecv";
     peer.sender = transceiver.sender;
+    // Separate channels keep microphone privacy and spatial voice independent of the radio.
+    const music = offer ? pc.getTransceivers()[1] : pc.addTransceiver("audio");
+    if (music) {
+      music.direction = "sendrecv";
+      peer.musicSender = music.sender;
+      if (this.music) await music.sender.replaceTrack(this.music);
+    }
     if (this.track) await peer.sender.replaceTrack(this.track);
     await gather(pc);
     if (this.closed || this.peers.get(uid) !== peer) return;
@@ -258,10 +292,12 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   const [dial, setDial] = useState(false);
   const [loop, setLoop] = useState<File | string | null>(null);
   const shared = presence.radio?.station;
-  const station: keyof typeof stations = shared === "quiet" || shared === "lofi" ? shared : "off";
+  const host = shared === "local" ? presence.radio?.host_user : undefined;
+  const hosting = host === uid && !!voiceId && presence.radio?.host_voice === voiceId;
+  const station: keyof typeof stations = shared === "local" || shared === "quiet" || shared === "lofi" ? shared : "off";
   const playing = !!loop || station !== "off";
   useEffect(() => { setLoop(null); }, [space, uid]);
-  function playLoop(input: File | string | null) {
+  async function playLoop(input: File | string | null) {
     setError("");
     if (typeof input === "string") {
       let url: URL;
@@ -274,6 +310,15 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
       input = url.href;
     }
     unlock();
+    if (input instanceof File) {
+      if (!near || !voiceId || !(await presence.command?.({station:"local"}))) {
+        setError("Stay near the radio with audio connected and try again.");
+        return;
+      }
+    } else if (hosting && !(await presence.command?.({station:"off"}))) {
+      setError("Couldn’t stop the shared station. Try again.");
+      return;
+    }
     setLoop(input);
   }
   const offset = useRef(0);
@@ -342,7 +387,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
 
   // Save the choice to listen, never permission or intent to transmit.
   useEffect(() => {
-    if (!pageActive || !joined || !hasSlot || presence.voiceLeaseValid === false) {
+    if (!pageActive || (!joined && !host && !dial) || !hasSlot || presence.voiceLeaseValid === false) {
       if (voice.current) disconnect();
       return;
     }
@@ -360,16 +405,21 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     } catch {
       setError("Voice unavailable. Check your audio settings and try again.");
     }
-  }, [pageActive, joined, hasSlot, presence.voiceLeaseValid, presence.status, presence.command, uid, space, disconnect, unlock]);
+  }, [pageActive, host, dial, joined, hasSlot, presence.voiceLeaseValid, presence.status, presence.command, uid, space, disconnect, unlock]);
 
   useEffect(() => {
-    if (voiceId && presence.status === "live") voice.current?.sync(pose.current, presence.roster);
-  }, [presence.status, presence.roster, voiceId, mic]);
+    if (voiceId && presence.status === "live") voice.current?.sync(host, presence.roster, joined);
+  }, [presence.status, presence.roster, voiceId, mic, host, joined, loop]);
 
+  const micRequest = useRef(0);
   function leave() {
     setPreferences(old => ({ ...old, joined: false }));
     setError("");
-    disconnect();
+    micRequest.current++;
+    voice.current?.setTrack();
+    setMic(false);
+    setPending(false);
+    if (!host) disconnect();
   }
   function join() {
     if (!hasSlot || presence.status !== "live") return;
@@ -379,7 +429,8 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   }
   async function toggleMic() {
     const room = voice.current;
-    if (!room || pending) return;
+    if (!room || !joined || pending) return;
+    const request = ++micRequest.current;
     setError("");
     if (mic) {
       room.setTrack();
@@ -393,7 +444,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
         video: false,
       });
       const track = stream.getAudioTracks()[0]!;
-      if (room.closed) {
+      if (room.closed || request !== micRequest.current) {
         track.stop();
         return;
       }
@@ -406,9 +457,9 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
       room.setTrack(track);
       setMic(true);
     } catch {
-      if (!room.closed) setError("Microphone unavailable. Check site permission. You can still listen.");
+      if (!room.closed && request === micRequest.current) setError("Microphone unavailable. Check site permission. You can still listen.");
     } finally {
-      if (!room.closed) setPending(false);
+      if (!room.closed && request === micRequest.current) setPending(false);
     }
   }
   useEffect(() => {
@@ -420,15 +471,28 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
       window.removeEventListener("keydown", unlock);
     };
   }, [playing, voiceId, enabled, unlock]);
+  useEffect(() => {
+    if (loop instanceof File && !hosting) setLoop(null);
+  }, [loop, hosting]);
+
   const tuned = loop ? undefined : presence.radio?.tuned_at;
   const channel = loop ? "personal" : station;
   useEffect(() => {
+    if ((loop instanceof File && !hosting) || (!loop && channel === "local")) return;
     if (!playing || !ctx.current || !enabled || (!loop && !tuned)) return;
     const localURL = loop instanceof File ? URL.createObjectURL(loop) : null;
     const element = new Audio();
     if (typeof loop === "string") element.crossOrigin = "anonymous";
     element.src = localURL ?? (typeof loop === "string" ? loop : "/library/radio/" + channel + ".mp3");
-    const source = new Source(ctx.current, ctx.current.createMediaElementSource(element));
+    const node = ctx.current.createMediaElementSource(element);
+    const source = new Source(ctx.current, node);
+    const broadcaster = loop instanceof File ? voice.current : null;
+    if (broadcaster) {
+      const stream = ctx.current.createMediaStreamDestination();
+      node.connect(stream);
+      broadcaster.setMusic(stream.stream.getAudioTracks()[0]);
+      broadcaster.sync(uid, presence.roster, joined);
+    }
     radio.current = { element, source };
     element.loop = true;
     const align = () => {
@@ -440,11 +504,13 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     const failed = () => {
       if (radio.current?.element !== element) return;
       setError(loop ? "Can’t play that audio. Choose a file or a link that allows cross-origin playback." : "Radio paused. Try tuning again.");
+      if (broadcaster) void presence.command?.({station:"off"});
       if (loop) setLoop(null);
     };
     element.addEventListener("error", failed);
     void element.play().catch(failed);
     return () => {
+      broadcaster?.setMusic();
       radio.current = null;
       source.dispose();
       element.removeEventListener("loadedmetadata", align);
@@ -454,18 +520,18 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
       element.load();
       if (localURL) URL.revokeObjectURL(localURL);
     };
-  }, [playing, channel, loop, enabled, tuned, space]);
+  }, [playing, channel, loop, enabled, tuned, space, hosting]);
   useEffect(() => {
     if (!voiceId && !playing) return;
     const mix = () => {
-      voice.current?.mix(pose.current, presence.roster, muted, silent);
-      if (pose.current) radio.current?.source.mix(distance(pose.current, radioPoint), silent ? 0 : volume);
+      voice.current?.mix(pose.current, presence.roster, muted, silent, joined, host, loop ? 0 : volume);
+      if (pose.current) radio.current?.source.mix(loop instanceof File ? 0 : distance(pose.current, radioPoint), silent ? 0 : volume);
     };
     mix();
     if (!playing && !voice.current?.peers.size) return;
     const timer = window.setInterval(mix, 100);
     return () => clearInterval(timer);
-  }, [presence.roster, voiceId, muted, silent, volume, playing, channel, loop, enabled, connected]);
+  }, [presence.roster, voiceId, muted, silent, volume, playing, channel, loop, enabled, connected, host, joined]);
 
   function toggleUser(id: string) {
     setPreferences((old) => {
@@ -477,12 +543,13 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   async function tune(next: RoomRadio["station"]) {
     unlock();
     setError("");
-    setLoop(null);
     if (!near || !(await presence.command?.({ station: next })))
       setError("Move closer to the radio and try again.");
+    else setLoop(null);
   }
   return {
-    voiceId,
+    voiceId: joined ? voiceId : undefined,
+    transportId: voiceId,
     mic,
     connected,
     pending,

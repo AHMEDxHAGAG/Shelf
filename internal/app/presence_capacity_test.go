@@ -327,8 +327,20 @@ func TestStudyRoomAudioAndStatus(t *testing.T) {
 			t.Fatalf("incorrect room state for %s: %s", user, body)
 		}
 	}
+	p.expect("PUT", endpoint, "owner", 422, `{"state":"browsing","seq":2,"station":"local","pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge"}}`)
+	p.expect("PUT", endpoint, "owner", 200, `{"state":"browsing","seq":2,"station":"local","pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_channel_001"}}`)
+	snapshot := p.expect("GET", path+"/presence", "friend", 200, "").Body.String()
+	if !strings.Contains(snapshot, `"station":"local"`) || !strings.Contains(snapshot, `"host_user":"owner"`) {
+		t.Fatal(snapshot)
+	}
+	p.expect("PUT", endpoint, "owner", 422, `{"state":"browsing","seq":3,"station":"off","pose":{"x":1,"z":11,"yaw":0,"zone":"lounge","voice":"other_channel_001"}}`)
+	p.expect("PUT", endpoint, "owner", 200, `{"state":"browsing","seq":3,"station":"off","pose":{"x":1,"z":11,"yaw":0,"zone":"lounge","voice":"owner_channel_001"}}`)
+	if strings.Contains(p.expect("GET", path+"/presence", "friend", 200, "").Body.String(), `"station":"local"`) {
+		t.Fatal("shared radio still running")
+	}
+	p.expect("PUT", endpoint, "owner", 200, `{"state":"browsing","seq":4,"station":"local","pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_channel_001"}}`)
 	p.expect("DELETE", endpoint, "owner", 204, "")
-	if strings.Contains(p.expect("GET", path+"/presence", "friend", 200, "").Body.String(), "private-offer") {
+	if body := p.expect("GET", path+"/presence", "friend", 200, "").Body.String(); strings.Contains(body, "private-offer") || strings.Contains(body, `"station":"local"`) {
 		t.Fatal("released voice lease remained visible")
 	}
 }

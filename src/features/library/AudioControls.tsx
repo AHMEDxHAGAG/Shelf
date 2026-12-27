@@ -103,7 +103,7 @@ export function RoomSoundPanel({ audio }: { audio: Audio }) {
       <div className="room-sound-playback">
         <div className="flex min-w-0 items-center gap-2">
           <Radio size={15} className="shrink-0 text-muted" aria-hidden="true" />
-          <span>{audio.loop ? "Personal loop" : audio.station === "off" ? "Radio off" : stations[audio.station]}</span>
+          <span>{typeof audio.loop === "string" ? "Personal loop" : audio.station === "off" ? "Radio off" : stations[audio.station]}</span>
         </div>
         <input
           className="room-radio-volume"
@@ -128,6 +128,9 @@ export function RoomSoundPanel({ audio }: { audio: Audio }) {
           {audio.silent ? <VolumeX size={16} /> : <Volume2 size={16} />}
         </button>
       </div>
+      {audio.loop instanceof File && (
+        <button className="text-xs text-accent" onClick={() => audio.playLoop(null)}>Stop sharing audio</button>
+      )}
       {audio.silent && (
         <p className="text-xs text-accent">Playback muted.{audio.mic && " Your mic is on."}</p>
       )}
@@ -165,10 +168,10 @@ export function RadioDial({ audio }: { audio: Audio }) {
       ))}
       <div className="mt-3 border-t border-line pt-3">
         <div className="mb-1 flex items-center justify-between text-sm font-medium">
-          Personal loop
+          {audio.loop instanceof File ? "Sharing with everyone" : audio.station === "local" ? "Live room audio" : "Play audio"}
           {audio.loop && <button className="text-accent" onClick={() => audio.playLoop(null)}>Stop loop</button>}
         </div>
-        <p className="mb-2 text-xs text-muted">Only you hear this. Use your own audio.</p>
+        <p className="mb-2 text-xs text-muted">Files play for everyone in this space. Links play only for you.</p>
         {audio.loop ? <p className="truncate text-sm text-accent">{typeof audio.loop === "string" ? "Looping linked audio" : audio.loop.name}</p> :
           <form className="flex flex-wrap gap-2" onSubmit={e => {
             e.preventDefault();
@@ -176,10 +179,11 @@ export function RadioDial({ audio }: { audio: Audio }) {
           }}>
             <input className="min-w-0 flex-1 rounded-lg border border-line bg-canvas px-2 text-sm" type="url" name="track" aria-label="Audio link" placeholder="Direct MP3 link" required />
             <button className="rounded-lg bg-accent px-3 py-2 text-sm text-canvas">Loop</button>
-            <label className="w-full cursor-pointer rounded text-xs text-accent focus-within:ring">Choose audio from device
+            <label className="w-full cursor-pointer rounded text-xs text-accent focus-within:ring">Share audio file with everyone
               <input type="file" accept="audio/*" className="sr-only" onChange={e => {
                 const file = e.target.files?.[0];
-                if (file) audio.playLoop(file);
+                e.target.value = "";
+                if (file) void audio.playLoop(file);
               }} />
             </label>
           </form>}

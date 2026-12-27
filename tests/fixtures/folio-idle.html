@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Folio idle performance</title>
+<div id="reader" style="width:480px;height:320px"></div>
+<script type="module">
+import { FolioBookView } from "/src/features/pdfs/FolioBookView.ts";
+const result = { turns: [], idleTicks: 0, idleDraws: 0 };
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+const container = document.querySelector("#reader");
+let view;
+try {
+  view = new FolioBookView({
+    container, bookId:"idle", bookTitle:"Test", pageCount:80, initialPage:3, lighting:"lamp", zoom:1,
+    maxCanvasDim:2048, maxCanvasPixels:4194304, onPageChange:page=>result.turns.push(page),
+  });
+  const {renderer, lighting} = view.app;
+  // Advance the desk lamp through its initial fade before sampling a stable spread.
+  lighting.update(10);
+  const update = lighting.update.bind(lighting);
+  const draw = renderer.render.bind(renderer);
+  lighting.update = dt => { result.idleTicks++; return update(dt); };
+  renderer.render = (...args) => { result.idleDraws++; return draw(...args); };
+  let stable = 0;
+  for (let i=0; i<200 && stable<6; i++) {
+    await frame();
+    stable = view.dirty || view.model.job ? 0 : stable+1;
+  }
+  result.idleTicks = result.idleDraws = 0;
+  for(let i=0;i<12;i++) await frame();
+  const {idleTicks, idleDraws} = result;
+  result.sleeping = view.rafId === 0;
+  view.turnBy(1);
+  for(let i=0;i<180 && !result.turns.length;i++) await frame();
+  result.resumed = result.idleDraws > idleDraws;
+  Object.assign(result,{idleTicks, idleDraws});
+} catch(error) { result.error=String(error); }
+finally { view?.dispose(); }
+const output = document.createElement("pre");
+output.id = "browser-result";
+output.textContent = JSON.stringify(result);
+document.body.appendChild(output);
+</script>

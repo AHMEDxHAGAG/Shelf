@@ -380,8 +380,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const publicBook = readingBookId || heldBook?.id;
   useEffect(() => {
     presence.share?.({ book_id: publicBook, study: !publicBook && localSeat!=null ? study || undefined : undefined,
-      voice: audio.voiceId, mic: audio.mic || undefined });
-  },[publicBook,localSeat,study,audio.voiceId,audio.mic,presence.share,space.id]);
+      voice: audio.transportId, mic: audio.mic || undefined });
+  },[publicBook,localSeat,study,audio.transportId,audio.mic,presence.share,space.id]);
   useEffect(() => {
     setLooking(false);
     setStudy(""); setDraftStudy("");

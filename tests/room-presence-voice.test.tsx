@@ -215,7 +215,7 @@ describe("tab/program switch resilience and speaker-default voice", () => {
       near: false,
       dial: false,
       setDial: vi.fn(),
-      loop: null, playLoop: vi.fn(),
+      transportId: undefined, loop: null, playLoop: vi.fn(),
       tune: vi.fn(),
       unlock: vi.fn(),
       enabled: false,
@@ -345,7 +345,7 @@ describe("tab/program switch resilience and speaker-default voice", () => {
     });
     const presence = { roster: [], status: "live", command: vi.fn() } as unknown as RoomPresenceValue;
     const hook = renderHook(() => useRoomAudio(presence, "local", "music", false));
-    act(() => hook.result.current.playLoop("https://example.org/watch?v=1"));
+    await act(async () => hook.result.current.playLoop("https://example.org/watch?v=1"));
     expect(hook.result.current.loop).toBeNull();
     expect(hook.result.current.error).toMatch(/direct HTTPS/);
     await act(async () => hook.result.current.playLoop("https://example.org/mine.mp3"));

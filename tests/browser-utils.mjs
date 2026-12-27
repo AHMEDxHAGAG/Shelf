@@ -30,6 +30,7 @@ export async function renderBrowsers(fixtures) {
     child = spawn(chromeExecutable(), [
       "--headless", "--no-sandbox", "--disable-dev-shm-usage", "--no-first-run", "--no-default-browser-check",
       "--disable-background-networking", "--disable-component-update", "--disable-sync",
+      ...(fixtures.some(f=>f.audio) ? ["--autoplay-policy=no-user-gesture-required"] : []),
       "--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--hide-scrollbars", "--force-device-scale-factor=1",
       `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank",
     ], { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });

@@ -120,7 +120,7 @@ The GLBs contain embedded images. Three.js uses fetch on blob URLs to decode tho
 
 ## 6. Migration order and rollback
 
-Apply migrations through `0026_shelf_order` before deploying the new API. Roll back in reverse order. Reverting `0019` removes the reassignment triggers and functions and leaves assigned slots in place.
+Apply migrations through `0027_room_stream` before deploying the new API. Roll back in reverse order. Reverting `0019` removes the reassignment triggers and functions and leaves assigned slots in place.
 
 The original migration files are listed below.
 - Up: `db/migrations/0018_live_library_presence.up.sql`
@@ -144,6 +144,6 @@ Rolling back `0018` preserves all existing spaces, members, books, reading progr
 
 Members join voice automatically with their mic muted. Choose Leave voice in People to opt out until selecting Join voice in the header. The choice is saved per member and space on this browser. Microphone capture starts only on unmute, and muting stops the local track. Opening a book or PDF keeps the voice session and microphone state. Switching tabs keeps a call active. Closing the page or losing access stops capture. New sessions always start muted. Individual mute, library mute, and radio volume are saved in the browser for each member and room. Library mute includes the radio. Voice uses direct WebRTC audio with STUN and no TURN relay, so some network configurations can prevent a connection. Peers may learn one another’s network addresses. The presence API delivers session descriptions only to the intended member for 25 seconds. It does not carry or store microphone audio.
 
-The radio is on the globe table in the lounge. Nearby members can change the shared station. Each browser follows the server tuning time and plays the selected program from `public/library/radio`. Personal loops override the station for one listener until stopped. Files stay on the device. A direct HTTPS audio URL must allow anonymous cross-origin playback. The browser contacts the host directly and never sends the link to the room. Volume is local. Distance and floor height affect both voices and music.
+The radio is on the globe table in the lounge. Nearby members can change the shared station. Each browser follows the server tuning time and plays the selected program from `public/library/radio`. A direct link plays privately. Choosing a file broadcasts a live loop to the entire space through a separate WebRTC track. The browser keeps the file locally and sends audio to each connected listener, so upload bandwidth grows with the audience. Listening requires a working peer connection and may require a tap to enable browser audio. Leaving voice chat stops microphone capture while the radio continues. Retuning, stopping the loop or leaving the room ends sharing.
 
 Add book offers automatic sizing plus Pocket, Standard, Large and Wide. Each edition fits one slot. Automatic sizing uses a landscape format for wide cover art.

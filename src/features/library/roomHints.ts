@@ -28,6 +28,7 @@ export class RoomHints {
     pick: (book: BookPlacement) => void,
     hidden: boolean,
   ) {
+    const { clientWidth: width, clientHeight: height } = this.host;
     const placed: THREE.Vector3[] = [];
     const pose = controls.pose;
     const add = (kind: keyof typeof icons, point: THREE.Vector3, label: string, act: () => void) => {
@@ -36,7 +37,7 @@ export class RoomHints {
       if (
         placed.some(
           (p) =>
-            Math.hypot((p.x - point.x) * this.host.clientWidth, (p.y - point.y) * this.host.clientHeight) <
+            Math.hypot((p.x - point.x) * width, (p.y - point.y) * height) <
             96,
         )
       )
@@ -54,11 +55,12 @@ export class RoomHints {
         btn.dataset.kind = kind;
         btn.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${icons[kind]}"/></svg>`;
       }
-      btn.hidden = false;
-      btn.style.left = (point.x + 1) * 50 + "%";
-      btn.style.top = (1 - point.y) * 50 + "%";
-      btn.setAttribute("aria-label", label);
-      btn.title = label;
+      if (btn.hidden) btn.hidden = false;
+      btn.style.transform = `translate3d(${(point.x+1)*width/2}px,${(1-point.y)*height/2}px,0) translate(-50%,-50%)`;
+      if (btn.title !== label) {
+        btn.setAttribute("aria-label", label);
+        btn.title = label;
+      }
       btn.onclick = act;
     };
     if (!hidden && walking && pose && pose.seat === undefined && !controls.climbing) {
@@ -125,7 +127,7 @@ export class RoomHints {
       point.y = Math.max(...books.map((p) => p.center[1] + p.height / 2)) + 0.033;
       add("book", point, "Pick up " + middle.card.title, () => pick(middle));
     }
-    for (let i = placed.length; i < this.buttons.length; i++) this.buttons[i]!.hidden = true;
+    for (let i = placed.length; i < this.buttons.length; i++) if (!this.buttons[i]!.hidden) this.buttons[i]!.hidden = true;
   }
 
   dispose() {
