@@ -1,3 +1,4 @@
+import { finishLabelGesture } from "./labelGesture";
 import type { MarkHandlers } from "./PageMarks";
 import { cachedHighlightRange, type PagePoint } from "./textHighlights";
 import { finishDot, inkContact, inkTap } from "./inkContact";
@@ -391,7 +392,8 @@ export class FolioBookView {
 
   private pointerState: {
     pointerId: number;
-    mode: "turn-pending" | "turn-drag" | "pan" | "tilt" | "ink" | "erase";
+    mode: "turn-pending" | "turn-drag" | "pan" | "tilt" | "ink" | "erase" | "text";
+    labelStart?: PagePoint;
     startX: number;
     startY: number;
     lastX: number;
@@ -448,7 +450,7 @@ export class FolioBookView {
     this.onPageChange = opts.onPageChange;
     this.onZoomChange = opts.onZoomChange;
     this.onTiltChange = opts.onTiltChange;
-    this.marks = { onInkTap: opts.onInkTap, onHighlight: opts.onHighlight };
+    this.marks = { onInkTap: opts.onInkTap, onMoveLabel: opts.onMoveLabel, onHighlight: opts.onHighlight };
     this.onCommitStroke = opts.onCommitStroke;
     this.onEraseStrokes = opts.onEraseStrokes;
     this.onRenderError = opts.onRenderError;
@@ -776,6 +778,7 @@ export class FolioBookView {
   setTool(tool: AnnotationTool, color: string, width?: number) {
     if (this.disposed) return;
     const settling = this.hover.target || this.hoveredFlagKey || this.pointerState;
+    if (tool !== "text" && this.pointerState?.mode === "text") this.pointerState = null;
     this.tool = tool;
     if (tool !== "read") {
       this.hover.target = 0;
@@ -786,7 +789,7 @@ export class FolioBookView {
     this.toolWidth = width;
     this.inkColor = color;
     this.renderer.domElement.style.cursor =
-      tool !== "read" ? "crosshair" : this.zoomed ? "grab" : "default";
+      tool === "text" ? "text" : tool !== "read" ? "crosshair" : this.zoomed ? "grab" : "default";
     if (settling) this.invalidate(2);
   }
 
@@ -1915,7 +1918,7 @@ export class FolioBookView {
     }
 
     if (this.tool !== "read") {
-      this.renderer.domElement.style.cursor = "crosshair";
+      this.renderer.domElement.style.cursor = this.tool === "text" ? "text" : "crosshair";
       return;
     }
 
@@ -2025,12 +2028,15 @@ export class FolioBookView {
       const hit = this.hitPage(e.clientX, e.clientY);
       if (hit) {
         e.preventDefault();
-        if (this.tool === "eraser") {
-          this.lastErasedId = null;
-          this.tryEraseAt(hit.page, hit.u, hit.v);
+        if (this.tool === "eraser" || this.tool === "text") {
+          if (this.tool === "eraser") {
+            this.lastErasedId = null;
+            this.tryEraseAt(hit.page, hit.u, hit.v);
+          }
           this.pointerState = {
             pointerId: e.pointerId,
-            mode: "erase",
+            mode: this.tool === "text" ? "text" : "erase",
+            labelStart: this.tool === "text" ? { page: hit.page, u: hit.u, v: hit.v } : undefined,
             startX: e.clientX,
             startY: e.clientY,
             lastX: e.clientX,
@@ -2159,6 +2165,14 @@ export class FolioBookView {
       this.renderer.domElement.releasePointerCapture(e.pointerId);
     } catch {
       // Ignore synthetic release failures.
+    }
+    if (st.mode === "text") {
+      const end = e.type === "pointerup" && this.hitPage(e.clientX, e.clientY);
+      if (end && st.labelStart) {
+        finishLabelGesture(this.marks, st.labelStart, end, this.d.Wp / this.d.Hp,
+          Math.hypot(st.startX - e.clientX, st.startY - e.clientY));
+      }
+      return;
     }
     if (st.mode === "ink") {
       const live = this.liveStroke;

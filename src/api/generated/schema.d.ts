@@ -2446,8 +2446,15 @@ export interface components {
             id: string;
             /** @enum {string} */
             tool: "pen" | "pencil" | "highlighter";
-            /** @description Editable handwriting for a pen or pencil. The first point anchors the note on the page. */
+            /** @description Editable text anchored at the first point. A pen or pencil renders handwriting unless a label style is supplied. */
             note?: string;
+            /** @description Typeset a pen note using two identical anchor points. Width is the font size as a fraction of the longer page edge (0.015, 0.022, 0.03 or 0.04). Minimum opacity is 0.1. */
+            label?: {
+                /** @enum {string} */
+                font: "sans" | "serif" | "mono";
+                /** @enum {string} */
+                align: "left" | "center" | "right";
+            };
             /** @description Shared ID for highlighter lines belonging to the same text selection, including across pages. */
             group?: string;
             color: string;

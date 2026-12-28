@@ -26,3 +26,9 @@
     max-height: max(44px, calc(100% - 13rem));
   }
 }
+
+/* The board is light even when the surrounding reader uses dark paper. */
+.private-canvas .excalidraw ::selection {
+  color: #10233d;
+  background-color: #b7d7ff;
+}

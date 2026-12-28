@@ -32,6 +32,11 @@
     view = new FolioBookView({
       onHighlight: selection => { marks = selection; view.setAnnotations(selection); },
       onInkTap: (spot, aspect, stroke) => {
+        if (stroke?.label) {
+          result.labelPage = spot.page;
+          view.setAnnotations({ [spot.page]: [{ ...stroke, note: "Reading" }] });
+          return true;
+        }
         if (stroke?.tool !== "pencil") return false;
         result.notePage = spot.page;
         return true;
@@ -73,6 +78,10 @@
     const dispatch = (type, coords) => view.renderer.domElement.dispatchEvent(
       new PointerEvent(type, { pointerId: 2, pointerType: "mouse", button: 0, ...coords }));
     const left = point(2), right = point(3);
+    view.setTool("text", "#1e293b");
+    dispatch("pointerdown", right);
+    dispatch("pointerup", right);
+    await frame();
     view.setTool("pencil", "#15803d");
     dispatch("pointerdown", left);
     dispatch("pointerup", left);

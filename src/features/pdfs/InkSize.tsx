@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { RotateCcw } from "lucide-react";
 import { TOOL_DEFAULTS, type AnnotationTool } from "./annotations";
 
-type Tool = Exclude<AnnotationTool, "read">;
+type Tool = Exclude<AnnotationTool, "read" | "text">;
 // One unit is 1/1000 of the longer page edge, regardless of zoom or raster DPI.
 const defaults = {
   pen: TOOL_DEFAULTS.pen.width * 1000,

@@ -455,6 +455,44 @@ func TestAnnotationsValidationAndHandlers(t *testing.T) {
 		}
 	}
 
+	t.Run("private text labels", func(t *testing.T) {
+		labelInput := func() PutAnnotationsInput {
+			in := validInput()
+			in.Partial = true
+			in.Pages["2"][0] = AnnotationStroke{
+				ID: "label", Tool: "pen", Color: "#234567", Note: "أهلا\n世界",
+				Label: &AnnotationLabel{Font: "serif", Align: "right"},
+				Width: 0.022, Opacity: 0.1, Points: [][2]float64{{0.2, 0.8}, {0.2, 0.8}},
+			}
+			return in
+		}
+		in := labelInput()
+		out, err := in.validate(10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, want := out.Pages["2"][0], in.Pages["2"][0]
+		if got.Label == nil || *got.Label != *want.Label || got.Note != want.Note || got.Width != want.Width || got.Opacity != want.Opacity {
+			t.Fatalf("lost label metadata: %+v", got)
+		}
+
+		for name, mutate := range map[string]func(*AnnotationStroke){
+			"missing text":      func(s *AnnotationStroke) { s.Note = "" },
+			"wrong tool":        func(s *AnnotationStroke) { s.Tool = "pencil" },
+			"unknown font":      func(s *AnnotationStroke) { s.Label.Font = "custom" },
+			"missing alignment": func(s *AnnotationStroke) { s.Label.Align = "" },
+			"unsupported size":  func(s *AnnotationStroke) { s.Width = 0.027 },
+			"low opacity":       func(s *AnnotationStroke) { s.Opacity = 0.09 },
+			"unequal anchors":   func(s *AnnotationStroke) { s.Points[1][0] = 0.4 },
+		} {
+			in := labelInput()
+			mutate(&in.Pages["2"][0])
+			if _, err := in.validate(10); err == nil {
+				t.Errorf("accepted label with %s", name)
+			}
+		}
+	})
+
 	t.Run("dense handwriting has actionable limits", func(t *testing.T) {
 		in := validInput()
 		in.Pages["2"] = make([]AnnotationStroke, MaxStrokesPerPage+1)

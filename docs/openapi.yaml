@@ -6301,7 +6301,22 @@ components:
           type: string
           minLength: 1
           maxLength: 256
-          description: Editable handwriting for a pen or pencil. The first point anchors the note on the page.
+          description: Editable text anchored at the first point. A pen or pencil renders handwriting unless a label style is supplied.
+        label:
+          type: object
+          additionalProperties: false
+          required: [font, align]
+          description: >-
+            Typeset a pen note using two identical anchor points. Width is the font
+            size as a fraction of the longer page edge (0.015, 0.022, 0.03 or 0.04).
+            Minimum opacity is 0.1.
+          properties:
+            font:
+              type: string
+              enum: [sans, serif, mono]
+            align:
+              type: string
+              enum: [left, center, right]
         group:
           type: string
           minLength: 1

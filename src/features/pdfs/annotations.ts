@@ -1,7 +1,8 @@
+import { drawLabel, labelLayout } from "./textLabel";
 import { write } from "./folio/hand.js";
 import type { PDFAnnotationBookmark, PDFAnnotationStroke } from "./api";
 
-export type AnnotationTool = "read" | "pen" | "pencil" | "highlighter" | "eraser";
+export type AnnotationTool = "read" | "text" | "pen" | "pencil" | "highlighter" | "eraser";
 export type DrawingTool = "pen" | "pencil" | "highlighter";
 
 export interface AnnotationDocumentState {
@@ -60,20 +61,7 @@ export function eraseStrokesFromPages(
   return next;
 }
 
-export const TOOL_DEFAULTS: Record<DrawingTool, { color: string; width: number; opacity: number }> = {
-  pen: { color: "#1d4ed8", width: 0.0035, opacity: 0.95 },
-  pencil: { color: "#334155", width: 0.0028, opacity: 0.68 },
-  highlighter: { color: "#fde047", width: 0.028, opacity: 0.36 },
-};
-
-export const INK_COLORS = [
-  { label: "Blue", value: "#1d4ed8" },
-  { label: "Ink", value: "#1e293b" },
-  { label: "Crimson", value: "#dc2626" },
-  { label: "Forest", value: "#15803d" },
-  { label: "Yellow", value: "#fde047" },
-  { label: "Mint", value: "#86efac" },
-] as const;
+export { TOOL_DEFAULTS, INK_COLORS } from "./inkPalette";
 
 export function createEmptyAnnotationState(): AnnotationDocumentState {
   return { bookmarks: [], pages: {} };
@@ -214,6 +202,12 @@ export function hitTestStroke(
   for (let i = strokes.length - 1; i >= 0; i -= 1) {
     const stroke = strokes[i]!;
     if (excluded?.has(stroke.id)) continue;
+    if (stroke.label) {
+      const box = labelLayout(stroke, aspect);
+      if (x >= box.x - radius && x <= box.x + box.width + radius &&
+          y >= box.y - radius && y <= box.y + box.height + radius) return stroke.id;
+      continue;
+    }
     const threshold = radius + stroke.width / 2;
     for (const pts of strokePaths(stroke, aspect)) {
       for (let j = 1; j < pts.length; j += 1) {
@@ -272,6 +266,10 @@ export function renderStrokesOnCanvas(
 
   for (const stroke of strokes) {
     if (!stroke.points.length) continue;
+    if (stroke.label) {
+      drawLabel(ctx, stroke, labelLayout(stroke, width / height), scaleRef);
+      continue;
+    }
     ctx.save();
     ctx.lineCap = stroke.tool === "highlighter" ? (stroke.group ? "butt" : "square") : "round";
     ctx.lineJoin = "round";
