@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.0
+
+- Tap with the pen or pencil to type an editable handwritten note. Drag to draw as before.
+- Highlight selectable PDF text across facing pages, then copy, recolor or remove the selection. Scans still support freehand highlights.
+- Read with sharper 3D zoom, dark paper and reversible page turns. Keep page navigation in sync when a small wheel gesture crosses the zoom threshold.
+
+Release the API with the reader so that saved annotations retain note and highlight group data. No database migration is required.
+
 ## 0.12.0
 
 - Choose a space from the home catalog before loading the 3D room. Cards show books, members, role and the most recently visited space on this device.
