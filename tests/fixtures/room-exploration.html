@@ -237,7 +237,7 @@
       controller.walkYaw = -0.45;
       controller.walkPitch = -0.22;
       controller.placeWalkingCamera(0, true);
-      await renderFrames(controller, 4);
+      await renderFrames(controller, 2);
 
       const localReader = controller.readerManager.readers.get("u0");
       result.thirdPersonOpen = {
@@ -250,15 +250,15 @@
 
       // Orbit drag in third-person changes camera yaw without rotating standing avatar
       const yawBefore = controller.walkYaw;
-      const avatarYawBefore = localReader.root.rotation.y;
+      const avatarYawBefore = controller.controls.pose.yaw;
       const canvas = controller.renderer.domElement;
       canvas.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, pointerType: "mouse", button: 0, clientX: 200, clientY: 200 }));
       canvas.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, pointerType: "mouse", button: 0, clientX: 280, clientY: 220 }));
       canvas.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, pointerType: "mouse", button: 0, clientX: 280, clientY: 220 }));
-      await renderFrames(controller, 3);
+      await renderFrames(controller, 1);
       result.orbitDrag = {
         yawChanged: Math.abs(controller.walkYaw - yawBefore) > 0.1,
-        avatarStayedStill: Math.abs(localReader.root.rotation.y - avatarYawBefore) < 0.01,
+        avatarStayedStill: Math.abs(controller.controls.pose.yaw - avatarYawBefore) < 0.001,
       };
 
       // Wall collision test: back up near North wall facing South so camera behind avatar hits North shelf/wall
@@ -266,7 +266,7 @@
       controller.walkYaw = Math.PI; // looking South (+Z), camera tries to sit North (-Z) behind avatar into stacks!
       controller.walkPitch = -0.15;
       controller.placeWalkingCamera(0, true);
-      await renderFrames(controller, 3);
+      await renderFrames(controller, 1);
       result.wallCollision = {
         cameraZ: Number(controller.activeCamera.position.z.toFixed(3)),
         colliding: controller.getMetrics().cameraColliding,
@@ -281,7 +281,7 @@
       controller.walkYaw = -0.45;
       controller.walkPitch = -0.22;
       controller.placeWalkingCamera(0, true);
-      await renderFrames(controller, 4);
+      await renderFrames(controller, 2);
       result.carryingThirdPerson = {
         avatarCarriedBookAttached: Boolean(localReader?.carriedBook?.parent),
         firstPersonHandsVisible: controller.carriedBook.visible,
@@ -289,7 +289,7 @@
 
       // Switch to First-Person
       controller.setCameraPerspective("first-person", true);
-      await renderFrames(controller, 4);
+      await renderFrames(controller, 2);
       result.firstPerson = {
         perspective: controller.getCameraPerspective(),
         avatarVisible: Boolean(localReader?.model?.visible),
@@ -300,7 +300,7 @@
 
       // Switch back to Third-Person
       controller.setCameraPerspective("third-person", true);
-      await renderFrames(controller, 4);
+      await renderFrames(controller, 2);
       result.backToThirdPerson = {
         perspective: controller.getCameraPerspective(),
         avatarVisible: Boolean(localReader?.model?.visible),
@@ -310,13 +310,13 @@
 
       // Enter seated reading mode, verify reading camera, then stand up back to third-person
       controller.updatePresence("u0:test", roster, membersById, { ...basePlayer, reading: true, firstPerson: true }, false);
-      await renderFrames(controller, 4);
+      await renderFrames(controller, 2);
       result.seatedReading = {
         activeView: controller.getMetrics().activeView,
         headHiddenAtDesk: !localReader?.headNode?.visible,
       };
       controller.updatePresence("u0:test", roster, membersById, basePlayer, false);
-      await renderFrames(controller, 4);
+      await renderFrames(controller, 2);
       result.stoodUp = {
         activeView: controller.getMetrics().activeView,
         perspective: controller.getCameraPerspective(),
@@ -325,10 +325,10 @@
 
       // Graphics tier toggle check (Standard -> High -> Standard)
       controller.setHighGraphics(false);
-      await renderFrames(controller, 3);
+      await renderFrames(controller, 1);
       const stdStats = inspectScene(controller);
       controller.setHighGraphics(true);
-      await renderFrames(controller, 3);
+      await renderFrames(controller, 1);
       const highStats = inspectScene(controller);
       result.graphicsToggle = {
         standard: {

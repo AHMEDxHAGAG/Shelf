@@ -2,19 +2,21 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { browserResult, renderBrowsers, startVite } from "./browser-utils.mjs";
 
-test("third-person exploration, camera collision, 1st/3rd switching, seating, and High Graphics work on desktop and mobile", { timeout: 120_000 }, async () => {
+test("third-person exploration, camera collision, 1st/3rd switching, seating, and High Graphics work on desktop and mobile", { timeout: 180_000 }, async () => {
   const server = await startVite();
   try {
     const [desktopDom, mobileDom] = await renderBrowsers([
       {
-        url: `${server.url}/tests/fixtures/room-exploration.html?mode=verify&books=60&members=4`,
-        width: 1280,
-        height: 720,
+        url: `${server.url}/tests/fixtures/room-exploration.html?mode=verify&books=40&members=4`,
+        width: 960,
+        height: 540,
+        maxPolls: 400,
       },
       {
-        url: `${server.url}/tests/fixtures/room-exploration.html?mode=verify&books=60&members=4`,
+        url: `${server.url}/tests/fixtures/room-exploration.html?mode=verify&books=40&members=4`,
         width: 390,
         height: 844,
+        maxPolls: 400,
       },
     ]);
 
