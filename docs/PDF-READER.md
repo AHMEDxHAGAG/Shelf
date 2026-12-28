@@ -12,6 +12,9 @@ Tracks [Shelf issue #54](https://github.com/AHMEDxHAGAG/Shelf/issues/54).
 
 ## Handwriting and private notes
 
+- Select **Text** (shortcut **8**) and tap a page in either view to add a private label of up to 256 characters. Choose a color, font, size, alignment and opacity. Press Ctrl or Cmd + Enter to save. Tap an existing label with **Text** or **Hand** to edit or remove it. Drag it with **Text** to move it on its page.
+- Labels use the optional `label` style on a saved note. The annotated PDF preserves the appearance of each label as a transparent image. Labels remain editable in Shelf.
+
 - With **Pen** or **Pencil**, tap the page to type up to 256 characters. The preview shows the writing on the sheet. Choose **Save note**, press Ctrl/Command+Enter or tap outside the editor to commit. Escape cancels. Tap the writing with either tool to edit or remove it. Dragging writes freehand. Stylus taps still make dots. Scripts outside the hand-drawn Latin and Greek alphabet use the device's fonts, so letter shapes may vary.
 - Choose **Highlighter** and tap a word or drag across text. A selection can span both visible pages in 3D. With **Hand** or **Highlighter**, tap the mark to copy selectable text, recolor it or remove it. A grouped edit has one undo step. Scans and pages whose text layer is unavailable still support freehand marks. The PDF text layer determines what can be copied.
 - **Hand** puts drawing tools away. **Book settings → Dark paper** changes the display in both views and dims the 3D desk. Saved ink and exported colors stay unchanged.

@@ -1,3 +1,4 @@
+import { drawLabel, labelLayout } from "./textLabel";
 import { fetchPrivatePdfRange } from "@/api/client";
 import { strokePaths } from "./annotations";
 import type { EditionPDF, PDFAnnotationStroke } from "./api";
@@ -122,7 +123,7 @@ export async function buildAnnotatedPdfBytes(
   if (signal?.aborted) {
     throw new DOMException("Export cancelled", "AbortError");
   }
-  const { PDFDocument, LineCapStyle, LineJoinStyle, BlendMode, pushGraphicsState, popGraphicsState, setLineJoin, rgb } = await import("pdf-lib");
+  const { PDFDocument, degrees, LineCapStyle, LineJoinStyle, BlendMode, pushGraphicsState, popGraphicsState, setLineJoin, rgb } = await import("pdf-lib");
   if (signal?.aborted) {
     throw new DOMException("Export cancelled", "AbortError");
   }
@@ -158,6 +159,34 @@ export async function buildAnnotatedPdfBytes(
       if (stroke.points.length < 2) continue;
       const { r, g, b } = parseHexRgb(stroke.color);
       let scaleRef = Math.max(sheetWidth, sheetHeight);
+      if (stroke.label) {
+        // Embed only the transparent label crop to preserve browser font
+        // shaping and non-Latin text without rasterizing the PDF page.
+        const sheet = labelLayout(stroke, aspect);
+        let edge = scaleRef;
+        let rect = {
+          ...sheet,
+          x: sheet.x - (sheetWidth - width) / (2 * edge),
+          y: sheet.y - (sheetHeight - height) / (2 * edge),
+        };
+        if (rect.x < 0 || rect.y < 0 || (rect.x + rect.width) * edge > width || (rect.y + rect.height) * edge > height) {
+          // Reflow a label in the sheet padding onto the nearest page edge.
+          const anchor = toPage(stroke.points[0]!);
+          rect = labelLayout({ ...stroke, points: [anchor, anchor] }, width / height);
+          edge = Math.max(width, height);
+        }
+        const canvas = document.createElement("canvas");
+        const scale = Math.min(64 / rect.size, 2048 / Math.max(rect.width, rect.height));
+        canvas.width = Math.ceil(rect.width * scale);
+        canvas.height = Math.ceil(rect.height * scale);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("Cannot render the PDF text label.");
+        drawLabel(ctx, stroke, { ...rect, x: 0, y: 0 }, scale);
+        const png = await pdfDoc.embedPng(canvas.toDataURL("image/png"));
+        const origin = mapNormalizedToPdfPoint(rect.x * edge / width, (rect.y + rect.height) * edge / height, box, rotation);
+        pdfPage.drawImage(png, { ...origin, width: rect.width * edge, height: rect.height * edge, rotate: degrees(rotation) });
+        continue;
+      }
       let paths = strokePaths(stroke, aspect);
       if (sx !== 1 || sy !== 1) {
         paths = paths.map(path => path.map(toPage));

@@ -1,3 +1,4 @@
+import { finishLabelGesture } from "./labelGesture";
 import { useFlatNavigation } from "./useFlatNavigation";
 import type { FolioPaperMood } from "./FolioBookView";
 import type { MarkHandlers } from "./PageMarks";
@@ -32,9 +33,9 @@ interface Props extends MarkHandlers {
   onError(message: string | null): void;
 }
 
-type Gesture = { contact?: ReturnType<typeof inkContact>; pointer: number; stroke?: PDFAnnotationStroke; erased: Set<string> };
+type Gesture = { labelStart?: { x: number; y: number }; contact?: ReturnType<typeof inkContact>; pointer: number; stroke?: PDFAnnotationStroke; erased: Set<string> };
 
-export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, direction, mood, bookmarked, onZoom, onStep, strokes, tool, color, toolWidth, onCommitStroke, onEraseStrokes, onError, onInkTap, onHighlight }: Props) {
+export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, direction, mood, bookmarked, onZoom, onStep, strokes, tool, color, toolWidth, onCommitStroke, onEraseStrokes, onError, onInkTap, onMoveLabel, onHighlight }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const paper = useRef<HTMLDivElement>(null);
   const ink = useRef<HTMLCanvasElement>(null);
@@ -209,7 +210,7 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
 
   function sample(e: PointerEvent<HTMLCanvasElement>) {
     const active = gesture.current;
-    if (!active || active.pointer !== e.pointerId) return;
+    if (!active || active.labelStart || active.pointer !== e.pointerId) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const samples = e.type === "pointermove" ? e.nativeEvent.getCoalescedEvents?.() : undefined;
     if (samples?.length) {
@@ -247,6 +248,10 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
     if (tool === "read" || gesture.current || e.button !== 0) return;
     e.preventDefault();
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* Contact already ended. */ }
+    if (tool === "text") {
+      gesture.current = { pointer: e.pointerId, erased: new Set(), labelStart: { x: e.clientX, y: e.clientY } };
+      return;
+    }
     bounds.current = { left: 1, top: 1, right: 0, bottom: 0 };
     gesture.current = { pointer: e.pointerId, erased: new Set(),
       stroke: tool === "eraser" ? undefined : { ...TOOL_DEFAULTS[tool], width: toolWidth, color, tool, id: generateStrokeId(), points: [] } };
@@ -263,6 +268,20 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
     cancelAnimationFrame(pendingPaint.current);
     pendingPaint.current = 0;
     gesture.current = null;
+    if (active.labelStart) {
+      if (e.type !== "pointerup") return;
+      const { x, y } = active.labelStart;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const point = (px: number, py: number) => ({
+        page, u: (px - rect.left) / rect.width, v: (py - rect.top) / rect.height,
+      });
+      const end = point(e.clientX, e.clientY);
+      if (end.u >= 0 && end.u <= 1 && end.v >= 0 && end.v <= 1) {
+        finishLabelGesture({ onInkTap, onMoveLabel }, point(x, y), end, rect.width / rect.height,
+          Math.hypot(x - e.clientX, y - e.clientY));
+      }
+      return;
+    }
     if (e.type === "pointerup") {
       const { stroke, erased } = active;
       if (stroke?.points.length) {
@@ -301,7 +320,7 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
           {raster && <canvas ref={preview} width={raster.width} height={raster.height}
             className={`pointer-events-none absolute inset-0 z-10 h-full w-full ${inkBlend}`} />}
           {raster && <canvas ref={ink} width={raster.width} height={raster.height} aria-label={`PDF page ${page}`}
-            className={`absolute inset-0 h-full w-full ${inkBlend} ${tool === "read" ? "" : "touch-none cursor-crosshair"}`}
+            className={`absolute inset-0 h-full w-full ${inkBlend} ${tool === "read" ? "" : tool === "text" ? "touch-none cursor-text" : "touch-none cursor-crosshair"}`}
             onContextMenu={e => { if (tool !== "read") e.preventDefault(); }} onPointerDown={begin} onPointerMove={sample} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish} />}
         </div>
       </div>

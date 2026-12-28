@@ -32,6 +32,7 @@ import {
   Redo2,
   Search,
   SlidersHorizontal,
+  Type,
   Undo2,
   X,
 } from "lucide-react";
@@ -293,7 +294,7 @@ export default function PrivatePdfReaderModal({
   // Personal annotations, highlights & bookmarks
   const [tool, setTool] = useState<AnnotationTool>("read");
   const { sizes, resize } = useInkSizes();
-  const toolWidth = tool === "read" ? 0 : sizes[tool] / 1000;
+  const toolWidth = tool === "read" || tool === "text" ? 0 : sizes[tool] / 1000;
   const [inkColor, setInkColor] = useState<string>(TOOL_DEFAULTS.pen.color);
   const [annHistory, setAnnHistory] = useState<AnnotationHistory>(() => createAnnotationHistory());
   const [annPersist, setAnnPersist] = useState<AnnotationPersistenceState>({
@@ -875,7 +876,10 @@ export default function PrivatePdfReaderModal({
       }
       if (bookMenuOpen || moreOpen) return;
       if (isEditableTarget(event.target)) return;
-      if (event.key === "ArrowRight" || event.key === "PageDown") {
+      if (event.key === "8" && canEditAnnotations && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        selectTool("text");
+      } else if (event.key === "ArrowRight" || event.key === "PageDown") {
         event.preventDefault();
         navigate(2 * (event.key === "PageDown" ? 1 : readingSign(appearance.readingDirection)));
       } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
@@ -895,7 +899,7 @@ export default function PrivatePdfReaderModal({
     };
     window.addEventListener("keydown", onWindowKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", onWindowKeyDown, { capture: true });
-  }, [numPages, navigate, jumpToPage, bookMenuOpen, moreOpen, panel, tool, appearance.readingDirection]);
+  }, [canEditAnnotations, numPages, navigate, jumpToPage, bookMenuOpen, moreOpen, panel, tool, appearance.readingDirection]);
 
   const handleDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Tab" || !dialogRef.current) return;
@@ -1715,7 +1719,7 @@ export default function PrivatePdfReaderModal({
           {marks.editor}
           {tool !== "read" && tool !== "eraser" && !loading && hintVisible && (
             <div className={`reader-hint pointer-events-none absolute top-3 left-1/2 max-w-[95%] -translate-x-1/2 rounded-full px-3 py-1 text-center text-[11px] ${chrome.hint}`}>
-              {tool === "highlighter" ? "Drag over text · Tap a highlight to edit" : "Tap to type a note · Drag to write"}
+              {tool === "text" ? "Tap to add or edit text · Drag a label to move" : tool === "highlighter" ? "Drag over text · Tap a highlight to edit" : "Tap to type a note · Drag to write"}
             </div>
           )}
 
@@ -1732,6 +1736,7 @@ export default function PrivatePdfReaderModal({
                   ["pen", Pen, "Pen tool"],
                   ["pencil", Pencil, "Pencil tool"],
                   ["highlighter", Highlighter, "Highlighter tool"],
+                  ["text", Type, "Text tool"],
                   ["eraser", Eraser, "Eraser tool"],
                 ] as const
               ).map(([id, Icon, label]) => (
@@ -1742,7 +1747,8 @@ export default function PrivatePdfReaderModal({
                   onClick={() => selectTool(tool === id ? "read" : id)}
                   aria-label={label}
                   aria-pressed={tool === id}
-                  title={label}
+                  aria-keyshortcuts={id === "text" ? "8" : undefined}
+                  title={id === "text" ? "Text tool (8)" : label}
                   className={`rounded-full p-1.5 text-xs transition disabled:opacity-35 ${
                     tool === id ? chrome.btnAccent : chrome.btnIdle
                   }`}
@@ -1751,7 +1757,7 @@ export default function PrivatePdfReaderModal({
                 </button>
               ))}
 
-              {tool !== "read" && <InkSize key={tool} tool={tool} value={sizes[tool]} color={inkColor}
+              {tool !== "read" && tool !== "text" && <InkSize key={tool} tool={tool} value={sizes[tool]} color={inkColor}
                 onChange={size => resize(tool, size)} />}
 
               {tool === "pen" || tool === "pencil" || tool === "highlighter" ? (
@@ -1775,28 +1781,30 @@ export default function PrivatePdfReaderModal({
                 </>
               ) : null}
 
-              <span className={`mx-0.5 h-4 w-px ${chrome.divider}`} aria-hidden="true" />
+              <div className="flex items-center gap-1">
+                <span className={`mx-0.5 h-4 w-px ${chrome.divider}`} aria-hidden="true" />
 
-              <button
-                type="button"
-                onClick={handleUndo}
-                disabled={!canEditAnnotations || annHistory.past.length === 0}
-                aria-label="Undo annotation"
-                title="Undo"
-                className={`rounded-full p-1.5 transition disabled:opacity-35 ${chrome.btnIdle}`}
-              >
-                <Undo2 className="h-4 w-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={handleRedo}
-                disabled={!canEditAnnotations || annHistory.future.length === 0}
-                aria-label="Redo annotation"
-                title="Redo"
-                className={`rounded-full p-1.5 transition disabled:opacity-35 ${chrome.btnIdle}`}
-              >
-                <Redo2 className="h-4 w-4" aria-hidden="true" />
-              </button>
+                <button
+                  type="button"
+                  onClick={handleUndo}
+                  disabled={!canEditAnnotations || annHistory.past.length === 0}
+                  aria-label="Undo annotation"
+                  title="Undo"
+                  className={`rounded-full p-1.5 transition disabled:opacity-35 ${chrome.btnIdle}`}
+                >
+                  <Undo2 className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRedo}
+                  disabled={!canEditAnnotations || annHistory.future.length === 0}
+                  aria-label="Redo annotation"
+                  title="Redo"
+                  className={`rounded-full p-1.5 transition disabled:opacity-35 ${chrome.btnIdle}`}
+                >
+                  <Redo2 className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
             </div>
           ) : null}
 
