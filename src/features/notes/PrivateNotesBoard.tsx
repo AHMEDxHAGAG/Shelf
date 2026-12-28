@@ -27,6 +27,19 @@ export function PrivateNotesBoard({ onClose, bookTitle, ...props }: PrivateNotes
       className="absolute inset-y-0 right-0 z-[100] flex w-full flex-col border-l border-black/15 bg-[#faf8f4] text-[#352f28] shadow-2xl md:w-[min(54%,56rem)]"
       onKeyDown={(event) => {
         event.stopPropagation();
+        // On phones the sheet covers the page. On larger screens readers can
+        // still tab between the book and their notes side by side.
+        if (event.key === "Tab" && !event.defaultPrevented && window.matchMedia?.("(max-width: 767px)").matches) {
+          const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+            "button, a[href], input, select, textarea, [tabindex], [contenteditable=true]",
+          )).filter(el => el.tabIndex >= 0 && !el.matches(":disabled") && el.getClientRects().length &&
+            !el.closest('[inert], [aria-hidden="true"]') && getComputedStyle(el).visibility !== "hidden");
+          const edge = event.shiftKey ? controls[0] : controls.at(-1);
+          if (document.activeElement === edge || !controls.includes(document.activeElement as HTMLElement)) {
+            event.preventDefault();
+            (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
+          }
+        }
         if (
           event.key === "Escape" &&
           !event.defaultPrevented &&
@@ -44,7 +57,7 @@ export function PrivateNotesBoard({ onClose, bookTitle, ...props }: PrivateNotes
         <button
           ref={close}
           type="button"
-          className="grid size-10 shrink-0 place-items-center rounded-lg hover:bg-black/5"
+          className="grid size-11 shrink-0 place-items-center rounded-lg hover:bg-black/5"
           onClick={onClose}
           aria-label="Close private notes"
         >

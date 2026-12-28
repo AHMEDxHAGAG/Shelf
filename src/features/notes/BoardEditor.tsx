@@ -3,6 +3,7 @@ import { CaptureUpdateAction, Excalidraw } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import "@excalidraw/excalidraw/index.css";
+import "./notes.css";
 import { Highlighter, PenLine, Scan } from "lucide-react";
 import { ApiError, isCurrentSubject } from "@/api/client";
 import { draftSlot, lostAccess } from "../pdfs/readerDrafts";
@@ -219,7 +220,7 @@ export default function BoardEditor({ spaceId, subject, bookId }: BoardProps) {
     app.setActiveTool({ type: "freedraw", locked: true });
   };
   const button =
-    "flex min-h-10 items-center justify-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-black/5";
+    "flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-black/5";
   if (!initial || status === "Access lost")
     return (
       <div className="m-auto text-center text-sm">
@@ -234,7 +235,7 @@ export default function BoardEditor({ spaceId, subject, bookId }: BoardProps) {
   return (
     <>
       <div
-        className="relative min-h-0 flex-1 overflow-hidden"
+        className="private-canvas relative min-h-0 flex-1 overflow-hidden"
         onDropCapture={(event) => {
           if (!event.dataTransfer.files.length) return;
           event.stopPropagation();
@@ -306,7 +307,7 @@ export default function BoardEditor({ spaceId, subject, bookId }: BoardProps) {
           </div>
         </div>
       ) : (
-        <footer className="flex flex-wrap items-center gap-1 border-t border-black/10 px-2 py-1 text-xs">
+        <footer className="flex flex-wrap items-center gap-1 border-t border-black/10 px-2 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] text-xs">
           <button type="button" className={button} onClick={() => pen(false)}>
             <PenLine size={15} />
             Pen

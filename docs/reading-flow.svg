@@ -1,0 +1,200 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1110" viewBox="0 0 1440 1110" role="img" aria-labelledby="heading">
+<title id="heading">Shelf reading flow and design tokens</title>
+<rect x="0" y="0" width="1440" height="1110" rx="0" fill="#302a23"/>
+<text x="52" y="78" fill="#f1ece2" font-family="Newsreader, Georgia, serif" font-size="46">Shelf   /   Reading together</text>
+<text x="1158" y="74" fill="#d7af78" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="16">DESIGN REVIEW     01</text>
+<g id="Catalog" transform="translate(52 130)">
+  <rect x="0" y="0" width="712" height="405" rx="18" fill="#171512"/>
+  <text x="26" y="40" fill="#d7af78" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="14">01     SPACE CATALOG</text>
+  <text x="26" y="96" fill="#f1ece2" font-family="Newsreader, Georgia, serif" font-size="38">Your spaces</text>
+  <rect x="411" y="60" width="148" height="44" rx="9" fill="#39342d"/><text x="425" y="88" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">Join with invite</text>
+  <rect x="571" y="60" width="115" height="44" rx="9" fill="#82c4a0"/><text x="585" y="88" fill="#171512" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">New space</text>
+  <rect x="26" y="126" width="660" height="76" rx="12" fill="#211e1a"/>
+  <text x="45" y="158" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="18">Study timer     00:18:40</text>
+  <text x="45" y="182" fill="#82c4a0" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="14">4-day streak  ·  5 / 12 books this year</text>
+  <rect x="381" y="142" width="82" height="44" rx="9" fill="#39342d"/><text x="395" y="170" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">Pause</text>
+  <rect x="473" y="142" width="80" height="44" rx="9" fill="#39342d"/><text x="487" y="170" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">Finish</text>
+  <text x="567" y="169" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">Leaderboard</text>
+  <g id="Space0" transform="translate(26 220)">
+  <rect x="0" y="0" width="324" height="162" rx="12" fill="#211e1a"/>
+  <rect x="15" y="40" width="13" height="44" rx="2" fill="#ac684e"/><rect x="15" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="29" y="9" width="13" height="75" rx="2" fill="#465858"/><rect x="29" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="43" y="16" width="13" height="68" rx="2" fill="#bd9859"/><rect x="43" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="57" y="12" width="13" height="72" rx="2" fill="#7d3c33"/><rect x="57" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="71" y="19" width="13" height="65" rx="2" fill="#777f64"/><rect x="71" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="85" y="26" width="13" height="58" rx="2" fill="#ac684e"/><rect x="85" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="99" y="22" width="13" height="62" rx="2" fill="#465858"/><rect x="99" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="113" y="29" width="13" height="55" rx="2" fill="#bd9859"/><rect x="113" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="127" y="36" width="13" height="48" rx="2" fill="#7d3c33"/><rect x="127" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="141" y="32" width="13" height="52" rx="2" fill="#777f64"/><rect x="141" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="155" y="39" width="13" height="45" rx="2" fill="#ac684e"/><rect x="155" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="169" y="8" width="13" height="76" rx="2" fill="#465858"/><rect x="169" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="183" y="4" width="13" height="80" rx="2" fill="#bd9859"/><rect x="183" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="197" y="11" width="13" height="73" rx="2" fill="#7d3c33"/><rect x="197" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="211" y="18" width="13" height="66" rx="2" fill="#777f64"/><rect x="211" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="225" y="14" width="13" height="70" rx="2" fill="#ac684e"/><rect x="225" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="239" y="21" width="13" height="63" rx="2" fill="#465858"/><rect x="239" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="253" y="28" width="13" height="56" rx="2" fill="#bd9859"/><rect x="253" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="267" y="24" width="13" height="60" rx="2" fill="#7d3c33"/><rect x="267" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="281" y="31" width="13" height="53" rx="2" fill="#777f64"/><rect x="281" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="295" y="38" width="13" height="46" rx="2" fill="#ac684e"/><rect x="295" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="0" y="84" width="324" height="5" rx="0" fill="#935e41"/>
+  <text x="17" y="120" fill="#f1ece2" font-family="Newsreader, Georgia, serif" font-size="25">Reading room</text>
+  <text x="17" y="145" fill="#b5ae9f" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="14">23 books    ·    Last visited</text>
+</g>
+  <g id="Space1" transform="translate(362 220)">
+  <rect x="0" y="0" width="324" height="162" rx="12" fill="#211e1a"/>
+  <rect x="15" y="40" width="13" height="44" rx="2" fill="#ac684e"/><rect x="15" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="29" y="9" width="13" height="75" rx="2" fill="#465858"/><rect x="29" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="43" y="16" width="13" height="68" rx="2" fill="#bd9859"/><rect x="43" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="57" y="12" width="13" height="72" rx="2" fill="#7d3c33"/><rect x="57" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="71" y="19" width="13" height="65" rx="2" fill="#777f64"/><rect x="71" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="85" y="26" width="13" height="58" rx="2" fill="#ac684e"/><rect x="85" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="99" y="22" width="13" height="62" rx="2" fill="#465858"/><rect x="99" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="113" y="29" width="13" height="55" rx="2" fill="#bd9859"/><rect x="113" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="127" y="36" width="13" height="48" rx="2" fill="#7d3c33"/><rect x="127" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="141" y="32" width="13" height="52" rx="2" fill="#777f64"/><rect x="141" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="155" y="39" width="13" height="45" rx="2" fill="#ac684e"/><rect x="155" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="169" y="8" width="13" height="76" rx="2" fill="#465858"/><rect x="169" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="183" y="4" width="13" height="80" rx="2" fill="#bd9859"/><rect x="183" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="197" y="11" width="13" height="73" rx="2" fill="#7d3c33"/><rect x="197" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="211" y="18" width="13" height="66" rx="2" fill="#777f64"/><rect x="211" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="225" y="14" width="13" height="70" rx="2" fill="#ac684e"/><rect x="225" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="239" y="21" width="13" height="63" rx="2" fill="#465858"/><rect x="239" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="253" y="28" width="13" height="56" rx="2" fill="#bd9859"/><rect x="253" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="267" y="24" width="13" height="60" rx="2" fill="#7d3c33"/><rect x="267" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="281" y="31" width="13" height="53" rx="2" fill="#777f64"/><rect x="281" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="295" y="38" width="13" height="46" rx="2" fill="#ac684e"/><rect x="295" y="71" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="0" y="84" width="324" height="5" rx="0" fill="#935e41"/>
+  <text x="17" y="120" fill="#f1ece2" font-family="Newsreader, Georgia, serif" font-size="25">Engineering</text>
+  <text x="17" y="145" fill="#b5ae9f" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="14">8 books    ·    4 members</text>
+</g>
+</g>
+<g id="Desk" transform="translate(786 130)">
+  <rect x="0" y="0" width="602" height="405" rx="18" fill="#171512"/>
+  <text x="26" y="40" fill="#d7af78" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="14">02     ROOM  /  SEATED</text>
+  <rect x="26" y="60" width="123" height="44" rx="9" fill="#39342d"/><text x="40" y="88" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">All spaces</text>
+  <rect x="162" y="60" width="132" height="44" rx="9" fill="#39342d"/><text x="176" y="88" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">Find a book</text>
+  <rect x="446" y="60" width="130" height="44" rx="9" fill="#39342d"/><text x="460" y="88" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">Study   18:40</text>
+  <rect x="26" y="121" width="550" height="258" rx="12" fill="#3b291d"/>
+  <rect x="43" y="164" width="13" height="44" rx="2" fill="#ac684e"/><rect x="43" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="57" y="133" width="13" height="75" rx="2" fill="#465858"/><rect x="57" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="71" y="140" width="13" height="68" rx="2" fill="#bd9859"/><rect x="71" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="85" y="136" width="13" height="72" rx="2" fill="#7d3c33"/><rect x="85" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="99" y="143" width="13" height="65" rx="2" fill="#777f64"/><rect x="99" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="113" y="150" width="13" height="58" rx="2" fill="#ac684e"/><rect x="113" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="127" y="146" width="13" height="62" rx="2" fill="#465858"/><rect x="127" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="141" y="153" width="13" height="55" rx="2" fill="#bd9859"/><rect x="141" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="155" y="160" width="13" height="48" rx="2" fill="#7d3c33"/><rect x="155" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="169" y="156" width="13" height="52" rx="2" fill="#777f64"/><rect x="169" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="183" y="163" width="13" height="45" rx="2" fill="#ac684e"/><rect x="183" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="197" y="132" width="13" height="76" rx="2" fill="#465858"/><rect x="197" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="211" y="128" width="13" height="80" rx="2" fill="#bd9859"/><rect x="211" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="225" y="135" width="13" height="73" rx="2" fill="#7d3c33"/><rect x="225" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="239" y="142" width="13" height="66" rx="2" fill="#777f64"/><rect x="239" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="253" y="138" width="13" height="70" rx="2" fill="#ac684e"/><rect x="253" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="267" y="145" width="13" height="63" rx="2" fill="#465858"/><rect x="267" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="281" y="152" width="13" height="56" rx="2" fill="#bd9859"/><rect x="281" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="295" y="148" width="13" height="60" rx="2" fill="#7d3c33"/><rect x="295" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="309" y="155" width="13" height="53" rx="2" fill="#777f64"/><rect x="309" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="323" y="162" width="13" height="46" rx="2" fill="#ac684e"/><rect x="323" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="337" y="158" width="13" height="50" rx="2" fill="#465858"/><rect x="337" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="351" y="127" width="13" height="81" rx="2" fill="#bd9859"/><rect x="351" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="365" y="134" width="13" height="74" rx="2" fill="#7d3c33"/><rect x="365" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="379" y="130" width="13" height="78" rx="2" fill="#777f64"/><rect x="379" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="393" y="137" width="13" height="71" rx="2" fill="#ac684e"/><rect x="393" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="407" y="144" width="13" height="64" rx="2" fill="#465858"/><rect x="407" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="421" y="140" width="13" height="68" rx="2" fill="#bd9859"/><rect x="421" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="435" y="147" width="13" height="61" rx="2" fill="#7d3c33"/><rect x="435" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="449" y="154" width="13" height="54" rx="2" fill="#777f64"/><rect x="449" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="463" y="150" width="13" height="58" rx="2" fill="#ac684e"/><rect x="463" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="477" y="157" width="13" height="51" rx="2" fill="#465858"/><rect x="477" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="491" y="164" width="13" height="44" rx="2" fill="#bd9859"/><rect x="491" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="505" y="160" width="13" height="48" rx="2" fill="#7d3c33"/><rect x="505" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="519" y="129" width="13" height="79" rx="2" fill="#777f64"/><rect x="519" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="533" y="136" width="13" height="72" rx="2" fill="#ac684e"/><rect x="533" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="547" y="132" width="13" height="76" rx="2" fill="#465858"/><rect x="547" y="195" width="13" height="2" rx="0" fill="#dcc494"/>
+  <rect x="27" y="208" width="548" height="5" rx="0" fill="#986443"/>
+  <rect x="63" y="156" width="476" height="195" rx="12" fill="#211e1a"/>
+  <text x="89" y="199" fill="#f1ece2" font-family="Newsreader, Georgia, serif" font-size="29">Select a book</text>
+  <text x="89" y="226" fill="#b5ae9f" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">Stay seated while you choose your next book.</text>
+  <rect x="89" y="252" width="47" height="69" rx="4" fill="#825341"/>
+  <text x="152" y="276" fill="#f1ece2" font-family="Newsreader, Georgia, serif" font-size="24">Frankenstein</text>
+  <text x="152" y="301" fill="#b5ae9f" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">Mary Shelley</text>
+  <rect x="408" y="263" width="104" height="44" rx="9" fill="#82c4a0"/><text x="422" y="291" fill="#171512" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">Read</text>
+</g>
+<g id="Split-reader" transform="translate(52 557)">
+  <rect x="0" y="0" width="824" height="387" rx="18" fill="#171512"/>
+  <text x="26" y="40" fill="#d7af78" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="14">03     TABLET  /  BOOK DETAIL AND PRIVATE NOTES</text>
+  <rect x="26" y="59" width="134" height="44" rx="9" fill="#39342d"/><text x="40" y="87" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">Switch book</text>
+  <rect x="173" y="59" width="131" height="44" rx="9" fill="#39342d"/><text x="187" y="87" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">Study   18:40</text>
+  <rect x="653" y="59" width="144" height="44" rx="9" fill="#39342d"/><text x="667" y="87" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">Close notes</text>
+  <rect x="26" y="119" width="360" height="244" rx="12" fill="#211e1a"/>
+  <rect x="47" y="144" width="94" height="138" rx="4" fill="#773936"/>
+  <rect x="54" y="144" width="2" height="138" rx="0" fill="#d7af78"/>
+  <text x="159" y="174" fill="#f1ece2" font-family="Newsreader, Georgia, serif" font-size="27">Frankenstein</text>
+  <text x="159" y="203" fill="#b5ae9f" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="16">Mary Shelley</text>
+  <text x="159" y="242" fill="#b5ae9f" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="14">Page 24 of 183</text>
+  <rect x="159" y="257" width="184" height="5" rx="12" fill="#403d37"/>
+  <rect x="159" y="257" width="25" height="5" rx="12" fill="#82c4a0"/>
+  <rect x="47" y="301" width="182" height="44" rx="9" fill="#82c4a0"/><text x="61" y="329" fill="#171512" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">Continue reading</text>
+  <rect x="404" y="119" width="393" height="244" rx="12" fill="#faf8f4"/>
+  <text x="429" y="154" fill="#352f28" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="16">Private notes</text>
+  <text x="429" y="208" fill="#352f28" font-family="Newsreader, Georgia, serif" font-size="26">Who tells the story?</text>
+  <path d="M430 218 Q520 215 630 219 M448 226 Q445 265 486 256 l-8 -6 M486 256 l-7 8" stroke="#985c32" stroke-width="2" fill="none"/>
+  <text x="500" y="261" fill="#352f28" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="17">Walton’s letters</text>
+  <text x="429" y="339" fill="#352f28" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">Pen       Highlight       Fit</text>
+  <text x="719" y="339" fill="#352f28" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="14">Saved</text>
+</g>
+<g id="Phone" transform="translate(898 557)">
+  <rect x="0" y="0" width="490" height="387" rx="18" fill="#171512"/>
+  <text x="26" y="40" fill="#d7af78" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="14">04     PHONE  /  READER CONTROLS</text>
+  <rect x="26" y="59" width="438" height="305" rx="12" fill="#211e1a"/>
+  <text x="44" y="96" fill="#f1ece2" font-family="Newsreader, Georgia, serif" font-size="23">Frankenstein</text>
+  <text x="44" y="117" fill="#b5ae9f" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="14">Switch book</text>
+  <rect x="254" y="76" width="75" height="44" rx="9" fill="#39342d"/><text x="268" y="104" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">2D</text>
+  <rect x="342" y="76" width="104" height="44" rx="9" fill="#39342d"/><text x="356" y="104" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">More</text>
+  <rect x="127" y="143" width="236" height="188" rx="3" fill="#faf8f4"/>
+  <text x="152" y="211" fill="#352f28" font-family="Newsreader, Georgia, serif" font-size="24">Letter I</text>
+  <rect x="152" y="232" width="186" height="3" rx="1" fill="#a99d8a"/>
+  <rect x="152" y="244" width="186" height="3" rx="1" fill="#a99d8a"/>
+  <rect x="152" y="256" width="186" height="3" rx="1" fill="#a99d8a"/>
+  <rect x="152" y="268" width="186" height="3" rx="1" fill="#a99d8a"/>
+  <rect x="152" y="280" width="186" height="3" rx="1" fill="#a99d8a"/>
+  <rect x="152" y="292" width="120" height="3" rx="1" fill="#a99d8a"/>
+  <rect x="167" y="131" width="156" height="47" rx="24" fill="#39342d"/>
+  <text x="188" y="160" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="16">Pause   18:40</text>
+  <text x="48" y="244" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="14">100%</text>
+  <text x="391" y="244" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="16">24</text>
+</g>
+<g id="Canvas" transform="translate(52 995)">
+  <rect x="0" y="0" width="55" height="55" rx="10" fill="#171512"/>
+  <text x="70" y="20" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="17">Canvas</text>
+  <text x="70" y="45" fill="#b5ae9f" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">#171512</text>
+</g>
+<g id="Surface" transform="translate(276 995)">
+  <rect x="0" y="0" width="55" height="55" rx="10" fill="#211e1a"/>
+  <text x="70" y="20" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="17">Surface</text>
+  <text x="70" y="45" fill="#b5ae9f" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">#211e1a</text>
+</g>
+<g id="Ink" transform="translate(500 995)">
+  <rect x="0" y="0" width="55" height="55" rx="10" fill="#f1ece2"/>
+  <text x="70" y="20" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="17">Ink</text>
+  <text x="70" y="45" fill="#b5ae9f" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">#f1ece2</text>
+</g>
+<g id="Muted" transform="translate(724 995)">
+  <rect x="0" y="0" width="55" height="55" rx="10" fill="#b5ae9f"/>
+  <text x="70" y="20" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="17">Muted</text>
+  <text x="70" y="45" fill="#b5ae9f" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">#b5ae9f</text>
+</g>
+<g id="Accent" transform="translate(948 995)">
+  <rect x="0" y="0" width="55" height="55" rx="10" fill="#82c4a0"/>
+  <text x="70" y="20" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="17">Accent</text>
+  <text x="70" y="45" fill="#b5ae9f" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">#82c4a0</text>
+</g>
+<g id="Paper" transform="translate(1172 995)">
+  <rect x="0" y="0" width="55" height="55" rx="10" fill="#faf8f4"/>
+  <text x="70" y="20" fill="#f1ece2" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="17">Paper</text>
+  <text x="70" y="45" fill="#b5ae9f" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="15">#faf8f4</text>
+</g>
+</svg>
