@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { useSyncExternalStore, type CSSProperties } from "react";
 
 interface SpineSpec {
   title: string;
@@ -83,11 +83,19 @@ const SHELF_ROWS: readonly (readonly SpineSpec[])[] = [
   ],
 ];
 
+const compact = typeof window !== "undefined" && window.matchMedia?.("(max-width: 960px)");
+function subscribe(update: () => void) {
+  if (!compact) return () => {};
+  compact.addEventListener("change", update);
+  return () => compact.removeEventListener("change", update);
+}
+
 export function LoginShelfWall() {
+  const oneRow = useSyncExternalStore(subscribe, () => !!compact && compact.matches, () => false);
   return (
     <div className="login-wall" aria-hidden="true">
       <div className="login-bookcase">
-        {SHELF_ROWS.map((row, rowIndex) => (
+        {SHELF_ROWS.slice(0, oneRow ? 1 : 3).map((row, rowIndex) => (
           <div
             key={rowIndex}
             className="login-bay"

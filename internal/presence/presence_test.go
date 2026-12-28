@@ -35,7 +35,12 @@ func TestPoseAndMessageBounds(t *testing.T) {
 	if !pose.valid() {
 		t.Fatal("south lounge rejected")
 	}
-	seat = 36
+	for seat = 36; seat <= 38; seat++ {
+		if !pose.valid() {
+			t.Fatalf("sofa seat %d rejected", seat)
+		}
+	}
+	seat = 39
 	if pose.valid() {
 		t.Fatal("out-of-range seat accepted")
 	}

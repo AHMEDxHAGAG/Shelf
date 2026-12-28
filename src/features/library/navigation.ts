@@ -96,6 +96,7 @@ export class RoomWalk {
     }
     for (const seat of room.seats) {
       const [x, , z] = seat.rest_position;
+      if (seat.kind === "sofa") continue; // One shared footprint, including the arms.
       if (seat.kind === "wingback") (seat.floor_y > 2 ? this.gallery : this.lower).push([x, z, .94, .94]);
       else if (seat.floor_y > 2) this.gallery.push([x,z,.56,.56]);
       else {
@@ -146,6 +147,7 @@ export class RoomWalk {
       this.selectedSeat &&
       (!desksOnly || this.selectedSeat.kind === "windsor") &&
       !occupied.has(this.selectedSeat.slot) &&
+      (this.selectedSeat.kind !== "sofa" || this.pose.z >= 10.46) &&
       distance(this.pose, seatPose(this.selectedSeat)) < range
     ) {
       return this.selectedSeat;
@@ -154,6 +156,7 @@ export class RoomWalk {
     for (const seat of this.room.seats) {
       if ((seat.floor_y > 2) !== this.upper) continue;
       if (desksOnly && seat.kind !== "windsor") continue;
+      if (seat.kind === "sofa" && this.pose.z < 10.46) continue;
       const d = distance(this.pose, seatPose(seat));
       if (!occupied.has(seat.slot) && d < range) {
         best = seat;
@@ -172,6 +175,11 @@ export class RoomWalk {
 
   stand() {
     if (this.pose.seat === undefined) return;
+    const seat = this.room.seats.find(s => s.slot === this.pose.seat);
+    if (seat?.kind === "sofa") {
+      this.spawnNear({ x: seat.position[0], z: 10.68 }, 0);
+      return;
+    }
     this.upper = this.origin.z < 0;
     this.pose = { ...this.origin, yaw: this.pose.yaw, zone: this.upper ? "gallery" : zoneAt(this.origin), seat: undefined };
   }
@@ -204,6 +212,8 @@ export class RoomWalk {
     this.stand();
     this.path = [];
     this.selectedSeat = this.room.seats.find((seat) => (seat.floor_y > 2) === this.upper && distance(goal, seatPose(seat)) < 0.4);
+    // Approach the sofa from the open front, never through its backrest.
+    if (this.selectedSeat?.kind === "sofa") goal = { x: this.selectedSeat.position[0], z: 10.68 };
     const blocked = !this.free(goal);
     if (!blocked && this.clear(this.pose, goal)) {
       this.path.push(goal);

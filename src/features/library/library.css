@@ -431,13 +431,24 @@
   }
 }
 
+@media (any-pointer: coarse), (max-width: 820px) {
+  .library-sheet-header > button,
+  .library-sheet[data-sheet="find"] button,
+  .library-sheet[data-sheet="find"] label:has(input[type="search"]) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .library-sheet input:is([type="search"], [type="text"]) { font-size: 16px; }
+  .library-sheet[data-sheet="find"] .library-sheet-body { scroll-padding-block: .75rem; }
+}
+
 @media (max-height: 520px) and (orientation: landscape) {
   .library-sheet {
     position: absolute;
-    top: 3.6rem;
+    top: max(3.6rem, env(safe-area-inset-top));
     left: auto;
-    right: 0.5rem;
-    bottom: 0.5rem;
+    right: max(.5rem, env(safe-area-inset-right));
+    bottom: max(.5rem, env(safe-area-inset-bottom));
     width: min(21rem, 48vw);
     max-height: none;
     border-radius: var(--library-radius-surface);
@@ -911,8 +922,8 @@
   left: 0;
   top: 0;
   transform: translate(-50%, -50%);
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -1160,6 +1171,7 @@ body:has(.library-guide[data-step="Together"]) [aria-label^="Chat in this librar
   transform: translateX(-50%);
   padding: .6rem 1rem;
 }
+.library-marker[aria-label^="Sit on sofa"] { --objective: "Sit on sofa"; }
 .library-marker:is(:hover,:focus-visible)::before {
   content: attr(aria-label);
   max-width: min(15rem,46vw);
@@ -1168,10 +1180,15 @@ body:has(.library-guide[data-step="Together"]) [aria-label^="Chat in this librar
 }
 @media (pointer: coarse) {
   .library-workspace-shell kbd { display: none; }
-  .library-walk-controls .library-icon { min-height: 40px; }
+  .library-walk-controls .library-icon, .library-carry-hud button { min-height: 44px; min-width: 44px; }
 }
 @media (max-width: 639px) {
+  .library-walk-controls { max-width: calc(100% - 1rem); flex-wrap: wrap; }
   .library-walk-controls .library-icon { padding-inline: .4rem; }
+  .library-walk-help { flex-wrap: wrap; gap: .1rem; padding: 0 .25rem; }
+  .library-walk-controls .library-touch-tip { display: block; flex-basis: 100%; padding: 0 .4rem .3rem; }
+  .library-carry-hud { flex-wrap: wrap; }
+  .library-carry-hud > button { min-height: 44px; }
   .library-desk-overlay .library-glass-bar:has(.library-look) { flex-wrap: wrap; padding: .35rem; }
   .library-desk-overlay .library-glass-bar:has(.library-look) button { font-size: .75rem; padding-inline: .45rem; }
   .seat-look-tip { position: absolute; bottom: calc(100% + .4rem); color: white; text-shadow: 0 1px 4px black; }

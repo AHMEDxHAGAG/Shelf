@@ -2087,7 +2087,7 @@ export interface components {
             zone: "stacks" | "desks" | "lounge" | "gallery";
             /** @description Normalized height while traversing a staircase. */
             stair?: number;
-            /** @description Occupied chair including twelve gallery seats and four south lounge seats. */
+            /** @description Occupied seat including three sofa cushions (36..38) independent of member capacity. */
             seat?: number;
             /** @description Reader is holding a book. */
             carrying?: boolean;

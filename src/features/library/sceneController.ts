@@ -4,7 +4,7 @@ import type { ActionKey } from "./actionKey";
 import { createRoomEnclosure } from "./roomEnclosure";
 import { CarriedBook } from "./carriedBook";
 import * as THREE from "three";
-import { optimizeRoom, roomLoader } from "./roomLoader";
+import { openDeskAisles, optimizeRoom, roomLoader } from "./roomLoader";
 import { lightFloor, RoomLamps } from "./roomLighting";
 import type { components } from "@/api/generated/schema";
 import { atmosphere, deskBookCamera, interior, readingCamera } from "./atmosphere";
@@ -104,6 +104,7 @@ function loadRoomModel(url: string, anisotropy: number): Promise<THREE.Group> {
             }
           }
         });
+        openDeskAisles(gltf.scene);
         if (floor) lightFloor(gltf.scene, floor, anisotropy);
         cachedRoomScene = gltf.scene;
         return cachedRoomScene.clone(true);
@@ -117,7 +118,11 @@ function loadRoomModel(url: string, anisotropy: number): Promise<THREE.Group> {
 
 // Limit drawing buffers on high-DPI displays. Reading and inspecting a
 // shelf get a larger budget than continuous first-person movement.
-export function roomPixelRatio(width: number, height: number, dpr: number, moving: boolean) {
+export function roomPixelRatio(width: number, height: number, dpr: number, moving: boolean,
+  memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory) {
+  // Keep text and the resting view sharp. On low-memory phones limit only
+  // the moving room to one framebuffer pixel per CSS pixel.
+  if (moving && memory && memory <= 4) dpr = Math.min(dpr, 1);
   const budget = moving ? 1_000_000 : 2_100_000;
   return Math.min(dpr || 1, width < 768 ? 1.5 : 2, Math.sqrt(budget / Math.max(1, width * height)));
 }
