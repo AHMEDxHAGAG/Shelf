@@ -27,6 +27,7 @@ export class RoomHints {
     books: BookPlacement[],
     pick: (book: BookPlacement) => void,
     hidden: boolean,
+    guestMode = false,
   ) {
     const { clientWidth: width, clientHeight: height } = this.host;
     const placed: THREE.Vector3[] = [];
@@ -65,10 +66,10 @@ export class RoomHints {
     };
     if (!hidden && walking && pose && pose.seat === undefined && !controls.climbing) {
       const upper = pose.zone === "gallery";
-      if (!upper && range(pose,radioPoint)<6) {
+      if (!guestMode && !upper && range(pose,radioPoint)<6) {
         add("radio",new THREE.Vector3(radioPoint.x,1.25,radioPoint.z),controls.action==="Tune radio"?"Open radio":"Walk to radio",()=>controls.openRadio());
       }
-      if (!upper && Math.hypot(pose.x - WHITEBOARD_PLACEMENT.x, pose.z - WHITEBOARD_PLACEMENT.z) < 8) {
+      if (!guestMode && !upper && Math.hypot(pose.x - WHITEBOARD_PLACEMENT.x, pose.z - WHITEBOARD_PLACEMENT.z) < 8) {
         add(
           "whiteboard",
           new THREE.Vector3(WHITEBOARD_PLACEMENT.x, WHITEBOARD_PLACEMENT.y + 1.85 * WHITEBOARD_PLACEMENT.scale, WHITEBOARD_PLACEMENT.z),
@@ -101,13 +102,15 @@ export class RoomHints {
         );
       };
       let shelfCount = 0;
-      for (const { bay, x, z } of controls.nearbyShelves) {
-        if (shelfCount >= 2) break;
-        if (blocked(x,z)) continue;
-        const n = placed.length;
-        add("shelf", new THREE.Vector3(x, bay.bounds.max[1] - .45, z), "Open " + bay.label,
-          () => controls.openShelf(bay.id));
-        if (placed.length > n) shelfCount++;
+      if (!guestMode) {
+        for (const { bay, x, z } of controls.nearbyShelves) {
+          if (shelfCount >= 2) break;
+          if (blocked(x,z)) continue;
+          const n = placed.length;
+          add("shelf", new THREE.Vector3(x, bay.bounds.max[1] - .45, z), "Open " + bay.label,
+            () => controls.openShelf(bay.id));
+          if (placed.length > n) shelfCount++;
+        }
       }
       const chairs = controls.availableSeats.sort((a, b) => distance(a.position) - distance(b.position));
       let count = 0;

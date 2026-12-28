@@ -49,6 +49,7 @@ jobs:
           go run ./cmd/migrate -dir up
           go run ./cmd/migrate -dir down
           go run ./cmd/migrate -dir up
+          go run ./cmd/migrate -dir down -version 0035_public_library
           go run ./cmd/migrate -dir down -version 0034_single_owner
           go run ./cmd/migrate -dir down -version 0033_private_boards
           go run ./cmd/migrate -dir down -version 0032_room_emotes
@@ -83,6 +84,12 @@ jobs:
           go run ./cmd/migrate -dir up -version 0032_room_emotes
           go run ./cmd/migrate -dir up -version 0033_private_boards
           go run ./cmd/migrate -dir up -version 0034_single_owner
+          go run ./cmd/migrate -dir up -version 0035_public_library
+
+      - name: Verify isolated public library grants
+        env:
+          SHELF_LIBRARY_TEST_DATABASE_URL: postgres://postgres:ci_local_password@127.0.0.1:5432/shelf?sslmode=disable
+        run: go test ./cmd/provision-library
 
       - name: Create isolated empty databases for Go integration tests
         env:

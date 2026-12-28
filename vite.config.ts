@@ -21,17 +21,29 @@ export default defineConfig({
     react(),
     tailwindcss(),
     {
-      // The isolated public entry loads only PDF.js, without booting the account app.
-      name: "public-pdf-reader",
-      configureServer(server) {
-        server.middlewares.use("/public-reader.js", (_req, res) => {
-          res.setHeader("Content-Type", "text/javascript");
-          res.end('export * from "/src/publicReader.ts"');
-        });
-      },
-      buildStart() {
-        if (this.meta.watchMode) return;
-        this.emitFile({ type: "chunk", id: fileURLToPath(new URL("./src/publicReader.ts", import.meta.url)), fileName: "public-reader.js", preserveSignature: "strict" });
+      // Apply strict public-only CSP on the built classics.html without blocking Vite dev HMR.
+      name: "public-library-csp",
+      apply: "build",
+      transformIndexHtml: {
+        order: "post",
+        handler(html, ctx) {
+          if (!ctx.filename.endsWith("classics.html")) return html;
+          const csp = [
+            "default-src 'none'",
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+            "font-src 'self' https://fonts.gstatic.com blob: data:",
+            "img-src 'self' data: blob: https://raw.githubusercontent.com",
+            "script-src 'self' 'wasm-unsafe-eval'",
+            "worker-src 'self' blob:",
+            "connect-src 'self' blob: https://raw.githubusercontent.com https://media.githubusercontent.com https://assets.openstax.org https://leanprover-community.github.io",
+            "base-uri 'none'",
+            "form-action 'none'",
+          ].join("; ");
+          return html.replace(
+            '<meta name="referrer" content="no-referrer" />',
+            `<meta name="referrer" content="no-referrer" />\n    <meta http-equiv="Content-Security-Policy" content="${csp}" />`,
+          );
+        },
       },
     },
     {
@@ -132,6 +144,10 @@ export default defineConfig({
   },
   build: {
     rolldownOptions: {
+      input: {
+        main: fileURLToPath(new URL("./index.html", import.meta.url)),
+        classics: fileURLToPath(new URL("./classics.html", import.meta.url)),
+      },
       output: {
         codeSplitting: {
           groups: [
@@ -147,7 +163,7 @@ export default defineConfig({
       },
     },
   },
-  optimizeDeps: { entries: ["index.html"] },
+  optimizeDeps: { entries: ["index.html", "classics.html"] },
   server: {
     proxy: { "/api": "http://127.0.0.1:8080" },
     watch: {

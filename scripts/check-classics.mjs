@@ -7,7 +7,7 @@ const queue = [...books];
 async function probe(url, range) {
   const response = await fetch(url, {
     redirect: "error", signal: AbortSignal.timeout(30000),
-    headers: { Origin: "https://shelf-blush-tau.vercel.app", ...(range && { Range: "bytes=" + range }) },
+    headers: { Origin: "https://readonshelf.vercel.app", ...(range && { Range: "bytes=" + range }) },
   });
   assert.equal(response.status, range ? 206 : 200);
   assert.equal(response.headers.get("access-control-allow-origin"), "*");

@@ -23,6 +23,7 @@ export type RoomAction = "Tune radio" | "Use whiteboard" | "Sit" | "Open shelf" 
 
 
 interface Actions {
+  guestMode?: boolean;
   radio?: () => void;
   whiteboard?: () => void;
   shelf?: (id: string) => void;
@@ -179,8 +180,8 @@ export class RoomControls {
     if (this.flight) return "Finish climb";
     if (!this.walk || this.walk.pose.seat !== undefined) return null;
     if (this.nearStairs !== undefined) return this.walk.upstairs ? "Go downstairs" : "Go upstairs";
-    if (this.walk.pose.zone === "lounge" && distance(this.walk.pose,radioPoint) <= 2.5) return "Tune radio";
-    if (!this.walk.upstairs && Math.hypot(this.walk.pose.x - WHITEBOARD_PLACEMENT.x, this.walk.pose.z - WHITEBOARD_PLACEMENT.z) <= WHITEBOARD_PLACEMENT.interactRange) {
+    if (!this.actions.guestMode && this.walk.pose.zone === "lounge" && distance(this.walk.pose,radioPoint) <= 2.5) return "Tune radio";
+    if (!this.actions.guestMode && !this.walk.upstairs && Math.hypot(this.walk.pose.x - WHITEBOARD_PLACEMENT.x, this.walk.pose.z - WHITEBOARD_PLACEMENT.z) <= WHITEBOARD_PLACEMENT.interactRange) {
       return "Use whiteboard";
     }
     if (this.canSit) return "Sit";

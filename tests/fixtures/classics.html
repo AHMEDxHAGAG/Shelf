@@ -1,33 +1,129 @@
 <!doctype html>
 <html lang="en">
-  <title>Public collection checks</title>
+  <title>Public 3D library checks</title>
   <style>body { margin: 0 } iframe { width: 100vw; height: 100vh; border: 0 }</style>
-  <iframe src="/classics.html?spaceId=private#private" title="Collection"></iframe>
+  <iframe src="/classics.html?spaceId=private#private" title="Public 3D library"></iframe>
   <script type="module">
-    const frame = document.querySelector("iframe");
-    if (frame.contentDocument.readyState !== "complete" || frame.contentWindow.location.href === "about:blank")
-      await new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
-    const doc = frame.contentDocument;
-    if (!doc.querySelector(".book")) await new Promise(resolve => {
-      const observer = new MutationObserver(() => { observer.disconnect(); resolve(); });
-      observer.observe(doc.querySelector("#shelves"), {childList:true});
-    });
-    const covers = Array.from(doc.querySelectorAll(".book"));
-    const report = {
-      titles: covers.length,
-      fits: doc.documentElement.scrollWidth <= innerWidth,
-      targets: covers.every(el => el.offsetHeight >= 44 && el.offsetWidth >= 44),
+    const waitFor = async (check, timeoutMs = 45000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const value = check();
+        if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      throw new Error("Timed out waiting for condition");
     };
-    const search = doc.querySelector("input");
-    search.value = "hamlet";
-    search.dispatchEvent(new Event("input"));
-    doc.querySelector(".book").click();
-    report.detail = doc.querySelector("dialog[open] h2").textContent;
-    doc.querySelector("#close").click();
-    search.value = "";
-    search.dispatchEvent(new Event("input"));
-    report.privateRequests = frame.contentWindow.performance.getEntriesByType("resource")
-      .filter(entry => new URL(entry.name).pathname.startsWith("/api/")).length;
+
+    const frame = document.querySelector("iframe");
+    if (frame.contentDocument.readyState !== "complete" || frame.contentWindow.location.href === "about:blank") {
+      await new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
+    }
+    const win = frame.contentWindow;
+    const doc = frame.contentDocument;
+
+    const consoleErrors = [];
+    const origError = win.console.error.bind(win.console);
+    win.console.error = (...args) => {
+      consoleErrors.push(args.map(String).join(" "));
+      origError(...args);
+    };
+    win.addEventListener("error", (event) => consoleErrors.push(String(event.message || event.error)));
+    win.addEventListener("unhandledrejection", (event) => consoleErrors.push(String(event.reason)));
+
+    // Wait for the real walkable 3D room to finish loading.
+    const shell = await waitFor(() =>
+      doc.querySelector('.library-workspace-shell[data-scene-ready="true"]'),
+    );
+    const canvas = await waitFor(() => doc.querySelector("canvas.library-webgl-canvas"));
+    const canvasRect = canvas.getBoundingClientRect();
+
+    // Open Find sheet, search for Hamlet, and stream it with a stubbed publisher fetch.
+    const findButton = await waitFor(() =>
+      Array.from(doc.querySelectorAll("button")).find((btn) =>
+        /find/i.test(btn.textContent || "") || /find a book/i.test(btn.getAttribute("aria-label") || ""),
+      ),
+    );
+    findButton.click();
+
+    const searchInput = await waitFor(() =>
+      doc.querySelector('input[type="search"]'),
+    );
+    const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value").set;
+    setter.call(searchInput, "hamlet");
+    searchInput.dispatchEvent(new win.Event("input", { bubbles: true }));
+
+    const readButton = await waitFor(() => {
+      const items = Array.from(doc.querySelectorAll('ul[aria-label="Matching books"] li'));
+      const hamletItem = items.find((li) => /hamlet/i.test(li.textContent || ""));
+      if (!hamletItem) return null;
+      return Array.from(hamletItem.querySelectorAll("button")).find((btn) => /read/i.test(btn.textContent || ""));
+    });
+
+    const report = {
+      sceneReady: shell.getAttribute("data-scene-ready") === "true",
+      hasCanvas: canvasRect.width > 100 && canvasRect.height > 100,
+      fits: doc.documentElement.scrollWidth <= win.innerWidth,
+      safeFetch: false,
+      safeText: false,
+      returnedToRoom: false,
+      detail: "",
+      privateRequests: 0,
+      consoleErrors: 0,
+    };
+
+    // Keep CI independent of external publisher availability while verifying direct streaming safety.
+    const realFetch = win.fetch.bind(win);
+    win.fetch = async (url, options = {}) => {
+      const href = String(url);
+      if (href.startsWith("https://raw.githubusercontent.com/standardebooks/william-shakespeare_hamlet/")) {
+        report.safeFetch =
+          options.credentials === "omit" &&
+          options.redirect === "error" &&
+          options.cache === "no-store";
+        return new win.Response(
+          '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Act I</p><img src="/api/private"/></body></html>',
+          { status: 200 },
+        );
+      }
+      return realFetch(url, options);
+    };
+
+    readButton.click();
+
+    const readerTitle = await waitFor(() => doc.querySelector("#public-reader-title"));
+    report.detail = (readerTitle.textContent || "").trim();
+
+    await waitFor(() => {
+      const article = doc.querySelector('[data-testid="public-book-reader"] article');
+      return article && (article.textContent || "").includes("Act I");
+    });
+    const readerEl = doc.querySelector('[data-testid="public-book-reader"]');
+    const folioCanvas = doc.querySelector('[data-testid="public-folio-stage"] canvas');
+    report.folio3d =
+      readerEl.getAttribute("data-reader-mode") === "folio-3d" &&
+      Boolean(folioCanvas && folioCanvas.getBoundingClientRect().width > 100);
+    report.safeText =
+      (readerEl.querySelector("article")?.textContent || "").includes("Act I") &&
+      !readerEl.querySelector('article img[src*="private"]');
+
+    // Close the reader and verify we return cleanly to the walkable 3D room.
+    const backBtn = doc.querySelector('button[aria-label="Back to 3D library"]');
+    backBtn.click();
+    await waitFor(() => !doc.querySelector('[data-testid="public-book-reader"]'));
+    report.returnedToRoom =
+      doc.querySelector('.library-workspace-shell[data-scene-ready="true"]') !== null;
+
+    report.privateRequests = win.performance
+      .getEntriesByType("resource")
+      .filter((entry) => {
+        try {
+          return new URL(entry.name).pathname.startsWith("/api/");
+        } catch {
+          return false;
+        }
+      }).length;
+    report.consoleErrors = consoleErrors.length;
+
     const pre = document.createElement("pre");
     pre.id = "browser-result";
     pre.textContent = JSON.stringify(report);

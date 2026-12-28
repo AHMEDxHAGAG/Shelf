@@ -1,8 +1,13 @@
+import type { PDFDocumentProxy } from "pdfjs-dist";
 import { pdfjsLib } from "./features/pdfs/pdfRuntime";
 
 // Publishers allow single byte ranges but do not expose Content-Range.
 // Use the verified edition size and reject redirects or full-body fallbacks.
-export async function openBook(source: string, size: number, signal: AbortSignal) {
+export async function openPdfDocument(
+  source: string,
+  size: number,
+  signal: AbortSignal,
+): Promise<{ doc: PDFDocumentProxy; destroy: () => void }> {
   const network = new AbortController();
   const chunk = 256 * 1024;
   async function bytes(begin: number, end: number) {
@@ -21,6 +26,7 @@ export async function openBook(source: string, size: number, signal: AbortSignal
   }
   const cancel = () => network.abort();
   signal.addEventListener("abort", cancel, { once: true });
+  signal.throwIfAborted();
   const head = await bytes(0, Math.min(chunk, size));
   if (new TextDecoder().decode(head.subarray(0, 5)) !== "%PDF-") throw new Error("Invalid PDF");
   const range = new pdfjsLib.PDFDataRangeTransport(size, head);
@@ -44,26 +50,38 @@ export async function openBook(source: string, size: number, signal: AbortSignal
     void task.destroy();
   }
   signal.addEventListener("abort", destroy, { once: true });
+  const timer = setTimeout(destroy, 45000);
   const doc = await Promise.race([task.promise, interrupted]).finally(() => {
+    clearTimeout(timer);
     signal.removeEventListener("abort", destroy);
     signal.removeEventListener("abort", cancel);
   });
+  return { doc, destroy };
+}
+
+export async function openBook(source: string, size: number, signal: AbortSignal) {
+  const { doc, destroy } = await openPdfDocument(source, size, signal);
   return {
     destroy,
     pages: doc.numPages,
     async page(number: number) {
-      const page = await Promise.race([doc.getPage(number), interrupted]);
-      const base = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: 1600 / Math.max(base.width, base.height) });
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.ceil(viewport.width);
-      canvas.height = Math.ceil(viewport.height);
-      await Promise.race([page.render({ canvas, viewport }).promise, interrupted]);
-      const text = await Promise.race([page.getTextContent(), interrupted]);
-      canvas.setAttribute("role", "img");
-      canvas.setAttribute("aria-label", text.items.map(item => "str" in item ? item.str : "").join(" ") || "Page " + number);
-      page.cleanup();
-      return canvas;
+      const timer = setTimeout(destroy, 45000);
+      try {
+        const page = await doc.getPage(number);
+        const base = page.getViewport({ scale: 1 });
+        const viewport = page.getViewport({ scale: 1600 / Math.max(base.width, base.height) });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        await page.render({ canvas, viewport }).promise;
+        const text = await page.getTextContent();
+        canvas.setAttribute("role", "img");
+        canvas.setAttribute("aria-label", text.items.map(item => "str" in item ? item.str : "").join(" ") || "Page " + number);
+        page.cleanup();
+        return canvas;
+      } finally {
+        clearTimeout(timer);
+      }
     },
   };
 }
