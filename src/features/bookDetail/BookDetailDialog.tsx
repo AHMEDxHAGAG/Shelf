@@ -32,11 +32,13 @@ import {
   ChapterEditor,
   MAX_CHAPTERS,
   MAX_CHAPTER_TITLE_LENGTH,
+  MissingTocActions,
   createChapterRow,
   rowsToChapterInputs,
   validateChapterPageRanges,
   type ChapterEditorRow,
 } from "@/features/chapters";
+import { parseOptionalIsbn13 } from "@/features/bookForm/isbn";
 import {
   CHAPTERS_PANEL_MIN_WIDTH,
   useResizableChaptersPanel,
@@ -514,10 +516,22 @@ interface AddEditionModalProps {
   onClose: () => void;
   spaceId: string;
   bookId: string;
+  bookTitle?: string;
+  bookAuthor?: string;
+  olWorkId?: string | null;
   onCreated: (edition: Edition) => void;
 }
 
-function AddEditionModal({ open, onClose, spaceId, bookId, onCreated }: AddEditionModalProps) {
+function AddEditionModal({
+  open,
+  onClose,
+  spaceId,
+  bookId,
+  bookTitle,
+  bookAuthor,
+  olWorkId,
+  onCreated,
+}: AddEditionModalProps) {
   const [label, setLabel] = useState("");
   const [isbn13, setIsbn13] = useState("");
   const [olEditionId, setOlEditionId] = useState("");
@@ -699,6 +713,33 @@ function AddEditionModal({ open, onClose, spaceId, bookId, onCreated }: AddEditi
           rows={rows}
           tocSource={tocSource}
           maxPage={pages.trim() && Number.isInteger(Number(pages.trim())) ? Number(pages.trim()) : null}
+          onFetchChapters={
+            bookTitle?.trim()
+              ? async () => {
+                  const parsedIsbn = parseOptionalIsbn13(isbn13);
+                  const validIsbn = parsedIsbn.ok ? parsedIsbn.value : null;
+                  const { data } = await api.GET("/spaces/{spaceId}/chapters/suggest", {
+                    params: {
+                      path: { spaceId },
+                      query: {
+                        title: bookTitle.trim(),
+                        ...(bookAuthor?.trim() ? { author: bookAuthor.trim() } : {}),
+                        ...(olWorkId?.trim() ? { ol_work_id: olWorkId.trim() } : {}),
+                        ...(olEditionId.trim() ? { ol_edition_id: olEditionId.trim() } : {}),
+                        ...(validIsbn ? { isbn13: validIsbn } : {}),
+                      },
+                    },
+                  });
+                  return {
+                    chapters: data?.chapters ?? [],
+                    source: data?.source ?? null,
+                    match_level: data?.match_level ?? null,
+                    source_label: data?.source_label ?? null,
+                  };
+                }
+              : undefined
+          }
+          canFetchChapters={Boolean(bookTitle?.trim())}
           disabled={saving}
           onChange={(nextRows, nextSource) => {
             setRows(nextRows);
@@ -3376,6 +3417,19 @@ export function BookDetailDialog({
                           </Button>
                         ) : null}
                       </div>
+                      {canEditBooks && spaceId && book && edition ? (
+                        <MissingTocActions
+                          spaceId={spaceId}
+                          bookId={book.id}
+                          bookTitle={book.title}
+                          bookAuthor={book.author}
+                          olWorkId={book.ol_work_id}
+                          edition={edition}
+                          hasStandalonePageBookmark={Boolean(mine?.current_page)}
+                          onEditionUpdated={onEditionUpdated}
+                          onOpenManualEditor={onEditChapters}
+                        />
+                      ) : null}
                     </div>
                   ) : visibleChapterItems.length === 0 ? (
                     <div className="flex flex-col items-start gap-2 py-6">
@@ -3696,6 +3750,9 @@ export function BookDetailDialog({
           onClose={() => setAddEditionOpen(false)}
           spaceId={spaceId}
           bookId={book.id}
+          bookTitle={book.title}
+          bookAuthor={book.author}
+          olWorkId={book.ol_work_id}
           onCreated={(created) => {
             setAddEditionOpen(false);
             onEditionCreated?.(created);

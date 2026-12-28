@@ -4,7 +4,7 @@ import type { ActionKey } from "./actionKey";
 import { createRoomEnclosure } from "./roomEnclosure";
 import { CarriedBook } from "./carriedBook";
 import * as THREE from "three";
-import { optimizeRoom, roomLoader } from "./roomLoader";
+import { openDeskAisles, optimizeRoom, roomLoader } from "./roomLoader";
 import { lightFloor, RoomLamps } from "./roomLighting";
 import type { components } from "@/api/generated/schema";
 import { atmosphere, deskBookCamera, interior, readingCamera } from "./atmosphere";
@@ -128,6 +128,7 @@ function loadRoomModel(url: string, anisotropy: number): Promise<THREE.Group> {
             }
           }
         });
+        openDeskAisles(gltf.scene);
         if (floor) lightFloor(gltf.scene, floor, anisotropy);
         cachedRoomScene = gltf.scene;
         return cachedRoomScene.clone(true);

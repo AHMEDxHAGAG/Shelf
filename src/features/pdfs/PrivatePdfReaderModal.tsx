@@ -1225,11 +1225,36 @@ export default function PrivatePdfReaderModal({
   const handleConfirmOutlineImport = async (confirmDigest?: string) => {
     if (!edition || !importDrafts || importBusy) return;
     if (importWarning) { setImportError(importWarning); return; }
-    const chosen = chosenImportDrafts
-      .map((d) => ({
-        title: d.title.trim().slice(0, 500),
-        start_page: Math.max(1, d.startPage - pdf.printed_page_offset),
-      }));
+    // Preserve saved chapter IDs when outline titles match existing chapters so reader checks are never unnecessarily retired.
+    const existingByTitle = new Map<string, string[]>();
+    for (const ch of edition.chapters) {
+      const key = ch.title.trim().replace(/\s+/g, " ").toLowerCase();
+      if (!key) continue;
+      const bucket = existingByTitle.get(key);
+      if (bucket) bucket.push(ch.id);
+      else existingByTitle.set(key, [ch.id]);
+    }
+    const maxPage = edition.pages != null && edition.pages > 0 ? edition.pages : 100_000;
+    const chosen = chosenImportDrafts.map((d, idx) => {
+      const title = d.title.trim().slice(0, 500);
+      const matchedId = existingByTitle.get(title.replace(/\s+/g, " ").toLowerCase())?.shift();
+      const rawStart = Math.max(1, d.startPage - pdf.printed_page_offset);
+      const startPage = rawStart <= maxPage ? rawStart : null;
+      const next = chosenImportDrafts[idx + 1];
+      const nextStart = next ? Math.max(1, next.startPage - pdf.printed_page_offset) : null;
+      const derivedEnd =
+        startPage !== null
+          ? nextStart !== null && nextStart > startPage
+            ? Math.min(maxPage, nextStart - 1)
+            : Math.min(maxPage, Math.max(startPage, d.endPage - pdf.printed_page_offset))
+          : null;
+      return {
+        ...(matchedId ? { id: matchedId } : {}),
+        title,
+        ...(startPage !== null ? { start_page: startPage } : {}),
+        ...(derivedEnd !== null && startPage !== null && derivedEnd >= startPage ? { end_page: derivedEnd } : {}),
+      };
+    });
     if (chosen.length === 0) {
       setImportError("Select at least one outline entry to import.");
       return;

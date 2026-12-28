@@ -620,7 +620,7 @@ export class LibraryReaderManager {
         reader.root.position.set(seat.position[0], seat.position[1], seat.position[2]);
         reader.root.rotation.set(0, seat.facing_yaw, 0);
         if (reader.coatNode) {
-          reader.model.position.y = seat.kind === "wingback" ? seat.hip_lift_y * 0.45 : 0;
+          reader.model.position.y = seat.kind === "sofa" ? seat.hip_lift_y : seat.kind === "wingback" ? seat.hip_lift_y * 0.45 : 0;
         }
       }
       reader.root.visible = true;

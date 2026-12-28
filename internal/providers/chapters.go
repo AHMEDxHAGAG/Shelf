@@ -1,13 +1,11 @@
 package providers
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -19,43 +17,66 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const (
-	defaultAudibleURL = "https://api.audible.com"
-	defaultAudnexURL  = "https://api.audnex.us"
-	chapterFallbackTimeout = 6 * time.Second
-)
+const chapterPipelineTimeout = 13 * time.Second
 
-type audibleSearchResponse struct {
-	Products []audibleProduct `json:"products"`
+// ChapterQuery identifies a book/edition for authoritative Table of Contents lookup.
+type ChapterQuery struct {
+	Title          string
+	Author         string
+	ISBN13         string
+	OLWorkID       string
+	OLEditionID    string
+	LCCNs          []string
+	skipOLWorkScan bool
 }
 
-type audibleProduct struct {
-	ASIN    string `json:"asin"`
-	Title   string `json:"title"`
-	Authors []struct {
-		Name string `json:"name"`
-	} `json:"authors"`
-	FormatType string `json:"format_type"`
-}
-
-type audnexChaptersResponse struct {
-	Chapters []struct {
-		Title string `json:"title"`
-	} `json:"chapters"`
-}
-
+// ChapterSuggestion is returned by GET /spaces/{spaceId}/chapters/suggest and
+// reused by prefill and backfill tooling.
 type ChapterSuggestion struct {
-	Source   *string   `json:"source"`
-	Chapters []Chapter `json:"chapters"`
+	Source      *string   `json:"source"`
+	MatchLevel  *string   `json:"match_level,omitempty"`
+	SourceLabel *string   `json:"source_label,omitempty"`
+	Chapters    []Chapter `json:"chapters"`
 }
 
 var (
-	asinPattern     = regexp.MustCompile(`^[A-Z0-9]{10}$`)
-	editionNumRe    = regexp.MustCompile(`\b(\d+)(?:st|nd|rd|th)\s+edition\b|\bedition\s+(\d+)\b`)
-	summaryPrefixRe = regexp.MustCompile(`(?i)^(summary\s+of|study\s+guide|workbook\s+for|key\s+takeaways|analysis\s+of|quick\s+summary)\b`)
-	boilerplateRe   = regexp.MustCompile(`(?i)^(opening\s+credits?|end\s+credits?|closing\s+credits?|credits?|intro|outro|this\s+is\s+audible|audible\s+intro|audible\s+outro|title\s+page|copyright(?:\s+page|\s+notice)?|dedication|limit\s+of\s+liability.*|disclaimer.*|o[’']?reilly\s+online\s+learning|how\s+to\s+contact\s+us|about\s+the\s+authors?|colophon|also\s+by\b.*|praise\s+for\b.*|table\s+of\s+contents|contents|cover|front\s+matter|back\s+matter|acknowledg(?:e)?ments?|index|bibliography|notes|references\s+and\s+further\s+reading)$`)
-	topLevelRe      = regexp.MustCompile(`(?i)^(?:(?:chapter|ch\.?)\s+[0-9ivxlcdm]+\b|part\s+(?:[0-9ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten)\b|book\s+(?:[0-9ivxlcdm]+|one|two|three|four|five|six)\b|[ivxlcdm]+\.\s+\S|\d{1,3}[.:]\s+\S|preface\b|prologue\b|introduction\b|foreword\b|epilogue\b|afterword\b|conclusion\b|appendix\b)`)
+	editionNumRe  = regexp.MustCompile(`\b(\d+)(?:st|nd|rd|th)\s+edition\b|\bedition\s+(\d+)\b`)
+	boilerplateRe = regexp.MustCompile(`(?i)^(opening\s+credits?|end\s+credits?|closing\s+credits?|credits?|intro|outro|this\s+is\s+audible|audible\s+intro|audible\s+outro|title\s+page|half\s+title|copyright(?:\s+page|\s+notice)?|dedication|limit\s+of\s+liability.*|disclaimer.*|o[’']?reilly\s+online\s+learning|how\s+to\s+contact\s+us|about\s+the\s+authors?|colophon|also\s+by\b.*|praise\s+for\b.*|table\s+of\s+contents|contents|cover|front\s+cover|back\s+cover|front\s+matter|back\s+matter|acknowledg(?:e)?ments?|index|bibliography|notes|references\s+and\s+further\s+reading|further\s+reading)$`)
+	topLevelRe    = regexp.MustCompile(`(?i)^(?:(?:chapter|ch\.?)\s+[0-9ivxlcdm]+\b|part\s+(?:[0-9ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten)\b|book\s+(?:[0-9ivxlcdm]+|one|two|three|four|five|six)\b|[ivxlcdm]+\.\s+\S|\d{1,3}[.:]\s+\S|preface\b|prologue\b|introduction\b|foreword\b|epilogue\b|afterword\b|conclusion\b|appendix\b)`)
 )
+
+func sourceDisplayLabel(source string) string {
+	switch source {
+	case openLibrary:
+		return "Open Library"
+	case harvardSource:
+		return "Harvard LibraryCloud"
+	case locSource:
+		return "Library of Congress"
+	case crossrefSource:
+		return "Crossref"
+	default:
+		return ""
+	}
+}
+
+func makeSuggestion(source, matchLevel string, chapters []Chapter) ChapterSuggestion {
+	if len(chapters) == 0 {
+		return ChapterSuggestion{Source: nil, Chapters: []Chapter{}}
+	}
+	src := source
+	level := matchLevel
+	label := sourceDisplayLabel(source)
+	out := ChapterSuggestion{
+		Source:     &src,
+		MatchLevel: &level,
+		Chapters:   chapters,
+	}
+	if label != "" {
+		out.SourceLabel = &label
+	}
+	return out
+}
 
 func normalizeTokens(input string) []string {
 	cleaned := strings.Map(func(r rune) rune {
@@ -115,163 +136,48 @@ func authorLastName(author string) string {
 	return parts[len(parts)-1]
 }
 
-func selectAudibleMatch(products []audibleProduct, title, author string) string {
-	wantPrimary := primaryTitle(title)
-	wantTokens := normalizeTokens(wantPrimary)
-	if len(wantTokens) == 0 {
-		return ""
+func chapterSuggestCacheKey(q ChapterQuery) string {
+	parts := []string{
+		strings.ToUpper(strings.TrimSpace(q.OLEditionID)),
+		isbn13(q.ISBN13),
+		strings.ToUpper(strings.TrimSpace(q.OLWorkID)),
+		strings.ToLower(strings.TrimSpace(q.Title)),
+		strings.ToLower(strings.TrimSpace(q.Author)),
 	}
-	wantSet := make(map[string]bool, len(wantTokens))
-	for _, tok := range wantTokens {
-		wantSet[tok] = true
-	}
-	wantSummary := summaryPrefixRe.MatchString(strings.TrimSpace(title))
-	wantEdition := editionMarker(title)
-	wantSurname := authorLastName(author)
-
-	bestASIN := ""
-	bestScore := -1
-	for _, product := range products {
-		asin := strings.TrimSpace(product.ASIN)
-		if !asinPattern.MatchString(asin) || strings.TrimSpace(product.Title) == "" {
-			continue
-		}
-		if !wantSummary && summaryPrefixRe.MatchString(strings.TrimSpace(product.Title)) {
-			continue
-		}
-		candPrimary := primaryTitle(product.Title)
-		candTokens := normalizeTokens(candPrimary)
-		if len(candTokens) == 0 {
-			continue
-		}
-		candSet := make(map[string]bool, len(candTokens))
-		for _, tok := range candTokens {
-			candSet[tok] = true
-		}
-		overlap := 0
-		for tok := range candSet {
-			if wantSet[tok] {
-				overlap++
-			}
-		}
-		// Require both recall and precision so short titles do not match sequels
-		// (e.g., "Dune" must not match "Dune Messiah").
-		if overlap*100 < len(wantSet)*60 || overlap*100 < len(candSet)*60 {
-			continue
-		}
-		if wantSurname != "" {
-			authorMatch := false
-			for _, a := range product.Authors {
-				for _, tok := range normalizeTokens(a.Name) {
-					if tok == wantSurname {
-						authorMatch = true
-						break
-					}
-				}
-				if authorMatch {
-					break
-				}
-			}
-			if !authorMatch {
-				continue
-			}
-		}
-		score := overlap * 10
-		if strings.EqualFold(candPrimary, wantPrimary) {
-			score += 40
-		}
-		candEdition := editionMarker(product.Title)
-		if candEdition == wantEdition {
-			score += 20
-		} else if wantEdition == "" && candEdition != "" {
-			score -= 15
-		}
-		if strings.EqualFold(product.FormatType, "unabridged") {
-			score += 5
-		}
-		if score > bestScore {
-			bestScore = score
-			bestASIN = asin
-		}
-	}
-	return bestASIN
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return "v3:toc:suggest:" + hex.EncodeToString(sum[:16])
 }
 
-func cleanAudibleChapters(rawTitles []string) []Chapter {
-	cleaned := make([]string, 0, len(rawTitles))
-	for _, raw := range rawTitles {
-		title := strings.Join(strings.Fields(strings.ReplaceAll(raw, "\x00", "")), " ")
-		title = textValue(title, 500)
-		if title == "" || boilerplateRe.MatchString(title) {
-			continue
-		}
-		cleaned = append(cleaned, title)
-	}
-	if len(cleaned) == 0 {
-		return nil
-	}
-
-	selected := cleaned
-	if len(cleaned) > 40 {
-		topLevel := make([]string, 0, 32)
-		for _, title := range cleaned {
-			if topLevelRe.MatchString(title) {
-				topLevel = append(topLevel, title)
-			}
-		}
-		if len(topLevel) >= 3 && len(cleaned) > len(topLevel)*2 {
-			selected = topLevel
+func appendUniqueLCCNs(dst []string, seen map[string]bool, raw ...string) []string {
+	for _, r := range raw {
+		if clean := cleanLCCN(r); clean != "" && !seen[clean] {
+			seen[clean] = true
+			dst = append(dst, clean)
 		}
 	}
-
-	if len(selected) > 1000 {
-		selected = selected[:1000]
-	}
-	chapters := make([]Chapter, 0, len(selected))
-	for _, title := range selected {
-		chapters = append(chapters, Chapter{Title: title})
-	}
-	return chapters
+	return dst
 }
 
-func chapterCacheKey(title, author string) string {
-	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(title)) + "\x00" + strings.ToLower(strings.TrimSpace(author))))
-	return "v1:toc:audible:" + hex.EncodeToString(sum[:16])
-}
+// SuggestChapters resolves an authoritative Table of Contents using edition/ISBN
+// matches first, then permitted public bibliographic catalogs (Open Library,
+// Harvard LibraryCloud CC0, Library of Congress MODS/catdir, Crossref).
+func (c *Client) SuggestChapters(ctx context.Context, q ChapterQuery) ChapterSuggestion {
+	q.Title = textValue(q.Title, 300)
+	q.Author = textValue(q.Author, 300)
+	q.ISBN13 = isbn13(q.ISBN13)
+	q.OLWorkID = olID(q.OLWorkID, "/works/", workIDPattern)
+	q.OLEditionID = olID(q.OLEditionID, "/books/", editionIDPattern)
 
-func (c *Client) fetchJSON(ctx context.Context, endpoint string) ([]byte, int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, 0, err
+	if q.Title == "" && q.ISBN13 == "" && q.OLWorkID == "" && q.OLEditionID == "" {
+		return ChapterSuggestion{Source: nil, Chapters: []Chapter{}}
 	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", c.userAgent)
-	res, err := c.http.Do(req)
-	if err != nil {
-		return nil, 0, err
+	if ctx.Err() != nil {
+		return ChapterSuggestion{Source: nil, Chapters: []Chapter{}}
 	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 16<<10))
-		return nil, res.StatusCode, nil
-	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, maxJSON+1))
-	body = bytes.TrimSpace(body)
-	if err != nil || len(body) == 0 || len(body) > maxJSON || !json.Valid(body) {
-		return nil, res.StatusCode, errors.New("invalid chapter catalog JSON")
-	}
-	return body, res.StatusCode, nil
-}
 
-func (c *Client) fetchAudibleChapters(ctx context.Context, title, author string) []Chapter {
-	title = textValue(title, 300)
-	author = textValue(author, 300)
-	if title == "" || c.audibleURL == "" || c.audnexURL == "" || ctx.Err() != nil {
-		return nil
-	}
-	key := chapterCacheKey(title, author)
+	key := chapterSuggestCacheKey(q)
 	ch := c.flights.DoChan("toc:"+key, func() (any, error) {
-		flightCtx, flightCancel := context.WithTimeout(context.WithoutCancel(ctx), chapterFallbackTimeout+db.Timeout)
+		flightCtx, flightCancel := context.WithTimeout(context.WithoutCancel(ctx), chapterPipelineTimeout+db.Timeout)
 		defer flightCancel()
 
 		if c.database != nil {
@@ -283,87 +189,32 @@ func (c *Client) fetchAudibleChapters(ctx context.Context, title, author string)
 			readCancel()
 			if err == nil {
 				if status != http.StatusOK {
-					return ([]Chapter)(nil), nil
+					return ChapterSuggestion{Source: nil, Chapters: []Chapter{}}, nil
 				}
-				var cached []Chapter
+				var cached ChapterSuggestion
 				if json.Unmarshal(payload, &cached) == nil {
+					if cached.Chapters == nil {
+						cached.Chapters = []Chapter{}
+					}
 					return cached, nil
 				}
 			} else if !errors.Is(err, pgx.ErrNoRows) {
-				return ([]Chapter)(nil), nil
+				return ChapterSuggestion{Source: nil, Chapters: []Chapter{}}, nil
 			}
 		}
 
-		subCtx, cancel := context.WithTimeout(flightCtx, chapterFallbackTimeout)
+		subCtx, cancel := context.WithTimeout(flightCtx, chapterPipelineTimeout)
 		defer cancel()
 
-		hadTransientError := false
-		queryAudible := func(params url.Values) string {
-			params.Set("num_results", "6")
-			params.Set("response_groups", "contributors,product_desc,product_attrs")
-			endpoint := c.audibleURL + "/1.0/catalog/products?" + params.Encode()
-			body, status, err := c.fetchJSON(subCtx, endpoint)
-			if err != nil {
-				hadTransientError = true
-				return ""
-			}
-			if status != http.StatusOK {
-				if status != http.StatusNotFound {
-					hadTransientError = true
-				}
-				return ""
-			}
-			var result audibleSearchResponse
-			if json.Unmarshal(body, &result) != nil {
-				hadTransientError = true
-				return ""
-			}
-			return selectAudibleMatch(result.Products, title, author)
-		}
+		suggestion, hadTransient := c.resolveAuthoritativeTOC(subCtx, q)
 
-		primary := primaryTitle(title)
-		params := url.Values{"title": {title}}
-		if author != "" {
-			params.Set("author", author)
-		}
-		asin := queryAudible(params)
-		if asin == "" && author != "" {
-			asin = queryAudible(url.Values{"keywords": {primary + " " + author}})
-		}
-		if asin == "" && (author != "" || primary != title) {
-			asin = queryAudible(url.Values{"title": {primary}})
-		}
-
-		var chapters []Chapter
-		if asin != "" {
-			body, status, err := c.fetchJSON(subCtx, c.audnexURL+"/books/"+asin+"/chapters")
-			if err != nil {
-				hadTransientError = true
-			} else if status != http.StatusOK {
-				if status != http.StatusNotFound {
-					hadTransientError = true
-				}
-			} else {
-				var decoded audnexChaptersResponse
-				if json.Unmarshal(body, &decoded) != nil {
-					hadTransientError = true
-				} else {
-					rawTitles := make([]string, 0, len(decoded.Chapters))
-					for _, item := range decoded.Chapters {
-						rawTitles = append(rawTitles, item.Title)
-					}
-					chapters = cleanAudibleChapters(rawTitles)
-				}
-			}
-		}
-
-		// Only cache positive results or confirmed empty/not-found responses.
-		if c.database != nil && (len(chapters) > 0 || (!hadTransientError && subCtx.Err() == nil)) {
+		// Cache positive results (7d) and confirmed empty results (1h); never cache transient outages.
+		if c.database != nil && (len(suggestion.Chapters) > 0 || (!hadTransient && subCtx.Err() == nil)) {
 			status := http.StatusNotFound
 			ttl := missTTL
-			payload := json.RawMessage("[]")
-			if len(chapters) > 0 {
-				if encoded, err := json.Marshal(chapters); err == nil {
+			payload := json.RawMessage(`{"source":null,"chapters":[]}`)
+			if len(suggestion.Chapters) > 0 {
+				if encoded, err := json.Marshal(suggestion); err == nil {
 					status = http.StatusOK
 					ttl = detailTTL
 					payload = encoded
@@ -377,48 +228,292 @@ func (c *Client) fetchAudibleChapters(ctx context.Context, title, author string)
 				key, status, payload, ttl)
 			writeCancel()
 		}
-		return chapters, nil
+		return suggestion, nil
 	})
+
 	select {
 	case <-ctx.Done():
-		return nil
-	case result := <-ch:
-		if result.Err != nil || result.Val == nil {
-			return nil
+		return ChapterSuggestion{Source: nil, Chapters: []Chapter{}}
+	case res := <-ch:
+		if res.Err != nil || res.Val == nil {
+			return ChapterSuggestion{Source: nil, Chapters: []Chapter{}}
 		}
-		return result.Val.([]Chapter)
+		return res.Val.(ChapterSuggestion)
 	}
 }
 
-func (c *Client) suggestChapters(ctx context.Context, title, author, workID string) ChapterSuggestion {
-	if workID != "" {
-		list, _, err := get[struct {
-			Entries []olEdition `json:"entries"`
-		}](ctx, c, openLibrary, "/works/"+workID+"/editions.json", url.Values{"limit": {"100"}}, detailTTL)
+func (c *Client) resolveAuthoritativeTOC(ctx context.Context, q ChapterQuery) (ChapterSuggestion, bool) {
+	hadTransient := false
+	seenLCCN := make(map[string]bool)
+	lccns := appendUniqueLCCNs(nil, seenLCCN, q.LCCNs...)
+	var expectedLangs []string
+	workID := q.OLWorkID
+	isbnVal := q.ISBN13
+
+	// Tier 1a: Exact Open Library edition ID (/books/OL...M.json)
+	if q.OLEditionID != "" && c.olURL != "" && ctx.Err() == nil {
+		olCtx, cancel := context.WithTimeout(ctx, sourceTimeout)
+		ed, _, err := get[olEdition](olCtx, c, openLibrary, "/books/"+q.OLEditionID+".json", nil, detailTTL)
+		cancel()
 		if err == nil {
-			if best, _ := bestOpenLibraryTOC(list.Entries); len(best) > 0 {
-				src := "ol"
-				return ChapterSuggestion{Source: &src, Chapters: best}
+			lccns = appendUniqueLCCNs(lccns, seenLCCN, ed.LCCN...)
+			for _, l := range ed.Languages {
+				if l.Key != "" {
+					expectedLangs = append(expectedLangs, l.Key)
+				}
+			}
+			if isbnVal == "" {
+				if found := firstISBN(ed.ISBN13, ed.ISBN10); found != nil {
+					isbnVal = *found
+				}
+			}
+			if workID == "" && len(ed.Works) > 0 {
+				workID = olID(ed.Works[0].Key, "/works/", workIDPattern)
+			}
+			if chs, _ := parseTOC(ed.TOC); len(chs) > 0 {
+				return makeSuggestion(openLibrary, "edition", chs), hadTransient
+			}
+		} else if !errors.Is(err, errNotFound) {
+			hadTransient = true
+		}
+	}
+
+	// Tier 1b: Exact Open Library ISBN (/isbn/{isbn13}.json -> exact edition)
+	if isbnVal != "" && c.olURL != "" && ctx.Err() == nil {
+		olCtx, cancel := context.WithTimeout(ctx, sourceTimeout)
+		ed, _, err := get[olEdition](olCtx, c, openLibrary, "/isbn/"+isbnVal+".json", nil, detailTTL)
+		cancel()
+		if err == nil {
+			lccns = appendUniqueLCCNs(lccns, seenLCCN, ed.LCCN...)
+			if len(expectedLangs) == 0 {
+				for _, l := range ed.Languages {
+					if l.Key != "" {
+						expectedLangs = append(expectedLangs, l.Key)
+					}
+				}
+			}
+			if workID == "" && len(ed.Works) > 0 {
+				workID = olID(ed.Works[0].Key, "/works/", workIDPattern)
+			}
+			if chs, _ := parseTOC(ed.TOC); len(chs) > 0 {
+				return makeSuggestion(openLibrary, "isbn", chs), hadTransient
+			}
+		} else if !errors.Is(err, errNotFound) {
+			hadTransient = true
+		}
+	}
+
+	// Tier 1c: Harvard LibraryCloud CC0 exact identifier (ISBN-13, ISBN-10, LCCN)
+	var harvardTocURLs []string
+	identifiers := make([]string, 0, 4)
+	if isbnVal != "" {
+		identifiers = append(identifiers, isbnVal)
+		if isbn10 := isbn13To10(isbnVal); isbn10 != "" {
+			identifiers = append(identifiers, isbn10)
+		}
+	}
+	if len(lccns) > 0 {
+		identifiers = append(identifiers, lccns[0])
+	}
+	if len(identifiers) > 0 && ctx.Err() == nil {
+		harv, transient := c.fetchHarvardByIdentifier(ctx, identifiers)
+		hadTransient = hadTransient || transient
+		lccns = appendUniqueLCCNs(lccns, seenLCCN, harv.LCCNs...)
+		harvardTocURLs = append(harvardTocURLs, harv.TocURLs...)
+		if len(harv.Chapters) > 0 {
+			level := "isbn"
+			if isbnVal == "" {
+				level = "lccn"
+			}
+			return makeSuggestion(harvardSource, level, harv.Chapters), hadTransient
+		}
+	}
+
+	// Tier 1d: Library of Congress MODS + allowlisted catdir/toc by LCCN
+	triedLCCNs := make(map[string]bool)
+	if (len(lccns) > 0 || len(harvardTocURLs) > 0) && ctx.Err() == nil {
+		for _, l := range lccns {
+			triedLCCNs[l] = true
+		}
+		if chs, transient := c.fetchLoCByLCCN(ctx, lccns, harvardTocURLs); len(chs) > 0 {
+			return makeSuggestion(locSource, "lccn", chs), hadTransient || transient
+		} else if transient {
+			hadTransient = true
+		}
+	}
+
+	// Tier 1e: Crossref Polite Pool exact ISBN book chapters (academic/technical books)
+	if isbnVal != "" && ctx.Err() == nil {
+		if chs, transient := c.fetchCrossrefByISBN(ctx, isbnVal); len(chs) > 0 {
+			return makeSuggestion(crossrefSource, "isbn", chs), hadTransient || transient
+		} else if transient {
+			hadTransient = true
+		}
+	}
+
+	// Tier 2a: Open Library work editions (resolves work via strict OL search if needed)
+	if !q.skipOLWorkScan && c.olURL != "" && ctx.Err() == nil {
+		if workID == "" && q.Title != "" {
+			resolved, transient := c.resolveVerifiedOLWorkID(ctx, q.Title, q.Author, isbnVal)
+			hadTransient = hadTransient || transient
+			workID = resolved
+		}
+		if workID != "" && ctx.Err() == nil {
+			olCtx, cancel := context.WithTimeout(ctx, sourceTimeout)
+			list, _, err := get[struct {
+				Entries []olEdition `json:"entries"`
+			}](olCtx, c, openLibrary, "/works/"+workID+"/editions.json", url.Values{"limit": {"100"}}, detailTTL)
+			cancel()
+			if err == nil {
+				if best, _ := bestOpenLibraryTOC(list.Entries, q.Title, isbnVal, expectedLangs); len(best) > 0 {
+					return makeSuggestion(openLibrary, "work", best), hadTransient
+				}
+				// Harvest LCCNs from matching work editions for Library of Congress fallback.
+				var extraLCCNs []string
+				for _, ed := range list.Entries {
+					if len(extraLCCNs) >= 2 {
+						break
+					}
+					for _, raw := range ed.LCCN {
+						if clean := cleanLCCN(raw); clean != "" && !triedLCCNs[clean] {
+							triedLCCNs[clean] = true
+							extraLCCNs = append(extraLCCNs, clean)
+							break
+						}
+					}
+				}
+				if len(extraLCCNs) > 0 && ctx.Err() == nil {
+					if chs, transient := c.fetchLoCByLCCN(ctx, extraLCCNs, nil); len(chs) > 0 {
+						return makeSuggestion(locSource, "lccn", chs), hadTransient || transient
+					} else if transient {
+						hadTransient = true
+					}
+				}
+			} else if !errors.Is(err, errNotFound) {
+				hadTransient = true
 			}
 		}
 	}
-	if chapters := c.fetchAudibleChapters(ctx, title, author); len(chapters) > 0 {
-		src := "catalog"
-		return ChapterSuggestion{Source: &src, Chapters: chapters}
+
+	// Tier 2b: Harvard LibraryCloud strictly verified title + creator author match
+	if q.Title != "" && q.Author != "" && ctx.Err() == nil {
+		if chs, transient := c.fetchHarvardByTitleAuthor(ctx, q.Title, q.Author); len(chs) > 0 {
+			return makeSuggestion(harvardSource, "title_author", chs), hadTransient || transient
+		} else if transient {
+			hadTransient = true
+		}
 	}
-	return ChapterSuggestion{Source: nil, Chapters: []Chapter{}}
+
+	return ChapterSuggestion{Source: nil, Chapters: []Chapter{}}, hadTransient
 }
 
-func bestOpenLibraryTOC(entries []olEdition) ([]Chapter, bool) {
+func (c *Client) resolveVerifiedOLWorkID(ctx context.Context, title, author, isbnVal string) (string, bool) {
+	olCtx, cancel := context.WithTimeout(ctx, sourceTimeout)
+	defer cancel()
+
+	params := url.Values{
+		"fields": {"key,title,author_name,isbn"},
+		"limit":  {"5"},
+	}
+	if isbnVal != "" {
+		params.Set("isbn", isbnVal)
+	} else {
+		q := primaryTitle(title)
+		if surname := authorLastName(author); surname != "" {
+			q += " " + surname
+		}
+		params.Set("q", q)
+	}
+	res, _, err := get[olSearch](olCtx, c, openLibrary, "/search.json", params, searchTTL)
+	if err != nil {
+		return "", !errors.Is(err, errNotFound)
+	}
+	bestID := ""
+	bestScore := -1
+	for _, doc := range res.Docs {
+		id := olID(doc.Key, "/works/", workIDPattern)
+		if id == "" || doc.Title == "" {
+			continue
+		}
+		if isbnVal != "" {
+			return id, false
+		}
+		score, ok := matchBookTitleScore(doc.Title, title)
+		if !ok {
+			continue
+		}
+		if !matchesAuthorSurname(doc.Authors, author) {
+			continue
+		}
+		if score > bestScore {
+			bestScore = score
+			bestID = id
+		}
+	}
+	return bestID, false
+}
+
+func inferExpectedLanguage(title, isbnVal string, explicit []string) string {
+	for _, lang := range explicit {
+		if trimmed := strings.TrimSpace(lang); trimmed != "" {
+			return strings.ToLower(trimmed)
+		}
+	}
+	canonical := isbn13(isbnVal)
+	switch {
+	case strings.HasPrefix(canonical, "9780"), strings.HasPrefix(canonical, "9781"):
+		return "/languages/eng"
+	case strings.HasPrefix(canonical, "9782"):
+		return "/languages/fre"
+	case strings.HasPrefix(canonical, "9783"):
+		return "/languages/ger"
+	case strings.HasPrefix(canonical, "9784"):
+		return "/languages/jpn"
+	}
+	// If the title contains non-Latin script characters, do not force English.
+	for _, r := range title {
+		if unicode.IsLetter(r) && !unicode.In(r, unicode.Latin) {
+			return ""
+		}
+	}
+	if strings.TrimSpace(title) != "" {
+		return "/languages/eng"
+	}
+	return ""
+}
+
+func bestOpenLibraryTOC(entries []olEdition, requestedTitle, isbnVal string, explicitLangs []string) ([]Chapter, bool) {
+	wantEdition := editionMarker(requestedTitle)
+	wantLang := inferExpectedLanguage(requestedTitle, isbnVal, explicitLangs)
+
 	var best []Chapter
+	bestScore := -1
 	audioSkipped := false
 	for _, edition := range entries {
-		if !edition.english() {
-			continue
+		if wantLang != "" {
+			// Require matching language tag (or untagged edition whose title matches language expectations).
+			if len(edition.Languages) > 0 && !edition.hasLanguage(wantLang) {
+				continue
+			}
 		}
 		chapters, audio := parseTOC(edition.TOC)
 		audioSkipped = audioSkipped || audio
-		if len(chapters) > len(best) {
+		if len(chapters) == 0 {
+			continue
+		}
+		candEdition := editionMarker(edition.Title)
+		if wantEdition != "" && candEdition != "" && candEdition != wantEdition {
+			continue
+		}
+		score := len(chapters)
+		if wantEdition != "" && candEdition == wantEdition {
+			score += 1000
+		}
+		if wantLang != "" && len(edition.Languages) > 0 && edition.hasLanguage(wantLang) {
+			score += 50
+		}
+		if score > bestScore {
+			bestScore = score
 			best = chapters
 		}
 	}

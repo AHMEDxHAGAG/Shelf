@@ -136,6 +136,25 @@ test("space cards and seated book selection fit phone, tablet and desktop", {tim
   } finally {await server.stop();}
 });
 
+test("sign-in action fits short screens and only visible shelves mount", { timeout: 120_000 }, async () => {
+  const server = await startVite();
+  try {
+    const views = [[320,568], [390,844], [844,390], [768,1024], [1280,780]];
+    const docs = await renderBrowsers(views.map(([width,height]) => ({
+      url: server.url + "/tests/fixtures/login-layout.html", width, height,
+      screenshot: "test-results/login-" + width + ".png",
+    })));
+    for (const [i, doc] of docs.entries()) {
+      const [width, height] = views[i];
+      const result = browserResult(doc);
+      assert.ok(width > 960 || result.nodes < 80, "keep unshown decorative rows out of the mobile DOM");
+      assert.equal(result.width, width);
+      assert.ok(result.bottom <= height, `Sign-in button ends at ${result.bottom}px in ${height}px viewport`);
+      assert.equal(result.rows, width <= 960 ? 1 : 3);
+    }
+  } finally { await server.stop(); }
+});
+
 test("login and account settings fit touch screens and restore keyboard focus", { timeout: 120_000 }, async () => {
   const server = await startVite();
   try {

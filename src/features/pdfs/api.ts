@@ -1,5 +1,6 @@
 import { api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
+import { extractPdfOutline, type PdfOutlineEntry } from "./searchAndOutline";
 
 export type EditionPDF = components["schemas"]["EditionPDF"];
 export type PDFAnnotations = components["schemas"]["PDFAnnotations"];
@@ -68,12 +69,12 @@ export async function validatePdfFile(file: File): Promise<ValidatedPdfFile> {
   };
 }
 
-export async function inspectPdfPageCount(
+export async function inspectPdfLocalSummary(
   file: File,
   signal?: AbortSignal,
-): Promise<number | null> {
+): Promise<{ pageCount: number; outline: PdfOutlineEntry[] } | null> {
   if (signal?.aborted) return null;
-  let task: { promise: Promise<{ numPages: number }>; destroy: () => Promise<void> } | null = null;
+  let task: { promise: Promise<import("pdfjs-dist").PDFDocumentProxy>; destroy: () => Promise<void> } | null = null;
   const onAbort = () => {
     if (task) void task.destroy();
   };
@@ -88,8 +89,15 @@ export async function inspectPdfPageCount(
       ...PDFJS_DOCUMENT_OPTIONS,
     });
     const doc = await task.promise;
+    if (signal?.aborted || doc.numPages < 1) return null;
+    let outline: PdfOutlineEntry[] = [];
+    try {
+      outline = await extractPdfOutline(doc, signal);
+    } catch {
+      outline = [];
+    }
     if (signal?.aborted) return null;
-    return doc.numPages >= 1 ? doc.numPages : null;
+    return { pageCount: doc.numPages, outline };
   } catch {
     return null;
   } finally {
@@ -98,6 +106,14 @@ export async function inspectPdfPageCount(
       await task.destroy().catch(() => {});
     }
   }
+}
+
+export async function inspectPdfPageCount(
+  file: File,
+  signal?: AbortSignal,
+): Promise<number | null> {
+  const summary = await inspectPdfLocalSummary(file, signal);
+  return summary ? summary.pageCount : null;
 }
 
 export async function getEditionPdf(
@@ -285,7 +301,7 @@ export async function replaceEditionChapters(params: {
   bookId: string;
   editionId: string;
   version: string;
-  chapters: Array<{ id?: string; title: string; start_page?: number | null }>;
+  chapters: Array<{ id?: string; title: string; start_page?: number | null; end_page?: number | null }>;
   confirmRemoval?: string;
   signal?: AbortSignal;
 }): Promise<Edition> {

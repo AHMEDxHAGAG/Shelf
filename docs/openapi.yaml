@@ -1651,6 +1651,14 @@ paths:
       x-shelf-permission: A|E
       parameters:
         - $ref: '#/components/parameters/ProviderEditionId'
+        - name: isbn13
+          in: query
+          required: false
+          description: Optional canonical ISBN-10 or ISBN-13 from search to prioritize the exact edition and its table of contents.
+          schema:
+            type: string
+            minLength: 10
+            maxLength: 32
       responses:
         '200':
           description: Metadata and suggested edition drafts.
@@ -1706,9 +1714,24 @@ paths:
           schema:
             type: string
             pattern: ^(?:/works/)?[Oo][Ll][0-9]{1,20}[Ww]$
+        - name: ol_edition_id
+          in: query
+          required: false
+          description: Optional Open Library edition ID for exact-edition ToC lookup.
+          schema:
+            type: string
+            pattern: ^(?:/books/)?[Oo][Ll][0-9]{1,20}[Mm]$
+        - name: isbn13
+          in: query
+          required: false
+          description: Optional ISBN-10 or ISBN-13 for authoritative edition-matched ToC lookup.
+          schema:
+            type: string
+            minLength: 10
+            maxLength: 32
       responses:
         '200':
-          description: Suggested chapter titles from Open Library or book catalogs.
+          description: Suggested chapters from authoritative public bibliographic catalogs (Open Library, Harvard LibraryCloud, Library of Congress, Crossref).
           content:
             application/json:
               schema:
@@ -5528,7 +5551,7 @@ components:
         yaw: { type: number, minimum: -3.142, maximum: 3.142 }
         zone: { type: string, enum: [stacks, desks, lounge, gallery] }
         stair: { type: number, minimum: 0, maximum: 1, description: Normalized height while traversing a staircase. }
-        seat: { type: integer, minimum: 0, maximum: 35, description: Occupied chair including twelve gallery seats and four south lounge seats. }
+        seat: { type: integer, minimum: 0, maximum: 38, description: Occupied seat including three sofa cushions (36..38) independent of member capacity. }
         carrying: { type: boolean, description: Reader is holding a book. }
         book_id: { type: string, format: uuid }
         study: { type: string, maxLength: 80 }
@@ -7014,7 +7037,14 @@ components:
       properties:
         source:
           type: [string, 'null']
-          enum: [ol, catalog, null]
+          enum: [ol, harvard, loc, crossref, catalog, null]
+        match_level:
+          type: [string, 'null']
+          enum: [edition, isbn, lccn, work, title_author, null]
+          description: Precision tier of the bibliographic match that produced the suggested chapters.
+        source_label:
+          type: [string, 'null']
+          description: Human-readable name of the public bibliographic source.
         chapters:
           type: array
           items:

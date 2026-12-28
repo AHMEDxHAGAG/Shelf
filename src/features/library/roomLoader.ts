@@ -2,6 +2,53 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 
 import * as THREE from "three";
+import { deskOffsets } from "./manifest";
+
+// The GLB retains the chair and loose-book parents, but batches the desk
+// frames, tops and lamps by finish. Move those vertices once before caching
+// the room. Decode into float positions so offsets cannot overflow the GLB's
+// normalized short coordinates or alter shared interleaved normals.
+export function openDeskAisles(room: THREE.Group) {
+  room.updateMatrixWorld(true);
+  const desks = Object.entries(deskOffsets).flatMap(([id, [dx,dz]]) => {
+    const parent = room.getObjectByName(id);
+    if (!parent || (!dx && !dz)) return [];
+    const { x, z } = parent.position;
+    parent.position.x += dx;
+    parent.position.z += dz;
+    return [{ x, z, dx, dz }];
+  });
+  const vertex = new THREE.Vector3();
+  for (const mesh of room.children) {
+    if (!(mesh instanceof THREE.Mesh) || !/^Static_mat_(walnut_dark|desk_top|banker_green|banker_inner|brass|wrought_iron|paper_cream)$/.test(mesh.name)) continue;
+    const geometry: THREE.BufferGeometry = mesh.geometry;
+    const source = geometry.getAttribute("position");
+    const inverse = mesh.matrixWorld.clone().invert();
+    const positions = new THREE.BufferAttribute(new Float32Array(source.count * 3), 3);
+    let moved = false;
+    for (let i = 0; i < source.count; i++) {
+      vertex.fromBufferAttribute(source, i).applyMatrix4(mesh.matrixWorld);
+      if (vertex.y >= 0 && vertex.y < 1.35) {
+        for (const desk of desks) {
+          if (Math.abs(vertex.x - desk.x) > .6 || Math.abs(vertex.z - desk.z) > .86) continue;
+          vertex.x += desk.dx;
+          vertex.z += desk.dz;
+          moved = true;
+          break;
+        }
+      }
+      vertex.applyMatrix4(inverse);
+      positions.setXYZ(i, vertex.x, vertex.y, vertex.z);
+    }
+    if (moved) {
+      geometry.setAttribute("position", positions);
+      geometry.computeBoundingBox();
+      geometry.computeBoundingSphere();
+    }
+  }
+  room.updateMatrixWorld(true);
+}
+
 export function roomLoader() {
   return new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 }
