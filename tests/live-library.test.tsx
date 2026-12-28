@@ -34,6 +34,9 @@ vi.mock("@/features/library/sceneController", () => ({
     setPaused() {}
     setBottomInset() {}
     setReducedMotion() {}
+    setCameraPerspective() {}
+    setHighGraphics() {}
+    adjustThirdPersonZoom() {}
     setFocusedBook() {}
     standUp() { return standUpSpy(); }
     updatePresence() {}

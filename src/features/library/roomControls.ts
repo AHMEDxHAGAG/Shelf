@@ -31,6 +31,7 @@ interface Actions {
   publish: (pose: RoomPose) => void;
   sync: () => void;
   bayFocused?: () => boolean;
+  isThirdPerson?: () => boolean;
   walkView: (faceAisle?: boolean) => void;
   climb?: (x: number, upper: boolean) => void;
   footstep?: (soft: boolean) => void;
@@ -518,6 +519,10 @@ export class RoomControls {
     return this.keys.size > 0 || !!this.walk?.moving;
   }
 
+  get isAutoPathing() {
+    return Boolean(this.walk?.moving) && this.keys.size === 0;
+  }
+
   step(camera: THREE.Camera, dt: number) {
     if (!this.walk || !this.player || this.blocked || this.player.firstPerson) return;
     if (this.approachingRadio && !this.walk.moving) {
@@ -599,8 +604,11 @@ export class RoomControls {
         (z > 1.76 && z < 6.1 && x > 2.8 && x < 13) || (z > 8.8 && x > 4.8 && x < 10.5) ||
         Math.hypot(x - 16.42, z - 5.24) < 2.08));
     }
-    // A tap route can curve around furniture without rotating the camera.
-    if (!this.flight && before.stair === undefined) this.walk.pose.yaw = Math.atan2(forward.x, forward.z);
+    // In first-person, align avatar yaw to camera look; in third-person, let
+    // the avatar naturally face its movement direction from RoomWalk.advance.
+    if (!this.flight && before.stair === undefined && !this.actions.isThirdPerson?.()) {
+      this.walk.pose.yaw = Math.atan2(forward.x, forward.z);
+    }
     this.readers.move(this.player.id, this.publishedPose(this.walk.pose));
     this.publishPose();
     return this.walk.pose;

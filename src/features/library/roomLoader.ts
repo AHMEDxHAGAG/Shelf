@@ -54,6 +54,8 @@ export function optimizeRoom(room: THREE.Group) {
 
     const inView = new Uint8Array(bounds.length);
     const clip = new THREE.Matrix4();
+    const lastClip = new THREE.Matrix4();
+    let hasLastClip = false;
     const frustum = new THREE.Frustum();
     let visibleCount = 0;
     mesh.intersectsFrustum = view => {
@@ -65,6 +67,12 @@ export function optimizeRoom(room: THREE.Group) {
     mesh.onBeforeRender = (_renderer, _scene, camera) => {
       if (!mesh.matrixWorld.equals(transform)) return;
       clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      if (hasLastClip && clip.equals(lastClip)) {
+        geometry.setDrawRange(count, visibleCount);
+        return;
+      }
+      lastClip.copy(clip);
+      hasLastClip = true;
       frustum.setFromProjectionMatrix(clip, camera.coordinateSystem, camera.reversedDepth);
       let changed = false;
       let length = 0;

@@ -30,38 +30,90 @@ export function lightFloor(room: THREE.Group, texture: THREE.Texture, anisotropy
   });
 }
 
-// Keep a fixed shader light count. Fade to zero at the first omitted fixture's
-// distance so crossing the boundary between two lamps cannot cause a flash.
+interface LampSource {
+  position: THREE.Vector3;
+  color: number;
+  power: number;
+  distance: number;
+  range: number;
+  windowOnly?: boolean;
+}
+
+// Keep a fixed shader light count per graphics tier. Fade to zero at the first
+// omitted fixture's distance so crossing the boundary between two lamps cannot
+// cause a flash.
 export class RoomLamps {
-  private readonly sources: { position: THREE.Vector3; power: number; distance: number; range: number }[] = [];
+  private readonly sources: LampSource[] = [];
   private readonly lights = Array.from({ length: 3 }, () => new THREE.PointLight(0xffbc70, 0, 2.3, 1.6));
+  private activeCount = 3;
+  private includeWindowBounce = false;
+  private readonly lastEye = new THREE.Vector3(Infinity, Infinity, Infinity);
+  private dirty = true;
 
   constructor(scene: THREE.Scene, manifest: RoomManifest) {
     for (const [x, y, z] of Object.values(manifest.landmarks.sconces)) {
-      this.sources.push({ position: new THREE.Vector3(x, y, z + .14), power: .62, distance: 0, range: 2.5 });
+      this.sources.push({ position: new THREE.Vector3(x, y, z + .14), color: 0xffbc70, power: .62, distance: 0, range: 2.5 });
     }
     for (const [x, z] of [[4.47,2.48],[6.84,3.01],[6.81,5.17],[11.04,3.25],[11.28,5.4]] as const) {
-      this.sources.push({ position: new THREE.Vector3(x, 1.08, z), power: .52, distance: 0, range: 1.75 });
+      this.sources.push({ position: new THREE.Vector3(x, 1.08, z), color: 0xffbc70, power: .52, distance: 0, range: 1.75 });
     }
     // Match the two opal lamps on each gallery table without increasing the GPU light count.
     for (const [x, z, width] of garden.desks) {
       for (const side of [-1, 1]) {
         const position = new THREE.Vector3(x! + side * (width! / 2 - .18), garden.galleryHeight + 1.12, z!);
-        this.sources.push({ position, power: .42, distance: 0, range: 1.65 });
+        this.sources.push({ position, color: 0xffbc70, power: .42, distance: 0, range: 1.65 });
       }
     }
+    const winPos = manifest.landmarks.stained_glass_center;
+    this.sources.push({
+      position: new THREE.Vector3(winPos[0] + 0.9, winPos[1], winPos[2]),
+      color: 0xffcb8c,
+      power: 3.4,
+      distance: 0,
+      range: 9.5,
+      windowOnly: true,
+    });
     scene.add(...this.lights);
   }
 
-  update(eye: THREE.Vector3) {
-    for (const source of this.sources) source.distance = source.position.distanceTo(eye);
-    this.sources.sort((a, b) => a.distance - b.distance);
-    const cutoff = this.sources[this.lights.length]!.distance;
+  setProfile(activeLightCount: number, poolWindowBounce: boolean) {
+    const clamped = Math.max(0, Math.min(this.lights.length, activeLightCount));
+    if (clamped === this.activeCount && poolWindowBounce === this.includeWindowBounce) return;
+    this.activeCount = clamped;
+    this.includeWindowBounce = poolWindowBounce;
     this.lights.forEach((light, i) => {
-      const source = this.sources[i]!;
+      const enabled = i < clamped;
+      light.visible = enabled;
+      if (!enabled) light.intensity = 0;
+    });
+    this.dirty = true;
+  }
+
+  update(eye: THREE.Vector3) {
+    if (!this.dirty && this.lastEye.distanceToSquared(eye) < 0.015) return;
+    this.lastEye.copy(eye);
+    this.dirty = false;
+    if (this.activeCount <= 0) return;
+
+    const candidates = this.includeWindowBounce
+      ? this.sources
+      : this.sources.filter(source => !source.windowOnly);
+    for (const source of candidates) source.distance = source.position.distanceTo(eye);
+    candidates.sort((a, b) => a.distance - b.distance);
+    const cutoff = candidates[this.activeCount]?.distance ?? Infinity;
+    for (let i = 0; i < this.lights.length; i++) {
+      const light = this.lights[i]!;
+      if (i >= this.activeCount) {
+        light.visible = false;
+        light.intensity = 0;
+        continue;
+      }
+      const source = candidates[i]!;
+      light.visible = true;
+      light.color.setHex(source.color);
       light.position.copy(source.position);
       light.distance = source.range;
       light.intensity = source.power * THREE.MathUtils.smoothstep(cutoff - source.distance, 0, 1.15);
-    });
+    }
   }
 }
