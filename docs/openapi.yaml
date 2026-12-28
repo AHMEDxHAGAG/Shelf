@@ -3697,6 +3697,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
         '413':
           $ref: '#/components/responses/TooLarge'
         '415':
@@ -6384,6 +6386,9 @@ components:
       additionalProperties: false
       required: [attempt_id, page_count, printed_page_offset]
       properties:
+        only_if_empty:
+          type: boolean
+          description: Refuse to replace an existing PDF at commit time. Omit for ordinary single-file replacement.
         attempt_id:
           type: string
           format: uuid

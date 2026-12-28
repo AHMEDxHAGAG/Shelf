@@ -1,3 +1,4 @@
+import { CatalogStudy } from "@/features/study/CatalogStudy";
 import "./setup-jest-dom";
 import { StudyControls } from "@/features/study/StudyControls";
 import { StudyScope, focusMinutes } from "@/features/study/StudyScope";
@@ -287,6 +288,36 @@ describe("SpaceStudyLeaderboard", () => {
 });
 
 describe("Workspace study controls", () => {
+  it("resumes a linked session at home and starts in a chosen space without loading history", async () => {
+    const active = { id: "a", space_id: "room", book_id: "b", status: "paused", accumulated_seconds: 75 };
+    const requests: string[] = [];
+    const start = vi.fn();
+    vi.stubGlobal("fetch", async (req: Request) => {
+      const path = new URL(req.url).pathname;
+      requests.push(req.method + " " + path);
+      if (path.endsWith("/active")) return jsonResponse({ session: active, share_study_time: false });
+      if (path.endsWith("/reading-goals")) return jsonResponse({ current_streak_days: 4, finished_this_year: 5, target_books: 6 });
+      if (path.endsWith("/sessions")) start(await req.json());
+      return jsonResponse({ ...active, status: "running" });
+    });
+    render(<CatalogStudy spaces={[{ id: "new", name: "New" }, { id: "room", name: "Current" }]} recent="new" />);
+    expect(await screen.findByRole("timer")).toHaveTextContent("00:01:15");
+    expect(screen.getByText(/4-day streak/)).toHaveTextContent("5 / 6 books");
+    expect(screen.getByText("Return to book")).toHaveAttribute("href", "/spaces/room?book=b");
+    expect(screen.getByText("Leaderboard")).toHaveAttribute("href", "/spaces/room?panel=study-leaderboard");
+    fireEvent.click(screen.getByText("Resume"));
+    await screen.findByText("Pause");
+    fireEvent.click(screen.getByText("Finish"));
+    const space = await screen.findByLabelText("Study space");
+    expect(space).toHaveValue("new");
+    fireEvent.change(space, { target: { value: "room" } });
+    fireEvent.click(screen.getByText("Start studying"));
+    await screen.findByText("Pause");
+    expect(start).toHaveBeenCalledWith({ label: "", space_id: "room", book_id: null });
+    expect(requests).not.toContain("GET /api/v1/study/sessions");
+    expect(requests.some(path => path.includes("privacy"))).toBe(false);
+  });
+
   it("starts directly from the room and keeps timer updates out of the room renderer", async () => {
     const renderRoom = vi.fn();
     function Room() {

@@ -104,7 +104,7 @@ export type BulkItemStatus =
 export type BulkImportAction =
   | { mode: "create_book"; decision?: Decision }
   | { mode: "add_edition"; targetBookId: string }
-  | { mode: "attach_existing"; targetBookId: string; targetEditionId: string };
+  | { mode: "attach_existing"; targetBookId: string; targetEditionId: string; bookTitle?: string; editionLabel?: string };
 
 export interface BulkProviderLookupState {
   status: "idle" | "searching" | "loading_prefill" | "error";

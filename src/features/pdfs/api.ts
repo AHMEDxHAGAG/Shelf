@@ -121,6 +121,7 @@ export async function uploadEditionPdf(params: {
   editionId: string;
   file: File;
   legalAttestation: boolean;
+  onlyIfEmpty?: boolean;
   pageCount: number;
   printedPageOffset?: number;
   signal?: AbortSignal;
@@ -194,6 +195,7 @@ export async function uploadEditionPdf(params: {
       },
       body: {
         attempt_id: intent.attempt_id,
+        ...(params.onlyIfEmpty ? { only_if_empty: true } : {}),
         page_count: Math.max(1, Math.min(100000, Math.round(params.pageCount))),
         printed_page_offset: Math.round(params.printedPageOffset ?? 0),
       },

@@ -166,14 +166,14 @@ export function AccountSettingsDialog({
   }
 
   return (
-    <Dialog open={open} onClose={onClose} returnFocusRef={returnFocusRef} dismissible={!busy}
+    <Dialog className="[&_button]:min-h-11 [&_button]:min-w-11" open={open} onClose={onClose} returnFocusRef={returnFocusRef} dismissible={!busy}
       title="Account settings" description="Review your connected Google account, active session, and account controls.">
         <div className="space-y-6">
         <section
           aria-label="Connected account and session"
           className="space-y-4 rounded-xl border border-line bg-canvas/55 p-4"
         >
-          <div className="flex items-start justify-between gap-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
               <Avatar
                 name={portfolio.display_name}
@@ -198,8 +198,8 @@ export function AccountSettingsDialog({
           <dl className="grid gap-2 border-t border-line/80 pt-3 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <dt className="text-muted">Connected account</dt>
-              <dd className="flex items-center gap-1.5 font-medium text-ink">
-                <span className="truncate">{accountInfo?.email ?? "Google account"}</span>
+              <dd className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 font-medium text-ink">
+                <span className="[overflow-wrap:anywhere]">{accountInfo?.email ?? "Google account"}</span>
                 {accountInfo?.email && accountInfo.emailVerified ? (
                   <span
                     className="inline-flex items-center gap-0.5 text-xs font-normal text-accent"

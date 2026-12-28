@@ -2479,6 +2479,8 @@ export interface components {
             };
         };
         PDFCompleteInput: {
+            /** @description Refuse to replace an existing PDF at commit time. Omit for ordinary single-file replacement. */
+            only_if_empty?: boolean;
             /** Format: uuid */
             attempt_id: string;
             page_count: number;
@@ -7366,6 +7368,7 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
             413: components["responses"]["TooLarge"];
             415: components["responses"]["UnsupportedMedia"];
             422: components["responses"]["InvalidInput"];

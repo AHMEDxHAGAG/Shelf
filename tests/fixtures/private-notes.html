@@ -52,6 +52,11 @@
         const button = await waitFor(() =>
           Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Highlight"),
         );
+        const close = document.querySelector('[aria-label="Close private notes"]');
+        close.focus();
+        const tab = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
+        close.dispatchEvent(tab);
+        const focusWrapped = tab.defaultPrevented && document.activeElement?.textContent === "Fit";
         button.click();
         await pause(200);
         const { x, y, width, height } = canvas.getBoundingClientRect();
@@ -80,6 +85,14 @@
         result.textContent = JSON.stringify({
           width,
           height,
+          viewport: innerWidth,
+          targets: [...document.querySelectorAll(".excalidraw .App-toolbar-container .ToolIcon")]
+            .filter(el => el.offsetWidth).map(el => {
+              const rect = el.getBoundingClientRect();
+              return rect.width >= 44 && rect.height >= 44 && rect.left >= x && rect.right <= x + width &&
+                rect.top >= y && rect.bottom <= y + height;
+            }),
+          focusWrapped,
           tool: line.type,
           opacity: line.opacity,
           points: line.points.length,

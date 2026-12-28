@@ -17,7 +17,6 @@ import {
   checkServerDuplicates,
   discardStagedCover,
   fetchProviderPrefill,
-  findAttachableExistingEdition,
   isAbortError,
   runBulkQueue,
   searchProviderMetadata,
@@ -41,6 +40,7 @@ import {
 } from "./types";
 
 export interface BulkPdfImportDialogProps {
+  books?: readonly { id: string; title: string; author: string }[];
   open: boolean;
   spaceId: string;
   spaceName: string;
@@ -149,6 +149,7 @@ function buildPrefillPatch(
 }
 
 export function BulkPdfImportDialog({
+  books = [],
   open,
   spaceId,
   spaceName,
@@ -791,68 +792,21 @@ export function BulkPdfImportDialog({
     void runQueueForIds(failedIds);
   };
 
-  const handleAttachExisting = useCallback(
-    async (id: string, bookId: string) => {
-      const target = itemsRef.current.find((item) => item.id === id);
-      if (!target || isImporting) return;
-      setBatchError(null);
-      updateItem(id, {
-        status: "checking_existing",
-        pdfUploadSubstage: "Checking existing editions…",
-        error: null,
-      });
-      try {
-        const result = await findAttachableExistingEdition(
-          spaceId,
-          bookId,
-          target.isbn13.trim() || null,
-          target.olEditionId.trim() || null,
-        );
-        if (!result) {
-          updateItem(id, {
-            status: "ready",
-            pdfUploadSubstage: null,
-            error: "Could not find an edition on that existing book.",
-          });
-          return;
-        }
-        if (result.hasPdf) {
-          updateItem(id, {
-            status: "error",
-            failureStage: "attach_check",
-            pdfUploadSubstage: null,
-            error: `Edition “${result.label}” already has a private PDF attached. Shelf will not overwrite it automatically.`,
-          });
-          return;
-        }
-        updateItem(id, {
-          status: "ready",
-          selected: true,
-          conflict: null,
-          pdfUploadSubstage: null,
-          pendingAction: {
-            mode: "attach_existing",
-            targetBookId: bookId,
-            targetEditionId: result.editionId,
-          },
-          error: null,
-        });
-        if (attested) {
-          void runQueueForIds([id]);
-        } else {
-          setBatchNotice("Matched an empty existing edition. Check the legal attestation box and click Import or Retry to attach the PDF.");
-        }
-      } catch (cause) {
-        updateItem(id, {
-          status: "error",
-          failureStage: "attach_check",
-          pdfUploadSubstage: null,
-          error: cause instanceof ApiError ? cause.message : "Could not check existing edition.",
-        });
-      }
-    },
-    [attested, isImporting, runQueueForIds, spaceId, updateItem],
-  );
+  const chooseDestination = useCallback((id: string, pendingAction: BulkPdfItem["pendingAction"]) => {
+    updateItem(id, prev => {
+      if (prev.createdBookId) return prev;
+      const next: BulkPdfItem = {
+        ...prev, pendingAction, selected: true, expanded: true, status: "ready",
+        conflict: null, error: null, failureStage: null, pdfUploadSubstage: null,
+      };
+      next.validationErrors = validateBulkItem(next);
+      return next;
+    });
+  }, [updateItem]);
+
+  const handleAttachExisting = useCallback((id: string, bookId: string) => {
+    chooseDestination(id, { mode: "attach_existing", targetBookId: bookId, targetEditionId: "" });
+  }, [chooseDestination]);
 
   const handleResolveConflict = useCallback(
     (
@@ -1009,7 +963,7 @@ export function BulkPdfImportDialog({
       onClose={handleClose}
       returnFocusRef={returnFocusRef}
       title="Bulk import private PDFs"
-      description={`Add multiple PDFs to ${spaceName} with local cover, chapter, and ISBN detection.`}
+      description={`Review each file to create a book or link it to an edition in ${spaceName}.`}
       size="xl"
       dismissible={!isImporting}
     >
@@ -1213,6 +1167,9 @@ export function BulkPdfImportDialog({
               {items.map((item) => (
                 <BulkPdfItemCard
                   key={item.id}
+                  spaceId={spaceId}
+                  books={books}
+                  onDestination={action => chooseDestination(item.id, action)}
                   item={item}
                   busy={isImporting || Boolean(inspectProgress)}
                   canAttachEdition={canAddBooks || canEditBooks}
@@ -1305,7 +1262,7 @@ export function BulkPdfImportDialog({
                   Boolean(inspectProgress) ||
                   Boolean(bulkLookupProgress) ||
                   !attested ||
-                  counts.selected === 0
+                  counts.selected === counts.blockedSelected
                 }
                 onClick={handleStartSelectedImport}
               >

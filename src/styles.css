@@ -518,6 +518,13 @@ button:not(:disabled) {
   letter-spacing: 0.01em;
 }
 
+.login-shell a {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+
 .login-footer-label {
   color: var(--shelf-ink);
   font: italic 400 1.05rem/1.5 var(--font-serif);
@@ -762,7 +769,7 @@ button:not(:disabled) {
   }
 
   .login-pane {
-    padding: max(1.5rem, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-right)) 1.5rem max(1.5rem, env(safe-area-inset-left));
+    padding: max(1.5rem, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-right)) max(1.5rem, env(safe-area-inset-bottom)) max(1.5rem, env(safe-area-inset-left));
   }
 
   .login-main {

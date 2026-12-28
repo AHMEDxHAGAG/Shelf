@@ -1,7 +1,7 @@
 import "./setup-jest-dom";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearAccessToken, confirmSession, setAccessToken } from "../src/api/client";
+import { api, clearAccessToken, confirmSession, setAccessToken } from "../src/api/client";
 import type { components } from "../src/api/generated/schema";
 import { AddBookDialog } from "../src/features/bookForm";
 import { ToastProvider } from "../src/ui";
@@ -53,6 +53,39 @@ afterEach(() => {
 });
 
 describe("BulkPdfImportDialog", () => {
+  it("stages a specific edition for an unmatched scan and waits for explicit import", async () => {
+    const book = { id: "book", title: "Collected works", author: "Author" };
+    vi.spyOn(api, "GET").mockResolvedValueOnce({
+      data: { ...book, editions: [{ id: "first", label: "A" }, { id: "second", label: "B" }] },
+      response: new Response(),
+    } as never);
+    mocks.inspectPdfLocally.mockImplementationOnce(async (item: BulkPdfItem) => ({
+      ...item, status: "ready", sha256: "b".repeat(64), pageCount: 10, selected: true,
+      validationErrors: ["Author is required."],
+    }));
+    mocks.runBulkQueue.mockResolvedValueOnce({ mutatedShelf: false, aborted: false });
+    render(<ToastProvider><BulkPdfImportDialog open spaceId={spaceId} spaceName="Library"
+      books={[book]} currentUserId="u1" onClose={vi.fn()} onImported={vi.fn()} /></ToastProvider>);
+    fireEvent.change(screen.getByLabelText("Choose PDF files"), {
+      target: { files: [new File(["%PDF-1.7"], "scan.pdf", { type: "application/pdf" })] },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /Review details for scan/i }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /legal right/i }));
+    fireEvent.change(screen.getByLabelText("PDF destination"), { target: { value: "book" } });
+    const edition = await screen.findByLabelText("Destination edition");
+    const submit = screen.getByRole("button", { name: /^Import 1 PDF$/i });
+    expect(submit).toBeDisabled();
+    fireEvent.change(edition, { target: { value: "second" } });
+    expect(screen.getByText(/Link to Collected works/)).toBeVisible();
+    expect(mocks.runBulkQueue).not.toHaveBeenCalled();
+    fireEvent.click(submit);
+    await waitFor(() => expect(mocks.runBulkQueue).toHaveBeenCalledTimes(1));
+    const { getItem, itemIds } = mocks.runBulkQueue.mock.calls[0]![0];
+    expect(getItem(itemIds[0]).pendingAction).toMatchObject({
+      mode: "attach_existing", targetBookId: "book", targetEditionId: "second",
+    });
+  });
+
   it("reviews extracted metadata, performs query-only provider lookup preserving PDF cover, and retries failed files", async () => {
     const fileA = new File(["%PDF-1.7 dune"], "dune.pdf", { type: "application/pdf" });
     const fileB = new File(["%PDF-1.7 broken"], "broken.pdf", { type: "application/pdf" });

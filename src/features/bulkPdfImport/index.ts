@@ -25,7 +25,6 @@ export {
   checkServerDuplicates,
   discardStagedCover,
   fetchProviderPrefill,
-  findAttachableExistingEdition,
   runBulkItemImport,
   runBulkQueue,
   searchProviderMetadata,
