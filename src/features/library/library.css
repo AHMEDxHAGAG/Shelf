@@ -1354,3 +1354,56 @@ body:has(.library-guide[data-step="Together"]) [aria-label^="Chat in this librar
     min-width: 44px;
   }
 }
+
+/* Keep walking tools and the active interaction in separate hit areas. */
+.library-walk-controls .library-perspective-btn {
+  flex-flow: row nowrap;
+  white-space: nowrap;
+  height: auto;
+}
+.library-walk-controls .library-perspective-btn svg { flex-shrink: 0; }
+.room-joystick { display: none; }
+@media (any-pointer: coarse), (max-width: 1440px) {
+  .library-walk-help > .library-desktop-only { display: none; }
+  .library-carry-hud {
+    inset-inline: auto 1rem;
+    transform: none;
+    bottom: max(1rem, env(safe-area-inset-bottom));
+    max-width: min(24rem, 40vw);
+    flex-wrap: wrap;
+  }
+}
+@media (any-pointer: coarse) {
+  .room-joystick {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 108px;
+    aspect-ratio: 1;
+    border: 1px solid #fff4dc61;
+    border-radius: 50%;
+    color: #fff2d9cd;
+    background: radial-gradient(circle, #14110eba, #231c17a3);
+    box-shadow: inset 0 1px 3px #fff3dc26, 0 3px 12px #120e0b38;
+    touch-action: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    margin: 0 0 .5rem .5rem;
+  }
+  .room-joystick > * { position: absolute; pointer-events: none; }
+  .room-joystick > span {
+    width: 38px;
+    aspect-ratio: 1;
+    border: 1px solid #fff5d685;
+    border-radius: 50%;
+    background: var(--shelf-accent, #9dd3ad);
+    box-shadow: inset 0 2px 4px #fff4, 0 3px 8px #0006;
+  }
+}
+@media (max-width: 767px) {
+  .library-carry-hud {
+    bottom: max(5.2rem, calc(4.6rem + env(safe-area-inset-bottom)));
+    max-width: calc(100% - 9.5rem);
+  }
+  .library-walk-controls .library-touch-tip { display: none; }
+}

@@ -22,7 +22,7 @@ Share a 3D library with friends, read PDFs together, or settle in for a quiet st
 2. **Pick a book.** Browse the shelves or search by title or author. If you have permission, add a book and attach a PDF you can share.
 3. **Take a seat.** Choose a chair marker to walk to it. You can also sit down without a book and set a study status.
 
-Move with **WASD** or the **arrow keys**, drag to look around, and use the action button when you get close to something. Open **More → Library guide** to replay the walkthrough.
+Move with **WASD**, the **arrow keys**, or the on-screen joystick on touchscreens. Drag or swipe with two fingers on a trackpad to look around. Press **V** to switch views. In third person, use the mouse wheel or pinch to zoom. Open **More → Library guide** to replay the walkthrough.
 
 At your desk, choose **Look around** to hide the controls. Drag to turn toward the other readers, then press **Escape** to bring the controls back.
 

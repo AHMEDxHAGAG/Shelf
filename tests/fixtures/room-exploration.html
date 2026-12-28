@@ -261,6 +261,24 @@
         avatarStayedStill: Math.abs(controller.controls.pose.yaw - avatarYawBefore) < 0.001,
       };
 
+      function wheel(deltaX, deltaY, options = {}) {
+        const event = new WheelEvent("wheel", { cancelable: true, deltaX, deltaY, ...options });
+        canvas.dispatchEvent(event);
+        return event.defaultPrevented;
+      }
+      const rig = controller.thirdPersonRig;
+      const distance = rig.desiredDistance;
+      const yaw = controller.walkYaw;
+      const pitch = controller.walkPitch;
+      result.wheelZoom = wheel(0, 100) && rig.desiredDistance > distance &&
+        controller.walkPitch === pitch && controller.walkYaw === yaw;
+      const zoomed = rig.desiredDistance;
+      result.swipe = wheel(31, -12) && controller.walkYaw < yaw && controller.walkPitch > pitch &&
+        rig.desiredDistance === zoomed;
+      result.pinch = wheel(0, -10, { ctrlKey: true }) && rig.desiredDistance < zoomed;
+      rig.setDistance(distance);
+      await renderFrames(controller, 1);
+
       // Wall collision test: back up near North wall facing South so camera behind avatar hits North shelf/wall
       controller.controls.spawnAtShelf({ x: 3.5, z: 1.0 }, 0, false);
       controller.walkYaw = Math.PI; // looking South (+Z), camera tries to sit North (-Z) behind avatar into stacks!
@@ -298,6 +316,10 @@
         cameraDistance: controller.getMetrics().cameraDistance,
       };
 
+      const firstYaw = controller.walkYaw;
+      result.firstSwipe = wheel(-24, 4) && controller.walkYaw > firstYaw && !wheel(0, 3, { deltaMode: 1 });
+      await renderFrames(controller, 1);
+
       // Switch back to Third-Person
       controller.setCameraPerspective("third-person", true);
       await renderFrames(controller, 2);
@@ -311,6 +333,7 @@
       // Enter seated reading mode, verify reading camera, then stand up back to third-person
       controller.updatePresence("u0:test", roster, membersById, { ...basePlayer, reading: true, firstPerson: true }, false);
       await renderFrames(controller, 2);
+      result.readingIgnoresWheel = !wheel(27, 4);
       result.seatedReading = {
         activeView: controller.getMetrics().activeView,
         headHiddenAtDesk: !localReader?.headNode?.visible,
@@ -346,6 +369,15 @@
           drawCalls: highStats.drawCalls,
         },
       };
+      // Simulate a GPU/render error outside the React error boundary.
+      let failures = 0;
+      controller.callbacks.onError = () => { failures++; };
+      controller.renderer.render = () => { throw new Error("simulated renderer failure"); };
+      controller.needsRender = true;
+      await frame();
+      await frame();
+      await frame();
+      result.stoppedOnFailure = failures === 1 && controller.paused && controller.rafId === null;
     }
   } catch (err) {
     result.errors.push(String(err && err.stack ? err.stack : err));

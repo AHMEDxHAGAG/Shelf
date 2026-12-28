@@ -50,7 +50,7 @@ export function LibraryGuide(props: GuideProps) {
       name: "Walk",
       icon: Footprints,
       title: "Look around the room",
-      hint: "Explore in third-person or press V to switch to first-person. Drag to orbit or look, scroll or pinch with two fingers to zoom, and tap the floor or use WASD / arrows to move. Hold Shift to walk faster.",
+      hint: "Use WASD, the arrows, the touch joystick or tap the floor. Drag or swipe with two fingers on a trackpad to look around. Press V to switch views. Use the mouse wheel or pinch to zoom in third person.",
       label: !walking && !seated ? "Start walking" : "",
       action: props.walk,
     },

@@ -16,6 +16,7 @@ export interface LiveLibraryCanvasHandle {
   walkAround: (faceAisle?: boolean) => void;
   interact: () => boolean;
   stopMoving: () => void;
+  setStick: (x: number, z: number) => void;
   goRadio: () => void;
   goWhiteboard: () => void;
   updateWhiteboardCanvas: (canvas: HTMLCanvasElement | null, backgroundColor?: string) => void;
@@ -77,15 +78,6 @@ export interface LiveLibraryCanvasProps {
   onContextLost: (permanent: boolean) => void;
 }
 
-function supportsWebGL(): boolean {
-  try {
-    const canvas = document.createElement("canvas");
-    return Boolean(canvas.getContext("webgl2") || canvas.getContext("webgl"));
-  } catch {
-    return false;
-  }
-}
-
 export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibraryCanvasProps>(
   function LiveLibraryCanvas(props, ref) {
     const containerRef = useRef<HTMLDivElement>(null);
@@ -105,6 +97,7 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
         goToStairs: () => controllerRef.current?.goToStairs(),
         interact: () => controllerRef.current?.interact() ?? false,
         stopMoving: () => controllerRef.current?.stopMoving(),
+        setStick: (x, z) => controllerRef.current?.setStick(x, z),
         focusBay: (bayId, rowId, immediate) => controllerRef.current?.focusBay(bayId, rowId, immediate),
         focusBook: (placement) => controllerRef.current?.focusBook(placement),
         focusReader: (userId) => controllerRef.current?.focusReader(userId) ?? false,
@@ -123,11 +116,8 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
     useEffect(() => {
       const container = containerRef.current;
       if (!container) return;
-      if (!supportsWebGL()) {
-        callbacksRef.current.onError("WebGL graphics are unavailable on this device.");
-        return;
-      }
-
+      // Let the renderer request WebGL2 once. A separate capability probe
+      // consumes another context on devices with a small GPU budget.
       let controller: LibrarySceneController;
       try {
         controller = new LibrarySceneController(container, props.manifest, {
@@ -154,9 +144,8 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
           highGraphics: callbacksRef.current.highGraphics,
         });
       } catch (err) {
-        callbacksRef.current.onError(
-          err instanceof Error ? err.message : "Could not initialize WebGL library view.",
-        );
+        console.error("Could not initialize the 3D library", err);
+        callbacksRef.current.onError("Could not start the 3D room. Check that WebGL 2 is available.");
         return;
       }
 

@@ -75,7 +75,11 @@ it("uses the same visibility and depth checks for book hover and reader/book cli
   camera.position.set(0, 0, 5); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(true);
   const reader = mesh(1); reader.userData.readerUserId = "friend";
   const readerRoot = new THREE.Group(); readerRoot.add(reader);
-  const manager = { group: readerRoot, getUserIdFromHit: () => "friend" };
+  const manager = {
+    group: readerRoot,
+    getUserIdFromHit: () => "friend",
+    pick: (ray: THREE.Raycaster) => firstVisibleHit(ray.intersectObject(readerRoot, true)),
+  };
   const room = new THREE.Group();
   const callbacks = { onSelectBook: vi.fn(), onSelectReader: vi.fn(), onHoverBook: vi.fn(), onSelectBay: vi.fn() };
   Object.assign(controller, {

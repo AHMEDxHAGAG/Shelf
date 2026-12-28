@@ -31,6 +31,10 @@ test("third-person exploration, camera collision, 1st/3rd switching, seating, an
       assert.equal(r.orbitDrag.yawChanged, true, `${label} orbit drag updates yaw`);
       assert.equal(r.orbitDrag.avatarStayedStill, true, `${label} orbit drag does not spin idle avatar`);
 
+      for (const check of ["wheelZoom", "swipe", "pinch", "firstSwipe", "readingIgnoresWheel", "stoppedOnFailure"]) {
+        assert.equal(r[check], true, label + " " + check);
+      }
+
       assert.equal(r.wallCollision.colliding, true, `${label} wall triggers collision push-in`);
       assert.equal(r.wallCollision.stayedInsideRoom, true, `${label} camera stays inside room bounds`);
       assert.ok(r.wallCollision.cameraDistance < 1.2, `${label} camera pulled closer than wall`);

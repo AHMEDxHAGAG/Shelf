@@ -105,7 +105,11 @@ Implemented in `internal/presence/presence.go` and `src/features/library/useRoom
 
 ### Exploring and reading
 
-Use WASD, arrows or a floor click to walk. Approach either flight facing the steps and hold W or Up to climb. Release to stop or use S or Down to reverse. The stair button still routes automatically. A normalized stair height lets friends follow the climb. Shelf markers open the indicated bay. A chair marker routes to the chair and seats the player if it is still free. Movement cancels a pending chair selection. The nearby action defaults to E. Change it under More → Interact key.
+Use WASD, the arrow keys or a floor click to walk. On touchscreens, drag the joystick to move relative to the camera. Push farther to walk faster and release to stop. Approach either flight facing the steps and move forward to climb. Release to stop or move backward to reverse. The stair button still routes automatically. A normalized stair height lets friends follow the climb. Shelf markers open the indicated bay. A chair marker routes to the chair and seats the player if it is still free. Movement cancels a pending chair selection. The nearby action defaults to E. Change it under More → Interact key.
+
+Drag or swipe with two fingers on a trackpad to look around. Press V to switch between first and third person. The mouse wheel and pinch gestures zoom in third person. Browsers report both wheel and trackpad input as wheel events. Shelf treats continuous pixel deltas as swipes and typical wheel steps as zoom.
+
+If the renderer stops or the WebGL context fails to recover within eight seconds, choose **Retry library** or **Browse catalog**. Retrying a failed scene uses standard graphics for the current visit and leaves the saved graphics preference intact.
 
 In a focused bay, Left and Right select books. Up and Down move between rows, including empty ones. Enter or Space opens the selected volume. Add volume uses the focused bay and any selected row. Layout version 2 distributes books across rows in eye-level order. Editors can choose **Move** beside a book, then choose its bay, row and position within the current stack section. A full row accepts reordering only. Saving writes the section order in one transaction against the current shelf revision. Other members see the new order on their next shelf refresh.
 

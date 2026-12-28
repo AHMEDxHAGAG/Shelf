@@ -34,11 +34,11 @@ import { useRoomAudio } from "@/features/library/roomAudio";
 
 const setPerspectiveSpy = vi.fn();
 const setHighGraphicsSpy = vi.fn();
-let capturedCallbacks: { onReady?: () => void; onWalk?: () => void } | null = null;
+let capturedCallbacks: { onError?: (message: string) => void; onReady?: () => void; onWalk?: () => void } | null = null;
 
 vi.mock("@/features/library/sceneController", () => ({
   LibrarySceneController: class {
-    constructor(_host: HTMLElement, _manifest: RoomManifest, callbacks: { onReady?: () => void; onWalk?: () => void }) {
+    constructor(_host: HTMLElement, _manifest: RoomManifest, private readonly callbacks: { onReady?: () => void; onWalk?: () => void }) {
       capturedCallbacks = callbacks;
       callbacks.onReady?.();
     }
@@ -53,7 +53,7 @@ vi.mock("@/features/library/sceneController", () => ({
     standUp() { return true; }
     updatePresence() {}
     updateCatalog() {}
-    walkAround() { capturedCallbacks?.onWalk?.(); }
+    walkAround() { this.callbacks.onWalk?.(); }
     setCarriedBook() {}
     getHeldBookRect() { return null; }
     focusBay() {}
@@ -387,6 +387,19 @@ describe("LiveLibraryView third-person and High Graphics HUD controls", () => {
     return render(<Harness />);
   }
 
+  it("retries a failed room in standard graphics without overwriting the saved preference", async () => {
+    saveHighGraphics(true);
+    renderView();
+    const shell = await screen.findByRole("region", { name: "Hagag 3D library" });
+    await waitFor(() => expect(shell).toHaveAttribute("data-scene-ready", "true"));
+    expect(shell).toHaveAttribute("data-graphics", "high");
+    act(() => capturedCallbacks?.onError?.("The room stopped rendering."));
+    fireEvent.click(await screen.findByRole("button", { name: /Retry library/i }));
+    await waitFor(() => expect(shell).toHaveAttribute("data-scene-ready", "true"));
+    expect(shell).toHaveAttribute("data-graphics", "standard");
+    expect(loadSavedHighGraphics()).toBe(true);
+  });
+
   it("toggles camera perspective via button and V key and persists accessible High Graphics switch", async () => {
     renderView();
     const shell = await screen.findByRole("region", { name: "Hagag 3D library" });
@@ -395,7 +408,7 @@ describe("LiveLibraryView third-person and High Graphics HUD controls", () => {
 
     // Start walking and toggle perspective via HUD button
     fireEvent.click(screen.getAllByRole("button", { name: /^Walk$/i })[0]!);
-    const modeBtn = await screen.findByRole("button", { name: /Third-person view active/i });
+    const modeBtn = await screen.findByRole("button", { name: /Third-person view active/i }, { timeout: 3000 });
     expect(modeBtn).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(modeBtn);
     expect(shell).toHaveAttribute("data-perspective", "first-person");

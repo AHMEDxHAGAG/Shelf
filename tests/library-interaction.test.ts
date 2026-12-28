@@ -12,6 +12,40 @@ import type { LibraryReaderManager } from "@/features/library/readerManager";
 const manifest = validateRoomManifest(JSON.parse(readFileSync("public/library/manifest.json", "utf8")));
 
 describe("walkable floors", () => {
+  it("steers at analog speed, cancels automatic routes and stops on release or pause", () => {
+    const room = furnishRoom(manifest);
+    const actions = { publish: vi.fn(), sync: vi.fn(), walkView: vi.fn(), readView: vi.fn(), stand: vi.fn() };
+    const controls = new RoomControls(document.createElement("div"), room, { move: vi.fn() } as unknown as LibraryReaderManager, actions);
+    const camera = new THREE.PerspectiveCamera();
+    const player = { id: "me", slot: 0, reading: false, firstPerson: false, serverTime: null };
+    try {
+      controls.sync(player, room.seats.filter(s => s.kind === "sofa").map(s => ({
+        user_id: s.id, slot: s.slot, state: "browsing" as const, pose: seatPose(s),
+      })));
+      controls.spawnAtShelf({ x: 5, z: 4.05 }, 0);
+      controls.tap(new THREE.Vector3(9, 0, 4.05));
+      expect(controls.isAutoPathing).toBe(true);
+      controls.tap(new THREE.Vector3(7.55, .47, 9.72));
+      expect(controls.hasMovementInput).toBe(false);
+      controls.tap(new THREE.Vector3(9, 0, 4.05));
+      const start = controls.pose!.x;
+      controls.setStick(-.5, 0);
+      controls.step(camera, .1);
+      expect(controls.pose!.x).toBeCloseTo(start - .5 * .1 * 2.35);
+      expect(controls.isAutoPathing).toBe(false);
+      controls.setStick(0, 0);
+      expect(controls.hasMovementInput).toBe(false);
+      controls.setStick(0, -1);
+      controls.pause(true);
+      controls.setStick(1, 0);
+      controls.pause(false);
+      expect(controls.hasMovementInput).toBe(false);
+      expect(direction(new Set(), Math.PI / 2, { x: 0, z: -.3 }).x).toBeCloseTo(-.3);
+    } finally {
+      controls.dispose();
+    }
+  });
+
   it("crosses the desk rows and paired chair backs in both directions without detours", () => {
     const room = furnishRoom(manifest);
     const walk = new RoomWalk(room, 0);

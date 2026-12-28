@@ -27,6 +27,7 @@ const focusBookSpy = vi.fn();
 vi.mock("@/features/library/sceneController", () => ({
   LibrarySceneController: class {
     constructor(_host: HTMLElement, _manifest: RoomManifest, private callbacks: { onReady: () => void; onWalk?: () => void; onPose?: (pose: { x: number; z: number; yaw: number; zone: "stacks" | "desks" | "lounge"; seat?: number }) => void }) {
+      if (!document.createElement("canvas").getContext("webgl2")) throw new Error("WebGL unavailable");
       latestSceneCallbacks = callbacks;
       callbacks.onReady();
     }

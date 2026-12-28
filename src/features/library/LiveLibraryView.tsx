@@ -85,6 +85,7 @@ import { ContinueReadingCard } from "@/features/shelf/ContinueReadingCard";
 import { StudyControls, StudyMenuLabel } from "@/features/study/StudyControls";
 import { Avatar, BookCover, Button, SelectMenu, useToast } from "@/ui";
 import { MoveBookDialog } from "./MoveBookDialog";
+import { RoomJoystick } from "./RoomJoystick";
 import { buildLibraryCatalogLayout } from "./layout";
 import type { LiveLibraryCanvasHandle } from "./LiveLibraryCanvas";
 import type { SceneHoverHint } from "./sceneController";
@@ -429,6 +430,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   }, [panelResetTick]);
 
   const canvasRef = useRef<LiveLibraryCanvasHandle>(null);
+  const steer = useCallback((x: number, z: number) => canvasRef.current?.setStick(x, z), []);
   const sheetRef = useRef<HTMLElement>(null);
 
   const [manifest, setManifest] = useState<RoomManifest | null>(null);
@@ -971,12 +973,14 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   );
 
   const handleRetryLibrary = useCallback(() => {
+    // Leave the saved preference intact for future visits.
+    if (sceneError) setHighGraphics(false);
     setSceneError(null);
     setManifestError(null);
     setRestoring(false);
     setSceneReady(false);
     setRetryKey((k) => k + 1);
-  }, []);
+  }, [sceneError]);
 
   const roomFailed = Boolean(manifestError || sceneError);
   useEffect(() => {
@@ -1245,7 +1249,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       data-perspective={cameraPerspective}
       data-graphics={highGraphics ? "high" : "standard"}
     >
-      {guide && sceneReady && (
+      {guide && sceneReady && !roomFailed && (
         <LibraryGuide moved={moved} walking={walking} carrying={!!heldBook} seated={localSeat !== undefined || !!readingBookId}
           upstairs={upstairs} reading={!!readingBookId}
           hidden={looking || (!browsing && !readingBookId) || presence.pdfReading || audio.dial || (!!activeSheet && activeSheet!=="bay")}
@@ -1527,6 +1531,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                 </p>
                 <p className="mt-0.5 text-xs text-muted">
                   {manifestError ?? sceneError}
+                  {sceneError && highGraphics && " Retrying uses standard graphics for this visit."}
                 </p>
               </div>
             </div>
@@ -1551,6 +1556,9 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       <div className="library-hud-bottom">
       {/* Resume, section navigation and walking controls */}
       <div className="library-hud-bottom-left">
+        {sceneReady && !roomFailed && !restoring && browsing && walking && mySlot != null &&
+          localSeat === undefined && !activeSheet && !whiteboardOpen && !audio.dial &&
+          !readingBookId && <RoomJoystick onMove={steer} />}
         {music.currentTrack && activeSheet !== "music" && !readingBookId && (
           <MusicMiniPlayer music={music} onExpand={() => setActiveSheet("music")} />
         )}
@@ -1617,7 +1625,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                     onClick={toggleCameraPerspective}
                   >
                     {cameraPerspective === "third-person" ? <UserRound size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
-                    <span>{cameraPerspective === "third-person" ? "3rd" : "1st"}</span>
+                    {cameraPerspective === "third-person" ? "3rd" : "1st"}
                     <kbd aria-hidden="true" className="library-desktop-only rounded border border-line/80 bg-canvas/70 px-1 text-[10px] font-sans text-muted">V</kbd>
                   </button>
                   <button className="library-icon" aria-label={upstairs ? "Walk downstairs" : "Walk upstairs"} title={upstairs ? "Walk downstairs" : "Walk upstairs"} onClick={() => canvasRef.current?.goToStairs()}><ArrowUpDown size={15}/>{upstairs ? "Downstairs" : "Upstairs"}</button>
@@ -1625,13 +1633,13 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   <button className="library-icon" aria-label="Open whiteboard" title="Open whiteboard" onClick={()=>canvasRef.current?.goWhiteboard()}><PenTool size={15}/>Board</button>
                   <span className="library-desktop-only whitespace-nowrap">
                     {cameraPerspective === "third-person"
-                      ? "WASD / arrows · Drag to orbit · Scroll to zoom"
+                      ? "WASD · Drag or swipe with two fingers to look · Wheel to zoom"
                       : `Click to walk · Drag to look · ${actionKey} to interact`}
                   </span>
                   <span className="library-touch-tip">
                     {cameraPerspective === "third-person"
-                      ? "Tap floor to walk · Drag to orbit · Pinch to zoom"
-                      : "Tap the floor to walk · Drag to look"}
+                      ? "Drag the stick to walk · Swipe to look · Pinch to zoom"
+                      : "Drag the stick to walk · Swipe to look"}
                   </span>
                 </div>
               )}
