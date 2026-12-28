@@ -911,7 +911,10 @@
 @media (max-width: 767px) {
   .shelf-toolbar .library-hud-top { justify-content: space-between; }
 }
-@media (max-width: 449px), (min-width: 768px) and (max-width: 939px) {
+@media (min-width: 768px) and (max-width: 1199px) {
+  .shelf-toolbar .library-actions-cluster > :is([aria-label="Add Book"], [aria-label="Find a book"]) > span { display: none; }
+}
+@media (max-width: 449px), (min-width: 768px) and (max-width: 1199px) {
   .shelf-toolbar .library-hud-top:has([data-study-controls]) .library-location-btn span { display: none; }
 }
 
@@ -1069,11 +1072,24 @@
 .library-hud-top[data-voice-only] { justify-content: flex-end; }
 .library-hud-top[data-voice-only] .library-room-tools,
 .library-hud-top[data-voice-only] .library-actions-cluster > :not(.room-mic) { display: none; }
+.room-camera[data-live="true"],
 .room-mic-button[data-mic-live="true"] {
   color: var(--shelf-accent);
   background: color-mix(in srgb, var(--shelf-accent) 16%, transparent);
 }
+.shelf-toolbar .room-camera[data-live="true"],
 .shelf-toolbar .room-mic-button[data-mic-live="true"] { color: var(--shelf-accent); }
+/* The same speaker control is in People and Shelf is in the bottom bar.
+   Keep the live camera switch and study timer reachable on narrow phones. */
+@media (max-width: 399px), (min-width: 768px) and (max-width: 839px) {
+  .shelf-toolbar .library-hud-top:has([data-study-controls]) .room-mic > .library-icon { display: none; }
+}
+@media (max-width: 399px) {
+  .shelf-toolbar .library-hud-top:has([role="timer"]) .library-title-row { display: none; }
+}
+@media (max-width: 359px) {
+  .shelf-toolbar .library-hud-top:has([data-study-controls]) .library-title-row { display: none; }
+}
 .room-mic-button:focus-visible { outline: 2px solid var(--shelf-accent); outline-offset: 2px; }
 .room-mic-button:disabled { opacity: .65; }
 .room-mic-error {

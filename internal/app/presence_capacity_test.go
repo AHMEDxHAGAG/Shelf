@@ -361,7 +361,7 @@ func TestMultiTabVoicePresenceAndRadioContinuity(t *testing.T) {
 		`{"state":"reading","seq":1,"pose":{"x":5.94,"z":2.89,"yaw":1.5,"zone":"desks","seat":0}}`)
 	// Owner Tab 2 joins voice with mic on and sends a private offer to friend.
 	p.expect("PUT", path+"/presence/owner_tab_zzzz002", "owner", 200,
-		`{"state":"browsing","seq":1,"pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002","mic":true},"links":{"friend":{"from":"owner_voice_0002","to":"friend_voice_0001","type":"offer","id":"multi_offer_0001","sdp":"v=0\r\nmulti-tab-offer"}}}`)
+		`{"state":"browsing","seq":1,"pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002","mic":true,"camera":true},"links":{"friend":{"from":"owner_voice_0002","to":"friend_voice_0001","type":"offer","id":"multi_offer_0001","sdp":"v=0\r\nmulti-tab-offer"}}}`)
 
 	checkOwner := func(viewer string) presence.Entry {
 		t.Helper()
@@ -387,7 +387,7 @@ func TestMultiTabVoicePresenceAndRadioContinuity(t *testing.T) {
 	if forFriend.State != "reading" || forFriend.Pose == nil || forFriend.Pose.Seat == nil || *forFriend.Pose.Seat != 0 {
 		t.Fatalf("expected reading state with seat 0, got %+v", forFriend)
 	}
-	if forFriend.Pose.Voice != "owner_voice_0002" || !forFriend.Pose.Mic || forFriend.Link == nil || !strings.Contains(forFriend.Link.SDP, "multi-tab-offer") {
+	if forFriend.Pose.Voice != "owner_voice_0002" || !forFriend.Pose.Mic || !forFriend.Pose.Camera || forFriend.Link == nil || !strings.Contains(forFriend.Link.SDP, "multi-tab-offer") {
 		t.Fatalf("expected Tab 2 voice/mic/link preserved across Tab 1 reading, got %+v", forFriend)
 	}
 	forObserver := checkOwner("observer")
@@ -405,9 +405,16 @@ func TestMultiTabVoicePresenceAndRadioContinuity(t *testing.T) {
 		t.Fatalf("muted tab hijacked active mic endpoint: %+v", got)
 	}
 
+	// Camera alone keeps this tab selected while its microphone is muted.
+	p.expect("PUT", path+"/presence/owner_tab_zzzz002", "owner", 200,
+		`{"state":"browsing","seq":2,"pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002","camera":true}}`)
+	if got := checkOwner("friend"); got.Pose == nil || got.Pose.Voice != "owner_voice_0002" || !got.Pose.Camera || got.Pose.Mic {
+		t.Fatalf("wrong camera endpoint or microphone state: %+v", got)
+	}
+
 	// Hosting local radio on Tab 2 survives muting Tab 2 and unmuting Tab 3.
 	p.expect("PUT", path+"/presence/owner_tab_zzzz002", "owner", 200,
-		`{"state":"browsing","seq":2,"station":"local","pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002"}}`)
+		`{"state":"browsing","seq":3,"station":"local","pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002"}}`)
 	p.expect("PUT", path+"/presence/owner_tab_0000003", "owner", 200,
 		`{"state":"browsing","seq":2,"pose":{"x":4,"z":4,"yaw":0,"zone":"desks","voice":"owner_voice_0003","mic":true}}`)
 	rec := p.expect("GET", path+"/presence", "friend", 200, "")
@@ -415,14 +422,17 @@ func TestMultiTabVoicePresenceAndRadioContinuity(t *testing.T) {
 		t.Fatalf("secondary tab killed active radio host: %s", rec.Body.String())
 	}
 
+	if got := checkOwner("friend"); got.Pose == nil || got.Pose.Camera {
+		t.Fatalf("stale camera flag after stopping capture: %+v", got)
+	}
 	// Once radio stops and neither tab has mic on, heartbeats must not flap the chosen voice endpoint.
 	p.expect("PUT", path+"/presence/owner_tab_zzzz002", "owner", 200,
-		`{"state":"browsing","seq":3,"station":"off","pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002"}}`)
+		`{"state":"browsing","seq":4,"station":"off","pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002"}}`)
 	p.expect("PUT", path+"/presence/owner_tab_0000003", "owner", 200,
 		`{"state":"browsing","seq":3,"pose":{"x":4,"z":4,"yaw":0,"zone":"desks","voice":"owner_voice_0003"}}`)
 	first := checkOwner("friend").Pose.Voice
 	p.expect("PUT", path+"/presence/owner_tab_zzzz002", "owner", 200,
-		`{"state":"browsing","seq":4,"pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002"}}`)
+		`{"state":"browsing","seq":5,"pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002"}}`)
 	second := checkOwner("friend").Pose.Voice
 	if first != second {
 		t.Fatalf("idle multi-tab voice flapped from %q to %q", first, second)

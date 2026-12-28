@@ -2096,6 +2096,8 @@ export interface components {
             study?: string;
             voice?: string;
             mic?: boolean;
+            /** @description Live avatar video on the selected voice session. */
+            camera?: boolean;
         };
         VoiceLink: {
             from: string;

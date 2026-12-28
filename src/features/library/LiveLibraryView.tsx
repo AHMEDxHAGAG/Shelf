@@ -14,7 +14,7 @@ import { RoomMic, RoomSoundPanel, RadioDial } from "./AudioControls";
 import { MusicMiniPlayer, MusicPanel } from "./MusicPanel";
 import { usePersonalMusic } from "./usePersonalMusic";
 import { EmptyState, LoadingState } from "@/ui/Feedback";
-import { ScanEye, Eye, Mic, MicOff, Music2, PenTool, Radio, Sparkles } from "lucide-react";
+import { ScanEye, Eye, Mic, MicOff, Music2, PenTool, Radio, Sparkles, Video } from "lucide-react";
 import {
   loadSavedCameraPerspective,
   saveCameraPerspective,
@@ -452,8 +452,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const publicBook = readingBookId || heldBook?.id;
   useEffect(() => {
     presence.share?.({ book_id: publicBook, study: !publicBook && localSeat!=null ? study || undefined : undefined,
-      voice: audio.transportId, mic: audio.mic || undefined });
-  },[publicBook,localSeat,study,audio.transportId,audio.mic,presence.share,space.id]);
+      voice: audio.transportId, mic: audio.mic || undefined, camera: audio.camera || undefined });
+  },[publicBook,localSeat,study,audio.transportId,audio.mic,audio.camera,presence.share,space.id]);
   useEffect(() => {
     setLooking(false);
     setStudy(""); setDraftStudy("");
@@ -1147,12 +1147,12 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   : "bg-muted/60"
             }`}
           />
-          <span className="library-desktop-only tabular-nums">
+          <span className="hidden min-[940px]:inline tabular-nums">
             {presence.status === "unavailable"
               ? `${totalMembersCount}/${maxMembers} members`
               : `${presence.onlineCount} online`}
           </span>
-          <span className="md:hidden">{presence.onlineCount} <span className="max-[450px]:hidden">online</span></span>
+          <span className="min-[940px]:hidden">{presence.onlineCount} <span className="hidden min-[450px]:max-md:inline">online</span></span>
         </button>
 
         <RoomMic
@@ -1298,6 +1298,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             matchingBookIds={matchingBookIds}
             scopeKey={`${currentUserId}:${space.id}`}
             player={player}
+            cameraTracks={audio.cameraTracks}
             footsteps={footsteps}
             carriedBookId={heldBook?.id}
             onWalk={handleWalk}
@@ -2171,6 +2172,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                                 {isSelf && <span className="ml-1 text-xs font-normal text-muted">(you)</span>}
                               </p>
                               <p className="text-[11px] font-medium text-accent">
+                                {pEntry?.pose?.camera && <Video aria-label="Camera on" className="mr-1 inline" size={12}/>}
                                 {pEntry?.pose?.voice && (pEntry.pose.mic ? <Mic className="mr-1 inline" size={12}/> : <MicOff className="mr-1 inline" size={12}/>)}
                                 <span className="break-words">{title ? (isReading ? "Reading · " : "Carrying · ") + title : pEntry?.pose?.study || (isReading ? "Reading · seated" : pEntry?.pose?.seat != null ? "Browsing · seated" : pEntry?.pose ? `Browsing · ${pEntry.pose.zone}` : "Browsing · at the stacks")}</span>
                               </p>

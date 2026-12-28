@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { browserResult, renderBrowser, startVite } from "./browser-utils.mjs";
 
-test("shared radio stays audible across mic changes, respects local mute and stops", async () => {
+test("avatar video restores the portrait and shared radio survives camera and mic changes", async () => {
   const server = await startVite();
   try {
     for (const suffix of ["", "?late"]) {

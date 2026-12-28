@@ -1,4 +1,4 @@
-import { MicrophonePicker } from "./AudioControls";
+import { MicrophonePicker, RoomCamera } from "./AudioControls";
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeftRight, BookOpen, ChevronDown, ChevronRight, Headphones, Library, Mic, MicOff, Radio, Search, Users, Volume2, VolumeX, X } from "lucide-react";
@@ -152,6 +152,7 @@ function Mixer({ desk }: { desk: ReaderDesk }) {
             {audio.mic ? <Mic size={16} /> : <MicOff size={16} />}
             {audio.pending && !audio.mic ? "Waiting…" : audio.mic ? "Mute mic" : "Unmute mic"}
           </button>
+          <RoomCamera audio={audio} location="mixer" />
           <button type="button" onClick={audio.leave}>Leave voice</button>
         </> : <button type="button" disabled={!canJoin} onClick={audio.join}>Join voice</button>}
       </div>
@@ -159,6 +160,7 @@ function Mixer({ desk }: { desk: ReaderDesk }) {
         {audio.loop instanceof File ? "Stop sharing audio" : "Stop personal audio"}
       </button>}
       {audio.silent && audio.mic && <p role="status">Your microphone is still on.</p>}
+      {audio.cameraError && <p role="status">{audio.cameraError}</p>}
       {audio.error && <p role="status">{audio.error}</p>}
       {!audio.voiceId && <p>Join with your mic off. Direct voice connections can share your network address.</p>}
       {audio.voiceId && peers.length > 0 && <div className="desk-people">
@@ -199,6 +201,7 @@ export function ReaderAudio() {
         title={audio.mic ? "Mute microphone" : "Unmute microphone"} onClick={audio.toggleMic}>
         {audio.mic ? <Mic size={16} /> : <MicOff size={16} />}
       </button>}
+      {(audio.camera || audio.cameraPending) && <RoomCamera audio={audio} location="reader" />}
       {open && <ReaderPopup title="Room audio" onDismiss={() => setOpen(false)}><Mixer desk={desk} /></ReaderPopup>}
     </div>
   );

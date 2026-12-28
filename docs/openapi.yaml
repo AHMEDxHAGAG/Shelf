@@ -5557,6 +5557,7 @@ components:
         study: { type: string, maxLength: 80 }
         voice: { type: string, pattern: '^[a-zA-Z0-9_-]{16,64}$' }
         mic: { type: boolean }
+        camera: { type: boolean, description: Live avatar video on the selected voice session. }
     VoiceLink:
       type: object
       additionalProperties: false

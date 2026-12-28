@@ -4,6 +4,9 @@
 <script type="module">
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { roomLoader } from "/src/features/library/roomLoader.ts";
+import { LibraryReaderManager } from "/src/features/library/readerManager.ts";
+import { validateRoomManifest } from "/src/features/library/manifest.ts";
 import { radioPoint, useRoomAudio } from "/src/features/library/roomAudio.ts";
 // Two clients with real WebRTC and audio graphs. Only signalling is in memory.
 const late = location.search === "?late";
@@ -26,7 +29,7 @@ AudioNode.prototype.connect = function (target, ...args) {
 };
 function Client({id}) {
   const roster = Object.keys(clients).map(user_id=>({
-    user_id, pose:{...radioPoint, voice:clients[user_id].transportId}, link:messages[id]?.[user_id],
+    user_id, pose:{...radioPoint, voice:clients[user_id].transportId, camera:clients[user_id].camera}, link:messages[id]?.[user_id],
   }));
   const command = commands[id] ??= async ({station,links})=>{
     if(station) radio = {station,tuned_at:new Date().toISOString(),host_user:station==="local"?id:null,host_voice:clients[id].transportId};
@@ -81,6 +84,47 @@ try{
     await clients.listener.toggleMic();
     await until(() => !clients.listener.mic && captured[1].readyState === "ended" && loud() === 2);
     await source.close();
+
+    // Start and stop video on an existing audio connection. Use a landscape
+    // canvas as a camera to verify the remote avatar's square center crop.
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 180;
+    const ctx = canvas.getContext("2d");
+    const draw = setInterval(() => {
+      ctx.fillStyle = Math.floor(performance.now() / 100) % 2 ? "green" : "blue";
+      ctx.fillRect(0, 0, 320, 180);
+    }, 90);
+    const stream = canvas.captureStream(10);
+    navigator.mediaDevices.getUserMedia = async constraints => {
+      if (constraints.audio !== false || !constraints.video) throw Error("Unexpected microphone request");
+      return stream;
+    };
+    const manifest = validateRoomManifest(await (await fetch("/library/manifest.json")).json());
+    const room = await roomLoader().loadAsync(manifest.assets.room_glb);
+    const readers = new LibraryReaderManager({ manifest, roomRoot: room.scene, onNeedsRender() {} });
+    await readers.init();
+    readers.syncPresence({ scopeKey: "stream-test", roster: [{user_id:"listener", state:"reading", slot:1}], membersById:{} });
+    const material = readers.readers.get("listener").faceMaterial;
+    const portrait = material.map;
+    await clients.listener.toggleCamera();
+    await until(() => clients.host.cameraTracks.has("listener"));
+    readers.setCameraTracks(clients.host.cameraTracks);
+    await until(() => {
+      readers.update(.05);
+      return material.map.isVideoTexture && material.map.image.currentTime > 0;
+    });
+    const texture = material.map;
+    if (texture.flipY || Math.abs(texture.repeat.x - 180 / 320) > .01 ||
+        Math.abs(texture.offset.x - (1 - 180 / 320) / 2) > .01) throw Error("Unexpected camera crop");
+    if (clients.listener.mic || loud() !== 2) throw Error("Video affected room audio");
+    await clients.listener.toggleCamera();
+    await until(() => !clients.host.cameraTracks.has("listener"));
+    readers.setCameraTracks(clients.host.cameraTracks);
+    if (material.map !== portrait || material.emissiveMap !== portrait || texture.image.srcObject ||
+        stream.getVideoTracks()[0].readyState !== "ended") throw Error("Camera did not restore portrait");
+    readers.dispose();
+    clearInterval(draw);
   }
   clients.host.leave();
   clients.listener.leave();

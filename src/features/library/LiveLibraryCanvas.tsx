@@ -44,6 +44,7 @@ export interface LiveLibraryCanvasProps {
   scopeKey: string;
   roster: PresenceEntry[];
   player: Player;
+  cameraTracks: ReadonlyMap<string, MediaStreamTrack>;
   noBonks?: boolean;
   onEmotePlayed?: (actorId: string, emote: EmoteEvent) => void;
   carriedBookId?: string;
@@ -157,6 +158,10 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
         }
       };
     }, [props.manifest]);
+
+    useEffect(() => {
+      controllerRef.current?.setCameraTracks?.(props.cameraTracks);
+    }, [props.cameraTracks, props.manifest]);
 
     useEffect(() => {
       controllerRef.current?.setWhiteboardSpace?.(props.spaceId);

@@ -12,7 +12,7 @@ export type VoiceLink = components["schemas"]["VoiceLink"];
 export type BookHandoff = components["schemas"]["BookHandoff"];
 export type BookHandoffRequest = components["schemas"]["BookHandoffRequest"];
 export type RoomRadio = NonNullable<PresenceSnapshot["radio"]>;
-export type RoomExtras = Pick<RoomPose, "study" | "book_id" | "voice" | "mic">;
+export type RoomExtras = Pick<RoomPose, "study" | "book_id" | "voice" | "mic" | "camera">;
 type Command = { station?: RoomRadio["station"]; links?: Record<string,VoiceLink>; handoff?: BookHandoffRequest };
 
 export type PresenceConnectionStatus = "connecting" | "live" | "unavailable";
@@ -379,6 +379,7 @@ export function useRoomPresence({
                   ...pose.current,
                   ...extras.current,
                   mic: voiceId ? extras.current.mic : undefined,
+                  camera: voiceId ? extras.current.camera : undefined,
                   ...(offering ? { carrying: true, book_id: offering.book_id, study: undefined } : {}),
                   study:
                     offering || pose.current.seat == null || extras.current.book_id

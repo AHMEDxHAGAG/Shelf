@@ -235,6 +235,7 @@ export class LibrarySceneController {
   private readonly disposeSky: () => void;
   private readonly fog = new THREE.Fog(0x40291c, 8, 38);
   private readerManager: LibraryReaderManager | null = null;
+  private cameraTracks: ReadonlyMap<string, MediaStreamTrack> = new Map();
   private catalog?: LibraryCatalogLayout;
   private lastBooks: BookPlacement[] = [];
   private visualKey?: string;
@@ -577,6 +578,7 @@ export class LibrarySceneController {
           this.needsRender = true;
         },
       });
+      this.readerManager.setCameraTracks(this.cameraTracks);
       this.readerManager.setReducedMotion(this.reducedMotion);
       this.readerManager.localCameraPerspective = this.cameraPerspective;
       this.readerManager.setLodDistances(this.graphicsProfile.readerLodEnterM, this.graphicsProfile.readerLodExitM);
@@ -878,6 +880,10 @@ export class LibrarySceneController {
 
   interact() { return this.controls?.interact() ?? false; }
   stopMoving() { this.controls?.stop(); }
+  setCameraTracks(tracks: ReadonlyMap<string, MediaStreamTrack>) {
+    this.cameraTracks = tracks;
+    this.readerManager?.setCameraTracks(tracks);
+  }
   setStick(x: number, z: number) { this.controls?.setStick(x, z); }
 
   private reportAction() {

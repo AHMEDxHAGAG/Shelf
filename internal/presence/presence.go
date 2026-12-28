@@ -94,6 +94,7 @@ type Pose struct {
 	Study    string     `json:"study,omitempty"`
 	Voice    string     `json:"voice,omitempty"`
 	Mic      bool       `json:"mic,omitempty"`
+	Camera   bool       `json:"camera,omitempty"`
 	X        *float64   `json:"x"`
 	Z        *float64   `json:"z"`
 	Yaw      *float64   `json:"yaw"`
@@ -110,7 +111,7 @@ func (p *Pose) valid() bool {
 	if p.X == nil || p.Z == nil || p.Yaw == nil || *p.X < 0 || *p.X > 18.8 || *p.Yaw < -3.142 || *p.Yaw > 3.142 {
 		return false
 	}
-	if (p.Voice != "" && !validSessionID(p.Voice)) || (p.Mic && p.Voice == "") {
+	if (p.Voice != "" && !validSessionID(p.Voice)) || ((p.Mic || p.Camera) && p.Voice == "") {
 		return false
 	}
 	if p.Study != "" && (p.Seat == nil || p.BookID != nil || p.Carrying || strings.TrimSpace(p.Study) == "" || utf8.RuneCountInString(p.Study) > 80 || strings.IndexFunc(p.Study, unicode.IsControl) >= 0) {
@@ -225,6 +226,7 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 				ORDER BY
 					(r.host_voice IS NOT NULL AND COALESCE(l.pose->>'voice', '')=r.host_voice) DESC,
 					(COALESCE(l.pose->>'mic', 'false')='true') DESC,
+					(COALESCE(l.pose->>'camera', 'false')='true') DESC,
 					(COALESCE(l.pose->>'voice', '')<>'') DESC,
 					l.session_id ASC
 			)
@@ -234,10 +236,9 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 		room_slot,
 		CASE
 			WHEN pose IS NULL OR jsonb_typeof(pose)<>'object' THEN voice_pose
-			WHEN COALESCE(voice_pose->>'voice', '')='' THEN pose - 'voice' - 'mic'
-			WHEN COALESCE(voice_pose->>'mic', 'false')='true'
-				THEN (pose - 'voice' - 'mic') || jsonb_build_object('voice', voice_pose->'voice', 'mic', true)
-			ELSE (pose - 'voice' - 'mic') || jsonb_build_object('voice', voice_pose->'voice')
+			WHEN COALESCE(voice_pose->>'voice', '')='' THEN pose - 'voice' - 'mic' - 'camera'
+			ELSE (pose - 'voice' - 'mic' - 'camera') || jsonb_strip_nulls(jsonb_build_object(
+				'voice', voice_pose->'voice', 'mic', voice_pose->'mic', 'camera', voice_pose->'camera'))
 		END,
 		voice_link,
 		CASE WHEN NOT effective_reading AND sent>now()-interval '10 seconds' THEN message END,
@@ -595,6 +596,7 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 					WHERE space_id = $1 AND user_id = $2 AND expires_at > now()
 					ORDER BY COALESCE(message_at > now() - interval '3 seconds', false) DESC,
 						(COALESCE(pose->>'mic', 'false') = 'true') DESC,
+						(COALESCE(pose->>'camera', 'false') = 'true') DESC,
 						updated_at DESC, session_id DESC
 					OFFSET $3
 				)`, spaceID, sub, maxSessionsPerUser); err != nil {

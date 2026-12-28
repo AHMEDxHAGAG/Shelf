@@ -171,6 +171,15 @@ func TestVoicePoseValidation(t *testing.T) {
 	if p.valid() {
 		t.Fatal("mic without voice session accepted")
 	}
+	p.Mic, p.Camera = false, true
+	if p.valid() {
+		t.Fatal("camera without voice session accepted")
+	}
+	p.Voice = "voice_channel_0001"
+	if !p.valid() {
+		t.Fatal("camera with muted microphone rejected")
+	}
+	p.Mic = true
 	p.Voice = "short"
 	if p.valid() {
 		t.Fatal("invalid voice session ID accepted")

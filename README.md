@@ -54,7 +54,7 @@ Turn the pages of a 3D book or switch to a flat view for a closer look. Shelf re
 
 Everyone in a space can open its shared PDFs, including members who join later. People can see your page number. Your bookmarks, annotations and private notes stay yours.
 
-Use chat or the shared whiteboard to compare ideas. You join voice muted. Once you turn on your microphone, it stays on while you read or switch tabs. Choose **People → Leave voice** to opt out for the room on this browser.
+Use chat or the shared whiteboard to compare ideas. Your microphone and camera start off. Turn on the camera beside the mic to show live video in your avatar’s face circle. Turn it off to restore your profile picture. Both controls work independently and stay on while you read or switch tabs. Choose **People → Leave voice** to opt out for the room on this browser.
 
 <sub>Captured in Shelf with demo profiles and a sample astronomy book.</sub>
 

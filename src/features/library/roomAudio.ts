@@ -55,6 +55,8 @@ type Peer = {
   pc: RTCPeerConnection;
   sender?: RTCRtpSender;
   musicSender?: RTCRtpSender;
+  cameraSender?: RTCRtpSender;
+  remoteCamera?: MediaStreamTrack;
   senderChain?: Promise<void>;
   music?: Source;
   musicSink?: HTMLAudioElement;
@@ -128,6 +130,7 @@ class VoiceRoom {
   id = crypto.randomUUID();
   track?: MediaStreamTrack;
   music?: MediaStreamTrack;
+  camera?: MediaStreamTrack;
   closed = false;
   standingDown = false;
   private outbox = new Map<string, OutboxEntry>();
@@ -147,6 +150,7 @@ class VoiceRoom {
     private report: (message: string) => void,
     private count: (n: number) => void,
     private onAutoplayBlocked: () => void,
+    private onCameras: (tracks: ReadonlyMap<string, MediaStreamTrack>) => void,
   ) {}
 
   private notify() {
@@ -159,14 +163,48 @@ class VoiceRoom {
     }
   }
 
-  private syncSender(uid: string, peer: Peer, kind: "voice" | "music") {
-    const sender = kind === "voice" ? peer.sender : peer.musicSender;
+  // A negotiated video receiver exists even with the camera off. Only
+  // expose it while this exact endpoint advertises an active camera.
+  private visibleCameras: ReadonlyMap<string, MediaStreamTrack> = new Map();
+
+  private refreshCameras() {
+    const tracks = new Map<string, MediaStreamTrack>();
+    if (this.camera) tracks.set(this.self, this.camera);
+    if (this.lastSync?.listen) {
+      for (const { user_id, pose } of this.lastSync.roster) {
+        if (!pose?.camera) continue;
+        const peer = this.peers.get(user_id);
+        if (peer?.remoteCamera && peer.target === pose.voice && !peer.disconnectedSince) {
+          tracks.set(user_id, peer.remoteCamera);
+        }
+      }
+    }
+    if (tracks.size === this.visibleCameras.size &&
+        Array.from(tracks).every(([id, track]) => this.visibleCameras.get(id) === track)) return;
+    this.visibleCameras = tracks;
+    this.onCameras(tracks);
+  }
+
+  setCamera(track?: MediaStreamTrack) {
+    if (this.closed) {
+      track?.stop();
+      return;
+    }
+    if (track === this.camera) return;
+    this.camera?.stop();
+    this.camera = track;
+    for (const [uid, peer] of this.peers) this.syncSender(uid, peer, "camera");
+    this.refreshCameras();
+  }
+
+  private syncSender(uid: string, peer: Peer, kind: "voice" | "music" | "camera") {
+    const sender = kind === "voice" ? peer.sender : kind === "camera" ? peer.cameraSender : peer.musicSender;
     if (!sender) return;
-    const expected = kind === "voice" ? this.track : this.music;
+    const expected = kind === "voice" ? this.track : this[kind];
     peer.senderChain = (peer.senderChain ?? Promise.resolve())
       .then(async () => {
         if (this.closed || this.peers.get(uid) !== peer || peer.pc.signalingState === "closed") return;
-        const current = kind === "voice" ? this.track : this.music;
+        const current = kind === "voice" ? this.track : this[kind];
         if (current !== expected) return;
         await sender.replaceTrack(current ?? null);
       })
@@ -263,6 +301,7 @@ class VoiceRoom {
       peer.pc.onconnectionstatechange = null;
       peer.pc.oniceconnectionstatechange = null;
       peer.pc.close();
+      if (peer.remoteCamera && !this.closed) this.refreshCameras();
       if (peer.sink) {
         peer.sink.pause?.();
         peer.sink.srcObject = null;
@@ -279,6 +318,8 @@ class VoiceRoom {
 
   close() {
     this.closed = true;
+    this.camera?.stop();
+    this.camera = undefined;
     this.music?.stop();
     this.music = undefined;
     clearTimeout(this.timer);
@@ -327,6 +368,7 @@ class VoiceRoom {
     if (selfEntry?.pose?.voice && selfEntry.pose.voice !== this.id) {
       if (!this.standingDown) {
         this.standingDown = true;
+        this.setCamera();
         this.report("Voice is active in another tab or device.");
         for (const p of [...this.peers.values()]) this.drop(p);
         this.outbox.clear();
@@ -350,7 +392,7 @@ class VoiceRoom {
     let earliestRetry: number | undefined;
     for (const { user_id: uid, pose: other, link } of roster) {
       const target = other?.voice;
-      if (uid === this.self || !other || !target || (!(listen && other.mic) && !this.track && !this.music && uid !== host)) {
+      if (uid === this.self || !other || !target || (!(listen && (other.mic || other.camera)) && !this.track && !this.camera && !this.music && uid !== host)) {
         continue;
       }
       keep.add(uid);
@@ -399,6 +441,11 @@ class VoiceRoom {
         this.peers.set(uid, created);
         pc.ontrack = ({ track, transceiver }) => {
           if (this.closed || this.peers.get(uid) !== created) return;
+          if (track.kind === "video") {
+            created.remoteCamera = track;
+            this.refreshCameras();
+            return;
+          }
           const music = transceiver === pc.getTransceivers()[1];
           const sourceKey = music ? "music" : "source";
           const sinkKey = music ? "musicSink" : "sink";
@@ -451,7 +498,10 @@ class VoiceRoom {
             this.notify();
           }
         };
-        pc.onconnectionstatechange = handleState;
+        pc.onconnectionstatechange = () => {
+          handleState();
+          if (created.remoteCamera && !this.closed) this.refreshCameras();
+        };
         pc.oniceconnectionstatechange = () => {
           if (this.closed || this.peers.get(uid) !== created) return;
           if (pc.iceConnectionState === "failed") this.failed(uid, created);
@@ -481,6 +531,7 @@ class VoiceRoom {
         this.resetRetry(uid);
       }
     }
+    this.refreshCameras();
     for (const uid of [...this.retryAfter.keys()]) {
       if (!keep.has(uid)) this.resetRetry(uid);
     }
@@ -517,6 +568,16 @@ class VoiceRoom {
       music.direction = "sendrecv";
       peer.musicSender = music.sender;
       if (this.music) this.syncSender(uid, peer, "music");
+    }
+    // Reserve the third channel before the offer so turning the camera on
+    // during a conversation does not renegotiate or interrupt either audio track.
+    const video = offer
+      ? pc.getTransceivers().find(t => t.receiver?.track?.kind === "video")
+      : pc.addTransceiver("video");
+    if (video) {
+      video.direction = "sendrecv";
+      peer.cameraSender = video.sender;
+      if (this.camera) this.syncSender(uid, peer, "camera");
     }
     if (this.track) this.syncSender(uid, peer, "voice");
     if (peer.senderChain) await peer.senderChain;
@@ -627,6 +688,11 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   const radioPlaying = useRef(false);
   const [voiceId, setVoiceId] = useState<string>();
   const [mic, setMic] = useState(false);
+  const cameraRequest = useRef(0);
+  const [cameraPending, setCameraPending] = useState(false);
+  const [cameraError, setCameraError] = useState("");
+  const [cameraTracks, setCameraTracks] = useState<ReadonlyMap<string, MediaStreamTrack>>(() => new Map());
+  const camera = cameraTracks.has(uid);
   const [pending, setPending] = useState(false);
   const [connected, setConnected] = useState(0);
   const preferencesKey = `shelf.room.audio.${uid}.${space}`;
@@ -778,6 +844,10 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
       .catch(() => setError("Tap again to enable audio."));
   }, [resumeRadio]);
   const disconnect = useCallback(() => {
+    cameraRequest.current++;
+    setCameraPending(false);
+    setCameraError("");
+    setCameraTracks(new Map());
     voice.current?.close();
     voice.current = null;
     setVoiceId(undefined);
@@ -843,7 +913,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     }
     try {
       unlock();
-      const room = new VoiceRoom(ctx.current!, uid, presence.command, setError, setConnected, handleAutoplayBlocked);
+      const room = new VoiceRoom(ctx.current!, uid, presence.command, setError, setConnected, handleAutoplayBlocked, setCameraTracks);
       voice.current = room;
       setVoiceId(room.id);
     } catch {
@@ -853,7 +923,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
 
   useEffect(() => {
     if (voiceId && presence.status === "live") voice.current?.sync(host, presence.roster, joined, hasPose);
-  }, [presence.status, presence.roster, voiceId, mic, host, joined, loop, hasPose]);
+  }, [presence.status, presence.roster, voiceId, mic, camera, host, joined, loop, hasPose]);
 
   const [inputs, setInputs] = useState<Awaited<ReturnType<typeof microphoneInputs>>>([]);
   useEffect(() => {
@@ -869,8 +939,58 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     };
   }, [voiceId]);
 
+  const stopCamera = useCallback(() => {
+    cameraRequest.current++;
+    setCameraPending(false);
+    setCameraError("");
+    voice.current?.setCamera();
+  }, []);
+
+  async function toggleCamera() {
+    const room = voice.current;
+    if (cameraPending || room?.camera) return stopCamera();
+    if (!room || !joined || room.closed || !hasSlot || presence.voiceLeaseValid === false) return;
+    if (room.standingDown) {
+      setCameraError("Voice is active in another tab. Open the camera there.");
+      return;
+    }
+    const request = ++cameraRequest.current;
+    const valid = () => request === cameraRequest.current && voice.current === room && !room.closed;
+    setCameraPending(true);
+    setCameraError("");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: "user",
+          width: { ideal: 320 }, height: { ideal: 320 },
+          frameRate: { ideal: 12, max: 15 },
+        },
+      });
+      const track = stream.getVideoTracks()[0];
+      if (!valid() || room.standingDown || !track || track.readyState === "ended") {
+        stream.getTracks().forEach(t => t.stop());
+        if (valid()) setCameraError("Camera unavailable. Check the device and try again.");
+        return;
+      }
+      track.onended = () => {
+        if (!valid() || room.camera !== track) return;
+        stopCamera();
+        setCameraError("Camera disconnected. Your profile picture is back.");
+      };
+      room.setCamera(track);
+    } catch (error) {
+      if (valid()) setCameraError(isNotAllowedError(error)
+        ? "Camera access denied. Allow camera access in your browser to try again."
+        : "Camera unavailable. Check the device and try again.");
+    } finally {
+      if (valid()) setCameraPending(false);
+    }
+  }
+
   const micRequest = useRef(0);
   function leave() {
+    stopCamera();
     setPreferences(old => ({ ...old, joined: false }));
     setError("");
     micRequest.current++;
@@ -1048,6 +1168,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     voiceId: joined ? voiceId : undefined,
     transportId: voiceId,
     mic,
+    camera, cameraPending, cameraError, cameraTracks, toggleCamera,
     connected,
     pending,
     muted,
