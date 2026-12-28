@@ -6313,7 +6313,7 @@ components:
           properties:
             font:
               type: string
-              enum: [sans, serif, mono]
+              enum: [sans, serif, mono, hand]
             align:
               type: string
               enum: [left, center, right]

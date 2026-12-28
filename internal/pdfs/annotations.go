@@ -69,7 +69,7 @@ func (st AnnotationStroke) validLabel() bool {
 		return false
 	}
 	font, align := st.Label.Font, st.Label.Align
-	return (font == "sans" || font == "serif" || font == "mono") &&
+	return (font == "sans" || font == "serif" || font == "mono" || font == "hand") &&
 		(align == "left" || align == "center" || align == "right") &&
 		(st.Width == 0.015 || st.Width == 0.022 || st.Width == 0.03 || st.Width == 0.04) &&
 		st.Opacity >= 0.1

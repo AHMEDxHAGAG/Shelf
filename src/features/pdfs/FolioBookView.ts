@@ -1,7 +1,7 @@
 import { finishLabelGesture } from "./labelGesture";
 import type { MarkHandlers } from "./PageMarks";
 import { cachedHighlightRange, type PagePoint } from "./textHighlights";
-import { finishDot, inkContact, inkTap } from "./inkContact";
+import { finishDot, inkContact, highlightTap } from "./inkContact";
 import { computeCappedScale, renderPageCanvas, type PageCrop } from "./pageScale";
 import { visibleCrop } from "./pageDetail";
 import * as THREE from "three";
@@ -369,7 +369,6 @@ export class FolioBookView {
   private onZoomChange?: (zoom: number) => void;
   private onTiltChange?: (tiltDeg: number) => void;
   private marks: MarkHandlers;
-  private lastInk?: PagePoint & { at: number };
   private highlightEnd?: PagePoint;
   private highlightPreview?: Record<string, PDFAnnotationStroke[]>;
   private onCommitStroke?: (page: number, stroke: PDFAnnotationStroke) => void;
@@ -2123,7 +2122,8 @@ export class FolioBookView {
         : 0
       : this.hitEdge(e.clientX, e.clientY);
     if (!dir || (dir > 0 && !this.flights.length && this.s >= spreadOf(this.d.from, this.d.pages))) {
-      if (hit) this.marks.onInkTap?.(hit, this.d.Wp / this.d.Hp);
+      if (hit) this.marks.onInkTap?.(hit, this.d.Wp / this.d.Hp, undefined,
+        { x: e.clientX, y: e.clientY, height: this.d.Hp / this.worldPerPx() });
       return;
     }
 
@@ -2170,7 +2170,8 @@ export class FolioBookView {
       const end = e.type === "pointerup" && this.hitPage(e.clientX, e.clientY);
       if (end && st.labelStart) {
         finishLabelGesture(this.marks, st.labelStart, end, this.d.Wp / this.d.Hp,
-          Math.hypot(st.startX - e.clientX, st.startY - e.clientY));
+          Math.hypot(st.startX - e.clientX, st.startY - e.clientY),
+          { x: st.startX, y: st.startY, height: this.d.Hp / this.worldPerPx() });
       }
       return;
     }
@@ -2187,7 +2188,7 @@ export class FolioBookView {
           const start = { page, u: u!, v: v! };
           const aspect = this.d.Wp / this.d.Hp;
           const tapped = (!end || end.page === page) &&
-            inkTap(stroke, e.pointerType, page, aspect, this.d.Hp / this.worldPerPx(), this.lastInk);
+            highlightTap(stroke, aspect, this.d.Hp / this.worldPerPx());
           if (!(tapped && this.marks.onInkTap?.(start, aspect, stroke))) {
             const lines = stroke.tool === "highlighter" && this.doc && this.marks.onHighlight &&
               cachedHighlightRange(this.doc, start, end ?? start, stroke);
@@ -2195,7 +2196,6 @@ export class FolioBookView {
             else {
               finishDot(stroke);
               this.onCommitStroke?.(page, { ...stroke, points: boundStrokePoints(stroke.points) });
-              if (stroke.tool !== "highlighter") this.lastInk = { ...start, at: performance.now() };
             }
           }
         }
@@ -2220,7 +2220,8 @@ export class FolioBookView {
     if (e.type === "pointerup" && (st.mode === "pan" || st.mode === "turn-pending") &&
         Math.hypot(e.clientX - st.startX, e.clientY - st.startY) < 6) {
       const hit = this.hitPage(e.clientX, e.clientY);
-      if (hit && this.marks.onInkTap?.(hit, this.d.Wp / this.d.Hp)) {
+      if (hit && this.marks.onInkTap?.(hit, this.d.Wp / this.d.Hp, undefined,
+        { x: e.clientX, y: e.clientY, height: this.d.Hp / this.worldPerPx() })) {
         this.renderer.domElement.style.cursor = this.zoomed ? "grab" : "default";
         return;
       }

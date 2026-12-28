@@ -1,6 +1,6 @@
 import type { PDFAnnotationStroke as Stroke } from "./api";
 
-export const labelFonts = { sans: "sans-serif", serif: "serif", mono: "monospace" };
+export const labelFonts = { sans: "sans-serif", serif: "serif", mono: "monospace", hand: "ShelfHand, cursive" };
 const alignFactor = { left: 0, center: 0.5, right: 1 };
 const lineHeight = 1.35;
 const padding = 0.15;
@@ -51,7 +51,16 @@ function layout(stroke: Stroke, aspect: number) {
   return { aspect, x, y, width, height, size, lines };
 }
 
-const layouts = new WeakMap<Stroke, ReturnType<typeof layout>>();
+let layouts = new WeakMap<Stroke, ReturnType<typeof layout>>();
+export async function loadHandFont() {
+  if (!document.fonts || document.fonts.check("16px ShelfHand")) return false;
+  try {
+    await document.fonts.load("16px ShelfHand");
+    layouts = new WeakMap();
+    return true;
+  } catch { return false; } // Fall back to the device cursive face.
+}
+
 export function labelLayout(stroke: Stroke, aspect: number) {
   const cached = layouts.get(stroke);
   if (cached?.aspect === aspect) return cached;

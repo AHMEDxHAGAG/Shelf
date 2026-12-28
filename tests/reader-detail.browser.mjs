@@ -15,7 +15,7 @@ test("PDF.js paints a crop on its worker and the 3D page releases it after zoomi
     assert.equal(result.attached, true);
     assert.equal(result.released, true);
     assert.equal(result.labelPage, 3);
-    assert.equal(result.notePage, 2);
+    assert.equal(result.dotPage, 2);
     assert.equal(result.text, "First second");
     assert.equal(result.grouped, true);
   } finally {
