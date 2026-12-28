@@ -57,6 +57,11 @@
         const settings = fit(dialog) && dialog.getBoundingClientRect().bottom <= innerHeight;
         const settingsAudit = await audit();
         const close = document.activeElement;
+        // Responsive variants often leave a hidden subtree after the last action.
+        const hidden = document.createElement("div");
+        hidden.style.display = "none";
+        hidden.append(document.createElement("button"));
+        dialog.append(hidden);
         close.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, cancelable: true, bubbles: true }));
         const trapped = dialog.contains(document.activeElement) && document.activeElement !== close;
         document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));

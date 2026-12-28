@@ -510,20 +510,39 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
   const shelfLauncherRef = useRef<HTMLButtonElement>(null);
   const musicLauncherRef = useRef<HTMLButtonElement>(null);
+  const findLauncherRef = useRef<HTMLButtonElement>(null);
+  const mobileFindRef = useRef<HTMLButtonElement>(null);
+  const browseCatalogRef = useRef<HTMLButtonElement>(null);
+  const findOrigin = useRef<"mobile" | "fallback" | null>(null);
+  const closeActiveSheet = useCallback(() => {
+    setActiveSheet(null);
+    setSelectedReaderId(null);
+    if (activeSheet === "bay") shelfLauncherRef.current?.focus();
+    if (activeSheet === "music") musicLauncherRef.current?.focus();
+    if (activeSheet === "find") {
+      const origin = findOrigin.current;
+      findOrigin.current = null;
+      // The mobile dock remounts only after the sheet closes.
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body) return;
+        if (origin === "fallback") browseCatalogRef.current?.focus();
+        if (origin === "mobile") mobileFindRef.current?.focus();
+        if (document.activeElement === document.body) findLauncherRef.current?.focus();
+        if (document.activeElement === document.body) mobileFindRef.current?.focus();
+      });
+    }
+  }, [activeSheet]);
   // Escape closes a sheet without moving the player or changing the selected row.
   useEffect(() => {
     if (!browsing || !activeSheet) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.repeat || hasKeyboardOverlay(false)) return;
       event.preventDefault();
-      setActiveSheet(null);
-      setSelectedReaderId(null);
-      if (activeSheet === "bay") shelfLauncherRef.current?.focus();
-      if (activeSheet === "music") musicLauncherRef.current?.focus();
+      closeActiveSheet();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeSheet, browsing]);
+  }, [activeSheet, browsing, closeActiveSheet]);
 
   // Reuse the cover loads the scene already requests, including for older catalogs.
   const [wideCovers, setWideCovers] = useState(() => new Set<string>());
@@ -731,13 +750,6 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     setHoveredBookId(null);
     setActiveSheet((current) => current === "bay" ? null : current);
   }, []);
-
-  const closeActiveSheet = useCallback(() => {
-    setActiveSheet(null);
-    setSelectedReaderId(null);
-    if (activeSheet === "bay") shelfLauncherRef.current?.focus();
-    if (activeSheet === "music") musicLauncherRef.current?.focus();
-  }, [activeSheet]);
 
   useEffect(() => {
     if (localSeat === undefined) {
@@ -1103,6 +1115,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
         <button
           type="button"
           aria-label="Find a book"
+          ref={findLauncherRef}
           aria-keyshortcuts="/ Control+k Meta+k"
           aria-pressed={activeSheet === "find"}
           onClick={(event) => {
@@ -1461,7 +1474,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => setActiveSheet("find")}
+                ref={browseCatalogRef}
+                onClick={() => { findOrigin.current = "fallback"; setActiveSheet("find"); }}
               >
                 <Search size={13} aria-hidden="true" /> Browse catalog
               </Button>
@@ -1533,7 +1547,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   <button className="library-icon" aria-label={upstairs ? "Walk downstairs" : "Walk upstairs"} title={upstairs ? "Walk downstairs" : "Walk upstairs"} onClick={() => canvasRef.current?.goToStairs()}><ArrowUpDown size={15}/>{upstairs ? "Downstairs" : "Upstairs"}</button>
                   {!upstairs && localSeat==null && <button className="library-icon" aria-label="Find globe radio" title="Find globe radio" onClick={()=>canvasRef.current?.goRadio()}><Radio size={15}/>Radio</button>}
                   <button className="library-icon" aria-label="Open whiteboard" title="Open whiteboard" onClick={()=>canvasRef.current?.goWhiteboard()}><PenTool size={15}/>Board</button>
-                  <span className="library-desktop-only whitespace-nowrap">WASD / arrows · Drag to look</span>
+                  <span className="library-desktop-only whitespace-nowrap">Click to walk · Drag to look · {actionKey} to interact</span>
                   <span className="library-touch-tip">Tap the floor to walk · Drag to look</span>
                 </div>
               )}
@@ -1610,7 +1624,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           <div className="min-w-0 flex-1">
             {heldBook && <p className="truncate text-sm font-semibold text-ink" dir="auto">{cardsById.get(heldBook.id)?.title}</p>}
             <p className="text-xs text-muted" aria-live="polite">
-              {action === "Tune radio" ? "Globe radio" : action === "Use whiteboard" ? "Reading room whiteboard" : action === "Sit" ? "Chair available" : action === "Open shelf" ? "Shelves nearby" :
+              {action === "Tune radio" ? "Globe radio" : action === "Use whiteboard" ? "Reading room whiteboard" : action === "Sit on sofa" ? "Sofa available" : action === "Sit" ? "Chair available" : action === "Open shelf" ? "Shelves nearby" :
                 action === "Finish climb" ? "W to continue · S to reverse" :
                 action ? "Face the stairs and walk forward" : nearbyReader ? `${nearbyReader.name} is nearby` : "Choose a chair marker"}
             </p>
@@ -1792,6 +1806,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   <Search size={15} className="shrink-0" aria-hidden="true" />
                   <input
                     ref={searchInputRef}
+                    autoFocus={findOrigin.current !== null}
                     type="search"
                     aria-label="Search shelf"
                     placeholder="Search title, author, tag, or series…"
@@ -2424,7 +2439,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
         <nav aria-label="Library actions" className="library-plaque library-mobile-dock">
           <button
             type="button"
-            onClick={() => setActiveSheet("find")}
+            ref={mobileFindRef}
+            onClick={() => { findOrigin.current = "mobile"; setActiveSheet("find"); }}
             className="library-mobile-dock-btn"
           >
             <Search size={17} aria-hidden="true" />

@@ -58,7 +58,7 @@ export function LibraryGuide(props: GuideProps) {
       name: "Sit",
       icon: Armchair,
       title: "Take a seat",
-      hint: `Tap a chair marker to walk over and sit. Up close, choose Sit or press ${actionKey}. ${carrying ? "Your book opens at the chair." : "Choose Select a book to browse without leaving your seat."}`,
+      hint: `Tap a chair marker or sofa cushion to sit. Up close, press ${actionKey}. ${carrying ? "Your book opens at the chair." : "Choose Select a book to browse without leaving your seat."}`,
     },
     {
       name: "Read",

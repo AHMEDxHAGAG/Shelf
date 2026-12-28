@@ -111,15 +111,20 @@ export class RoomHints {
       }
       const chairs = controls.availableSeats.sort((a, b) => distance(a.position) - distance(b.position));
       let count = 0;
+      let sofaMarked = false;
       for (const seat of chairs) {
         if (count === 2 || distance(seat.position) > 4.8) break;
+        if (sofaMarked && seat.kind === "sofa") continue;
         const point = new THREE.Vector3(...seat.position);
         if (blocked(point.x, point.z)) continue;
         const n = placed.length;
-        add("chair", point.clone().setY(seat.seat_surface_y + 0.61), "Sit in chair " + (seat.slot + 1), () =>
+        add("chair", point.clone().setY(seat.seat_surface_y + 0.61), seat.kind === "sofa" ? "Sit on sofa, cushion " + (seat.slot - 35) : "Sit in chair " + (seat.slot + 1), () =>
           controls.chooseChair(seat),
         );
-        if (placed.length > n) count++;
+        if (placed.length > n) {
+          count++;
+          if (seat.kind === "sofa") sofaMarked = true;
+        }
       }
     } else if (!hidden && !walking && books.length) {
       const middle = books[Math.floor(books.length / 2)]!;

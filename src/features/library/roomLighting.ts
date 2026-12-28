@@ -40,7 +40,8 @@ export class RoomLamps {
     for (const [x, y, z] of Object.values(manifest.landmarks.sconces)) {
       this.sources.push({ position: new THREE.Vector3(x, y, z + .14), power: .62, distance: 0, range: 2.5 });
     }
-    for (const [x, z] of [[4.47,2.48],[6.84,3.01],[6.81,5.17],[11.04,3.25],[11.28,5.4]] as const) {
+    for (const { id, center: [x, , z] } of manifest.interactives) {
+      if (!id.startsWith("desk_")) continue;
       this.sources.push({ position: new THREE.Vector3(x, 1.08, z), power: .52, distance: 0, range: 1.75 });
     }
     // Match the two opal lamps on each gallery table without increasing the GPU light count.

@@ -162,6 +162,9 @@ describe("real reader GLB distance detail", () => {
 it("limits walking buffers while preserving ordinary displays and sharper shelf views", () => {
   expect(roomPixelRatio(960, 640, 1, true)).toBe(1);
   expect(roomPixelRatio(390, 844, 3, false)).toBe(1.5);
+  expect(roomPixelRatio(390, 844, 3, true, 4)).toBe(1);
+  expect(roomPixelRatio(390, 844, 3, false, 4)).toBe(1.5);
+  expect(roomPixelRatio(390, 844, 3, true, 8)).toBe(1.5);
   const moving = roomPixelRatio(2560, 1440, 2, true);
   expect(2560 * 1440 * moving ** 2).toBeCloseTo(1_000_000);
   expect(roomPixelRatio(2560, 1440, 2, false)).toBeGreaterThan(moving);

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Room movement and seating</title>
+  <style>body { margin:0 } canvas { display:block } #browser-result { display:none }</style>
+</head>
+<body>
+<script type="module">
+  import * as THREE from "three";
+  import { loadRoomManifest } from "/src/features/library/manifest";
+  import { openDeskAisles, roomLoader } from "/src/features/library/roomLoader";
+  import { LibraryReaderManager } from "/src/features/library/readerManager";
+  import { RoomControls } from "/src/features/library/roomControls";
+  const result = document.createElement("pre");
+  result.id = "browser-result";
+  try {
+    const manifest = await loadRoomManifest();
+    const { scene: room } = await roomLoader().loadAsync(manifest.assets.room_glb);
+    const original = new Map(room.children.filter(m => m.isMesh).map(m => [m, m.geometry.attributes.position]));
+    openDeskAisles(room);
+    // A partially moved triangle means a batched prop was stretched.
+    let split = 0;
+    for (const [mesh, before] of original) {
+      const after = mesh.geometry.attributes.position;
+      if (before === after) continue;
+      const indices = mesh.geometry.index.array;
+      const delta = i => new THREE.Vector3().fromBufferAttribute(after, i)
+        .sub(new THREE.Vector3().fromBufferAttribute(before, i)).multiply(mesh.scale);
+      for (let i = 0; i < indices.length; i += 3) {
+        const d = delta(indices[i]);
+        if (d.distanceTo(delta(indices[i+1])) > .001 || d.distanceTo(delta(indices[i+2])) > .001) split++;
+      }
+    }
+    const scene = new THREE.Scene();
+    const lamp = new THREE.DirectionalLight(0xffecd5, 2);
+    lamp.position.set(7, 8, 10);
+    scene.add(room, new THREE.HemisphereLight(0xfff4e8, 0xc6ad90, 2), lamp);
+    const camera = new THREE.PerspectiveCamera(58, innerWidth/innerHeight, .02, 100);
+    const renderer = new THREE.WebGLRenderer({ antialias:true, preserveDrawingBuffer:true });
+    document.body.append(renderer.domElement);
+    renderer.setSize(innerWidth,innerHeight);
+    const readers = new LibraryReaderManager({ manifest, roomRoot:room, onNeedsRender() {} });
+    await readers.init();
+    readers.setReducedMotion(true);
+    scene.add(readers.group);
+    const controls = new RoomControls(document.body, manifest, readers, {
+      publish() {}, sync() {}, walkView() {}, readView() {}, stand() {},
+    });
+    controls.sync({ id:"reader", slot:0, reading:false, firstPerson:false, serverTime:null }, []);
+    const advance = () => { for (let i=0;i<240;i++) controls.step(camera,.05); };
+    controls.spawnAtShelf({x:2,z:4.05},0);
+    const crossed = [];
+    for (const x of [13,2,6.6]) {
+      controls.tap(new THREE.Vector3(x,.012,4.05));
+      advance();
+      crossed.push(controls.pose.x);
+    }
+    const sofa = location.search === "?sofa";
+    if (sofa) {
+      controls.spawnAtShelf({x:5,z:8},0);
+      controls.tap(new THREE.Vector3(7.55,.47,9.86));
+      advance();
+      camera.position.set(8.35,1.65,12.2);
+      camera.lookAt(7.55,.8,9.86);
+    } else {
+      camera.position.set(4.5,2.14,4.05);
+      camera.lookAt(6.65,.8,4.05);
+    }
+    const pose = controls.pose;
+    readers.syncPresence({ scopeKey:"fixture", membersById:{}, roster:[{user_id:"reader",slot:0,state:"browsing",pose}] });
+    for (let i=0;i<20;i++) readers.update(.05);
+    renderer.render(scene,camera);
+    if (sofa) controls.standUp();
+    result.textContent = JSON.stringify({ split, crossed, seat:pose.seat, standing:controls.pose.seat === undefined });
+  } catch (error) { result.textContent = JSON.stringify({ error:String(error), stack:error.stack }); }
+  document.body.append(result);
+</script>
+</body>
+</html>

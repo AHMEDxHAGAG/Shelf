@@ -5551,7 +5551,7 @@ components:
         yaw: { type: number, minimum: -3.142, maximum: 3.142 }
         zone: { type: string, enum: [stacks, desks, lounge, gallery] }
         stair: { type: number, minimum: 0, maximum: 1, description: Normalized height while traversing a staircase. }
-        seat: { type: integer, minimum: 0, maximum: 35, description: Occupied chair including twelve gallery seats and four south lounge seats. }
+        seat: { type: integer, minimum: 0, maximum: 38, description: Occupied seat including three sofa cushions (36..38) independent of member capacity. }
         carrying: { type: boolean, description: Reader is holding a book. }
         book_id: { type: string, format: uuid }
         study: { type: string, maxLength: 80 }
