@@ -40,6 +40,14 @@ test("portrait Folio pinch pans without turning, releases context and reopens", 
     assert.deepEqual(result.turns, [2, 4]);
     assert.equal(result.finalSpread, 2);
     assert.equal(result.zoomNavigation, true);
+    assert.deepEqual(result.wheelCrossIn, [1.03]);
+    assert.equal(result.wheelCrossTiny.length, 1);
+    assert.ok(result.wheelCrossTiny[0] > 1.01, JSON.stringify(result.wheelCrossTiny));
+    assert.equal(result.wheelCrossOut.length, 1);
+    assert.ok(result.wheelCrossOut[0] <= 1.01, JSON.stringify(result.wheelCrossOut));
+    assert.deepEqual(result.wheelThrottled, []);
+    assert.deepEqual(result.reversedZoomTurn, { s: 1, panMatches: true });
+    assert.equal(result.zoomedDeskStripMode, "pan");
     assert.equal(result.lost, 1);
     assert.equal(result.cleaned, true);
   } finally { await server.stop(); }

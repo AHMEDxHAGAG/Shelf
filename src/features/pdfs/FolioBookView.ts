@@ -130,6 +130,7 @@ const ROOM_LIGHT_IDS = ["desk", "oil", "fire", "sun", "rain"] as const;
 const EDGE_BEYOND_CM = 2.5;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 6;
+const ZOOMED_THRESHOLD = 1.01;
 const ZOOM_MAX_TEX_DIM = 3072;
 const ZOOM_MAX_TEX_PIXELS = 8_000_000;
 const MIN_TILT_DEG = 0;
@@ -283,7 +284,7 @@ export class FolioBookView {
   isOpen = true;
 
   get zoomed(): boolean {
-    return this.zoomTarget > 1.01;
+    return this.zoomTarget > ZOOMED_THRESHOLD;
   }
 
   // Shelf integration state
@@ -850,7 +851,7 @@ export class FolioBookView {
 
   private clampPan() {
     const z = this.zoomTarget;
-    if (z <= 1.01) {
+    if (z <= ZOOMED_THRESHOLD) {
       this.panTarget.set(0, 0);
       return;
     }
@@ -993,7 +994,7 @@ export class FolioBookView {
   }
 
   focusPage(page: number) {
-    if (this.zoomTarget <= 1.01) return;
+    if (this.zoomTarget <= ZOOMED_THRESHOLD) return;
     const side = (page - this.d.from) % 2 === 0 ? 1 : -1;
     this.panTarget.x = readingSign(this.look.readingDirection) * side * this.d.Wp / 2;
     this.panTarget.y = Math.max(0, this.d.Hc / 2 - this.worldPerPx(this.zoomTarget) * this.app.height * .44);
@@ -2135,9 +2136,18 @@ export class FolioBookView {
     this.zoomTarget = next;
     this.clampPan();
     this.zoomSettleAt = this.app.clock + 0.25;
-    if (Math.abs(next - this.lastReportedZoom) >= 0.04 || next === MIN_ZOOM || next === MAX_ZOOM) {
-      this.lastReportedZoom = next;
-      this.onZoomChange?.(Number(next.toFixed(2)));
+    const crossedZoom = (next > ZOOMED_THRESHOLD) !== (this.lastReportedZoom > ZOOMED_THRESHOLD);
+    if (
+      crossedZoom ||
+      Math.abs(next - this.lastReportedZoom) >= 0.04 ||
+      next === MIN_ZOOM ||
+      next === MAX_ZOOM
+    ) {
+      const rounded = Number(next.toFixed(2));
+      // Preserve sub-hundredth precision if rounding would drop back across the zoomed threshold.
+      const reported = (next > ZOOMED_THRESHOLD) !== (rounded > ZOOMED_THRESHOLD) ? next : rounded;
+      this.lastReportedZoom = reported;
+      this.onZoomChange?.(reported);
     }
     this.invalidate(8);
   };
