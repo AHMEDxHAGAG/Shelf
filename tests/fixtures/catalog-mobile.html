@@ -22,10 +22,14 @@
       const root = createRoot(document.getElementById("root"));
       const result = document.createElement("pre");
       result.id = "browser-result";
-      const tick = () =>
-        new Promise((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(resolve)),
-        );
+      // React's commit can land later than two frames under concurrent browser load.
+      async function waitForMount(selector) {
+        for (let i = 0; i < 120; i++) {
+          if (document.querySelector(selector)) return;
+          await new Promise(requestAnimationFrame);
+        }
+        throw new Error(`Timed out mounting ${selector}`);
+      }
       try {
         const spaces = [
           "The reading room",
@@ -47,7 +51,7 @@
             onCreate: () => {},
           }),
         );
-        await tick();
+        await waitForMount("main a");
         const links = [...document.querySelectorAll("main a")];
         const controls = [...document.querySelectorAll("main button, main a")];
         const report = {
@@ -86,7 +90,7 @@
             onPick: (id) => (selected = id),
           }),
         );
-        await tick();
+        await waitForMount("dialog[open]");
         const popup = document.querySelector("dialog");
         report.search = document.activeElement?.type === "search";
         report.dialogAudit = await audit();

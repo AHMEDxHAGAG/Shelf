@@ -8,7 +8,7 @@
     "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
   },
   "scripts": {
-    "test:reader-contrast": "node --test tests/reader-ink.browser.mjs",
+    "test:reader-contrast": "node --test --test-concurrency=1 tests/reader-ink.browser.mjs tests/reader-detail.browser.mjs",
     "dev": "vite",
     "build": "vite build && node scripts/bundle-notices.mjs",
     "notices": "node scripts/licenses.mjs",

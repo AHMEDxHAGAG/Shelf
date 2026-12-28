@@ -5,10 +5,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditionPDF, PDFAnnotationStroke } from "./api";
 
+import type { MarkHandlers } from "./PageMarks";
+
 interface TestOutlineNode { title: string; dest: number[]; items?: TestOutlineNode[] }
 
 const folioMock = vi.hoisted(() => ({
   throwWebGL: false,
+  marks: {} as MarkHandlers,
   instances: 0,
   disposed: 0,
   lastLighting: "",
@@ -61,7 +64,7 @@ vi.mock("./FolioBookView", () => ({
     { hex: "#1d2f52", label: "Navy" },
   ],
   pickDefaultCloth: () => "#5c1f22",
-  createFolioBookView: (opts: {
+  createFolioBookView: (opts: MarkHandlers & {
     onEraseStrokes?: (erased: ReadonlyMap<number, ReadonlySet<string>>) => void;
     container: HTMLElement;
     lighting: string;
@@ -78,6 +81,7 @@ vi.mock("./FolioBookView", () => ({
       opts.onWebGLUnavailable?.();
       return null;
     }
+    folioMock.marks = opts;
     folioMock.onEraseStrokes = opts.onEraseStrokes ?? null;
     folioMock.instances += 1;
     folioMock.lastLighting = opts.lighting;
@@ -672,6 +676,61 @@ describe("PrivatePdfReaderModal", () => {
     fireEvent.click(button);
     fireEvent.click(screen.getByLabelText("Reset size"));
     expect(button).toHaveTextContent("2.8");
+  });
+
+  it("types, edits and undoes a note as a single mark, then saves it on close", async () => {
+    localStorage.setItem("shelf.pdf.view", "2d");
+    renderDesk();
+    const ink = await screen.findByLabelText("PDF page 1");
+    vi.spyOn(ink, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 400));
+    await waitFor(() => expect(screen.getByLabelText("Pen tool")).toBeEnabled());
+    fireEvent.click(screen.getByLabelText("Pen tool"));
+    const tap = () => {
+      const contact = { pointerId: 1, pointerType: "mouse", button: 0, clientX: 45, clientY: 55 };
+      fireEvent.pointerDown(ink, contact);
+      fireEvent.pointerUp(ink, contact);
+    };
+    tap();
+    const field = screen.getByLabelText("Note text");
+    expect(screen.getByText("Save note")).toBeDisabled();
+    fireEvent.change(field, { target: { value: "Hello α" } });
+    expect(screen.getByLabelText("Undo annotation")).toBeDisabled();
+    fireEvent.click(screen.getByText("Save note"));
+    tap();
+    expect(screen.getByLabelText("Note text")).toHaveValue("Hello α");
+    fireEvent.change(screen.getByLabelText("Note text"), { target: { value: "Edited" } });
+    fireEvent.click(screen.getByText("Save note"));
+    fireEvent.click(screen.getByLabelText("Undo annotation"));
+    fireEvent.click(screen.getByLabelText("Hand tool"));
+    expect(screen.getByLabelText("Pen tool")).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(screen.getByLabelText("Close reader"));
+    await waitFor(() => expect(apiMock.putAnnotations).toHaveBeenCalledOnce());
+    expect(apiMock.putAnnotations.mock.calls[0]![3].pages[1]).toEqual([
+      expect.objectContaining({ note: "Hello α", tool: "pen", points: [[0.15, 0.1375], [0.15, 0.1375]] }),
+    ]);
+  });
+
+  it("recolors a highlight across a spread and undoes its removal in one step", async () => {
+    renderDesk();
+    await waitFor(() => expect(screen.getByLabelText("Highlighter tool")).toBeEnabled());
+    const line: PDFAnnotationStroke = { id: "a", group: "across", tool: "highlighter", color: "#fde047",
+      width: 0.02, opacity: 0.36, points: [[0.1, 0.2], [0.4, 0.2]] };
+    act(() => folioMock.marks.onHighlight!({ 2: [line], 3: [{ ...line, id: "b" }] }));
+    const tap = () => act(() => {
+      expect(folioMock.marks.onInkTap!({ page: 3, u: 0.15, v: 0.2 }, 0.75)).toBe(true);
+    });
+    tap();
+    fireEvent.click(screen.getByLabelText("Highlight Mint"));
+    tap();
+    fireEvent.click(screen.getByText("Remove"));
+    expect(folioMock.lastAnnotationsCount).toBe(0);
+    fireEvent.click(screen.getByLabelText("Undo annotation"));
+    expect(folioMock.lastAnnotationsCount).toBe(2);
+    fireEvent.click(screen.getByLabelText("Close reader"));
+    await waitFor(() => expect(apiMock.putAnnotations).toHaveBeenCalledOnce());
+    expect(apiMock.putAnnotations.mock.calls[0]![3].pages).toEqual({
+      2: [{ ...line, color: "#86efac" }], 3: [{ ...line, color: "#86efac", id: "b" }],
+    });
   });
 
   it("switches views without losing the current page, zoom or ink", async () => {
@@ -1580,6 +1639,9 @@ describe("PrivatePdfReaderModal", () => {
     expect(screen.queryByRole("button", { name: /oil lamp/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /daylight/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /night pages/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /dark paper/i }));
+    expect(folioMock.lastAppearance.paper).toBe("dark");
+    expect(folioMock.lastLighting).toBe("lamp");
     fireEvent.click(screen.getByRole("button", { name: /leather/i }));
     fireEvent.click(screen.getByRole("button", { name: /warm cream/i }));
     await waitFor(() => {

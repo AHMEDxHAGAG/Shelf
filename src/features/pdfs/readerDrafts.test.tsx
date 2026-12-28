@@ -3,6 +3,7 @@ import { ApiError } from "@/api/client";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { draftSlot, pendingFor, forgetReaderDrafts, type ReaderScope } from "./readerDrafts";
+import { makeNoteStroke } from "./handwriting";
 import { watchReaderDrafts } from "./readerSync";
 import { createAnnotationPersistenceController } from "./annotationPersistence";
 import { usePdfPosition } from "./PdfPositions";
@@ -137,6 +138,24 @@ describe("reader changes on this device", () => {
     });
     vi.useRealTimers();
     await waitFor(async () => expect(await pendingFor("reader")).toHaveLength(0));
+  });
+
+  it("recovers editable handwriting and grouped lines without flattening the note", async () => {
+    const { ctrl, save } = reader();
+    await ctrl.load();
+    const note = makeNoteStroke({ text: "Read again — λόγος", tool: "pen", color: "#000000", u: 0.8, v: 0.3 });
+    const mark = { ...stroke, tool: "highlighter" as const, group: "quote" };
+    const pages = { "3": [mark, note], "4": [{ ...mark, id: "next" }] };
+    save.mockRejectedValueOnce(new TypeError("offline"));
+    ctrl.enqueueEdit({ ...original, pages: { ...original.pages, ...pages } });
+    expect(await ctrl.flush()).toBe(false);
+    expect(await ctrl.stored()).toBe(true);
+    ctrl.purge(false);
+    const reopened = reader();
+    await reopened.ctrl.load();
+    expect(reopened.onLoaded.mock.calls[0]![0].pages).toEqual({ ...original.pages, ...pages });
+    expect(await reopened.ctrl.flush()).toBe(true);
+    expect(reopened.save.mock.calls[0]![0].pages).toEqual(pages);
   });
 
   it("recovers an interrupted erasure only for the original PDF and account", async () => {

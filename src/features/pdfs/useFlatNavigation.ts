@@ -8,6 +8,7 @@ type Options = {
   onZoom: (zoom: number) => void;
   onStep: (delta: number) => void;
   cancelInk: () => void;
+  onTap?: (u: number, v: number, aspect: number) => boolean;
 };
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -103,6 +104,12 @@ export function useFlatNavigation(host: RefObject<HTMLDivElement | null>,
         }
         return;
       }
+      const { u, v } = position(p);
+      const rect = sheet.getBoundingClientRect();
+      if (u >= 0 && u <= 1 && v >= 0 && v <= 1 && current.current.onTap?.(u, v, rect.width / rect.height)) {
+        lastTap = undefined;
+        return;
+      }
       const now = performance.now();
       if (lastTap && now - lastTime < 300 && distance(lastTap, p) < 30) {
         clearTimeout(edgeTimer);
@@ -112,7 +119,6 @@ export function useFlatNavigation(host: RefObject<HTMLDivElement | null>,
       }
       lastTap = p;
       lastTime = now;
-      const { u } = position(p);
       if (zoom <= 1 && (u <= 0.2 || u >= 0.8)) {
         clearTimeout(edgeTimer);
         edgeTimer = window.setTimeout(() => onStep((u < 0.5 ? -1 : 1) * direction), 300);

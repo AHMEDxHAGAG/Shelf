@@ -15,6 +15,7 @@ const FORBIDDEN_UPLOAD_HEADERS = new Set(["content-length", "host"]);
 // Self-hosted PDF.js v6 document options: pdfjs-dist v6 permanently removed eval()
 // font/function compilation, so no external CDN/font/WASM fetches are needed.
 export const PDFJS_DOCUMENT_OPTIONS = {
+  disableWorkerRendering: true,
   cMapUrl: "/pdfjs/cmaps/",
   cMapPacked: true,
   standardFontDataUrl: "/pdfjs/standard_fonts/",

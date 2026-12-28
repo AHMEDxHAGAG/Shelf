@@ -38,6 +38,7 @@ test("portrait Folio pinch pans without turning, releases context and reopens", 
     assert.equal(result.panning, true);
     assert.deepEqual(result.gestureTurns, []);
     assert.deepEqual(result.turns, [2, 4]);
+    assert.equal(result.reversed, true);
     assert.equal(result.finalSpread, 2);
     assert.equal(result.zoomNavigation, true);
     assert.deepEqual(result.wheelCrossIn, [1.03]);
