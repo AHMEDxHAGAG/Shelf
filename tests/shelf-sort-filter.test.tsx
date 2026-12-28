@@ -391,7 +391,7 @@ describe("App shelf sorting, multi-reader filtering, diacritic search, and aria-
     await screen.findByRole("heading", { name: "First Shelf" });
     fireEvent.click(screen.getByRole("button", { name: "Find a book" }));
 
-    const liveRegion = screen.getByRole("status");
+    const liveRegion = await screen.findByRole("status", { name: "Book result count" });
     expect(liveRegion).toHaveAttribute("aria-live", "polite");
     await waitFor(() => expect(liveRegion).toHaveTextContent("5 books"));
 

@@ -2,8 +2,12 @@
 // is its paper). The reader keeps a few and hands them out to whichever leaves can be seen.
 
 import { LeafMesh } from './airleaf.js';
-import { blankWhite, clearInk, leafUniforms, makePageMaterial } from './bookmats.js';
+import { blankWhite, clearInk, leafUniforms, makePageMaterials } from './bookmats.js';
 import { BEND_FULL, CLEAN } from './years.js';
+
+// Whatever covers other things is drawn before them: leaves in the air, then the pages, then the block and the boards
+// (0). What is hidden then costs nothing; the other way round a big screen would draw nearly everything twice.
+const PAGE = -20;
 
 /** How far off a sheet was laid (−1 … 1, mostly little): the same for a leaf every time. */
 function off(k, n) {
@@ -18,13 +22,15 @@ function off(k, n) {
 export class Leaf extends LeafMesh {
   constructor(paper) {
     const u = leafUniforms();
-    super(makePageMaterial(paper, u), makePageMaterial(paper, u, true));
+    const { rest, air } = makePageMaterials(paper, u);
+    super(rest, air);
     this.u = u;
     this.paper = paper;
     this.past = null; // what years and hands left on it (years.js), if anything
     this.k = null; // which leaf of the book (leaves.js says which pages those are); −1: what is pasted inside the front board
     this.side = 0; // lying on the right (0) or the left (1); −1 in the air
     this.key = ''; // how it lies now (so it's laid down again only when the stack under it changes)
+    this.close = null; // a piece of the page that lies open, painted finer (closeup.js)
   }
 
   get resting() {
@@ -35,6 +41,7 @@ export class Leaf extends LeafMesh {
   become(k) {
     this.k = k;
     this.key = '';
+    if (this.close) this.setClose(0, null);
     this.u.paperSeed.value.set((k * 0.6180339) % 1, (k * 0.4142136 + 0.37) % 1);
     this.u.laid2.value.set(off(k, 1), off(k, 2), off(k, 3));
     this.u.hairSide.value = k % 2; // (hair faces hair, flesh faces flesh)
@@ -51,6 +58,25 @@ export class Leaf extends LeafMesh {
     const { u } = this;
     u.inkFront.value = inkFront || clearInk;
     u.inkBack.value = inkBack || clearInk;
+  }
+
+  /** A piece of its front (0) or back (1), finer than its own picture; at: where on the page, from its upper left. Null: none. */
+  setClose(face, tex, at) {
+    const { u } = this;
+    this.close = tex;
+    u.closeMap.value = tex || blankWhite;
+    if (tex) {
+      const w = 1 / (at.x1 - at.x0);
+      const h = 1 / (at.y1 - at.y0);
+      u.closeAt.value.set(w, h, -at.x0 * w, (at.y1 - 1) * h); // (a picture's rows are counted from its foot)
+    }
+    this.restMat.forEach((m, i) => {
+      const on = !!tex && i === face;
+      if (on === !!m.defines.CLOSE) return;
+      if (on) m.defines.CLOSE = 1;
+      else delete m.defines.CLOSE;
+      m.needsUpdate = true;
+    });
   }
 
   /** What years and hands left on it; null: nothing, and it only waves a little (`cockle`: how much). */
@@ -71,8 +97,7 @@ export class Leaf extends LeafMesh {
     if (key === this.key) return;
     this.key = key;
     this.side = sd;
-    this.u.side.value = sd;
-    this.mesh.renderOrder = 0;
+    this.mesh.renderOrder = PAGE;
     this.lie(rest, sd, H);
   }
 
@@ -81,8 +106,7 @@ export class Leaf extends LeafMesh {
     if (rest.key === this.key) return;
     this.key = rest.key;
     this.side = sd;
-    this.u.side.value = sd;
-    this.mesh.renderOrder = 0;
+    this.mesh.renderOrder = PAGE;
     this.paste(rest, sd, H, over);
   }
 
@@ -91,6 +115,6 @@ export class Leaf extends LeafMesh {
     this.key = '';
     this.side = -1;
     this.u.chart.value = 2 + 2 * chart;
-    this.mesh.renderOrder = 1 + order;
+    this.mesh.renderOrder = PAGE - 1 - order;
   }
 }

@@ -2446,6 +2446,17 @@ export interface components {
             id: string;
             /** @enum {string} */
             tool: "pen" | "pencil" | "highlighter";
+            /** @description Editable text anchored at the first point. A pen or pencil renders handwriting unless a label style is supplied. */
+            note?: string;
+            /** @description Typeset a pen note using two identical anchor points. Width is the font size as a fraction of the longer page edge (0.015, 0.022, 0.03 or 0.04). Minimum opacity is 0.1. */
+            label?: {
+                /** @enum {string} */
+                font: "sans" | "serif" | "mono" | "hand";
+                /** @enum {string} */
+                align: "left" | "center" | "right";
+            };
+            /** @description Shared ID for highlighter lines belonging to the same text selection, including across pages. */
+            group?: string;
             color: string;
             width: number;
             opacity: number;
@@ -2475,6 +2486,8 @@ export interface components {
             };
         };
         PDFCompleteInput: {
+            /** @description Refuse to replace an existing PDF at commit time. Omit for ordinary single-file replacement. */
+            only_if_empty?: boolean;
             /** Format: uuid */
             attempt_id: string;
             page_count: number;
@@ -7362,6 +7375,7 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
             413: components["responses"]["TooLarge"];
             415: components["responses"]["UnsupportedMedia"];
             422: components["responses"]["InvalidInput"];

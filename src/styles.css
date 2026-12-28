@@ -338,7 +338,6 @@ button:not(:disabled) {
 }
 .shelf-brand { font-weight: 600; }
 .shelf-brand span { padding-top: .18em; }
-.shelf-masthead .shelf-brand { color: #fff5e4; }
 .shelf-space-tools { min-width: 0; }
 .shelf-space-tools::before {
   content: "";
@@ -462,6 +461,7 @@ button:not(:disabled) {
 }
 
 .login-title em {
+  display: block;
   color: var(--shelf-accent);
 }
 
@@ -516,6 +516,13 @@ button:not(:disabled) {
   color: var(--shelf-muted);
   font-size: 0.7rem;
   letter-spacing: 0.01em;
+}
+
+.login-shell a {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
 }
 
 .login-footer-label {
@@ -762,7 +769,7 @@ button:not(:disabled) {
   }
 
   .login-pane {
-    padding: max(1.5rem, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-right)) 1.5rem max(1.5rem, env(safe-area-inset-left));
+    padding: max(1.5rem, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-right)) max(1.5rem, env(safe-area-inset-bottom)) max(1.5rem, env(safe-area-inset-left));
   }
 
   .login-main {
@@ -887,4 +894,10 @@ button:not(:disabled) {
     animation-iteration-count: 1 !important;
     transition-duration: .01ms !important;
   }
+}
+
+@font-face {
+  font-family: ShelfHand;
+  src: url("../node_modules/@excalidraw/excalidraw/dist/prod/fonts/Virgil/Virgil-Regular.woff2") format("woff2");
+  font-display: swap;
 }

@@ -5,10 +5,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditionPDF, PDFAnnotationStroke } from "./api";
 
+import type { MarkHandlers } from "./PageMarks";
+
 interface TestOutlineNode { title: string; dest: number[]; items?: TestOutlineNode[] }
 
 const folioMock = vi.hoisted(() => ({
   throwWebGL: false,
+  marks: {} as MarkHandlers,
   instances: 0,
   disposed: 0,
   lastLighting: "",
@@ -61,7 +64,7 @@ vi.mock("./FolioBookView", () => ({
     { hex: "#1d2f52", label: "Navy" },
   ],
   pickDefaultCloth: () => "#5c1f22",
-  createFolioBookView: (opts: {
+  createFolioBookView: (opts: MarkHandlers & {
     onEraseStrokes?: (erased: ReadonlyMap<number, ReadonlySet<string>>) => void;
     container: HTMLElement;
     lighting: string;
@@ -78,6 +81,7 @@ vi.mock("./FolioBookView", () => ({
       opts.onWebGLUnavailable?.();
       return null;
     }
+    folioMock.marks = opts;
     folioMock.onEraseStrokes = opts.onEraseStrokes ?? null;
     folioMock.instances += 1;
     folioMock.lastLighting = opts.lighting;
@@ -339,6 +343,8 @@ beforeEach(() => {
     globalAlpha: 1,
     globalCompositeOperation: "source-over",
     fillRect: vi.fn(),
+    fillText: vi.fn(),
+    measureText: (text: string) => ({ width: text.length * 55 }),
     clearRect: vi.fn(),
     beginPath: vi.fn(),
     moveTo: vi.fn(),
@@ -542,6 +548,37 @@ describe("PrivatePdfReaderModal", () => {
     expect(screen.getByText("Pages 2–3 of 10")).toBeInTheDocument();
   });
 
+  it("updates Next availability across small zoom threshold changes on an odd-page last spread", async () => {
+    const ninePagePdf: EditionPDF = { ...samplePdf, page_count: 9 };
+    pdfMock.numPages = 9;
+    try {
+      render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Odd" pdf={ninePagePdf} initialPage={8} onClose={vi.fn()} />);
+      await waitFor(() => expect(folioMock.instances).toBe(1));
+      const next = screen.getByRole("button", { name: "Next" });
+      expect(screen.getByText("Pages 8–9 of 9")).toBeInTheDocument();
+      expect(next).toBeDisabled();
+
+      act(() => folioMock.onZoomChange?.(1.03));
+      expect(screen.getByText("Page 8 of 9")).toBeInTheDocument();
+      expect(next).toBeEnabled();
+
+      act(() => folioMock.onZoomChange?.(1.0145));
+      expect(screen.getByText("Page 8 of 9")).toBeInTheDocument();
+      expect(next).toBeEnabled();
+
+      act(() => folioMock.onZoomChange?.(1.01));
+      expect(screen.getByText("Pages 8–9 of 9")).toBeInTheDocument();
+      expect(next).toBeDisabled();
+
+      act(() => folioMock.onZoomChange?.(1.03));
+      fireEvent.click(next);
+      expect(screen.getByText("Page 9 of 9")).toBeInTheDocument();
+      expect(next).toBeDisabled();
+    } finally {
+      pdfMock.numPages = 10;
+    }
+  });
+
   it("persists RTL per book and reverses arrows while keeping Next and PageDown logical", async () => {
     const props = { spaceId: "s1", bookId: "b1", editionId: "e1", bookTitle: "Arabic", pdf: samplePdf, onClose: vi.fn() };
     const first = render(<PrivatePdfReaderModal {...props} />);
@@ -641,6 +678,110 @@ describe("PrivatePdfReaderModal", () => {
     fireEvent.click(button);
     fireEvent.click(screen.getByLabelText("Reset size"));
     expect(button).toHaveTextContent("2.8");
+  });
+
+  it("creates, styles, moves and restores a text label without drawing a stroke", async () => {
+    localStorage.setItem("shelf.pdf.view", "2d");
+    renderDesk();
+    const ink = await screen.findByLabelText("PDF page 1");
+    vi.spyOn(ink, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 400));
+    await waitFor(() => expect(screen.getByLabelText("Text tool")).toBeEnabled());
+    fireEvent.keyDown(window, { key: "8" });
+    expect(screen.getByLabelText("Text tool")).toHaveAttribute("aria-pressed", "true");
+    const contact = { pointerId: 1, pointerType: "pen", button: 0, clientX: 150, clientY: 100 };
+    fireEvent.pointerDown(ink, contact);
+    fireEvent.pointerCancel(ink, contact);
+    expect(screen.queryByLabelText("Label text")).toBeNull();
+    fireEvent.pointerDown(ink, contact);
+    fireEvent.pointerUp(ink, contact);
+    expect(screen.getByLabelText("Label text").closest("dialog")).toBeNull();
+    expect(screen.getByText("Save label")).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "Chapter 8\nتم" } });
+    for (const name of ["Text Forest", "Mono", "L", "Align center"]) {
+      fireEvent.click(screen.getByRole("button", { name }));
+    }
+    fireEvent.change(screen.getByLabelText("Opacity"), { target: { value: "65" } });
+    fireEvent.click(screen.getByText("Save label"));
+    const end = { ...contact, clientY: 200 };
+    fireEvent.pointerDown(ink, contact);
+    fireEvent.pointerMove(ink, end);
+    fireEvent.pointerUp(ink, end);
+    fireEvent.pointerDown(ink, end);
+    fireEvent.pointerUp(ink, end);
+    expect(screen.getByLabelText("Label text")).toHaveValue("Chapter 8\nتم");
+    fireEvent.click(screen.getByLabelText("Remove"));
+    fireEvent.click(screen.getByLabelText("Undo annotation"));
+    fireEvent.click(screen.getByLabelText("Close reader"));
+    await waitFor(() => expect(apiMock.putAnnotations).toHaveBeenCalled());
+    expect(apiMock.putAnnotations.mock.calls.at(-1)![3].pages[1]).toEqual([
+      expect.objectContaining({ note: "Chapter 8\nتم", label: { font: "mono", align: "center" },
+        width: 0.03, opacity: 0.65, color: "#15803d", points: [[0.5, 0.5], [0.5, 0.5]] }),
+    ]);
+  });
+
+  it("makes pen and pencil dots and reserves handwriting for the inline text tool", async () => {
+    localStorage.setItem("shelf.pdf.view", "2d");
+    renderDesk();
+    const ink = await screen.findByLabelText("PDF page 1");
+    vi.spyOn(ink, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 400));
+    await waitFor(() => expect(screen.getByLabelText("Pen tool")).toBeEnabled());
+    const tap = (pointerType: string) => {
+      const contact = { pointerId: 1, pointerType, button: 0, clientX: 45, clientY: 55 };
+      fireEvent.pointerDown(ink, contact);
+      fireEvent.pointerUp(ink, contact);
+    };
+    fireEvent.click(screen.getByLabelText("Pen tool"));
+    tap("mouse");
+    fireEvent.click(screen.getByLabelText("Pencil tool"));
+    tap("touch");
+    expect(screen.queryByRole("textbox", { name: /Note text|Label text/ })).toBeNull();
+    fireEvent.click(screen.getByLabelText("Text tool"));
+    tap("mouse");
+    const field = screen.getByLabelText("Label text");
+    expect(field).toHaveFocus();
+    fireEvent.click(screen.getByText("Handwriting"));
+    fireEvent.change(field, { target: { value: "Hello α" } });
+    fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+    tap("mouse");
+    expect(screen.getByLabelText("Label text")).toHaveValue("Hello α");
+    fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "Edited" } });
+    fireEvent.keyDown(screen.getByLabelText("Label text"), { key: "Escape" });
+    fireEvent.click(screen.getByLabelText("Close reader"));
+    await waitFor(() => expect(apiMock.putAnnotations).toHaveBeenCalled());
+    const strokes = apiMock.putAnnotations.mock.calls.at(-1)![3].pages[1];
+    expect(strokes).toEqual([
+      expect.objectContaining({ tool: "pen" }),
+      expect.objectContaining({ tool: "pencil" }),
+      expect.objectContaining({ note: "Hello α", label: { font: "hand", align: "left" } }),
+    ]);
+    for (const dot of strokes.slice(0, 2)) {
+      expect(dot.note).toBeUndefined();
+      expect(dot.points).toHaveLength(2);
+      expect(dot.points[0]).not.toEqual(dot.points[1]);
+    }
+  });
+
+  it("recolors a highlight across a spread and undoes its removal in one step", async () => {
+    renderDesk();
+    await waitFor(() => expect(screen.getByLabelText("Highlighter tool")).toBeEnabled());
+    const line: PDFAnnotationStroke = { id: "a", group: "across", tool: "highlighter", color: "#fde047",
+      width: 0.02, opacity: 0.36, points: [[0.1, 0.2], [0.4, 0.2]] };
+    act(() => folioMock.marks.onHighlight!({ 2: [line], 3: [{ ...line, id: "b" }] }));
+    const tap = () => act(() => {
+      expect(folioMock.marks.onInkTap!({ page: 3, u: 0.15, v: 0.2 }, 0.75)).toBe(true);
+    });
+    tap();
+    fireEvent.click(screen.getByLabelText("Highlight Mint"));
+    tap();
+    fireEvent.click(screen.getByText("Remove"));
+    expect(folioMock.lastAnnotationsCount).toBe(0);
+    fireEvent.click(screen.getByLabelText("Undo annotation"));
+    expect(folioMock.lastAnnotationsCount).toBe(2);
+    fireEvent.click(screen.getByLabelText("Close reader"));
+    await waitFor(() => expect(apiMock.putAnnotations).toHaveBeenCalledOnce());
+    expect(apiMock.putAnnotations.mock.calls[0]![3].pages).toEqual({
+      2: [{ ...line, color: "#86efac" }], 3: [{ ...line, color: "#86efac", id: "b" }],
+    });
   });
 
   it("switches views without losing the current page, zoom or ink", async () => {
@@ -1549,6 +1690,9 @@ describe("PrivatePdfReaderModal", () => {
     expect(screen.queryByRole("button", { name: /oil lamp/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /daylight/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /night pages/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /dark paper/i }));
+    expect(folioMock.lastAppearance.paper).toBe("dark");
+    expect(folioMock.lastLighting).toBe("lamp");
     fireEvent.click(screen.getByRole("button", { name: /leather/i }));
     fireEvent.click(screen.getByRole("button", { name: /warm cream/i }));
     await waitFor(() => {

@@ -1,4 +1,6 @@
+import { drawLabel, labelLayout } from "./textLabel";
 import { fetchPrivatePdfRange } from "@/api/client";
+import { strokePaths } from "./annotations";
 import type { EditionPDF, PDFAnnotationStroke } from "./api";
 
 export interface PdfBox {
@@ -116,11 +118,12 @@ export async function buildAnnotatedPdfBytes(
   sourceBytes: Uint8Array,
   pages: Readonly<Record<string, readonly PDFAnnotationStroke[]>>,
   signal?: AbortSignal,
+  sheetAspect?: number,
 ): Promise<Uint8Array> {
   if (signal?.aborted) {
     throw new DOMException("Export cancelled", "AbortError");
   }
-  const { PDFDocument, LineCapStyle, LineJoinStyle, BlendMode, pushGraphicsState, popGraphicsState, setLineJoin, rgb } = await import("pdf-lib");
+  const { PDFDocument, degrees, LineCapStyle, LineJoinStyle, BlendMode, pushGraphicsState, popGraphicsState, setLineJoin, rgb } = await import("pdf-lib");
   if (signal?.aborted) {
     throw new DOMException("Export cancelled", "AbortError");
   }
@@ -141,18 +144,68 @@ export async function buildAnnotatedPdfBytes(
     const pdfPage = pdfPages[pageNumber - 1]!;
     const box = pdfPage.getCropBox() ?? pdfPage.getMediaBox();
     const rotation = pdfPage.getRotation().angle;
-    const scaleRef = Math.max(box.width, box.height);
+    // Invert the centered fit used by both readers. The sheet may include
+    // padding around a page whose aspect differs from the book's median.
+    const sideways = rotation % 180 !== 0;
+    const width = sideways ? box.height : box.width;
+    const height = sideways ? box.width : box.height;
+    const aspect = sheetAspect ?? width / height;
+    const sheetHeight = Math.max(height, width / aspect);
+    const sheetWidth = sheetHeight * aspect;
+    const sx = sheetWidth / width, sy = sheetHeight / height;
+    const toPage = ([u, v]: number[]) => [0.5 + (u! - 0.5) * sx, 0.5 + (v! - 0.5) * sy];
 
     for (const stroke of strokes) {
       if (stroke.points.length < 2) continue;
       const { r, g, b } = parseHexRgb(stroke.color);
+      let scaleRef = Math.max(sheetWidth, sheetHeight);
+      if (stroke.label) {
+        // Embed only the transparent label crop to preserve browser font
+        // shaping and non-Latin text without rasterizing the PDF page.
+        const sheet = labelLayout(stroke, aspect);
+        let edge = scaleRef;
+        let rect = {
+          ...sheet,
+          x: sheet.x - (sheetWidth - width) / (2 * edge),
+          y: sheet.y - (sheetHeight - height) / (2 * edge),
+        };
+        if (rect.x < 0 || rect.y < 0 || (rect.x + rect.width) * edge > width || (rect.y + rect.height) * edge > height) {
+          // Reflow a label in the sheet padding onto the nearest page edge.
+          const anchor = toPage(stroke.points[0]!);
+          rect = labelLayout({ ...stroke, points: [anchor, anchor] }, width / height);
+          edge = Math.max(width, height);
+        }
+        const canvas = document.createElement("canvas");
+        const scale = Math.min(64 / rect.size, 2048 / Math.max(rect.width, rect.height));
+        canvas.width = Math.ceil(rect.width * scale);
+        canvas.height = Math.ceil(rect.height * scale);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("Cannot render the PDF text label.");
+        drawLabel(ctx, stroke, { ...rect, x: 0, y: 0 }, scale);
+        const png = await pdfDoc.embedPng(canvas.toDataURL("image/png"));
+        const origin = mapNormalizedToPdfPoint(rect.x * edge / width, (rect.y + rect.height) * edge / height, box, rotation);
+        pdfPage.drawImage(png, { ...origin, width: rect.width * edge, height: rect.height * edge, rotate: degrees(rotation) });
+        continue;
+      }
+      let paths = strokePaths(stroke, aspect);
+      if (sx !== 1 || sy !== 1) {
+        paths = paths.map(path => path.map(toPage));
+        // A note in a blank strip of the reader has no matching spot on
+        // this PDF page. Reflow it at that edge instead of flattening it.
+        if (stroke.note && paths.some(path => path.some(point => point.some(n => n < 0 || n > 1)))) {
+          const anchor = toPage(stroke.points[0]!);
+          paths = strokePaths({ ...stroke, points: [anchor, anchor] }, width / height);
+          scaleRef = Math.max(width, height);
+        }
+      }
       // Stroke the entire path once. Painting translucent segments separately
       // compounds their opacity wherever the pointer samples overlap.
-      const path = stroke.points.map(([x, y], index) => {
+      const path = paths.flatMap(points => points.map(([x, y], index) => {
         const point = mapNormalizedToPdfPoint(x!, y!, box, rotation);
         // drawSvgPath inverts the SVG y axis.
         return `${index ? "L" : "M"} ${point.x} ${-point.y}`;
-      }).join(" ");
+      })).join(" ");
+      if (!path) continue;
       const marker = stroke.tool === "highlighter";
       pdfPage.pushOperators(pushGraphicsState(), setLineJoin(LineJoinStyle.Round));
       pdfPage.drawSvgPath(path, {
@@ -160,7 +213,7 @@ export async function buildAnnotatedPdfBytes(
         borderWidth: stroke.width * scaleRef,
         borderColor: rgb(r, g, b),
         borderOpacity: Math.max(0.05, Math.min(1, stroke.opacity)),
-        borderLineCap: marker ? LineCapStyle.Projecting : LineCapStyle.Round,
+        borderLineCap: marker ? (stroke.group ? LineCapStyle.Butt : LineCapStyle.Projecting) : LineCapStyle.Round,
         blendMode: marker ? BlendMode.Multiply : BlendMode.Normal,
       });
       pdfPage.pushOperators(popGraphicsState());
@@ -172,6 +225,7 @@ export async function buildAnnotatedPdfBytes(
 
 export async function exportAnnotatedPrivatePdf(params: {
   source?: Uint8Array;
+  sheetAspect?: number;
   spaceId: string;
   bookId: string;
   editionId: string;
@@ -194,7 +248,7 @@ export async function exportAnnotatedPrivatePdf(params: {
   });
 
   params.onProgress?.("Applying your personal annotations…");
-  const annotated = await buildAnnotatedPdfBytes(sourceBytes, params.pages, params.signal);
+  const annotated = await buildAnnotatedPdfBytes(sourceBytes, params.pages, params.signal, params.sheetAspect);
 
   const baseName = params.pdf.original_filename.replace(/\.pdf$/i, "") || "annotated";
   const filename = `${baseName}-annotated.pdf`;

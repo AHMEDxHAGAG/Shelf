@@ -1,12 +1,12 @@
 {
   "name": "Shelf",
   "short_name": "Shelf",
-  "description": "Shared reading spaces for collecting books, bookmarking chapters, and reading together.",
+  "description": "Walk into a quiet 3D library, upload books and PDFs to a shared shelf, annotate pages, and study with friends.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#171512",
-  "theme_color": "#281d18",
+  "theme_color": "#171512",
   "icons": [
     {
       "src": "/icon.svg",

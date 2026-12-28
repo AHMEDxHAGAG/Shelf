@@ -54,8 +54,9 @@ func (s *stubStore) LoadPendingAttempt(_ context.Context, _, _, _, _ uuid.UUID, 
 	return s.pending, s.pendingErr
 }
 
-func (s *stubStore) CommitUpload(_ context.Context, _ uploadAttempt, _ string, _, _ int) (EditionPDF, error) {
+func (s *stubStore) CommitUpload(_ context.Context, attempt uploadAttempt, _ string, _, _ int) (EditionPDF, error) {
 	s.commitCalled = true
+	s.pending = attempt
 	return s.commitPDF, s.commitErr
 }
 
@@ -287,6 +288,19 @@ func TestHandleCompleteAndContentRevocation(t *testing.T) {
 		}
 	})
 
+	t.Run("batch conflict preserves existing file and queues the attempted upload for cleanup", func(t *testing.T) {
+		store := &stubStore{pending: attempt, commitErr: httpx.Stale(1)}
+		h := newWithStore(store, &stubObjects{verifyETag: "verified"})
+		body := `{"attempt_id":"` + attemptID.String() + `","page_count":12,"printed_page_offset":0,"only_if_empty":true}`
+		req := setPathIDs(httptest.NewRequest(http.MethodPost, "/pdf/complete", strings.NewReader(body)), spaceID, bookID, editionID)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.HandleComplete(rec, req)
+		if rec.Code != http.StatusConflict || !store.pending.OnlyIfEmpty || !store.failCalled || !store.failMayUpload {
+			t.Fatalf("got %d, pending=%v, cleanup=%v", rec.Code, store.pending.OnlyIfEmpty, store.failCalled)
+		}
+	})
+
 	t.Run("complete verifies object then commits", func(t *testing.T) {
 		store := &stubStore{
 			pending: attempt,
@@ -419,6 +433,67 @@ func TestAnnotationsValidationAndHandlers(t *testing.T) {
 		t.Fatalf("expected lowercase hex color, got %q", norm.Pages["2"][0].Color)
 	}
 
+	t.Run("editable notes and highlight groups survive a partial save", func(t *testing.T) {
+		in := validInput()
+		in.Partial = true
+		in.Pages["2"][0].Group = "line-group"
+		note := in.Pages["2"][0]
+		note.ID, note.Tool, note.Group = "note-1", "pencil", ""
+		note.Note = "α\n" + strings.Repeat("β", MaxAnnotationNoteLen-2)
+		in.Pages["2"] = append(in.Pages["2"], note)
+		out, err := in.validate(10)
+		if err != nil || out.Pages["2"][0].Group != "line-group" || out.Pages["2"][1].Note != note.Note {
+			t.Fatalf("lost note or highlight metadata: %+v, %v", out.Pages, err)
+		}
+	})
+	for _, text := range []string{" \t", "a\x00b", strings.Repeat("α", MaxAnnotationNoteLen+1)} {
+		in := validInput()
+		in.Pages["2"][0].Tool = "pen"
+		in.Pages["2"][0].Note = text
+		if _, err := in.validate(10); err == nil {
+			t.Fatalf("accepted invalid note %q", text)
+		}
+	}
+
+	t.Run("private text labels", func(t *testing.T) {
+		labelInput := func() PutAnnotationsInput {
+			in := validInput()
+			in.Partial = true
+			in.Pages["2"][0] = AnnotationStroke{
+				ID: "label", Tool: "pen", Color: "#234567", Note: "أهلا\n世界",
+				Label: &AnnotationLabel{Font: "serif", Align: "right"},
+				Width: 0.022, Opacity: 0.1, Points: [][2]float64{{0.2, 0.8}, {0.2, 0.8}},
+			}
+			return in
+		}
+		in := labelInput()
+		in.Pages["2"][0].Label.Font = "hand"
+		out, err := in.validate(10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, want := out.Pages["2"][0], in.Pages["2"][0]
+		if got.Label == nil || *got.Label != *want.Label || got.Note != want.Note || got.Width != want.Width || got.Opacity != want.Opacity {
+			t.Fatalf("lost label metadata: %+v", got)
+		}
+
+		for name, mutate := range map[string]func(*AnnotationStroke){
+			"missing text":      func(s *AnnotationStroke) { s.Note = "" },
+			"wrong tool":        func(s *AnnotationStroke) { s.Tool = "pencil" },
+			"unknown font":      func(s *AnnotationStroke) { s.Label.Font = "custom" },
+			"missing alignment": func(s *AnnotationStroke) { s.Label.Align = "" },
+			"unsupported size":  func(s *AnnotationStroke) { s.Width = 0.027 },
+			"low opacity":       func(s *AnnotationStroke) { s.Opacity = 0.09 },
+			"unequal anchors":   func(s *AnnotationStroke) { s.Points[1][0] = 0.4 },
+		} {
+			in := labelInput()
+			mutate(&in.Pages["2"][0])
+			if _, err := in.validate(10); err == nil {
+				t.Errorf("accepted label with %s", name)
+			}
+		}
+	})
+
 	t.Run("dense handwriting has actionable limits", func(t *testing.T) {
 		in := validInput()
 		in.Pages["2"] = make([]AnnotationStroke, MaxStrokesPerPage+1)
@@ -451,18 +526,25 @@ func TestAnnotationsValidationAndHandlers(t *testing.T) {
 	})
 
 	for name, mutate := range map[string]func(*PutAnnotationsInput){
-		"bad pdf_id":        func(in *PutAnnotationsInput) { in.PDFID = "not-a-uuid" },
-		"bad version":       func(in *PutAnnotationsInput) { in.Version = "-1" },
-		"bookmark page OOB": func(in *PutAnnotationsInput) { in.Bookmarks[0].Page = 11 },
-		"dup bookmark page": func(in *PutAnnotationsInput) { in.Bookmarks[1].Page = 3 },
-		"bad page key":      func(in *PutAnnotationsInput) { in.Pages["02"] = in.Pages["2"] },
-		"page key OOB":      func(in *PutAnnotationsInput) { in.Pages["11"] = in.Pages["2"] },
-		"invalid tool":      func(in *PutAnnotationsInput) { in.Pages["2"][0].Tool = "spray" },
-		"invalid color":     func(in *PutAnnotationsInput) { in.Pages["2"][0].Color = "yellow" },
-		"width too large":   func(in *PutAnnotationsInput) { in.Pages["2"][0].Width = 0.5 },
-		"opacity too low":   func(in *PutAnnotationsInput) { in.Pages["2"][0].Opacity = 0.01 },
-		"too few points":    func(in *PutAnnotationsInput) { in.Pages["2"][0].Points = [][2]float64{{0.1, 0.1}} },
-		"point OOB":         func(in *PutAnnotationsInput) { in.Pages["2"][0].Points = [][2]float64{{0.1, 0.1}, {1.2, 0.5}} },
+		"bad pdf_id":            func(in *PutAnnotationsInput) { in.PDFID = "not-a-uuid" },
+		"bad version":           func(in *PutAnnotationsInput) { in.Version = "-1" },
+		"bookmark page OOB":     func(in *PutAnnotationsInput) { in.Bookmarks[0].Page = 11 },
+		"dup bookmark page":     func(in *PutAnnotationsInput) { in.Bookmarks[1].Page = 3 },
+		"bad page key":          func(in *PutAnnotationsInput) { in.Pages["02"] = in.Pages["2"] },
+		"page key OOB":          func(in *PutAnnotationsInput) { in.Pages["11"] = in.Pages["2"] },
+		"invalid tool":          func(in *PutAnnotationsInput) { in.Pages["2"][0].Tool = "spray" },
+		"highlighter with note": func(in *PutAnnotationsInput) { in.Pages["2"][0].Note = "note" },
+		"group too long":        func(in *PutAnnotationsInput) { in.Pages["2"][0].Group = strings.Repeat("x", 65) },
+		"group newline":         func(in *PutAnnotationsInput) { in.Pages["2"][0].Group = "a\nb" },
+		"group on pen": func(in *PutAnnotationsInput) {
+			in.Pages["2"][0].Tool = "pen"
+			in.Pages["2"][0].Group = "line-group"
+		},
+		"invalid color":   func(in *PutAnnotationsInput) { in.Pages["2"][0].Color = "yellow" },
+		"width too large": func(in *PutAnnotationsInput) { in.Pages["2"][0].Width = 0.5 },
+		"opacity too low": func(in *PutAnnotationsInput) { in.Pages["2"][0].Opacity = 0.01 },
+		"too few points":  func(in *PutAnnotationsInput) { in.Pages["2"][0].Points = [][2]float64{{0.1, 0.1}} },
+		"point OOB":       func(in *PutAnnotationsInput) { in.Pages["2"][0].Points = [][2]float64{{0.1, 0.1}, {1.2, 0.5}} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			in := validInput()

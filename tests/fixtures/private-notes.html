@@ -52,6 +52,32 @@
         const button = await waitFor(() =>
           Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Highlight"),
         );
+        const close = document.querySelector('[aria-label="Close private notes"]');
+        const expand = document.querySelector('[aria-label="Full screen notes"]');
+        expand.focus();
+        const tab = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
+        expand.dispatchEvent(tab);
+        const focusWrapped = tab.defaultPrevented && document.activeElement?.textContent === "Fit";
+        const panel = close.closest("section");
+        const initialWidth = panel.offsetWidth;
+        const separator = panel.querySelector('[role="separator"]');
+        if (innerWidth >= 768) {
+          separator.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+          await waitFor(() => panel.offsetWidth < initialWidth);
+        }
+        const resizedWidth = panel.offsetWidth;
+        expand.click();
+        await waitFor(() => panel.getAttribute("aria-modal") === "true" && canvas.offsetWidth >= innerWidth - 2);
+        const full = panel.offsetHeight === innerHeight && canvas.isConnected;
+        expand.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await waitFor(() => !panel.hasAttribute("aria-modal") && panel.offsetWidth === resizedWidth &&
+          Math.abs(canvas.offsetWidth - resizedWidth) < 3);
+        const probe = document.createElement("textarea");
+        probe.className = "excalidraw-wysiwyg";
+        canvas.parentElement.append(probe);
+        const selection = getComputedStyle(probe, "::selection");
+        const colors = [selection.color, selection.backgroundColor];
+        probe.remove();
         button.click();
         await pause(200);
         const { x, y, width, height } = canvas.getBoundingClientRect();
@@ -80,6 +106,14 @@
         result.textContent = JSON.stringify({
           width,
           height,
+          viewport: innerWidth,
+          targets: [...document.querySelectorAll(".excalidraw .App-toolbar-container .ToolIcon")]
+            .filter(el => el.offsetWidth).map(el => {
+              const rect = el.getBoundingClientRect();
+              return rect.width >= 44 && rect.height >= 44 && rect.left >= x && rect.right <= x + width &&
+                rect.top >= y && rect.bottom <= y + height;
+            }),
+          focusWrapped, full, colors,
           tool: line.type,
           opacity: line.opacity,
           points: line.points.length,

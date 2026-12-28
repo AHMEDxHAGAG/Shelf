@@ -41,3 +41,10 @@ export function finishDot(stroke: PDFAnnotationStroke) {
   const [x, y] = stroke.points[0]!;
   stroke.points.push([x! + (x! > 0.5 ? -0.0001 : 0.0001), y!]);
 }
+
+// Only the highlighter intercepts a tap. Pens always commit ink, including dots.
+export function highlightTap(stroke: PDFAnnotationStroke, aspect: number, renderedHeight: number) {
+  if (stroke.tool !== "highlighter") return false;
+  const [u, v] = stroke.points[0]!;
+  return stroke.points.every(([x, y]) => Math.hypot((x! - u!) * aspect, y! - v!) * renderedHeight < 5);
+}

@@ -1,6 +1,9 @@
+import { finishLabelGesture } from "./labelGesture";
 import { useFlatNavigation } from "./useFlatNavigation";
 import type { FolioPaperMood } from "./FolioBookView";
-import { finishDot, inkContact } from "./inkContact";
+import type { MarkHandlers } from "./PageMarks";
+import { cachedHighlightRange } from "./textHighlights";
+import { finishDot, inkContact, highlightTap } from "./inkContact";
 import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { PDFAnnotationStroke } from "./api";
@@ -11,7 +14,7 @@ import {
 import { sampleBookMetrics } from "./folioAnalysis";
 import { computeCappedScale, MAX_CANVAS_PIXELS, renderPageCanvas } from "./pageScale";
 
-interface Props {
+interface Props extends MarkHandlers {
   doc: PDFDocumentProxy;
   cache?: Map<number, HTMLCanvasElement>;
   page: number;
@@ -30,9 +33,9 @@ interface Props {
   onError(message: string | null): void;
 }
 
-type Gesture = { contact?: ReturnType<typeof inkContact>; pointer: number; stroke?: PDFAnnotationStroke; erased: Set<string> };
+type Gesture = { labelStart?: { x: number; y: number }; contact?: ReturnType<typeof inkContact>; pointer: number; stroke?: PDFAnnotationStroke; erased: Set<string> };
 
-export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, direction, mood, bookmarked, onZoom, onStep, strokes, tool, color, toolWidth, onCommitStroke, onEraseStrokes, onError }: Props) {
+export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, direction, mood, bookmarked, onZoom, onStep, strokes, tool, color, toolWidth, onCommitStroke, onEraseStrokes, onError, onInkTap, onMoveLabel, onHighlight }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const paper = useRef<HTMLDivElement>(null);
   const ink = useRef<HTMLCanvasElement>(null);
@@ -54,6 +57,11 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
 
   const sizeSheet = useFlatNavigation(host, paper, {
     zoom, direction, onZoom, onStep, reading: tool === "read",
+    onTap: (u, v, aspect) => {
+      const rect = ink.current!.getBoundingClientRect();
+      return !!onInkTap?.({ page, u, v }, aspect, undefined,
+        { x: rect.left + u * rect.width, y: rect.top + v * rect.height, height: rect.height });
+    },
     cancelInk() {
       const active = gesture.current;
       if (!active) return;
@@ -158,6 +166,11 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
   // A separate live layer keeps drawing cost independent of saved stroke count.
   // Only clear the previous mark's bounds, even on a zoomed multi-megapixel page.
   const bounds = useRef({ left: 1, top: 1, right: 0, bottom: 0 });
+  function snapped(stroke: PDFAnnotationStroke) {
+    if (stroke.tool !== "highlighter" || !onHighlight || !stroke.points.length) return null;
+    const at = ([u, v]: number[]) => ({ page, u: u!, v: v! });
+    return cachedHighlightRange(doc, at(stroke.points[0]!), at(stroke.points.at(-1)!), stroke);
+  }
   function paintPreview(stroke?: PDFAnnotationStroke) {
     const el = preview.current!;
     const ctx = el.getContext("2d");
@@ -167,7 +180,16 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
     ctx.clearRect(Math.floor(b.left * el.width) - pad, Math.floor(b.top * el.height) - pad,
       Math.ceil((b.right - b.left) * el.width) + 2 * pad,
       Math.ceil((b.bottom - b.top) * el.height) + 2 * pad);
-    if (stroke) renderStrokesOnCanvas(ctx, el.width, el.height, [stroke]);
+    const lines = stroke && snapped(stroke)?.[page];
+    if (lines) {
+      for (const line of lines) for (const [x, y] of line.points) {
+        b.left = Math.min(b.left, x! - line.width);
+        b.top = Math.min(b.top, y! - line.width);
+        b.right = Math.max(b.right, x! + line.width);
+        b.bottom = Math.max(b.bottom, y! + line.width);
+      }
+    }
+    if (stroke) renderStrokesOnCanvas(ctx, el.width, el.height, lines ?? [stroke]);
   }
 
   // Pointer samples can arrive much faster than the display refresh rate.
@@ -191,7 +213,7 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
 
   function sample(e: PointerEvent<HTMLCanvasElement>) {
     const active = gesture.current;
-    if (!active || active.pointer !== e.pointerId) return;
+    if (!active || active.labelStart || active.pointer !== e.pointerId) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const samples = e.type === "pointermove" ? e.nativeEvent.getCoalescedEvents?.() : undefined;
     if (samples?.length) {
@@ -229,6 +251,10 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
     if (tool === "read" || gesture.current || e.button !== 0) return;
     e.preventDefault();
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* Contact already ended. */ }
+    if (tool === "text") {
+      gesture.current = { pointer: e.pointerId, erased: new Set(), labelStart: { x: e.clientX, y: e.clientY } };
+      return;
+    }
     bounds.current = { left: 1, top: 1, right: 0, bottom: 0 };
     gesture.current = { pointer: e.pointerId, erased: new Set(),
       stroke: tool === "eraser" ? undefined : { ...TOOL_DEFAULTS[tool], width: toolWidth, color, tool, id: generateStrokeId(), points: [] } };
@@ -245,30 +271,58 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
     cancelAnimationFrame(pendingPaint.current);
     pendingPaint.current = 0;
     gesture.current = null;
+    if (active.labelStart) {
+      if (e.type !== "pointerup") return;
+      const { x, y } = active.labelStart;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const point = (px: number, py: number) => ({
+        page, u: (px - rect.left) / rect.width, v: (py - rect.top) / rect.height,
+      });
+      const end = point(e.clientX, e.clientY);
+      if (end.u >= 0 && end.u <= 1 && end.v >= 0 && end.v <= 1) {
+        finishLabelGesture({ onInkTap, onMoveLabel }, point(x, y), end, rect.width / rect.height,
+          Math.hypot(x - e.clientX, y - e.clientY), { x, y, height: rect.height });
+      }
+      return;
+    }
     if (e.type === "pointerup") {
       const { stroke, erased } = active;
-      if (stroke) finishDot(stroke);
-      if (stroke && stroke.points.length >= 2) onCommitStroke(page, { ...stroke, points: boundStrokePoints(stroke.points) });
+      if (stroke?.points.length) {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const aspect = rect.width / rect.height;
+        const [u, v] = stroke.points[0]!;
+        const tapped = highlightTap(stroke, aspect, rect.height);
+        if (!(tapped && onInkTap?.({ page, u: u!, v: v! }, aspect, stroke))) {
+          const lines = snapped(stroke);
+          if (lines) onHighlight?.(lines);
+          else {
+            finishDot(stroke);
+            onCommitStroke(page, { ...stroke, points: boundStrokePoints(stroke.points) });
+          }
+        }
+      }
       if (erased.size) onEraseStrokes(new Map([[page, erased]]));
     }
     if (active.stroke) paintPreview();
     else paintSavedInk();
   }
 
+  const dark = mood === "dark";
+  const inkBlend = dark ? "mix-blend-screen brightness-150 contrast-75" : "mix-blend-multiply";
   return (
-    <div ref={host} data-testid="pdf-reader-2d" className={`absolute inset-0 touch-none select-none overflow-auto overscroll-contain bg-black/20 [overflow-anchor:none] ${tool === "read" && zoom > 1 ? "cursor-grab active:cursor-grabbing" : ""}`}>
+    <div ref={host} data-testid="pdf-reader-2d" className={`absolute inset-0 touch-none select-none overflow-auto overscroll-contain ${dark ? "bg-black/85" : "bg-black/20"} [overflow-anchor:none] ${tool === "read" && zoom > 1 ? "cursor-grab active:cursor-grabbing" : ""}`}>
       {!raster && !failed && <div role="status" className="absolute inset-0 grid place-items-center text-sm">Loading page…</div>}
       <div className="flex min-h-full min-w-full w-max px-12 pt-3 pb-16 sm:px-16">
         <div className="relative isolate m-auto bg-white shadow-xl">
-          <div ref={paper} className="relative" />
-          {mood && mood !== "bright" && <div aria-hidden="true" className="pointer-events-none absolute inset-0 mix-blend-multiply"
+          <div ref={paper} className={dark ? "relative invert hue-rotate-180 contrast-90" : "relative"} />
+          {mood && mood !== "dark" && mood !== "bright" && <div aria-hidden="true" className="pointer-events-none absolute inset-0 mix-blend-multiply"
             style={{ background: { wove: "#fffcf5", cream: "#fff1d3", aged: "#edd8b4" }[mood] }} />}
           {bookmarked && tool === "read" && <span aria-hidden="true"
             className={`pointer-events-none absolute -top-1 z-10 h-7 w-4 bg-[#a23829] shadow-sm [clip-path:polygon(0_0,100%_0,100%_100%,50%_76%,0_100%)] ${direction === 1 ? "right-4" : "left-4"}`} />}
           {raster && <canvas ref={preview} width={raster.width} height={raster.height}
-            className="pointer-events-none absolute inset-0 z-10 h-full w-full mix-blend-multiply" />}
+            className={`pointer-events-none absolute inset-0 z-10 h-full w-full ${inkBlend}`} />}
           {raster && <canvas ref={ink} width={raster.width} height={raster.height} aria-label={`PDF page ${page}`}
-            className={`absolute inset-0 h-full w-full mix-blend-multiply ${tool === "read" ? "" : "touch-none cursor-crosshair"}`}
+            className={`absolute inset-0 h-full w-full ${inkBlend} ${tool === "read" ? "" : tool === "text" ? "touch-none cursor-text" : "touch-none cursor-crosshair"}`}
             onContextMenu={e => { if (tool !== "read") e.preventDefault(); }} onPointerDown={begin} onPointerMove={sample} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish} />}
         </div>
       </div>

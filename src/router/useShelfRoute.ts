@@ -30,7 +30,7 @@ function readRoute(): ShelfRoute {
   const isSpacesRoot = /^\/spaces\/?$/.test(pathname);
   const join = /^\/join\/?$/.test(pathname);
   const profile = /^\/profile\/?$/.test(pathname);
-  const spacePath = /^\/spaces\/([A-Za-z0-9_-]+)\/?$/.exec(pathname);
+  const spacePath = /^\/spaces\/([A-Za-z0-9_-]+)(?:\/books\/([A-Za-z0-9_-]+))?\/?$/.exec(pathname);
   const portfolioPath = /^\/u\/([A-Za-z0-9_-]+)\/?$/.exec(pathname);
   const known =
     isRoot ||
@@ -40,7 +40,7 @@ function readRoute(): ShelfRoute {
     profile ||
     Boolean(spacePath) ||
     Boolean(portfolioPath);
-  const bookId = query.get("book");
+  const bookId = spacePath?.[2] ?? query.get("book");
   return {
     join,
     profile,

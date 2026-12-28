@@ -1,6 +1,8 @@
+import { drawLabel, labelLayout } from "./textLabel";
+import { write } from "./folio/hand.js";
 import type { PDFAnnotationBookmark, PDFAnnotationStroke } from "./api";
 
-export type AnnotationTool = "read" | "pen" | "pencil" | "highlighter" | "eraser";
+export type AnnotationTool = "read" | "text" | "pen" | "pencil" | "highlighter" | "eraser";
 export type DrawingTool = "pen" | "pencil" | "highlighter";
 
 export interface AnnotationDocumentState {
@@ -59,20 +61,7 @@ export function eraseStrokesFromPages(
   return next;
 }
 
-export const TOOL_DEFAULTS: Record<DrawingTool, { color: string; width: number; opacity: number }> = {
-  pen: { color: "#1d4ed8", width: 0.0035, opacity: 0.95 },
-  pencil: { color: "#334155", width: 0.0028, opacity: 0.68 },
-  highlighter: { color: "#fde047", width: 0.028, opacity: 0.36 },
-};
-
-export const INK_COLORS = [
-  { label: "Blue", value: "#1d4ed8" },
-  { label: "Ink", value: "#1e293b" },
-  { label: "Crimson", value: "#dc2626" },
-  { label: "Forest", value: "#15803d" },
-  { label: "Yellow", value: "#fde047" },
-  { label: "Mint", value: "#86efac" },
-] as const;
+export { TOOL_DEFAULTS, INK_COLORS } from "./inkPalette";
 
 export function createEmptyAnnotationState(): AnnotationDocumentState {
   return { bookmarks: [], pages: {} };
@@ -151,6 +140,50 @@ export function distancePointToSegment(
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
+type Paths = PDFAnnotationStroke["points"][];
+
+// Stored notes are one immutable mark each, no matter how many strokes the
+// letters contain. Reuse the same paths for erasing, canvas and PDF export.
+let cachedNotePoints = 0;
+let notePaths = new WeakMap<PDFAnnotationStroke, { aspect: number; paths: Paths }>();
+
+export function strokePaths(stroke: PDFAnnotationStroke, sheetAspect: number): Paths {
+  if (!stroke.note) return [stroke.points];
+  // Canvas rounding during zoom should not cause a line to wrap differently.
+  const aspect = Math.round(Math.max(0.42, Math.min(2.2, sheetAspect)) * 100) / 100;
+  const cached = notePaths.get(stroke);
+  if (cached?.aspect === aspect) return cached.paths;
+  const [u, v] = stroke.points[0]!;
+  // Folio uses units of a tenth of a lower-case letter. Near the outer
+  // edge, leave room for a short word and shift the writing inwards.
+  const unit = 0.00115 * Math.max(1, aspect);
+  const x = Math.max(0.01, Math.min(u!, 0.99 - 95 * unit / aspect));
+  const { ways } = write(stroke.note, (0.99 - x) * aspect / unit);
+  let left = 0, right = 0, top = 0, bottom = 0;
+  for (const path of ways) {
+    for (const [a, b] of path) {
+      left = Math.min(left, a);
+      right = Math.max(right, a);
+      top = Math.max(top, b);
+      bottom = Math.min(bottom, b);
+    }
+  }
+  // Fit unusually long words, and grow upward at the foot of a page.
+  const scale = Math.min(unit, 0.98 * aspect / (right - left), 0.98 / (top - bottom));
+  const origin = Math.max(0.01 - left * scale / aspect, Math.min(x, 0.99 - right * scale / aspect));
+  const baseline = Math.max(0.01 + top * scale, Math.min(v! + 4 * scale, 0.99 + bottom * scale));
+  const paths = ways.map(path => path.map(([a, b]) => [origin + a * scale / aspect, baseline - b * scale]));
+  // The reader keeps the original strokes for the whole book. Bound derived
+  // geometry separately so a long read does not retain every page of paths.
+  if (cachedNotePoints > 120_000) {
+    notePaths = new WeakMap();
+    cachedNotePoints = 0;
+  }
+  for (const path of paths) cachedNotePoints += path.length;
+  notePaths.set(stroke, { aspect, paths });
+  return paths;
+}
+
 /**
  * Returns the ID of the topmost stroke intersecting (normX, normY), or null.
  */
@@ -169,16 +202,23 @@ export function hitTestStroke(
   for (let i = strokes.length - 1; i >= 0; i -= 1) {
     const stroke = strokes[i]!;
     if (excluded?.has(stroke.id)) continue;
+    if (stroke.label) {
+      const box = labelLayout(stroke, aspect);
+      if (x >= box.x - radius && x <= box.x + box.width + radius &&
+          y >= box.y - radius && y <= box.y + box.height + radius) return stroke.id;
+      continue;
+    }
     const threshold = radius + stroke.width / 2;
-    const pts = stroke.points;
-    for (let j = 1; j < pts.length; j += 1) {
-      const a = pts[j - 1]!;
-      const b = pts[j]!;
-      const ax = a[0]! * sx, ay = a[1]! * sy, bx = b[0]! * sx, by = b[1]! * sy;
-      if (x < Math.min(ax, bx) - threshold || x > Math.max(ax, bx) + threshold ||
-          y < Math.min(ay, by) - threshold || y > Math.max(ay, by) + threshold) continue;
-      if (distancePointToSegment(x, y, ax, ay, bx, by) <= threshold) {
-        return stroke.id;
+    for (const pts of strokePaths(stroke, aspect)) {
+      for (let j = 1; j < pts.length; j += 1) {
+        const a = pts[j - 1]!;
+        const b = pts[j]!;
+        const ax = a[0]! * sx, ay = a[1]! * sy, bx = b[0]! * sx, by = b[1]! * sy;
+        if (x < Math.min(ax, bx) - threshold || x > Math.max(ax, bx) + threshold ||
+            y < Math.min(ay, by) - threshold || y > Math.max(ay, by) + threshold) continue;
+        if (distancePointToSegment(x, y, ax, ay, bx, by) <= threshold) {
+          return stroke.id;
+        }
       }
     }
   }
@@ -226,8 +266,12 @@ export function renderStrokesOnCanvas(
 
   for (const stroke of strokes) {
     if (!stroke.points.length) continue;
+    if (stroke.label) {
+      drawLabel(ctx, stroke, labelLayout(stroke, width / height), scaleRef);
+      continue;
+    }
     ctx.save();
-    ctx.lineCap = stroke.tool === "highlighter" ? "square" : "round";
+    ctx.lineCap = stroke.tool === "highlighter" ? (stroke.group ? "butt" : "square") : "round";
     ctx.lineJoin = "round";
     ctx.strokeStyle = stroke.color;
     ctx.globalAlpha = Math.max(0.05, Math.min(1, stroke.opacity));
@@ -240,12 +284,14 @@ export function renderStrokesOnCanvas(
     }
 
     ctx.beginPath();
-    const first = stroke.points[0]!;
-    ctx.moveTo(first[0]! * width, first[1]! * height);
-    if (stroke.points.length === 1) ctx.lineTo(first[0]! * width + 0.01, first[1]! * height);
-    for (let i = 1; i < stroke.points.length; i += 1) {
-      const pt = stroke.points[i]!;
-      ctx.lineTo(pt[0]! * width, pt[1]! * height);
+    for (const points of strokePaths(stroke, width / height)) {
+      const first = points[0]!;
+      ctx.moveTo(first[0]! * width, first[1]! * height);
+      if (points.length === 1) ctx.lineTo(first[0]! * width + 0.01, first[1]! * height);
+      for (let i = 1; i < points.length; i += 1) {
+        const pt = points[i]!;
+        ctx.lineTo(pt[0]! * width, pt[1]! * height);
+      }
     }
     ctx.stroke();
     ctx.restore();

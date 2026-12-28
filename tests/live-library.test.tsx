@@ -570,6 +570,9 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
     expect(screen.getByLabelText(/Study status/)).toHaveValue("");
     focusBaySpy.mockClear();
     focusBookSpy.mockClear();
+    fireEvent.click(screen.getByText("Return from book"));
+    expect(focusBookSpy).not.toHaveBeenCalled();
+    expect(screen.getByTestId("library-seated-prompt")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Find a book" }));
     fireEvent.click(screen.getByRole("button", { name: "Locate Ficciones on shelf" }));
     fireEvent.click(screen.getByRole("button", { name: "Next bay" }));

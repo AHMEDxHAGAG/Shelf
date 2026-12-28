@@ -5,6 +5,7 @@ import { Button } from "@/ui";
 import { derivePreset } from "../members/presets";
 import { extractTokenFromHash } from "../invites/inviteStorage";
 import { buildSpaceHref } from "@/router/useShelfRoute";
+import { CatalogStudy } from "../study/CatalogStudy";
 import "./catalog.css";
 
 export function JoinLink() {
@@ -99,6 +100,7 @@ export function SpaceCatalog({ spaces, user, onSelect, onCreate }: Props) {
           </Button>
         </div>
       </div>
+      {user && spaces.length > 0 && <CatalogStudy key={user} spaces={spaces} recent={recent} />}
       {spaces.length > 6 && (
         <input
           type="search"

@@ -235,7 +235,7 @@ it("creates a space and 3D book, persists a chapter check, and clears the shelf 
 
   revoked = true;
   fireEvent(window, new Event("online"));
-  await screen.findByRole("button", { name: "Continue with Google" });
+  await screen.findByRole("button", { name: "Enter with Google" });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByText("Walden")).toBeNull();
 }, 15000);

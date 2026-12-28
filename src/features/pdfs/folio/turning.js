@@ -228,10 +228,38 @@ export class Turning {
     return this.step(-1);
   }
 
+  /** Which way a leaf in the air goes by itself: +1 to the left stack, −1 to the right one. */
+  heading(f) {
+    return this.flightCompletes(f) === (f.dir > 0) ? 1 : -1;
+  }
+
+  /** A leaf you think better of: back to the side it came from (or on after all). */
+  turnRound(f) {
+    if (f.mode !== 'settle') {
+      const tau = clamp(f.age / f.dur, 0, 1);
+      f.tv = { v: (f.dir * Math.PI * Math.sin(Math.PI * tau)) / (2 * f.dur) }; // (as fast as it was going)
+      f.mode = 'settle';
+      f.goal = f.dir > 0 ? 1 : 0;
+      f.from = null;
+    }
+    f.goal = 1 - f.goal;
+    if (f.tip) f.tip.over = 0;
+    if (this.flightCompletes(f)) this.turning(f);
+    else if (this.zoomed && !this.alone) this.turning({ dir: -f.dir });
+    else this.returning(f);
+    this.app.ui.restChrome();
+    this.app.lighting.gust(this.heading(f), 0.6);
+    this.app.invalidate();
+    return true;
+  }
+
   turnOne(dir) {
     if (!this.canTurn()) return false;
-    if (this.flights.some((f) => f.dir !== dir || !this.flightCompletes(f))) return false;
-    const n = this.flights.length;
+    // a leaf still on its way to the other side turns round
+    const against = this.flights.filter((f) => f.mode !== 'drag' && this.heading(f) !== dir).sort((a, b) => (b.k - a.k) * -dir);
+    if (against.length) return this.turnRound(against[0]);
+    if (this.flights.some((f) => f.mode === 'drag')) return false;
+    const n = this.flights.filter((f) => f.dir === dir && this.flightCompletes(f)).length;
     const k = dir > 0 ? this.s + n : this.s - 1 - n;
     const end = k < 0 || k >= this.d.leaves;
     if (end || n >= MOST) {
@@ -239,11 +267,11 @@ export class Turning {
       return false;
     }
     this.dropPicked();
-    const before = this.flights[n - 1];
+    const before = this.flights[this.flights.length - 1];
     const age = before && before.mode === 'auto' ? Math.min(0, before.age - APART) : 0;
     // a light leaf floats down a little longer, a heavy one falls sooner
     this.flights.push(this.flight(k, dir, 'auto', { age, dur: TURN * clamp(1 + 0.12 * (this.phys.airy - 1), 0.88, 1.2), curl: uncurled(-0.3, 0.6) }));
-    this.turning(this.flights[n]);
+    this.turning(this.flights[this.flights.length - 1]);
     this.app.ui.restChrome(); // reading on: the bars step aside
     this.app.lighting.gust(dir, 0.8);
     this.prefetchSpread(dir > 0 ? k + 1 : k, 1);

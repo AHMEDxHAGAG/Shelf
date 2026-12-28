@@ -3697,6 +3697,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
         '413':
           $ref: '#/components/responses/TooLarge'
         '415':
@@ -6295,6 +6297,31 @@ components:
         tool:
           type: string
           enum: [pen, pencil, highlighter]
+        note:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: Editable text anchored at the first point. A pen or pencil renders handwriting unless a label style is supplied.
+        label:
+          type: object
+          additionalProperties: false
+          required: [font, align]
+          description: >-
+            Typeset a pen note using two identical anchor points. Width is the font
+            size as a fraction of the longer page edge (0.015, 0.022, 0.03 or 0.04).
+            Minimum opacity is 0.1.
+          properties:
+            font:
+              type: string
+              enum: [sans, serif, mono, hand]
+            align:
+              type: string
+              enum: [left, center, right]
+        group:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Shared ID for highlighter lines belonging to the same text selection, including across pages.
         color:
           type: string
           pattern: ^#[0-9a-fA-F]{6}$
@@ -6374,6 +6401,9 @@ components:
       additionalProperties: false
       required: [attempt_id, page_count, printed_page_offset]
       properties:
+        only_if_empty:
+          type: boolean
+          description: Refuse to replace an existing PDF at commit time. Omit for ordinary single-file replacement.
         attempt_id:
           type: string
           format: uuid

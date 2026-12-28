@@ -1345,6 +1345,7 @@ function SpaceWorkspace({
         <Suspense fallback={null}>
           <LazyBulkPdfImportDialog
             open
+            books={snapshot?.books}
             spaceId={space.id}
             spaceName={space.name}
             currentUserId={profile.id}

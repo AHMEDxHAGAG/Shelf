@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.16.0
+
+- Open Shelf at https://readonshelf.vercel.app/ and sign in with Google.
+- Look for the new open-book mark on the welcome screen, installed app and shared links.
+- Explore the library and reader in the illustrated README, with separate guides for hosting and development.
+
+No database migration is required. See [Changing domains](docs/SELF-HOSTING.md#changing-domains) for the origin settings.
+
+## 0.15.0
+
+- Tap with Pen or Pencil to draw a single dot. Drag to draw a line.
+- Select Text or press 8 to type directly on a PDF page. Choose Handwriting or another font from the bottom bar. Tap outside to save or press Escape to cancel.
+- Edit existing handwritten notes with Text or Hand. Original strokes remain intact until you change the note.
+
+Deploy the reader and annotation API together. No database migration is required.
+
+## 0.14.0
+
+- Resize private notes by dragging the divider or using the arrow keys. Double-click the divider to reset its width. Expand the canvas to fill the reader and restore it without closing your notes.
+- Keep selected text readable on the light Excalidraw canvas, including when Shelf uses a dark theme.
+- Add editable text labels to flat and 3D PDF pages with the Text tool or shortcut 8. Choose a font, size, color, alignment and opacity. Drag a label to move it on the page.
+
+No database migration is required. Release the reader and annotation API together. Exported PDF labels preserve their appearance as images.
+
+## 0.13.0
+
+- Tap with the pen or pencil to type an editable handwritten note. Drag to draw as before.
+- Highlight selectable PDF text across facing pages, then copy, recolor or remove the selection. Scans still support freehand highlights.
+- Read with sharper 3D zoom, dark paper and reversible page turns. Keep page navigation in sync when a small wheel gesture crosses the zoom threshold.
+- Choose a book and edition during batch PDF import, including for scans without metadata. Batch uploads protect existing PDFs from replacement.
+- See study progress and resume a book from the space catalog. Follow direct book links through sign-in.
+- Stay seated when returning from a book. Use larger drawing controls and keep keyboard focus inside private notes on phones.
+
+No database migration is required. Deploy the API and reader together to preserve note and highlight group data.
+
 ## 0.12.0
 
 - Choose a space from the home catalog before loading the 3D room. Cards show books, members, role and the most recently visited space on this device.

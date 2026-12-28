@@ -47,7 +47,7 @@ release tag. Verify the workflow summary, live health and version in
 `/licenses.txt`. Smoke-test the affected flows.
 
 ```bash
-curl -fsS https://shelf-blush-tau.vercel.app/api/v1/health
+curl -fsS https://readonshelf.vercel.app/api/v1/health
 ```
 
 ### Finish a promotion or reconcile a squash

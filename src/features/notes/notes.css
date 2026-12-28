@@ -1,0 +1,34 @@
+/* The split pane can be narrower than the viewport on tablets. */
+.private-canvas { container-type: inline-size; }
+.private-canvas .excalidraw .App-toolbar-container :is(.ToolIcon, .ToolIcon__icon, button) {
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+}
+.private-canvas .excalidraw .mobile-misc-tools-container {
+  min-width: 44px;
+  max-height: calc(100% - 10rem);
+  overflow-y: auto;
+}
+.private-canvas .excalidraw .mobile-misc-tools-container .default-sidebar-trigger {
+  width: 44px;
+  min-height: 44px;
+}
+@container (max-width: 540px) {
+  .private-canvas .excalidraw .App-toolbar--mobile > .Stack_horizontal {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(5, 44px);
+    justify-content: center;
+  }
+  .private-canvas .excalidraw .App-toolbar__divider { display: none; }
+  .private-canvas .excalidraw .mobile-misc-tools-container {
+    top: 7.5rem;
+    max-height: max(44px, calc(100% - 13rem));
+  }
+}
+
+/* The board is light even when the surrounding reader uses dark paper. */
+.private-canvas .excalidraw ::selection {
+  color: #10233d;
+  background-color: #b7d7ff;
+}

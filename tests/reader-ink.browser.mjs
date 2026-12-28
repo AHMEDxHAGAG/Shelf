@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { INK_COLORS, TOOL_DEFAULTS } from "../src/features/pdfs/annotations.ts";
+import { INK_COLORS, TOOL_DEFAULTS } from "../src/features/pdfs/inkPalette.ts";
 import { NIGHT_INK_GLSL } from "../src/features/pdfs/folio/inkcontrast.js";
 import { browserResult, renderBrowser, startVite } from "./browser-utils.mjs";
 

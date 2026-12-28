@@ -52,6 +52,7 @@ const _d = new THREE.Vector3();
 const _x = new THREE.Vector3();
 const _y = new THREE.Vector3();
 
+const REACH = 0.15;
 export class Lighting {
   constructor(app) {
     this.app = app;
@@ -261,6 +262,7 @@ export class Lighting {
     let fps = 0;
     for (const s of lit) if (s.update(dt)) fps = Math.max(fps, s.fps);
     if (this.at !== goal) fps = 30;
+    lightUniforms.reach.value = lit.some(s => !s.day) ? REACH * smoothstep(0.7, 1, this.at) : 0;
     // the pages turn dark as the book opens, and back as it closes
     const dusk = this.store.dark ? smoothstep(0.35, 0.9, this.at) : 0;
     const D = lightUniforms.dusk;

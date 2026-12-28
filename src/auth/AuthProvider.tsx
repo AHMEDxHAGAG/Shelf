@@ -156,6 +156,14 @@ function getSafeCallbackURL(callbackURL?: string): string {
     }
     if (rawPath !== url.pathname) return "/";
   }
+  // Keep the callback within the existing server allowlist. The book in
+  // the path takes precedence over any conflicting query parameters.
+  const book = /^\/spaces\/([A-Za-z0-9_-]+)\/books\/([A-Za-z0-9_-]+)\/?$/.exec(url.pathname);
+  if (book) {
+    url.pathname = "/spaces/" + book[1];
+    url.searchParams.set("book", book[2]!);
+    url.searchParams.delete("panel");
+  }
   const path = normalizeCallbackPath(url.pathname);
   if (!path) return "/";
   url.searchParams.delete(VERIFIER_PARAM);
@@ -568,12 +576,12 @@ export function SignInScreen({ callbackURL, className }: SignInScreenProps) {
         </header>
 
         <main className="login-main">
-          <p className="login-eyebrow">A place for your reading life</p>
+          <p className="login-eyebrow">A 3D library for studying together</p>
           <h1 className="login-title">
-            Shared shelves for <em>reading together.</em>
+            Pull a book. <em>Grab a chair.</em>
           </h1>
           <p className="login-description">
-            Collect books with friends, bookmark your chapter, and see where everyone is without losing your place.
+            Upload your PDFs and books to a shared 3D shelf, sit down in the room, and mark up pages while your friends read alongside you.
           </p>
 
           {error ? (
@@ -598,16 +606,16 @@ export function SignInScreen({ callbackURL, className }: SignInScreenProps) {
               {isSigningIn || isSigningOut ? (
                 <Loader2 className="h-[18px] w-[18px] shrink-0 motion-safe:animate-spin" aria-hidden="true" />
               ) : <GoogleMark />}
-              <span aria-live="polite">{isSigningIn ? "Redirecting to Google…" : isSigningOut ? "Signing out…" : "Continue with Google"}</span>
+              <span aria-live="polite">{isSigningIn ? "Redirecting to Google…" : isSigningOut ? "Signing out…" : "Enter with Google"}</span>
             </Button>
             <p id="login-google-hint" className="login-google-hint">
-              Your Google account is all you need.
+              Free to join. No setup.
             </p>
           </div>
         </main>
 
         <footer className="login-footer">
-          <span className="login-footer-label">Make room for a good book.</span>
+          <span className="login-footer-label">Save a seat.</span>
           <nav aria-label="Shelf policies" className="flex flex-wrap gap-x-4">
             <a className="py-1 underline underline-offset-4" href="/privacy.html">Privacy policy</a>
             <a className="py-1 underline underline-offset-4" href="/terms.html">Terms of service</a>

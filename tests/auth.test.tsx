@@ -143,7 +143,7 @@ describe("AuthProvider and SignInScreen", () => {
       </AuthProvider>,
     );
 
-    const button = await screen.findByRole("button", { name: /continue with google/i });
+    const button = await screen.findByRole("button", { name: /enter with google/i });
     expect(document.querySelector('input[type="password"]')).toBeNull();
     expect(screen.getByRole("link", { name: "Privacy policy" })).toHaveAttribute("href", "/privacy.html");
     expect(screen.getByRole("link", { name: "Terms of service" })).toHaveAttribute("href", "/terms.html");
@@ -312,7 +312,7 @@ describe("AuthProvider and SignInScreen", () => {
     await screen.findByText("Signed in as Grace Hopper");
     fireEvent.click(screen.getByRole("button", { name: /log out/i }));
 
-    await screen.findByRole("button", { name: /continue with google/i });
+    await screen.findByRole("button", { name: /enter with google/i });
     expect(onSignOut).toHaveBeenCalledTimes(1);
     expect(calls.some((url) => url.includes("/api/auth/sign-out"))).toBe(true);
   });
@@ -327,6 +327,12 @@ describe("AuthProvider and SignInScreen", () => {
       location: "/spaces/abc/?book=123",
       callbackURL: undefined,
       expected: "/spaces/abc?book=123",
+    },
+    {
+      name: "nested book survives sign-in through the canonical callback",
+      location: "/spaces/room-1/books/book_2/?book=other&panel=add&neon_auth_session_verifier=ver_old",
+      callbackURL: undefined,
+      expected: "/spaces/room-1?book=book_2",
     },
     {
       name: "deep link strips verifier",
@@ -389,7 +395,7 @@ describe("AuthProvider and SignInScreen", () => {
       </AuthProvider>,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: /continue with google/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /enter with google/i }));
 
     await waitFor(() => {
       expect(navigate).toHaveBeenCalledWith(
@@ -493,7 +499,7 @@ describe("AuthProvider and SignInScreen", () => {
     }));
 
     render(<AuthProvider onNavigate={navigate}><SignInScreen callbackURL="/spaces/s1" /></AuthProvider>);
-    fireEvent.click(await screen.findByRole("button", { name: /continue with google/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /enter with google/i }));
     fireEvent.click(await screen.findByRole("button", { name: /try again/i }));
 
     await waitFor(() => {
@@ -539,7 +545,7 @@ describe("AuthProvider and SignInScreen", () => {
     render(<AuthProvider><App /></AuthProvider>);
     const signOutBtn = await screen.findByRole("button", { name: /sign out/i });
     fireEvent.click(signOutBtn);
-    await screen.findByRole("button", { name: /continue with google/i });
+    await screen.findByRole("button", { name: /enter with google/i });
     expect(window.location.pathname).toBe("/");
     expect(window.location.search).toBe("");
   });
@@ -590,7 +596,7 @@ describe("AuthProvider and SignInScreen", () => {
     render(<AuthProvider><App /></AuthProvider>);
     expect(await screen.findByRole("alert")).toHaveTextContent(/invite link/i);
     fireEvent.click(screen.getByRole("button", { name: "Back to Shelf" }));
-    await screen.findByRole("button", { name: /continue with google/i });
+    await screen.findByRole("button", { name: /enter with google/i });
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });

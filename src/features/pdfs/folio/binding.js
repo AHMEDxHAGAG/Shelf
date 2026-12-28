@@ -17,8 +17,10 @@ export const BINDINGS = {
   // tile, height: as bindings.py printed them (cm); relief, how much of its slope shows; tone, of its own colour;
   // rough; gloss, of what it mirrors; fuzz, the soft light on its fibres seen from the side; wear, along the edges
   cloth: { label: 'Cloth', tile: 5.4, height: 0.01942, relief: 0.8, tone: 1.5, rough: 0.72, gloss: 0.55, fuzz: 0.3, wear: 0.3 },
-  leather: { label: 'Leather', tile: 6, height: 0.01647, relief: 1.05, tone: 1.05, rough: 0.37, gloss: 1, fuzz: 0, wear: 0.4 },
+  leather: { label: 'Leather', tile: 6, height: 0.02693, relief: 0.9, tone: 1.0, rough: 0.36, gloss: 1.45, fuzz: 0, wear: 0.4 },
 };
+/** A raised band on a leather spine: half as wide as it is, and how high (cm). */
+const CORD = { wide: 0.25, high: 0.19 };
 export const bindingKind = (look) => (look && BINDINGS[look.material] ? look.material : 'cloth');
 
 /** What new books are bound in (the last "use for all books" choice). */
@@ -153,6 +155,7 @@ uniform vec3 more; // fuzz, wear, metal
 uniform vec4 years; // the book's wear, its age, its number, and which part this is: 0 front, 1 back, 2 spine, 3 a board's edge
 uniform vec3 dye; // the binding's own colour
 uniform float leather;
+uniform vec4 cords; // a leather spine's raised bands: how far up it they lie (cm; 0: none), over the cords the book is sewn on
 ${RUB_GLSL}
 #endif
 #ifdef BLOCK
@@ -250,13 +253,33 @@ void main() {
   float metal = stamp * smoothstep(0.18, 0.32, base.r) * step(base.g * 1.2, base.r) * step(base.b * 1.5, base.g);
   // (it lies over the threads and shows them, and misses the deepest gaps between them)
   float miss = metal * smoothstep(0.34, 0.14, s.a);
+  float iron = mix(0.8, 0.42, metal);
+#ifdef YEARS
+  // (a hot iron has pressed the grain of a skin flat before the gold went on)
+  miss *= 1.0 - 0.9 * leather;
+  iron = mix(iron, 0.86, leather);
+#endif
   metal *= 1.0 - 0.7 * miss;
-  vec2 slope = (s.rg * 2.0 - 1.0) * ${SLOPE.toFixed(1)} * feel.x * (1.0 - mix(0.8, 0.42, metal) * stamp) * (1.0 - flat1);
+  vec2 slope = (s.rg * 2.0 - 1.0) * ${SLOPE.toFixed(1)} * feel.x * (1.0 - iron * stamp) * (1.0 - flat1);
 #ifdef STAMPED
   // the edge of an impression, no finer than what a pixel shows
   vec2 e = max(artPx, fwidth(vUv));
   vec2 d = vec2(texture2D(art, vUv + vec2(e.x, 0.0)).a - texture2D(art, vUv - vec2(e.x, 0.0)).a, texture2D(art, vUv + vec2(0.0, e.y)).a - texture2D(art, vUv - vec2(0.0, e.y)).a);
   slope -= 0.0035 * d / (2.0 * e * face);
+#endif
+#ifdef YEARS
+  // over a cord the skin is stretched smooth, and pressed down on either side of it
+  float cord = 0.0;
+  if (cords.x > 0.0) {
+    vec4 q = cm.y - cords;
+    vec4 on = step(abs(q), vec4(${CORD.wide.toFixed(3)}));
+    vec4 t = q / ${CORD.wide.toFixed(3)};
+    cord = dot(on, (1.0 - t * t) * (1.0 - t * t));
+    slope.y = slope.y * (1.0 - 0.35 * cord) + dot(on, -4.0 * t * (1.0 - t * t)) * ${(CORD.high / CORD.wide).toFixed(3)};
+    vec4 foot = (abs(q) - ${(CORD.wide * 1.02).toFixed(3)}) / 0.05;
+    base *= 1.0 - 0.34 * dot(exp(-foot * foot), vec4(1.0));
+    base *= 1.0 + 0.10 * cord;
+  }
 #endif
   // the face's own directions, from how its place changes across the picture
   vec3 p1 = dFdx(vP);
@@ -353,7 +376,7 @@ export function makeSkin({ binding = null, color = 0xffffff, map = null, stamped
     face: { value: new THREE.Vector2(...face) },
     feel: { value: new THREE.Vector4(0, 0, rough, gloss) },
     more: { value: new THREE.Vector3(0, 0, metal) },
-    ...(part >= 0 && { years: { value: new THREE.Vector4(0, 0, 0, part) }, dye: { value: new THREE.Color(color) }, leather: { value: 0 }, tScuff: scuffs }),
+    ...(part >= 0 && { years: { value: new THREE.Vector4(0, 0, 0, part) }, dye: { value: new THREE.Color(color) }, leather: { value: 0 }, cords: { value: new THREE.Vector4() }, tScuff: scuffs }),
     ...(block && { past: { value: new THREE.Vector4(0, 0, 0, 1) }, page: { value: new THREE.Vector3(15, 22, 0) } }),
   };
   const m = new THREE.ShaderMaterial({ uniforms: u, vertexShader: VERT, fragmentShader: FRAG, defines: { ...(tinted && { TINTED: 1 }), ...(stamped && { STAMPED: 1 }), ...(ground && { GROUND: 1 }), ...(byThePage && { BY_THE_PAGE: 1 }), ...(part >= 0 && { YEARS: 1 }), ...(block && { BLOCK: 1 }) }, transparent: opacity < 1, depthWrite: opacity >= 1 });

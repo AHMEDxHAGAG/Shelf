@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Account navigation checks</title>
+    <style>#browser-result { display: none }</style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import "/src/styles.css";
+      import axe from "axe-core";
+      import { createElement as h } from "react";
+      import { createRoot } from "react-dom/client";
+      import { AuthProvider, SignInScreen } from "/src/auth/AuthProvider.tsx";
+      import { AccountSettingsDialog } from "/src/features/portfolio/AccountSettingsDialog.tsx";
+
+      const result = document.createElement("pre");
+      result.id = "browser-result";
+      const root = createRoot(document.getElementById("root"));
+      const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
+      async function waitFor(predicate) {
+        for (let i = 0; i < 100; i++) {
+          if (predicate()) return;
+          await tick();
+        }
+        throw Error("Timed out waiting for " + predicate);
+      }
+      const audit = async () => (await axe.run(document, {
+        runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"],
+      })).violations.map(v => [v.id, v.nodes[0].target]);
+      const fit = el => el.scrollWidth <= el.clientWidth && [...el.querySelectorAll("button,a")]
+        .every(control => control.offsetWidth >= 44 && control.offsetHeight >= 44);
+      try {
+        window.fetch = async () => Response.json(null);
+        root.render(h(AuthProvider, null, h(SignInScreen)));
+        await waitFor(() => document.querySelector(".login-google-button"));
+        await Promise.all(document.getAnimations().filter(a => a.effect.getTiming().iterations === 1).map(a => a.finished.catch(() => {})));
+        const login = fit(document.documentElement);
+        const loginAudit = await audit();
+        const render = open => root.render(h("main", null,
+          h("button", { id: "opener", onClick: () => render(true) }, "Account settings"),
+          h(AccountSettingsDialog, {
+            open, onClose: () => render(false), onSignOut() {},
+            accountInfo: { email: "longaccount".repeat(5) + "@example.org", emailVerified: true },
+            portfolio: { display_name: "Long display name".repeat(3), handle: "reader", avatar_url: null },
+          }),
+        ));
+        render(false);
+        await waitFor(() => document.getElementById("opener"));
+        const opener = document.getElementById("opener");
+        opener.focus();
+        opener.click();
+        await waitFor(() => document.querySelector("[data-shelf-dialog-active]"));
+        const dialog = document.querySelector('[role="dialog"]');
+        const settings = fit(dialog) && dialog.getBoundingClientRect().bottom <= innerHeight;
+        const settingsAudit = await audit();
+        const close = document.activeElement;
+        close.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, cancelable: true, bubbles: true }));
+        const trapped = dialog.contains(document.activeElement) && document.activeElement !== close;
+        document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await waitFor(() => document.activeElement === opener);
+        result.textContent = JSON.stringify({ login, loginAudit, settings, settingsAudit, trapped });
+      } catch (error) {
+        result.textContent = JSON.stringify({ error: String(error) });
+      }
+      document.body.append(result);
+    </script>
+  </body>
+</html>

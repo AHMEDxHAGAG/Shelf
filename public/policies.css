@@ -37,6 +37,7 @@ footer { border-top: 1px solid var(--line); margin-top: 3rem; }
 a { color: var(--accent); text-underline-offset: .2em; overflow-wrap: anywhere; }
 a:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
 .brand { display: inline-flex; align-items: center; gap: .5rem; text-decoration: none; }
+.brand img { display: block; }
 .brand, h1, h2 { color: var(--ink); font: 500 1.6rem/1.2 Georgia, serif; }
 h1 { margin: 3rem 0 .5rem; font-size: clamp(2.4rem, 7vw, 3.4rem); letter-spacing: -.035em; }
 h2 { margin: 2rem 0 .5rem; text-wrap: balance; }
