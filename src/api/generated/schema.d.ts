@@ -2446,6 +2446,10 @@ export interface components {
             id: string;
             /** @enum {string} */
             tool: "pen" | "pencil" | "highlighter";
+            /** @description Editable handwriting for a pen or pencil. The first point anchors the note on the page. */
+            note?: string;
+            /** @description Shared ID for highlighter lines belonging to the same text selection, including across pages. */
+            group?: string;
             color: string;
             width: number;
             opacity: number;

@@ -38,6 +38,13 @@
     canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
     view.dispose();
     const reopened = open();
+    reopened.goToPage(2);
+    reopened.updateFlights(.12);
+    const turning = reopened.flights[0];
+    reopened.goToPage(1);
+    const reversed = reopened.flights[0] === turning && turning.goal === 0;
+    for (let i = 0; i < 120 && reopened.flights.length; ++i) reopened.updateFlights(1/60);
+    result.reversed = reversed && !reopened.flights.length && reopened.s === 0;
     reopened.goToPage(18);
     reopened.goToPage(5);
     reopened.updateFlights(2);

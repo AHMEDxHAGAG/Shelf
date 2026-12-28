@@ -1,0 +1,100 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Folio page detail</title>
+<div id="reader" style="width:480px;height:320px"></div>
+<script type="module">
+  import { PDFDocument, StandardFonts, rgb } from "/node_modules/pdf-lib/dist/pdf-lib.esm.js";
+  import { FolioBookView } from "/src/features/pdfs/FolioBookView.ts";
+  import { pdfjsLib } from "/src/features/pdfs/pdfRuntime.ts";
+  import { renderPageCanvas } from "/src/features/pdfs/pageScale.ts";
+
+  import { prepareHighlightPage, highlightText } from "/src/features/pdfs/textHighlights.ts";
+  const result = { errors: [] };
+  let view, loading;
+  const frame = () => new Promise(requestAnimationFrame);
+  try {
+    const source = await PDFDocument.create();
+    const page = source.addPage([300, 400]);
+    page.drawRectangle({ x: 150, y: 200, width: 150, height: 200, color: rgb(1, 0, 0) });
+    const font = await source.embedFont(StandardFonts.Courier);
+    for (const text of ["First", "second"]) {
+      source.addPage([300, 400]).drawText(text, { x: 64, y: 200, size: 32, font });
+    }
+    loading = pdfjsLib.getDocument({ data: await source.save(), useSystemFonts: true });
+    const doc = await loading.promise;
+    const { canvas, task } = renderPageCanvas(await doc.getPage(1), .75, 5000, 1024, 1e6,
+      { x0: .5, y0: 0, x1: 1, y1: .5 });
+    await task.promise;
+    result.worker = task.isWorkerRendering;
+    result.pixel = [...canvas.getContext("2d").getImageData(80, 80, 1, 1).data];
+
+    let marks;
+    view = new FolioBookView({
+      onHighlight: selection => { marks = selection; view.setAnnotations(selection); },
+      onInkTap: (spot, aspect, stroke) => {
+        if (stroke?.tool !== "pencil") return false;
+        result.notePage = spot.page;
+        return true;
+      },
+      container: document.querySelector("#reader"), bookId: "detail", bookTitle: "Test",
+      pageCount: 1, initialPage: 1, lighting: "daylight", zoom: 1, maxCanvasDim: 2048,
+      maxCanvasPixels: 4_000_000, onPageChange() {}, onRenderError: e => { if (e) result.errors.push(e); },
+    });
+    view.renderer.debug.onShaderError = (gl, program, vs, fs) => {
+      result.errors.push(gl.getProgramInfoLog(program), gl.getShaderInfoLog(vs), gl.getShaderInfoLog(fs));
+    };
+    view.setDocument(doc, 1, .75, 1);
+    view.setZoom(6, true);
+    for (let i = 0; i < 100 && !view.details.size; i++) await frame();
+    await frame();
+    result.attached = !!view.details.get(1)?.leaf.close;
+    result.ready = !!view.pages.get(1)?.tex;
+    view.setZoom(1, true);
+    await frame();
+    result.released = !view.details.size;
+
+    view.setDocument(doc, 3, .75, 2);
+    view.setAppearance({ paper: "dark", material: "leather" });
+    await Promise.all([2, 3].map(n => prepareHighlightPage(doc, n)));
+    await frame();
+    // Project the closest vertex on each curved leaf, then exercise actual pointer picking.
+    const point = page => {
+      const mesh = view.leafOf.get(view.leafWith(page)).mesh;
+      const { uv, position } = mesh.geometry.attributes;
+      let nearest = Infinity, index;
+      for (let i = 0; i < uv.count; ++i) {
+        const distance = Math.hypot(uv.getX(i) - (page === 2 ? .65 : .35), uv.getY(i) - .52);
+        if (distance < nearest) { nearest = distance; index = i; }
+      }
+      const p = mesh.localToWorld(mesh.position.clone().fromBufferAttribute(position, index)).project(view.camera);
+      const rect = view.renderer.domElement.getBoundingClientRect();
+      return { clientX: rect.left + (1+p.x)*rect.width/2, clientY: rect.top + (1-p.y)*rect.height/2 };
+    };
+    const dispatch = (type, coords) => view.renderer.domElement.dispatchEvent(
+      new PointerEvent(type, { pointerId: 2, pointerType: "mouse", button: 0, ...coords }));
+    const left = point(2), right = point(3);
+    view.setTool("pencil", "#15803d");
+    dispatch("pointerdown", left);
+    dispatch("pointerup", left);
+    view.setTool("highlighter", "#fde047");
+    dispatch("pointerdown", left);
+    dispatch("pointermove", right);
+    await frame();
+    dispatch("pointerup", right);
+    result.text = marks && await highlightText(doc, marks);
+    result.grouped = !!marks?.[2]?.[0].group && marks[2][0].group === marks[3]?.[0].group;
+    view.setTool("read", "#15803d");
+    view.turnBy(1);
+    await frame();
+    await frame();
+  } catch (e) {
+    result.errors.push(String(e));
+  } finally {
+    view?.dispose();
+    await loading?.destroy();
+  }
+  const output = document.createElement("pre");
+  output.id = "browser-result";
+  output.textContent = JSON.stringify(result);
+  document.body.appendChild(output);
+</script>

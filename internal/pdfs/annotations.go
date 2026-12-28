@@ -32,6 +32,7 @@ const (
 	MaxTotalStrokesPerPDF     = 60000
 	MinPointsPerStroke        = 2
 	MaxPointsPerStroke        = 500
+	MaxAnnotationNoteLen      = 256
 )
 
 var hexColorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
@@ -49,6 +50,8 @@ type AnnotationStroke struct {
 	Width   float64      `json:"width"`
 	Opacity float64      `json:"opacity"`
 	Points  [][2]float64 `json:"points"`
+	Note    string       `json:"note,omitempty"`
+	Group   string       `json:"group,omitempty"`
 }
 
 type PDFAnnotations struct {
@@ -169,7 +172,12 @@ func (in PutAnnotationsInput) validate(pageCount int) (normalizedAnnotations, er
 					break
 				}
 				switch st.Tool {
-				case "pen", "pencil", "highlighter":
+				case "pen", "pencil":
+					badPages = st.Group != "" || (st.Note != "" && (strings.TrimSpace(st.Note) == "" ||
+						utf8.RuneCountInString(st.Note) > MaxAnnotationNoteLen || strings.ContainsRune(st.Note, '\x00')))
+				case "highlighter":
+					badPages = st.Note != "" || len(st.Group) > 64 || strings.TrimSpace(st.Group) != st.Group ||
+						strings.ContainsAny(st.Group, "\r\n\x00")
 				default:
 					badPages = true
 				}
@@ -215,6 +223,8 @@ func (in PutAnnotationsInput) validate(pageCount int) (normalizedAnnotations, er
 					Width:   st.Width,
 					Opacity: st.Opacity,
 					Points:  pts,
+					Note:    st.Note,
+					Group:   st.Group,
 				})
 			}
 			if badPages {

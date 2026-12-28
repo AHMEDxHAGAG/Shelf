@@ -12,6 +12,11 @@ Tracks [Shelf issue #54](https://github.com/AHMEDxHAGAG/Shelf/issues/54).
 
 ## Handwriting and private notes
 
+- With **Pen** or **Pencil**, tap the page to type up to 256 characters. The preview shows the writing on the sheet. Choose **Save note**, press Ctrl/Command+Enter or tap outside the editor to commit. Escape cancels. Tap the writing with either tool to edit or remove it. Dragging writes freehand. Stylus taps still make dots. Scripts outside the hand-drawn Latin and Greek alphabet use the device's fonts, so letter shapes may vary.
+- Choose **Highlighter** and tap a word or drag across text. A selection can span both visible pages in 3D. With **Hand** or **Highlighter**, tap the mark to copy selectable text, recolor it or remove it. A grouped edit has one undo step. Scans and pages whose text layer is unavailable still support freehand marks. The PDF text layer determines what can be copied.
+- **Hand** puts drawing tools away. **Book settings → Dark paper** changes the display in both views and dims the 3D desk. Saved ink and exported colors stay unchanged.
+- Notes and highlight groups use optional `note` and `group` fields on the existing private JSONB strokes. Release the updated API before or with the client. No schema migration is needed. Notes count as one mark each and highlighted lines as one mark each. Export draws the handwriting as paths. A note on blank padding around a differently sized PDF page moves inside that page's edge on export.
+
 In both PDF views, the reader saves changed pages and bookmarks separately from the PDF file. Google Drive and legacy object storage use the same annotation API. A **Retry save** warning means a server save is pending. Keep the reader open and export a marked copy before discarding edits or signing out. Signing out clears local drafts.
 
 - Each member can annotate up to 2,000 pages per PDF with up to 3,000 strokes per page and 60,000 in total. Each stroke retains up to 500 points. A page can hold 2 MiB of encoded strokes. PostgreSQL enforces a 24 MiB budget for the saved marks and bookmarks, measured as JSON text.
@@ -73,3 +78,21 @@ Use exact frontend origins in bucket CORS for browser direct PUT uploads: allow 
 ## Remaining external operational gates
 
 1. **Live bucket provisioning & compatibility verification:** Provision the private Neon Object Storage bucket (`neon deploy` for `"shelf-private-pdfs"`) or another private S3-compatible bucket, configure exact frontend CORS origins, and run `go run ./cmd/pdfstoragecheck` against the live bucket to confirm live provider support for conditional PUT (`If-None-Match: *`), HEAD SHA-256 checksums, `If-Match` Range GET, and denied anonymous reads. Live cloud upload compatibility has **not** yet been run against a provisioned bucket in this environment.
+
+## Updating Folio
+
+The last reviewed upstream revision is `d973579d2fd72b6234d0f2ff2da7f64c4da2af53` (1.0.3). The starting reference was `054826d0f6fa78e3c3275a3182390461da0bd276`. The repository-root `folio/` is a separate, ignored checkout. Pull upstream there independently. Shelf builds from tracked sources in `src/features/pdfs/` and textures in `public/folio/assets/`, without the checkout.
+
+After pulling, compare changes from the last reviewed revision, then update this reference and the [credits](../THIRD_PARTY_NOTICES.md) when the port is verified.
+
+```bash
+base=d973579d2fd72b6234d0f2ff2da7f64c4da2af53
+git -C folio status -sb
+git -C folio log --oneline "$base"..HEAD
+git -C folio diff --stat "$base"..HEAD -- js assets desktop/releases
+git check-ignore -v folio/
+```
+
+Review upstream modules individually. Preserve Shelf's RTL coordinate reflection, warm desk lamp, private ink, live room canvas lifecycle and authenticated PDF.js range transport. The open reader uses Folio's page materials and turn physics. Shelf handles page loading, GPU texture lifetimes and visible crops through 600% zoom. PDF.js can paint in a renderer worker on supported browsers. Desktop distribution, the standalone library, closed shelf artwork and reflowable EPUB/text books have separate implementations upstream and are outside this PDF port.
+
+Run `npm run check:api`, `npm run typecheck`, `npm test`, `go test ./internal/pdfs`, `npm run build`, `npm run test:reader-contrast`, `npm run test:reader-mobile` and `node --test tests/folio-idle.browser.mjs`. Set `CHROME_BIN` if Chromium is installed outside the usual paths.

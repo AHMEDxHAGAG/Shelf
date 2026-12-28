@@ -3,6 +3,10 @@ export class Leaf {
   P: Float32Array;
   side: number;
   resting: boolean;
+  close: import("three").Texture | null;
+  restMat: import("three").ShaderMaterial[];
+  airMat: import("three").ShaderMaterial[];
+  setClose(face: number, tex: import("three").Texture | null, at?: { x0: number; y0: number; x1: number; y1: number }): void;
   u: {
     readingRtl: { value: number };
     leafTint: { value: import("three").Color };
@@ -20,7 +24,7 @@ export class Leaf {
     inkBack: import("three").Texture | null,
   ): void;
   setPast(past: unknown, cockle?: number): void;
-    setInk(front: import("three").Texture | null, back: import("three").Texture | null): void;
+  setInk(front: import("three").Texture | null, back: import("three").Texture | null): void;
   rest(rest: unknown, sd: number, H: number): void;
   stick(rest: unknown, sd: number, H: number, over: number): void;
   fly(chart: number, order: number): void;

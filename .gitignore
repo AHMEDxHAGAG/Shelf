@@ -28,3 +28,6 @@ test-results/
 /.claude/
 /.mcp.json
 /.ruff_cache/
+
+# Local upstream checkout for reader updates
+/folio/

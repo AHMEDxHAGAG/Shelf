@@ -29,26 +29,35 @@ export function computeCappedScale(
   return scale;
 }
 
-// Both readers center each PDF page in the same normalized book rectangle.
-// Limit the full canvas (including blank margins), even for landscape books.
+export interface PageCrop { x0: number; y0: number; x1: number; y1: number }
+
+// Both readers center a page in the same normalized book rectangle. A close-up
+// uses the same transform with a translated origin. Only the crop allocates pixels.
 export function renderPageCanvas(
   page: PDFPageProxy, aspect: number, height: number,
   maxDim = MAX_CANVAS_DIM, maxPixels = MAX_CANVAS_PIXELS,
+  crop: PageCrop = { x0: 0, y0: 0, x1: 1, y1: 1 },
 ) {
-  const sheetHeight = computeCappedScale(aspect, 1, height, maxDim, maxPixels);
+  const dx = crop.x1 - crop.x0, dy = crop.y1 - crop.y0;
+  const sheetHeight = computeCappedScale(aspect * dx, dy, height, maxDim, maxPixels);
   if (!sheetHeight) throw new Error("Invalid sheet dimensions.");
   const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(sheetHeight * aspect));
-  canvas.height = Math.max(1, Math.round(sheetHeight));
+  canvas.width = Math.max(1, Math.round(sheetHeight * aspect * dx));
+  canvas.height = Math.max(1, Math.min(Math.round(sheetHeight * dy), Math.floor(maxPixels / canvas.width)));
   const { width: w, height: h } = page.getViewport({ scale: 1 });
-  const scale = computeCappedScale(w, h, Math.min(canvas.width / w, canvas.height / h), maxDim, maxPixels);
-  if (!scale) throw new Error("This PDF page has invalid dimensions and cannot be rendered.");
+  const fullWidth = canvas.width / dx, fullHeight = canvas.height / dy;
+  const scale = Math.min(fullWidth / w, fullHeight / h);
+  if (!(w > 0 && h > 0 && Number.isFinite(scale) && scale > 0)) {
+    throw new Error("This PDF page has invalid dimensions and cannot be rendered.");
+  }
   const viewport = page.getViewport({ scale });
-  const canvasContext = canvas.getContext("2d");
-  if (!canvasContext) throw new Error("Cannot display this PDF page.");
+  // Passing a canvasContext opts out of the PDF.js renderer worker. With
+  // just the canvas, PDF.js falls back automatically on unsupported clients.
   const task = page.render({
-    canvas, canvasContext, viewport,
-    transform: [1, 0, 0, 1, (canvas.width - viewport.width) / 2, (canvas.height - viewport.height) / 2],
+    canvas, viewport,
+    transform: [1, 0, 0, 1,
+      (fullWidth - viewport.width) / 2 - crop.x0 * fullWidth,
+      (fullHeight - viewport.height) / 2 - crop.y0 * fullHeight],
   });
   return { canvas, task };
 }

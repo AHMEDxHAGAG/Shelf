@@ -4,7 +4,9 @@ Copyright © 2026 Shelf contributors. Shelf's original code and project-owned co
 
 ## Animated reader
 
-Shelf adapts [Folio by proclus381](https://github.com/proclus381/folio/tree/054826d0f6fa78e3c3275a3182390461da0bd276) under its [GNU GPL version 3 license](https://github.com/proclus381/folio/blob/054826d0f6fa78e3c3275a3182390461da0bd276/LICENSE). The Shelf contributors integrated and modified the reader on 25 December 2026, starting in commit `a8c2973`. The upstream tree linked here identifies the reference used to check provenance.
+Shelf adapts [Folio by proclus381](https://github.com/proclus381/folio/tree/054826d0f6fa78e3c3275a3182390461da0bd276) under its [GNU GPL version 3 license](https://github.com/proclus381/folio/blob/054826d0f6fa78e3c3275a3182390461da0bd276/LICENSE). The Shelf contributors integrated and modified the reader on 25 December 2026, starting in commit `a8c2973`. That upstream tree identifies the initial provenance reference.
+
+On 28 December 2026 Shelf updated the PDF reader from [Folio 1.0.3, commit d973579](https://github.com/proclus381/folio/tree/d973579d2fd72b6234d0f2ff2da7f64c4da2af53) (copyright © 2026 proclus381, GPL-3.0-only). Shelf adapted the handwriting and text selection code, page and lighting shaders, turning physics, leather material and zoom rendering for the Shelf PDF views, annotation API and live room. See [reader maintenance](docs/PDF-READER.md#updating-folio).
 
 - `src/features/pdfs/folio/` contains the adapted JavaScript book geometry, materials, lighting and page-turn code. Shelf connects it to private PDF rendering, reading progress and the live room.
 - `public/folio/assets/` contains upstream binding, paper, page edge, desk and lighting textures.
