@@ -1658,9 +1658,9 @@ export default function PrivatePdfReaderModal({
         </div>
       </header>
 
-      <div className={`relative flex min-h-0 flex-1 overflow-hidden ${panel === "notes" ? "md:pr-[min(54%,56rem)]" : ""}`}>
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {panel === "notes" && currentUserId && (
-          <PrivateNotesBoard key={bookId} spaceId={spaceId} subject={currentUserId}
+          <PrivateNotesBoard split key={bookId} spaceId={spaceId} subject={currentUserId}
             bookId={bookId} bookTitle={bookTitle} onClose={() => setPanel("none")} />
         )}
         {/* PDF reader stage */}
