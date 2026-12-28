@@ -1,20 +1,39 @@
-# Shelf
+# Shelf — Minimal Brand Kit
 
-The Shelf monogram joins two stacked books into an S. The short horizontal strokes inside each curve represent the edges of the pages.
+**What it is:** A quiet 3D library you walk into with friends—pull a book or PDF off the shelf, grab a chair, turn on the radio, and study together.
 
-## Using the mark
+---
 
-Use `public/shelf-mark.svg` on the navigation bar. Pair it with the Shelf wordmark in Newsreader Semibold. Keep the symbol alone on narrow screens so the room name has space. The shared `ShelfBrand` link provides the accessible name “Shelf home”.
+## Logo System
 
-Use `public/icon.svg` for the favicon. Use the square maskable PNG when the operating system supplies its own icon shape.
+The **Shelf** emblem locks two open-book silhouettes in rotational symmetry to form a single sculpted **S**. Keep the logo strictly monochrome (`#F1ECE2` on dark espresso, `#171512` on light paper) so sage and terracotta stay reserved for live UI states inside the 3D room.
 
-## Palette
+## Color Palette
 
-| Color | Hex | Use |
-| --- | --- | --- |
-| Walnut | `#281D18` | Navigation and app icon |
-| Terracotta | `#D89261` | Book monogram |
-| Paper | `#FFF5E4` | Wordmark |
-| Linen | `#F3E5CC` | Add book action |
+| Token | Hex | Role |
+| :--- | :--- | :--- |
+| Espresso | `#171512` | Primary dark room backdrop (never pure `#000000`) |
+| Surface | `#211E1A` | Floating HUD cards, modals, buttons |
+| Paper | `#F1ECE2` | Primary text, logo mark, open book pages |
+| Banker's Sage | `#82C4A0` | Active buttons (`Sit`, `Continue reading`), online dot, italic accent |
+| Terracotta | `#C86D4B` | Physical bookmark ribbon & subtle warm highlights |
 
-Use Plus Jakarta Sans for navigation and Newsreader for book titles. Keep the monogram at its original proportions.
+## Typography
+
+- **Editorial Serif:** `Newsreader` (fallback: `Charter, Georgia, serif`) — headlines, book titles, wordmark.
+- **UI Sans:** `Plus Jakarta Sans` (fallback: `Inter, sans-serif`) — HUD controls, page numbers, buttons, eyebrow labels.
+
+## Landing Page Copy
+
+- **Eyebrow:** `A 3D LIBRARY FOR STUDYING TOGETHER`
+- **Headline:** `Pull a book. *Grab a chair.*`
+- **Subheadline:** `Upload your PDFs and books to a shared 3D shelf, sit down in the room, and mark up pages while your friends read alongside you.`
+- **Primary Button:** `Enter with Google`
+- **Helper Text:** `Free to join. No setup.`
+- **Footer Tagline:** `Save a seat.`
+
+## Shipped assets
+
+Use [the paper mark](../public/shelf-mark.svg) on dark surfaces and [the espresso mark](../public/shelf-mark-dark.svg) on light surfaces. The shared ShelfBrand link keeps its accessible name when the wordmark is hidden. Keep the mark square.
+
+The [manifest](../public/manifest.webmanifest) lists the install icons. The [social card](../public/og-image-1200x630.png) is referenced by an absolute URL in index.html.

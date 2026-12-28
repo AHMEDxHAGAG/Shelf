@@ -15,7 +15,7 @@ npm run typecheck
 npm test
 ```
 
-The frontend tests run without a real account. See [local setup](README.md#local-setup) for the Go server, PostgreSQL migrations, Google sign-in and storage. Use disposable local databases and your own development credentials. Keep PDFs, invites, cookies and voice data out of fixtures and screenshots.
+The frontend tests run without a real account. See [local setup](docs/SELF-HOSTING.md#local-setup) for the Go server, PostgreSQL migrations, Google sign-in and storage. Use disposable local databases and your own development credentials. Keep PDFs, invites, cookies and voice data out of fixtures and screenshots.
 
 ## Where to work
 
@@ -39,7 +39,7 @@ Review the export report and test chair approaches, stairs, shelf markers and sp
 ## Before opening a pull request
 
 1. Add a regression test for a bug. Check keyboard and touch behavior, reduced motion, a narrow screen and the WebGL fallback for UI changes.
-2. Run the checks relevant to your change. The [README](README.md#5-run-tests--checks) lists the five database variables. Go integration suites skip without them. The browser checks use Chromium or `CHROME_BIN`.
+2. Run the checks relevant to your change. The [self-hosting guide](docs/SELF-HOSTING.md#5-run-tests--checks) lists the five database variables. Go integration suites skip without them. The browser checks use Chromium or `CHROME_BIN`.
 3. Record any new code or assets in [the credits](THIRD_PARTY_NOTICES.md), including origin, author, terms and edits. For dependencies, run `go mod download` and `npm run notices` after installing the updated lockfile. Include the updated inventory.
 4. Target **stage**. Link the issue, describe how to reproduce the result and list any checks you could not run. Maintainers squash changes into a [versioned production release](docs/RELEASING.md).
 
