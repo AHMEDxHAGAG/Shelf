@@ -542,6 +542,37 @@ describe("PrivatePdfReaderModal", () => {
     expect(screen.getByText("Pages 2–3 of 10")).toBeInTheDocument();
   });
 
+  it("updates Next availability across small zoom threshold changes on an odd-page last spread", async () => {
+    const ninePagePdf: EditionPDF = { ...samplePdf, page_count: 9 };
+    pdfMock.numPages = 9;
+    try {
+      render(<PrivatePdfReaderModal spaceId="s1" bookId="b1" editionId="e1" bookTitle="Odd" pdf={ninePagePdf} initialPage={8} onClose={vi.fn()} />);
+      await waitFor(() => expect(folioMock.instances).toBe(1));
+      const next = screen.getByRole("button", { name: "Next" });
+      expect(screen.getByText("Pages 8–9 of 9")).toBeInTheDocument();
+      expect(next).toBeDisabled();
+
+      act(() => folioMock.onZoomChange?.(1.03));
+      expect(screen.getByText("Page 8 of 9")).toBeInTheDocument();
+      expect(next).toBeEnabled();
+
+      act(() => folioMock.onZoomChange?.(1.0145));
+      expect(screen.getByText("Page 8 of 9")).toBeInTheDocument();
+      expect(next).toBeEnabled();
+
+      act(() => folioMock.onZoomChange?.(1.01));
+      expect(screen.getByText("Pages 8–9 of 9")).toBeInTheDocument();
+      expect(next).toBeDisabled();
+
+      act(() => folioMock.onZoomChange?.(1.03));
+      fireEvent.click(next);
+      expect(screen.getByText("Page 9 of 9")).toBeInTheDocument();
+      expect(next).toBeDisabled();
+    } finally {
+      pdfMock.numPages = 10;
+    }
+  });
+
   it("persists RTL per book and reverses arrows while keeping Next and PageDown logical", async () => {
     const props = { spaceId: "s1", bookId: "b1", editionId: "e1", bookTitle: "Arabic", pdf: samplePdf, onClose: vi.fn() };
     const first = render(<PrivatePdfReaderModal {...props} />);
