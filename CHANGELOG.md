@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.14.0
+
+- Resize private notes by dragging the divider or using the arrow keys. Double-click the divider to reset its width. Expand the canvas to fill the reader and restore it without closing your notes.
+- Keep selected text readable on the light Excalidraw canvas, including when Shelf uses a dark theme.
+- Add editable text labels to flat and 3D PDF pages with the Text tool or shortcut 8. Choose a font, size, color, alignment and opacity. Drag a label to move it on the page.
+
+No database migration is required. Release the reader and annotation API together. Exported PDF labels preserve their appearance as images.
+
 ## 0.13.0
 
 - Tap with the pen or pencil to type an editable handwritten note. Drag to draw as before.

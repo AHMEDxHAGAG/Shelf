@@ -43,15 +43,36 @@ type AnnotationBookmark struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+type AnnotationLabel struct {
+	Font  string `json:"font"`
+	Align string `json:"align"`
+}
+
 type AnnotationStroke struct {
-	ID      string       `json:"id"`
-	Tool    string       `json:"tool"`
-	Color   string       `json:"color"`
-	Width   float64      `json:"width"`
-	Opacity float64      `json:"opacity"`
-	Points  [][2]float64 `json:"points"`
-	Note    string       `json:"note,omitempty"`
-	Group   string       `json:"group,omitempty"`
+	ID      string           `json:"id"`
+	Tool    string           `json:"tool"`
+	Color   string           `json:"color"`
+	Width   float64          `json:"width"`
+	Opacity float64          `json:"opacity"`
+	Points  [][2]float64     `json:"points"`
+	Note    string           `json:"note,omitempty"`
+	Label   *AnnotationLabel `json:"label,omitempty"`
+	Group   string           `json:"group,omitempty"`
+}
+
+// Labels reuse the note anchor and store font size in the stroke width.
+func (st AnnotationStroke) validLabel() bool {
+	if st.Label == nil {
+		return true
+	}
+	if st.Tool != "pen" || st.Note == "" || len(st.Points) != 2 || st.Points[0] != st.Points[1] {
+		return false
+	}
+	font, align := st.Label.Font, st.Label.Align
+	return (font == "sans" || font == "serif" || font == "mono") &&
+		(align == "left" || align == "center" || align == "right") &&
+		(st.Width == 0.015 || st.Width == 0.022 || st.Width == 0.03 || st.Width == 0.04) &&
+		st.Opacity >= 0.1
 }
 
 type PDFAnnotations struct {
@@ -181,7 +202,7 @@ func (in PutAnnotationsInput) validate(pageCount int) (normalizedAnnotations, er
 				default:
 					badPages = true
 				}
-				if badPages || !hexColorPattern.MatchString(st.Color) {
+				if badPages || !st.validLabel() || !hexColorPattern.MatchString(st.Color) {
 					badPages = true
 					break
 				}
@@ -224,6 +245,7 @@ func (in PutAnnotationsInput) validate(pageCount int) (normalizedAnnotations, er
 					Opacity: st.Opacity,
 					Points:  pts,
 					Note:    st.Note,
+					Label:   st.Label,
 					Group:   st.Group,
 				})
 			}

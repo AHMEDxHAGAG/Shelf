@@ -343,6 +343,8 @@ beforeEach(() => {
     globalAlpha: 1,
     globalCompositeOperation: "source-over",
     fillRect: vi.fn(),
+    fillText: vi.fn(),
+    measureText: (text: string) => ({ width: text.length * 55 }),
     clearRect: vi.fn(),
     beginPath: vi.fn(),
     moveTo: vi.fn(),
@@ -676,6 +678,46 @@ describe("PrivatePdfReaderModal", () => {
     fireEvent.click(button);
     fireEvent.click(screen.getByLabelText("Reset size"));
     expect(button).toHaveTextContent("2.8");
+  });
+
+  it("creates, styles, moves and restores a text label without drawing a stroke", async () => {
+    localStorage.setItem("shelf.pdf.view", "2d");
+    renderDesk();
+    const ink = await screen.findByLabelText("PDF page 1");
+    vi.spyOn(ink, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 400));
+    await waitFor(() => expect(screen.getByLabelText("Text tool")).toBeEnabled());
+    fireEvent.keyDown(window, { key: "8" });
+    expect(screen.getByLabelText("Text tool")).toHaveAttribute("aria-pressed", "true");
+    const contact = { pointerId: 1, pointerType: "pen", button: 0, clientX: 150, clientY: 100 };
+    fireEvent.pointerDown(ink, contact);
+    fireEvent.pointerCancel(ink, contact);
+    expect(screen.queryByLabelText("Label text")).toBeNull();
+    fireEvent.pointerDown(ink, contact);
+    fireEvent.pointerUp(ink, contact);
+    // Touch browsers can retarget the opening click to the newly mounted dialog.
+    fireEvent.click(screen.getByLabelText("Text label"));
+    expect(screen.getByText("Save label")).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "Chapter 8\nتم" } });
+    for (const name of ["Text Forest", "Mono", "L", "Align center"]) {
+      fireEvent.click(screen.getByRole("button", { name }));
+    }
+    fireEvent.change(screen.getByLabelText("Opacity"), { target: { value: "65" } });
+    fireEvent.click(screen.getByText("Save label"));
+    const end = { ...contact, clientY: 200 };
+    fireEvent.pointerDown(ink, contact);
+    fireEvent.pointerMove(ink, end);
+    fireEvent.pointerUp(ink, end);
+    fireEvent.pointerDown(ink, end);
+    fireEvent.pointerUp(ink, end);
+    expect(screen.getByLabelText("Label text")).toHaveValue("Chapter 8\nتم");
+    fireEvent.click(screen.getByText("Remove"));
+    fireEvent.click(screen.getByLabelText("Undo annotation"));
+    fireEvent.click(screen.getByLabelText("Close reader"));
+    await waitFor(() => expect(apiMock.putAnnotations).toHaveBeenCalled());
+    expect(apiMock.putAnnotations.mock.calls.at(-1)![3].pages[1]).toEqual([
+      expect.objectContaining({ note: "Chapter 8\nتم", label: { font: "mono", align: "center" },
+        width: 0.03, opacity: 0.65, color: "#15803d", points: [[0.5, 0.5], [0.5, 0.5]] }),
+    ]);
   });
 
   it("types, edits and undoes a note as a single mark, then saves it on close", async () => {

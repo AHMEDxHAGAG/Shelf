@@ -206,6 +206,38 @@ export default function BoardEditor({ spaceId, subject, bookId }: BoardProps) {
     };
   }, [spaceId, subject, bookId, attempt]);
 
+  const canvasHost = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const host = canvasHost.current;
+    if (!host || typeof ResizeObserver === "undefined") return;
+    let previous = host.clientWidth;
+    let timer: number | undefined;
+    const observer = new ResizeObserver(() => {
+      const width = host.clientWidth;
+      if (width === previous) return;
+      const shrinking = width < previous;
+      previous = width;
+      window.clearTimeout(timer);
+      if (!shrinking) return;
+      // A label selected on the far side of the expanded canvas can end up
+      // outside the restored pane. Leave the zoom and visible selections alone.
+      timer = window.setTimeout(() => {
+        const app = api.current;
+        if (!app) return;
+        const state = app.getAppState();
+        const selected = app.getSceneElements().filter(el => state.selectedElementIds[el.id]);
+        if (selected.some(el => (el.x + el.width + state.scrollX) * state.zoom.value > width)) {
+          app.scrollToContent(selected, { animate: false });
+        }
+      }, 160);
+    });
+    observer.observe(host);
+    return () => {
+      window.clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [initial, status === "Access lost"]);
+
   const pen = (marker: boolean) => {
     const app = api.current;
     if (!app) return;
@@ -235,6 +267,7 @@ export default function BoardEditor({ spaceId, subject, bookId }: BoardProps) {
   return (
     <>
       <div
+        ref={canvasHost}
         className="private-canvas relative min-h-0 flex-1 overflow-hidden"
         onDropCapture={(event) => {
           if (!event.dataTransfer.files.length) return;
