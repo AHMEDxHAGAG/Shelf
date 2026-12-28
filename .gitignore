@@ -31,3 +31,6 @@ test-results/
 
 # Local upstream checkout for reader updates
 /folio/
+
+# Local teaser footage and capture fixtures
+/video/

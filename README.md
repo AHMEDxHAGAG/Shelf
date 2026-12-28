@@ -14,7 +14,7 @@ Share a 3D library with friends, read PDFs together, or settle in for a quiet st
   <a href="#for-developers">For developers</a>
 </p>
 
-![A group of readers at lamp-lit desks beneath the stained-glass window in Shelf](docs/screenshots/room.jpg)
+![A group of readers at lamp-lit desks beneath the stained-glass window in Shelf](docs/screenshots/reading-group.jpg)
 
 ## Your first visit
 
@@ -35,7 +35,7 @@ At your desk, choose **Look around** to hide the controls. Drag to turn toward t
 
 Turn the pages of a 3D book or switch to a flat view for a closer look. Shelf remembers your page so you can stop mid-chapter and come back later.
 
-![A page about the Moon curls up to reveal Saturn in the 3D reader](docs/screenshots/reader.jpg)
+![A page about the Moon curls up to reveal Saturn in the 3D reader](docs/screenshots/3d-page-turn.jpg)
 
 <details>
 <summary>See the open book before the page turns</summary>
