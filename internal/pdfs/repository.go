@@ -57,6 +57,7 @@ type storedPDF struct {
 }
 
 type uploadAttempt struct {
+	OnlyIfEmpty      bool // completion precondition, never persisted
 	ID               uuid.UUID
 	SpaceID          uuid.UUID
 	BookID           uuid.UUID
@@ -318,10 +319,10 @@ func (s *pgStore) CommitUpload(ctx context.Context, attempt uploadAttempt, etag 
 		if _, err := policy.Require(ctx, tx, attempt.SpaceID, attempt.UploadedBy, policy.AddOrEdit); err != nil {
 			return err
 		}
-		var exists int
-		if err := tx.QueryRow(ctx, `SELECT 1 FROM shelf.editions
+		var version int64
+		if err := tx.QueryRow(ctx, `SELECT version FROM shelf.editions
 			WHERE space_id = $1 AND book_id = $2 AND id = $3 AND book_active FOR UPDATE`,
-			attempt.SpaceID, attempt.BookID, attempt.EditionID).Scan(&exists); err != nil {
+			attempt.SpaceID, attempt.BookID, attempt.EditionID).Scan(&version); err != nil {
 			return err
 		}
 		var lockedID uuid.UUID
@@ -363,9 +364,21 @@ func (s *pgStore) CommitUpload(ctx context.Context, attempt uploadAttempt, etag 
 			return &admissionLimit{retryAfter: 60, message: "Your account has reached its private PDF storage quota."}
 		}
 
-		// Retire any existing live PDF on this edition. The SQL trigger queues its
-		// attempt for async storage deletion without any HTTP call in this transaction.
-		if _, err := tx.Exec(ctx, `UPDATE shelf.edition_pdfs SET retiring_at = clock_timestamp()
+		// Another upload can finish between batch review and completion. The
+		// edition and space are locked here for both Drive and legacy uploads.
+		if attempt.OnlyIfEmpty {
+			var occupied bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM shelf.edition_pdfs
+                WHERE space_id=$1 AND book_id=$2 AND edition_id=$3 AND retiring_at IS NULL)`,
+				attempt.SpaceID, attempt.BookID, attempt.EditionID).Scan(&occupied); err != nil {
+				return err
+			}
+			if occupied {
+				conflict := httpx.Stale(version)
+				conflict.Message = "This edition already has a PDF. Choose a different edition."
+				return conflict
+			}
+		} else if _, err := tx.Exec(ctx, `UPDATE shelf.edition_pdfs SET retiring_at = clock_timestamp()
 			WHERE space_id = $1 AND book_id = $2 AND edition_id = $3 AND retiring_at IS NULL`,
 			attempt.SpaceID, attempt.BookID, attempt.EditionID); err != nil {
 			return err

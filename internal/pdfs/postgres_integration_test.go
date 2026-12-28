@@ -234,6 +234,16 @@ func TestPostgresPDFLifecycleRevocationReplacementAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("owner admit 2: %v", err)
 	}
+	var conflict *httpx.Error
+	batch := a2
+	batch.OnlyIfEmpty = true
+	if _, err := f.store.CommitUpload(ctx, batch, "batch", 240, 2); !errors.As(err, &conflict) || conflict.Code != "stale_version" {
+		t.Fatalf("batch must not replace a live PDF, got %v", err)
+	}
+	live, err := f.store.GetLivePDF(ctx, f.spaceID, f.bookID, f.editionID, "owner")
+	if err != nil || live.ID != pdf1.ID {
+		t.Fatalf("batch changed original PDF: %v, %v", live.ID, err)
+	}
 	pdf2, err := f.store.CommitUpload(ctx, a2, `"etag-2"`, 240, 2)
 	if err != nil {
 		t.Fatalf("commit 2: %v", err)

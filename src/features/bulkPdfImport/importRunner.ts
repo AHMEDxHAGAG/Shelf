@@ -286,42 +286,6 @@ export async function discardStagedCover(spaceId: string, coverId: string): Prom
   }
 }
 
-export interface AttachableEditionResult {
-  editionId: string;
-  label: string;
-  hasPdf: boolean;
-}
-
-/**
- * Finds the best matching edition on an existing book and checks whether it
- * already has a private PDF attached so Shelf never silently overwrites one.
- */
-export async function findAttachableExistingEdition(
-  spaceId: string,
-  bookId: string,
-  isbn13: string | null,
-  olEditionId: string | null,
-  signal?: AbortSignal,
-): Promise<AttachableEditionResult | null> {
-  const { data: book } = await api.GET("/spaces/{spaceId}/books/{bookId}", {
-    params: { path: { spaceId, bookId } },
-    signal,
-  });
-  if (!book || book.editions.length === 0) return null;
-
-  const preferred =
-    (isbn13 ? book.editions.find((ed) => ed.isbn13 === isbn13) : undefined) ??
-    (olEditionId ? book.editions.find((ed) => ed.ol_edition_id === olEditionId) : undefined) ??
-    book.editions[0]!;
-
-  const existingPdf = await getEditionPdf(spaceId, bookId, preferred.id, signal);
-  return {
-    editionId: preferred.id,
-    label: preferred.label,
-    hasPdf: Boolean(existingPdf),
-  };
-}
-
 export type WaitFn = (
   seconds: number,
   signal: AbortSignal,
@@ -552,7 +516,7 @@ export async function runBulkItemImport(
         setItem({
           createdBookId: item.pendingAction.targetBookId,
           createdEditionId: item.pendingAction.targetEditionId,
-          createdBookTitle: item.duplicate?.existingTitle ?? item.title,
+          createdBookTitle: item.pendingAction.bookTitle ?? item.duplicate?.existingTitle ?? item.title,
           attachedExisting: true,
           pdfUploadSubstage: null,
         });
@@ -720,6 +684,7 @@ export async function runBulkItemImport(
       bookTitle: targetTitle,
       file: item.file,
       legalAttestation: ctx.legalAttestation,
+      onlyIfEmpty: true,
       pageCount: item.pageCount ?? 1,
       signal: ctx.signal,
       onStage: (stage) => {
@@ -770,6 +735,9 @@ export async function runBulkItemImport(
       status: "error",
       failureStage: "pdf",
       pdfUploadSubstage: null,
+      ...(item.attachedExisting && uploadResult.errorCode === "stale_version"
+        ? { createdBookId: null, createdEditionId: null, createdBookTitle: null, attachedExisting: false, expanded: true }
+        : {}),
       error: uploadResult.error ?? "Could not upload private PDF.",
     });
     return { status: "error", mutatedShelf };

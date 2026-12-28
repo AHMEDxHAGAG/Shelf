@@ -62,6 +62,7 @@ export interface StartPdfUploadInput {
   bookTitle: string;
   file: File;
   legalAttestation: boolean;
+  onlyIfEmpty?: boolean;
   pageCount: number;
   printedPageOffset?: number;
   signal?: AbortSignal;
@@ -196,6 +197,7 @@ class PdfUploadManager {
       editionId: input.editionId,
       file: input.file,
       legalAttestation: input.legalAttestation,
+      onlyIfEmpty: input.onlyIfEmpty,
       pageCount: input.pageCount,
       printedPageOffset: input.printedPageOffset,
       signal: controller.signal,

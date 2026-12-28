@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Choose an existing book and edition for any private PDF during batch review, including scans without metadata. Existing PDFs are never replaced.
+
 ## 0.12.0
 
 - Choose a space from the home catalog before loading the 3D room. Cards show books, members, role and the most recently visited space on this device.

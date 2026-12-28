@@ -17,10 +17,14 @@ import {
 import { providerCoverPreviewUrl } from "@/features/search/coverPreview";
 import { BookCover, Button, cx } from "@/ui";
 import { Input, Textarea } from "@/ui/Fields";
+import { PdfDestination } from "./PdfDestination";
 import { formatDuplicateReason, formatFileSize } from "./metadata";
 import type { BulkPdfItem, CoverChoice, Hit, IsbnCandidate } from "./types";
 
 export interface BulkPdfItemCardProps {
+  spaceId: string;
+  books: readonly { id: string; title: string; author: string }[];
+  onDestination(action: BulkPdfItem["pendingAction"]): void;
   item: BulkPdfItem;
   busy: boolean;
   canAttachEdition: boolean;
@@ -191,7 +195,7 @@ function renderStatusBadge(item: BulkPdfItem) {
     return (
       <span className="inline-flex items-center gap-1 rounded-full border border-warning-border bg-warning-soft px-2 py-0.5 text-[11px] font-medium text-warning-text">
         <AlertCircle className="h-3 w-3" aria-hidden="true" />
-        {!item.author.trim() ? "Needs author" : "Needs review"}
+        {item.pendingAction.mode === "create_book" && !item.author.trim() ? "Needs author" : "Needs review"}
       </span>
     );
   }
@@ -204,6 +208,7 @@ function renderStatusBadge(item: BulkPdfItem) {
 }
 
 export function BulkPdfItemCard({
+  spaceId, books, onDestination,
   item,
   busy,
   canAttachEdition,
@@ -314,7 +319,10 @@ export function BulkPdfItemCard({
             {item.pdfCover ? " · Cover extracted" : ""}
           </p>
 
-          {item.duplicate && item.status !== "imported" && item.status !== "conflict" ? (
+          {item.pendingAction.mode === "attach_existing" && item.pendingAction.targetEditionId && (
+            <p className="text-sm text-ink">Link to {item.pendingAction.bookTitle} · {item.pendingAction.editionLabel}</p>
+          )}
+          {item.pendingAction.mode === "create_book" && item.duplicate && item.status !== "imported" && item.status !== "conflict" ? (
             <div className="mt-1.5 flex flex-wrap items-center gap-2 rounded-lg border border-warning-border bg-warning-soft px-2.5 py-1.5 text-xs text-warning-text">
               <span className="min-w-0 flex-1">
                 {formatDuplicateReason(item.duplicate.matchedBy)}: {item.duplicate.message}
@@ -329,7 +337,7 @@ export function BulkPdfItemCard({
                   variant="secondary"
                   onClick={() => onAttachExisting(item.id, item.duplicate!.existingBookId!)}
                 >
-                  Attach PDF if empty
+                  Choose edition
                 </Button>
               ) : null}
             </div>
@@ -430,7 +438,7 @@ export function BulkPdfItemCard({
                               })
                             }
                           >
-                            Attach PDF if empty
+                            Choose edition
                           </Button>
                         ) : null}
                       </div>
@@ -562,6 +570,10 @@ export function BulkPdfItemCard({
 
       {item.expanded && item.status !== "invalid" && item.status !== "imported" ? (
         <div className="space-y-4 border-t border-line/80 bg-canvas/35 px-4 py-4">
+          {canAttachEdition && !item.createdBookId && (books.length > 0 || item.pendingAction.mode === "attach_existing") && (
+            <PdfDestination spaceId={spaceId} books={books} item={item} disabled={isLocked} onChange={onDestination} />
+          )}
+          {item.pendingAction.mode !== "attach_existing" && <>
           {item.warnings.length > 0 ? (
             <ul className="space-y-1 text-xs text-muted">
               {item.warnings.map((warning) => (
@@ -904,6 +916,7 @@ export function BulkPdfItemCard({
               </ul>
             ) : null}
           </div>
+          </>}
         </div>
       ) : null}
     </li>
