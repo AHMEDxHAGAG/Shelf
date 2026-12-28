@@ -9,9 +9,86 @@ import (
 )
 
 const (
-	gateSpacing = 340 * time.Millisecond
-	gateMaxWait = 2 * time.Second
+	gateSpacing         = 340 * time.Millisecond
+	publicSourceSpacing = 250 * time.Millisecond
+	gateMaxWait         = 2 * time.Second
 )
+
+func (c *Client) waitForSource(ctx context.Context, provider string, spacing time.Duration) error {
+	if c.database == nil {
+		return c.waitLocalGate(ctx, provider, spacing)
+	}
+	parentCtx := ctx
+	ctx, cancel := context.WithTimeout(ctx, gateMaxWait+time.Second)
+	defer cancel()
+	var start time.Time
+	err := c.database.Transaction(ctx, pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `INSERT INTO shelf.provider_gate AS gate (provider, next_at)
+			VALUES ($1, clock_timestamp()+$2::interval)
+			ON CONFLICT (provider) DO UPDATE SET next_at=greatest(clock_timestamp(), gate.next_at)+$2::interval
+			WHERE gate.next_at <= clock_timestamp()+$3::interval
+			RETURNING next_at-$2::interval`, provider, spacing, gateMaxWait).Scan(&start)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &upstreamError{provider: provider, retryAfter: spacing, rateLimited: true, transient: true}
+	}
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) && parentCtx.Err() == nil {
+			return &upstreamError{provider: provider, reason: "gate_timeout", transient: true}
+		}
+		return err
+	}
+	var remaining float64
+	if err := c.database.QueryRow(ctx, `SELECT extract(epoch FROM ($1::timestamptz-clock_timestamp()))::float8`, start).Scan(&remaining); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) && parentCtx.Err() == nil {
+			return &upstreamError{provider: provider, reason: "gate_timeout", transient: true}
+		}
+		return err
+	}
+	if remaining > 0 {
+		timer := time.NewTimer(time.Duration(remaining * float64(time.Second)))
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) && parentCtx.Err() == nil {
+				return &upstreamError{provider: provider, reason: "gate_timeout", transient: true}
+			}
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return nil
+}
+
+func (c *Client) waitLocalGate(ctx context.Context, provider string, spacing time.Duration) error {
+	c.localGateMu.Lock()
+	if c.localGateNext == nil {
+		c.localGateNext = make(map[string]time.Time)
+	}
+	now := time.Now()
+	next := c.localGateNext[provider]
+	if next.Before(now) {
+		next = now
+	}
+	wait := next.Sub(now)
+	if wait > gateMaxWait {
+		c.localGateMu.Unlock()
+		return &upstreamError{provider: provider, retryAfter: spacing, rateLimited: true, transient: true}
+	}
+	c.localGateNext[provider] = next.Add(spacing)
+	c.localGateMu.Unlock()
+	if wait <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
 
 func (c *Client) reserveOpenLibrary(ctx context.Context) (time.Time, error) {
 	var start time.Time
@@ -33,6 +110,9 @@ func (c *Client) reserveOpenLibrary(ctx context.Context) (time.Time, error) {
 }
 
 func (c *Client) waitForOpenLibrary(ctx context.Context) error {
+	if c.database == nil {
+		return c.waitLocalGate(ctx, openLibrary, gateSpacing)
+	}
 	parentCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, gateMaxWait+time.Second)
 	defer cancel()

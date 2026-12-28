@@ -39,8 +39,10 @@ type EditionDraft struct {
 }
 
 type Chapter struct {
-	Title string `json:"title"`
-	// The provider hierarchy is preserved here. Shelf's NewChapterInput exposes only titles.
+	Title     string `json:"title"`
+	StartPage *int   `json:"start_page,omitempty"`
+	EndPage   *int   `json:"end_page,omitempty"`
+	// The provider hierarchy is preserved here. Shelf's NewChapterInput exposes titles and optional pages.
 	Level *int `json:"-"`
 }
 
@@ -49,6 +51,7 @@ var (
 	editionIDPattern = regexp.MustCompile(`^OL[0-9]{1,20}M$`)
 	authorIDPattern  = regexp.MustCompile(`^OL[0-9]{1,20}A$`)
 	googleIDPattern  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+	lccnPattern      = regexp.MustCompile(`^[a-z]{0,3}[0-9]{6,10}$`)
 )
 
 func olID(input, prefix string, pattern *regexp.Regexp) string {
@@ -130,4 +133,32 @@ func firstISBN(values ...[]string) *string {
 		}
 	}
 	return nil
+}
+
+func isbn13To10(code string) string {
+	canonical := isbn13(code)
+	if len(canonical) != 13 || !strings.HasPrefix(canonical, "978") {
+		return ""
+	}
+	body := canonical[3:12]
+	sum := 0
+	for i := range 9 {
+		sum += (10 - i) * int(body[i]-'0')
+	}
+	rem := (11 - sum%11) % 11
+	if rem == 10 {
+		return body + "X"
+	}
+	return body + string('0'+byte(rem))
+}
+
+func cleanLCCN(raw string) string {
+	cleaned := strings.ToLower(strings.NewReplacer(" ", "", "-", "").Replace(strings.TrimSpace(raw)))
+	if idx := strings.IndexByte(cleaned, '/'); idx > 0 {
+		cleaned = cleaned[:idx]
+	}
+	if !lccnPattern.MatchString(cleaned) {
+		return ""
+	}
+	return cleaned
 }

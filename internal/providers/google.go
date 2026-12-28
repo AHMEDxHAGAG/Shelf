@@ -114,7 +114,7 @@ func (c *Client) CachedGoogleThumbnail(ctx context.Context, id string) (string, 
 	return link, err
 }
 
-func (c *Client) googlePrefill(ctx context.Context, id string) (Prefill, error) {
+func (c *Client) googlePrefill(ctx context.Context, id, requestedISBN string) (Prefill, error) {
 	volume, stale, err := get[googleVolume](ctx, c, googleBooks, "/books/v1/volumes/"+id, nil, detailTTL)
 	if err != nil {
 		return Prefill{}, err
@@ -122,6 +122,11 @@ func (c *Client) googlePrefill(ctx context.Context, id string) (Prefill, error) 
 	hit := volume.hit()
 	if hit.ProviderID != id || hit.Title == "" {
 		return Prefill{}, &upstreamError{}
+	}
+	if hit.ISBN13 == nil {
+		if normalized := isbn13(requestedISBN); normalized != "" {
+			hit.ISBN13 = &normalized
+		}
 	}
 	prefill := Prefill{Hit: hit, Description: nullable(textValue(volume.Info.Description, 10000)),
 		Editions: []EditionDraft{}, Warnings: []string{}}
@@ -135,13 +140,22 @@ func (c *Client) googlePrefill(ctx context.Context, id string) (Prefill, error) 
 	if prefill.Author != nil {
 		authorName = *prefill.Author
 	}
-	if chapters := c.fetchAudibleChapters(ctx, prefill.Title, authorName); len(chapters) > 0 {
+	isbnVal := ""
+	if prefill.ISBN13 != nil {
+		isbnVal = *prefill.ISBN13
+	}
+	suggestion := c.SuggestChapters(ctx, ChapterQuery{
+		Title:  prefill.Title,
+		Author: authorName,
+		ISBN13: isbnVal,
+	})
+	if len(suggestion.Chapters) > 0 {
 		prefill.Editions = append(prefill.Editions, EditionDraft{
 			Label:     "Default Edition",
 			ISBN13:    prefill.ISBN13,
 			Pages:     prefill.Pages,
 			TOCSource: "ol",
-			Chapters:  chapters,
+			Chapters:  suggestion.Chapters,
 		})
 	}
 	return prefill, nil

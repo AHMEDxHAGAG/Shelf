@@ -2740,7 +2740,14 @@ export interface components {
         };
         ChapterSuggestion: {
             /** @enum {string|null} */
-            source: "ol" | "catalog" | null;
+            source: "ol" | "harvard" | "loc" | "crossref" | "catalog" | null;
+            /**
+             * @description Precision tier of the bibliographic match that produced the suggested chapters.
+             * @enum {string|null}
+             */
+            match_level?: "edition" | "isbn" | "lccn" | "work" | "title_author" | null;
+            /** @description Human-readable name of the public bibliographic source. */
+            source_label?: string | null;
             chapters: components["schemas"]["NewChapterInput"][];
         };
         Candidate: {
@@ -5345,6 +5352,8 @@ export interface operations {
             query?: {
                 /** @description Preferred Open Library edition ID. */
                 edition_id?: components["parameters"]["ProviderEditionId"];
+                /** @description Optional canonical ISBN-10 or ISBN-13 from search to prioritize the exact edition and its table of contents. */
+                isbn13?: string;
             };
             header?: never;
             path: {
@@ -5386,6 +5395,10 @@ export interface operations {
                 title: string;
                 author?: string;
                 ol_work_id?: string;
+                /** @description Optional Open Library edition ID for exact-edition ToC lookup. */
+                ol_edition_id?: string;
+                /** @description Optional ISBN-10 or ISBN-13 for authoritative edition-matched ToC lookup. */
+                isbn13?: string;
             };
             header?: never;
             path: {
@@ -5396,7 +5409,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Suggested chapter titles from Open Library or book catalogs. */
+            /** @description Suggested chapters from authoritative public bibliographic catalogs (Open Library, Harvard LibraryCloud, Library of Congress, Crossref). */
             200: {
                 headers: {
                     [name: string]: unknown;

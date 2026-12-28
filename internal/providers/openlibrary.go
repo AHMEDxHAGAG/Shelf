@@ -74,6 +74,7 @@ type olEdition struct {
 	Pages       int             `json:"number_of_pages"`
 	ISBN10      []string        `json:"isbn_10"`
 	ISBN13      []string        `json:"isbn_13"`
+	LCCN        []string        `json:"lccn"`
 	Covers      []int64         `json:"covers"`
 	Languages   []olKey         `json:"languages"`
 	Works       []olKey         `json:"works"`
@@ -113,16 +114,20 @@ func description(raw json.RawMessage) *string {
 	return nil
 }
 
-func (e olEdition) english() bool {
+func (e olEdition) hasLanguage(want string) bool {
 	if len(e.Languages) == 0 {
 		return true
 	}
 	for _, lang := range e.Languages {
-		if lang.Key == "/languages/eng" {
+		if strings.EqualFold(lang.Key, want) {
 			return true
 		}
 	}
 	return false
+}
+
+func (e olEdition) english() bool {
+	return e.hasLanguage("/languages/eng")
 }
 
 func (e olEdition) linkedTo(workID string) bool {
@@ -137,6 +142,24 @@ func (e olEdition) linkedTo(workID string) bool {
 var audioTime = regexp.MustCompile(`^\s*\d{1,4}:\d{2}:\d{2}(?:\D|$)`)
 var numberedLabel = regexp.MustCompile(`^[0-9]+[.]?$`)
 
+func parseOLPageNum(raw json.RawMessage) *int {
+	if len(raw) == 0 {
+		return nil
+	}
+	var num int
+	if json.Unmarshal(raw, &num) == nil {
+		if num >= 1 && num <= 100000 {
+			return &num
+		}
+		return nil
+	}
+	var str string
+	if json.Unmarshal(raw, &str) == nil {
+		return parsePageInt(str)
+	}
+	return nil
+}
+
 func parseTOC(raw json.RawMessage) ([]Chapter, bool) {
 	chapters := make([]Chapter, 0)
 	var entries []json.RawMessage
@@ -150,6 +173,7 @@ func parseTOC(raw json.RawMessage) ([]Chapter, bool) {
 		}
 		var title string
 		var level *int
+		var startPage *int
 		if json.Unmarshal(entry, &title) != nil {
 			var item struct {
 				Title string          `json:"title"`
@@ -166,6 +190,7 @@ func parseTOC(raw json.RawMessage) ([]Chapter, bool) {
 				audio = true
 				continue
 			}
+			startPage = parseOLPageNum(item.Page)
 			title = textValue(item.Title, 500)
 			if title == "" && !numberedLabel.MatchString(strings.TrimSpace(item.Label)) {
 				title = item.Label
@@ -173,9 +198,65 @@ func parseTOC(raw json.RawMessage) ([]Chapter, bool) {
 			_ = json.Unmarshal(item.Level, &level)
 		}
 		if normalized := textValue(title, 500); normalized != "" {
-			chapters = append(chapters, Chapter{Title: normalized, Level: level})
+			chapters = append(chapters, Chapter{Title: normalized, StartPage: startPage, Level: level})
 		}
 	}
+
+	// Open Library records imported from MARC 505 sometimes pack the entire ToC into 1-2
+	// entries separated by " -- ". Expand those deterministically.
+	if len(chapters) >= 1 && len(chapters) <= 3 {
+		hasDelim := false
+		parts := make([]string, 0, len(chapters))
+		for _, ch := range chapters {
+			if strings.Contains(ch.Title, " -- ") {
+				hasDelim = true
+			}
+			parts = append(parts, ch.Title)
+		}
+		if hasDelim {
+			if expanded := parseStructuredTOCText(strings.Join(parts, " -- ")); len(expanded) >= 2 {
+				return expanded, audio
+			}
+		}
+	}
+
+	// Collapse deeply nested Open Library TOCs (>40 entries) to top-level chapters when levels exist.
+	if len(chapters) > 40 {
+		minLevel := 0
+		hasLevels := false
+		hasNested := false
+		for _, ch := range chapters {
+			if ch.Level == nil {
+				continue
+			}
+			if !hasLevels || *ch.Level < minLevel {
+				minLevel = *ch.Level
+				hasLevels = true
+			}
+		}
+		if hasLevels {
+			for _, ch := range chapters {
+				if ch.Level != nil && *ch.Level > minLevel {
+					hasNested = true
+					break
+				}
+			}
+		}
+		if hasNested {
+			topLevel := make([]Chapter, 0, 32)
+			for _, ch := range chapters {
+				if ch.Level != nil && *ch.Level == minLevel {
+					topLevel = append(topLevel, ch)
+				}
+			}
+			if len(topLevel) >= 3 && len(chapters) > len(topLevel)*2 {
+				chapters = topLevel
+			}
+		} else {
+			chapters = collapseChapters(chapters)
+		}
+	}
+
 	return chapters, audio
 }
 
@@ -200,8 +281,9 @@ func (e olEdition) draft() (EditionDraft, bool) {
 		Pages: pages(e.Pages), TOCSource: source, Chapters: chapters}, audio
 }
 
-func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefill, error) {
+func (c *Client) olPrefill(ctx context.Context, workID, requested, requestedISBN string) (Prefill, error) {
 	workPath := "/works/" + workID
+	requestedISBN = isbn13(requestedISBN)
 	type editionsResp struct {
 		Entries []olEdition `json:"entries"`
 	}
@@ -219,6 +301,9 @@ func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefi
 		reqEdition    olEdition
 		reqStale      bool
 		reqErr        error
+		isbnEdition   olEdition
+		isbnStale     bool
+		isbnErr       error
 	)
 
 	// Fetch independent Open Library resources concurrently with bounded concurrency.
@@ -253,6 +338,10 @@ func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefi
 		run(func() {
 			reqEdition, reqStale, reqErr = get[olEdition](ctx, c, openLibrary, "/books/"+requested+".json", nil, detailTTL)
 		})
+	} else if requestedISBN != "" {
+		run(func() {
+			isbnEdition, isbnStale, isbnErr = get[olEdition](ctx, c, openLibrary, "/isbn/"+requestedISBN+".json", nil, detailTTL)
+		})
 	}
 	wg.Wait()
 
@@ -263,7 +352,7 @@ func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefi
 		return Prefill{}, workErr
 	}
 
-	stale := workStale || searchStale || listStale || reqStale
+	stale := workStale || searchStale || listStale || reqStale || isbnStale
 	prefill := Prefill{
 		Hit: Hit{Provider: openLibrary, ProviderID: workID, OLWorkID: &workID, Title: textValue(work.Title, 300),
 			CoverRef: coverID(work.Covers...)},
@@ -300,8 +389,13 @@ func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefi
 	var detailResults []editionResult
 	if requested != "" {
 		detailResults = append(detailResults, editionResult{id: requested, edition: reqEdition, err: reqErr})
+	} else if requestedISBN != "" && isbnErr == nil {
+		if isbnEdID := olID(isbnEdition.Key, "/books/", editionIDPattern); isbnEdID != "" {
+			detailResults = append(detailResults, editionResult{id: isbnEdID, edition: isbnEdition, err: nil})
+		}
 	}
-	if coverEdition != "" && coverEdition != requested {
+	if coverEdition != "" && coverEdition != requested &&
+		(len(detailResults) == 0 || detailResults[0].id != coverEdition) {
 		edition, editionStale, err := get[olEdition](ctx, c, openLibrary, "/books/"+coverEdition+".json", nil, detailTTL)
 		stale = stale || editionStale
 		detailResults = append(detailResults, editionResult{id: coverEdition, edition: edition, err: err})
@@ -310,7 +404,7 @@ func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefi
 		prefill.Warnings = append(prefill.Warnings, "Some Open Library edition choices are temporarily unavailable.")
 	}
 	allEntries := list.Entries[:min(len(list.Entries), 100)]
-	bestWorkTOC, extraAudio := bestOpenLibraryTOC(allEntries)
+	bestWorkTOC, extraAudio := bestOpenLibraryTOC(allEntries, prefill.Title, requestedISBN, []string{"/languages/eng"})
 	englishEntries := make([]olEdition, 0, min(len(allEntries), 20))
 	for _, edition := range allEntries {
 		if edition.english() {
@@ -326,6 +420,8 @@ func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefi
 		linked[olID(edition.Key, "/books/", editionIDPattern)] = true
 	}
 	seen := make(map[string]bool)
+	seenLCCN := make(map[string]bool)
+	var collectedLCCNs []string
 	audioSkipped := false
 	add := func(edition olEdition) {
 		id := olID(edition.Key, "/books/", editionIDPattern)
@@ -333,6 +429,7 @@ func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefi
 			return
 		}
 		seen[id] = true
+		collectedLCCNs = appendUniqueLCCNs(collectedLCCNs, seenLCCN, edition.LCCN...)
 		draft, audio := edition.draft()
 		audioSkipped = audioSkipped || audio
 		prefill.Editions = append(prefill.Editions, draft)
@@ -352,7 +449,7 @@ func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefi
 	for _, detail := range detailResults {
 		id, edition := detail.id, detail.edition
 		if detail.err == nil && olID(edition.Key, "/books/", editionIDPattern) == id &&
-			(edition.linkedTo(workID) || len(edition.Works) == 0 && (linked[id] || id == coverEdition)) {
+			(edition.linkedTo(workID) || len(edition.Works) == 0 && (linked[id] || id == coverEdition || requestedISBN != "")) {
 			add(edition)
 		}
 		if id == requested && !seen[id] {
@@ -369,6 +466,9 @@ func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefi
 	}
 	for _, edition := range list.Entries {
 		add(edition)
+	}
+	if prefill.ISBN13 == nil && requestedISBN != "" {
+		prefill.ISBN13 = &requestedISBN
 	}
 	if prefill.ISBN13 == nil {
 		for _, edition := range allEntries {
@@ -401,8 +501,8 @@ func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefi
 			prefill.Author = nullable(textValue(author.Name, 300))
 		}
 	}
-	// If the primary edition has no chapters, adopt the richest English TOC from the work's
-	// editions (up to 100 scanned) or fall back to the Audible/Audnexus chapter catalog.
+	// If the primary edition has no chapters, adopt the best matching Open Library TOC
+	// or resolve via authoritative public bibliographic sources (Harvard, LoC, Crossref).
 	hasPrimaryTOC := len(prefill.Editions) > 0 && len(prefill.Editions[0].Chapters) > 0
 	if !hasPrimaryTOC {
 		suggested := bestWorkTOC
@@ -414,7 +514,26 @@ func (c *Client) olPrefill(ctx context.Context, workID, requested string) (Prefi
 			if prefill.Author != nil {
 				authorName = *prefill.Author
 			}
-			suggested = c.fetchAudibleChapters(ctx, prefill.Title, authorName)
+			primaryISBN := ""
+			if len(prefill.Editions) > 0 && prefill.Editions[0].ISBN13 != nil {
+				primaryISBN = *prefill.Editions[0].ISBN13
+			} else if prefill.ISBN13 != nil {
+				primaryISBN = *prefill.ISBN13
+			}
+			primaryEdID := ""
+			if len(prefill.Editions) > 0 && prefill.Editions[0].OLEditionID != nil {
+				primaryEdID = *prefill.Editions[0].OLEditionID
+			}
+			res := c.SuggestChapters(ctx, ChapterQuery{
+				Title:          prefill.Title,
+				Author:         authorName,
+				ISBN13:         primaryISBN,
+				OLWorkID:       workID,
+				OLEditionID:    primaryEdID,
+				LCCNs:          collectedLCCNs,
+				skipOLWorkScan: true,
+			})
+			suggested = res.Chapters
 		}
 		if len(suggested) > 0 {
 			if len(prefill.Editions) > 0 {
