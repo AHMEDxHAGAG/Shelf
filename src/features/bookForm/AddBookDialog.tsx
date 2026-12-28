@@ -11,8 +11,10 @@ import {
   ChapterEditor,
   MAX_CHAPTERS,
   MAX_CHAPTER_TITLE_LENGTH,
+  PdfOutlineBanner,
   createChapterRow,
   rowsToChapterInputs,
+  validateChapterPageRanges,
   type ChapterEditorRow,
 } from "@/features/chapters";
 import type { OpenLibraryTocEntry } from "@/lib/toc";
@@ -253,7 +255,9 @@ export function AddBookDialog({
           : "",
     );
     if (tocEdition && tocEdition.chapters.length > 0) {
-      setChapterRows(tocEdition.chapters.map((ch) => createChapterRow(ch.title)));
+      setChapterRows(
+        tocEdition.chapters.map((ch) => createChapterRow(ch.title, undefined, ch.start_page, ch.end_page)),
+      );
       setTocSource(tocEdition.toc_source);
     } else {
       setChapterRows(createInitialRows());
@@ -288,7 +292,14 @@ export function AddBookDialog({
     const parsedIsbn = parseOptionalIsbn13(isbn13);
     if (!parsedIsbn.ok) return parsedIsbn.error;
 
-    const chapters = rowsToChapterInputs(chapterRows).map(({ title: chTitle }) => ({ title: chTitle }));
+    const pageRangeError = validateChapterPageRanges(chapterRows, parsedPages);
+    if (pageRangeError) return pageRangeError;
+
+    const chapters = rowsToChapterInputs(chapterRows).map((ch) => ({
+      title: ch.title,
+      ...(ch.start_page != null ? { start_page: ch.start_page } : {}),
+      ...(ch.end_page != null ? { end_page: ch.end_page } : {}),
+    }));
     if (chapters.length > MAX_CHAPTERS) {
       return `An edition can have at most ${MAX_CHAPTERS.toLocaleString()} chapters.`;
     }
@@ -837,6 +848,26 @@ export function AddBookDialog({
                     }} />
                 )}
                 <p className="text-xs text-muted">Up to 50 MiB. Upload starts after the book is added and continues while you browse.</p>
+                {pdf ? (
+                  <PdfOutlineBanner
+                    file={effectivePdf}
+                    hasExistingChapters={chapterRows.some((row) => row.title.trim().length > 0)}
+                    disabled={submitting}
+                    onDetectedPageCount={(detected) => {
+                      setPages((prev) => (prev.trim() ? prev : String(detected)));
+                    }}
+                    onApplyOutline={(entries) => {
+                      const nextRows = entries
+                        .slice(0, MAX_CHAPTERS)
+                        .map((entry) => createChapterRow(entry.title, undefined, entry.startPage, entry.endPage));
+                      if (nextRows.length > 0) {
+                        setChapterRows(nextRows);
+                        setTocSource("manual");
+                        if (error) setError(null);
+                      }
+                    }}
+                  />
+                ) : null}
                 {pdf && <label className="flex items-start gap-3 text-sm">
                   <input type="checkbox" className="mt-1 size-4 shrink-0" checked={attested} onChange={e => setAttested(e.target.checked)} />
                   I confirm I have the legal right to upload this PDF for private reading with members of this space.
@@ -980,7 +1011,10 @@ export function AddBookDialog({
               rows={chapterRows}
               tocSource={tocSource}
               olEntries={olTocEntries}
+              maxPage={pages.trim() && Number.isInteger(Number(pages.trim())) ? Number(pages.trim()) : null}
               onFetchChapters={async () => {
+                const parsedIsbn = parseOptionalIsbn13(isbn13);
+                const validIsbn = parsedIsbn.ok ? parsedIsbn.value : null;
                 const { data } = await api.GET("/spaces/{spaceId}/chapters/suggest", {
                   params: {
                     path: { spaceId },
@@ -988,12 +1022,16 @@ export function AddBookDialog({
                       title: title.trim(),
                       ...(author.trim() ? { author: author.trim() } : {}),
                       ...(olWorkId.trim() ? { ol_work_id: olWorkId.trim() } : {}),
+                      ...(olEditionId.trim() ? { ol_edition_id: olEditionId.trim() } : {}),
+                      ...(validIsbn ? { isbn13: validIsbn } : {}),
                     },
                   },
                 });
                 return {
                   chapters: data?.chapters ?? [],
                   source: data?.source ?? null,
+                  match_level: data?.match_level ?? null,
+                  source_label: data?.source_label ?? null,
                 };
               }}
               canFetchChapters={Boolean(title.trim())}

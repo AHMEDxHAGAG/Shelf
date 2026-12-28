@@ -34,6 +34,9 @@ vi.mock("@/features/library/sceneController", () => ({
     setPaused() {}
     setBottomInset() {}
     setReducedMotion() {}
+    setCameraPerspective() {}
+    setHighGraphics() {}
+    adjustThirdPersonZoom() {}
     setFocusedBook() {}
     standUp() { return standUpSpy(); }
     updatePresence() {}
@@ -745,8 +748,11 @@ describe("LiveLibraryView HUD, sheets, capacity, and fallback", () => {
       { timeout: 5000 },
     );
     expect(screen.getByRole("button", { name: /Retry library/i })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Browse catalog" }));
-    expect(screen.getByRole("searchbox", { name: "Search shelf" })).toBeInTheDocument();
+    const browse = screen.getByRole("button", { name: "Browse catalog" });
+    fireEvent.click(browse);
+    expect(screen.getByRole("searchbox", { name: "Search shelf" })).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
+    await waitFor(() => expect(browse).toHaveFocus());
   });
 });
 

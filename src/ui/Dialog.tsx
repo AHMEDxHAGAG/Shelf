@@ -59,6 +59,18 @@ export function Dialog({
       if (root) root.inert = true;
     }
     node.dataset.shelfDialogActive = "";
+    // Mobile keyboards can shrink only the visual viewport. Keep the scroll
+    // container above the keyboard without interfering with pinch zoom.
+    const viewport = window.visualViewport;
+    const overlay = node.parentElement;
+    function fitViewport() {
+      if (!overlay || !viewport) return;
+      overlay.style.top = viewport.scale === 1 ? `${viewport.offsetTop}px` : "";
+      overlay.style.height = viewport.scale === 1 ? `${viewport.height}px` : "";
+    }
+    fitViewport();
+    viewport?.addEventListener("resize", fitViewport);
+    viewport?.addEventListener("scroll", fitViewport);
     (initialFocusRef?.current ?? (dismiss.current.dismissible ? closeButtonRef.current : node))?.focus({ preventScroll: true });
 
     function handleKeyDown(event: KeyboardEvent) {
@@ -74,7 +86,8 @@ export function Dialog({
       const items = Array.from(node.querySelectorAll<HTMLElement>(
         'a[href], button, input, select, textarea, [tabindex], [contenteditable="true"]',
       )).filter(el => el.tabIndex >= 0 && !el.matches(":disabled") &&
-        !el.closest("[hidden], [inert]") && getComputedStyle(el).display !== "none");
+        !el.closest("[hidden], [inert]") &&
+        (el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : getComputedStyle(el).display !== "none"));
       const first = items[0] ?? node;
       const last = items.at(-1) ?? node;
       const active = document.activeElement;
@@ -85,6 +98,8 @@ export function Dialog({
     }
     document.addEventListener("keydown", handleKeyDown);
     return () => {
+      viewport?.removeEventListener("resize", fitViewport);
+      viewport?.removeEventListener("scroll", fitViewport);
       document.removeEventListener("keydown", handleKeyDown);
       delete node.dataset.shelfDialogActive;
       if (!document.querySelector("[data-shelf-dialog-active]")) {
@@ -102,7 +117,7 @@ export function Dialog({
   if (!open) return null;
   return createPortal(
     <div
-      className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-[var(--shelf-overlay-scrim)] p-4 backdrop-blur-[3px]"
+      className="shelf-dialog-overlay fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-[var(--shelf-overlay-scrim)] backdrop-blur-[3px]"
       onMouseDown={event => {
         if (dismissible && event.target === event.currentTarget) onClose();
       }}
@@ -114,9 +129,9 @@ export function Dialog({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
-        className={cx("max-h-[calc(100dvh-2rem)] w-full overflow-y-auto overscroll-contain rounded-2xl border border-line bg-surface text-ink shadow-[var(--shelf-shadow-dialog)]", sizeClasses[size], className)}
+        className={cx("max-h-full w-full overflow-y-auto overscroll-contain rounded-2xl border border-line bg-surface text-ink shadow-[var(--shelf-shadow-dialog)]", sizeClasses[size], className)}
       >
-        <header className="flex items-start justify-between gap-4 border-b border-line bg-canvas/70 px-6 py-5">
+        <header className="flex items-start justify-between gap-3 border-b border-line bg-canvas/70 p-4 sm:gap-4 sm:px-6 sm:py-5">
           <div className="min-w-0">
             <h2 id={titleId} dir="auto" className="font-serif text-2xl leading-tight tracking-tight wrap-anywhere">{title}</h2>
             {description && <p id={descriptionId} className="mt-1 text-sm text-muted">{description}</p>}
@@ -126,8 +141,8 @@ export function Dialog({
             <X size={18} aria-hidden="true" />
           </Button>
         </header>
-        <div className="px-6 py-5">{children}</div>
-        {footer && <footer className="border-t border-line px-6 py-4">{footer}</footer>}
+        <div className="p-4 sm:px-6 sm:py-5">{children}</div>
+        {footer && <footer className="border-t border-line p-4 sm:px-6">{footer}</footer>}
       </section>
     </div>,
     document.body,

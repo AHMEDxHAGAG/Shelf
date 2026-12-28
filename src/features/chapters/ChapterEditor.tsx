@@ -18,8 +18,21 @@ import type { components } from "@/api/generated/schema";
 import { ApiError, api } from "@/api/client";
 import { parseToc, stripLeadingChapterNumber, type OpenLibraryTocEntry } from "@/lib/toc";
 import { Button, Dialog, ErrorBanner, cx } from "@/ui";
+import {
+  formatMatchLevelLabel,
+  formatTocSourceLabel,
+  mapSuggestionToTocSource,
+  type ChapterSuggestionSource,
+} from "./tocAttribution";
 
 export type TocImportMode = "replace" | "append";
+
+export interface ChapterFetchResult {
+  chapters: readonly { title: string; start_page?: number | null; end_page?: number | null }[];
+  source: ChapterSuggestionSource;
+  match_level?: string | null;
+  source_label?: string | null;
+}
 
 type ChapterInput = components["schemas"]["ChapterInput"];
 type Edition = components["schemas"]["Edition"];
@@ -43,7 +56,7 @@ export interface ChapterEditorProps {
   tocSource: TocSource;
   onChange: (rows: ChapterEditorRow[], tocSource: TocSource) => void;
   olEntries?: readonly OpenLibraryTocEntry[];
-  onFetchChapters?: () => Promise<{ chapters: readonly { title: string }[]; source: "ol" | "catalog" | null }>;
+  onFetchChapters?: () => Promise<ChapterFetchResult>;
   canFetchChapters?: boolean;
   maxPage?: number | null;
   disabled?: boolean;
@@ -145,9 +158,42 @@ function normalizeChapterTitleForMatch(title: string): string {
   return title.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
+export interface IncomingChapterItem {
+  title: string;
+  start_page?: number | null;
+  end_page?: number | null;
+}
+
+function toIncomingChapters(
+  items: readonly (string | IncomingChapterItem)[],
+  maxPage?: number | null,
+): IncomingChapterItem[] {
+  const limit = maxPage != null && maxPage > 0 ? maxPage : 100_000;
+  return items.map((item) => {
+    if (typeof item === "string") return { title: item };
+    const sp =
+      typeof item.start_page === "number" &&
+      Number.isInteger(item.start_page) &&
+      item.start_page >= 1 &&
+      item.start_page <= limit
+        ? item.start_page
+        : null;
+    const ep =
+      typeof item.end_page === "number" &&
+      Number.isInteger(item.end_page) &&
+      item.end_page >= 1 &&
+      item.end_page <= limit &&
+      (sp === null || item.end_page >= sp)
+        ? item.end_page
+        : null;
+    return { title: item.title, start_page: sp, end_page: ep };
+  });
+}
+
 export function buildReplacedChapterRows(
   existingRows: readonly ChapterEditorRow[],
-  incomingTitles: readonly string[],
+  incomingTitles: readonly (string | IncomingChapterItem)[],
+  maxPage?: number | null,
 ): {
   rows: ChapterEditorRow[];
   preservedCount: number;
@@ -166,11 +212,12 @@ export function buildReplacedChapterRows(
     else availableByTitle.set(key, [row]);
   }
 
-  const truncatedCount = Math.max(0, incomingTitles.length - MAX_CHAPTERS);
-  const capped = incomingTitles.slice(0, MAX_CHAPTERS);
+  const normalizedIncoming = toIncomingChapters(incomingTitles, maxPage);
+  const truncatedCount = Math.max(0, normalizedIncoming.length - MAX_CHAPTERS);
+  const capped = normalizedIncoming.slice(0, MAX_CHAPTERS);
   let preservedCount = 0;
-  const rows = capped.map((rawTitle) => {
-    const trimmed = rawTitle.trim();
+  const rows = capped.map((incoming) => {
+    const trimmed = incoming.title.trim();
     const key = normalizeChapterTitleForMatch(trimmed);
     const bucket = key ? availableByTitle.get(key) : undefined;
     const matched = bucket?.shift();
@@ -178,17 +225,14 @@ export function buildReplacedChapterRows(
       preservedCount += 1;
       const start = parseOptionalPage(matched.startPage);
       const end = parseOptionalPage(matched.endPage);
-      const preserved = createChapterRow(
-        trimmed,
-        matched.id,
-        start !== null && !Number.isNaN(start) ? start : null,
-        end !== null && !Number.isNaN(end) ? end : null,
-      );
+      const resolvedStart = start !== null && !Number.isNaN(start) ? start : incoming.start_page ?? null;
+      const resolvedEnd = end !== null && !Number.isNaN(end) ? end : incoming.end_page ?? null;
+      const preserved = createChapterRow(trimmed, matched.id, resolvedStart, resolvedEnd);
       if (matched.hadStartPage) preserved.hadStartPage = true;
       if (matched.hadEndPage) preserved.hadEndPage = true;
       return preserved;
     }
-    return createChapterRow(trimmed);
+    return createChapterRow(trimmed, undefined, incoming.start_page, incoming.end_page);
   });
 
   return {
@@ -201,7 +245,8 @@ export function buildReplacedChapterRows(
 
 export function buildAppendedChapterRows(
   existingRows: readonly ChapterEditorRow[],
-  incomingTitles: readonly string[],
+  incomingTitles: readonly (string | IncomingChapterItem)[],
+  maxPage?: number | null,
 ): {
   rows: ChapterEditorRow[];
   appendedCount: number;
@@ -212,8 +257,13 @@ export function buildAppendedChapterRows(
   const baseRows = existingRows.filter((row) => Boolean(row.id) || row.title.trim().length > 0);
   const preservedCount = baseRows.filter((row) => Boolean(row.id)).length;
   const remaining = Math.max(0, MAX_CHAPTERS - baseRows.length);
-  const truncatedCount = Math.max(0, incomingTitles.length - remaining);
-  const appended = incomingTitles.slice(0, remaining).map((rawTitle) => createChapterRow(rawTitle.trim()));
+  const normalizedIncoming = toIncomingChapters(incomingTitles, maxPage);
+  const truncatedCount = Math.max(0, normalizedIncoming.length - remaining);
+  const appended = normalizedIncoming
+    .slice(0, remaining)
+    .map((incoming) =>
+      createChapterRow(incoming.title.trim(), undefined, incoming.start_page, incoming.end_page),
+    );
   return {
     rows: [...baseRows, ...appended],
     appendedCount: appended.length,
@@ -685,14 +735,14 @@ export function ChapterEditor({
   }
 
   function applyIncomingChapters(
-    incomingTitles: readonly string[],
+    incomingTitles: readonly (string | IncomingChapterItem)[],
     nextSource: TocSource,
     sourceLabel: string,
     baseStatus: string | null,
     mode: TocImportMode = importMode,
   ) {
     if (mode === "append") {
-      const appended = buildAppendedChapterRows(rows, incomingTitles);
+      const appended = buildAppendedChapterRows(rows, incomingTitles, maxPage);
       setPendingReplace(null);
       setUndoSnapshot(null);
       const effectiveSource =
@@ -710,7 +760,7 @@ export function ChapterEditor({
       return;
     }
 
-    const replaced = buildReplacedChapterRows(rows, incomingTitles);
+    const replaced = buildReplacedChapterRows(rows, incomingTitles, maxPage);
     if (replaced.removedIdCount > 0) {
       setPendingReplace({
         source: nextSource,
@@ -779,21 +829,25 @@ export function ChapterEditor({
       const result = await onFetchChapters();
       if (result.chapters.length > 0) {
         const isCatalog = result.source === "catalog";
-        const nextSource: TocSource = result.source === "ol" ? "ol" : "manual";
-        const sourceLabel = isCatalog ? "audiobook catalog suggestions" : "Open Library chapters";
+        const nextSource: TocSource = mapSuggestionToTocSource(result.source);
+        const providerName = formatTocSourceLabel(result.source, result.source_label);
+        const matchLabel = formatMatchLevelLabel(result.match_level);
+        const sourceLabel = isCatalog
+          ? "audiobook catalog suggestions"
+          : `${providerName} chapters`;
         const cappedCount = Math.min(result.chapters.length, MAX_CHAPTERS);
         const baseStatus = isCatalog
           ? "Suggested from audiobook catalog — review before saving."
-          : `Found ${cappedCount} ${cappedCount === 1 ? "chapter" : "chapters"}. Review or edit below.`;
+          : `Found ${cappedCount} ${cappedCount === 1 ? "chapter" : "chapters"} from ${providerName}${matchLabel ? ` (${matchLabel})` : ""}. Review or edit below.`;
         applyIncomingChapters(
-          result.chapters.map((chapter) => chapter.title),
+          result.chapters,
           nextSource,
           sourceLabel,
           baseStatus,
         );
       } else {
         setFetchStatus({
-          message: "No chapter list found in catalogs. Paste a table of contents or add chapters manually.",
+          message: "No verified chapter list found in public catalogs. Paste a table of contents or add chapters manually.",
           isWarning: false,
         });
       }
@@ -1580,12 +1634,16 @@ export function EditChaptersDialog({
                         title: bookTitle.trim(),
                         ...(bookAuthor?.trim() ? { author: bookAuthor.trim() } : {}),
                         ...(olWorkId?.trim() ? { ol_work_id: olWorkId.trim() } : {}),
+                        ...(edition.ol_edition_id?.trim() ? { ol_edition_id: edition.ol_edition_id.trim() } : {}),
+                        ...(edition.isbn13?.trim() ? { isbn13: edition.isbn13.trim() } : {}),
                       },
                     },
                   });
                   return {
                     chapters: data?.chapters ?? [],
                     source: data?.source ?? null,
+                    match_level: data?.match_level ?? null,
+                    source_label: data?.source_label ?? null,
                   };
                 }
               : undefined

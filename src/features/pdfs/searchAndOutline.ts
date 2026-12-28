@@ -202,6 +202,27 @@ export async function extractPdfOutline(
 }
 
 /**
+ * Selects top-level chapter entries from a PDF outline.
+ * Unwraps a single root container node (e.g. a book-title node at depth 0 whose
+ * children at depth 1 are the actual chapters) so top-level extraction does not
+ * collapse the entire book into one item.
+ */
+export function selectTopLevelOutlineEntries<T extends { depth: number }>(
+  entries: readonly T[],
+): T[] {
+  if (entries.length === 0) return [];
+  const minDepth = Math.min(...entries.map((entry) => entry.depth));
+  const atMin = entries.filter((entry) => entry.depth === minDepth);
+  if (atMin.length === 1) {
+    const children = entries.filter((entry) => entry.depth === minDepth + 1);
+    if (children.length >= 2) {
+      return children;
+    }
+  }
+  return atMin;
+}
+
+/**
  * Finds the edition chapter matching logicalPage based on chapter start_page
  * boundaries (sorted by position). Returns null if no chapter has start_page.
  */

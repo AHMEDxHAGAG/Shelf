@@ -19,7 +19,7 @@ export interface Player {
   serverTime: string | null;
 }
 
-export type RoomAction = "Tune radio" | "Use whiteboard" | "Sit" | "Open shelf" | "Go upstairs" | "Go downstairs" | "Finish climb";
+export type RoomAction = "Tune radio" | "Use whiteboard" | "Sit" | "Sit on sofa" | "Open shelf" | "Go upstairs" | "Go downstairs" | "Finish climb";
 
 
 interface Actions {
@@ -31,6 +31,7 @@ interface Actions {
   publish: (pose: RoomPose) => void;
   sync: () => void;
   bayFocused?: () => boolean;
+  isThirdPerson?: () => boolean;
   walkView: (faceAisle?: boolean) => void;
   climb?: (x: number, upper: boolean) => void;
   footstep?: (soft: boolean) => void;
@@ -183,7 +184,8 @@ export class RoomControls {
     if (!this.walk.upstairs && Math.hypot(this.walk.pose.x - WHITEBOARD_PLACEMENT.x, this.walk.pose.z - WHITEBOARD_PLACEMENT.z) <= WHITEBOARD_PLACEMENT.interactRange) {
       return "Use whiteboard";
     }
-    if (this.canSit) return "Sit";
+    const near = this.walk.nearest(this.busy);
+    if (near) return near.kind === "sofa" ? "Sit on sofa" : "Sit";
     const shelf = this.nearbyShelves[0];
     return shelf && shelf.distance <= 1.68 ? "Open shelf" : null;
   }
@@ -510,12 +512,22 @@ export class RoomControls {
     this.approachingRadio = false;
     this.approachingWhiteboard = false;
     this.stairTarget = undefined;
-    this.walk.walkTo(point);
+    if (!this.walk.upstairs && point.y > .2 && point.y < 1 && Math.abs(point.x - 7.55) < 1.19 && Math.abs(point.z - 9.72) < .53) {
+      const sofa = this.availableSeats.filter(s => s.kind === "sofa")
+        .sort((a,b) => Math.abs(a.position[0] - point.x) - Math.abs(b.position[0] - point.x))[0];
+      if (!sofa) return;
+      this.autoSeat = sofa;
+      this.walk.walkTo({ x: sofa.position[0], z: sofa.position[2] });
+    } else this.walk.walkTo(point);
     this.actions.walkView();
   }
 
   get hasMovementInput() {
     return this.keys.size > 0 || !!this.walk?.moving;
+  }
+
+  get isAutoPathing() {
+    return Boolean(this.walk?.moving) && this.keys.size === 0;
   }
 
   step(camera: THREE.Camera, dt: number) {
@@ -599,8 +611,11 @@ export class RoomControls {
         (z > 1.76 && z < 6.1 && x > 2.8 && x < 13) || (z > 8.8 && x > 4.8 && x < 10.5) ||
         Math.hypot(x - 16.42, z - 5.24) < 2.08));
     }
-    // A tap route can curve around furniture without rotating the camera.
-    if (!this.flight && before.stair === undefined) this.walk.pose.yaw = Math.atan2(forward.x, forward.z);
+    // In first-person, align avatar yaw to camera look; in third-person, let
+    // the avatar naturally face its movement direction from RoomWalk.advance.
+    if (!this.flight && before.stair === undefined && !this.actions.isThirdPerson?.()) {
+      this.walk.pose.yaw = Math.atan2(forward.x, forward.z);
+    }
     this.readers.move(this.player.id, this.publishedPose(this.walk.pose));
     this.publishPose();
     return this.walk.pose;

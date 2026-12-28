@@ -431,13 +431,24 @@
   }
 }
 
+@media (any-pointer: coarse), (max-width: 820px) {
+  .library-sheet-header > button,
+  .library-sheet[data-sheet="find"] button,
+  .library-sheet[data-sheet="find"] label:has(input[type="search"]) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .library-sheet input:is([type="search"], [type="text"]) { font-size: 16px; }
+  .library-sheet[data-sheet="find"] .library-sheet-body { scroll-padding-block: .75rem; }
+}
+
 @media (max-height: 520px) and (orientation: landscape) {
   .library-sheet {
     position: absolute;
-    top: 3.6rem;
+    top: max(3.6rem, env(safe-area-inset-top));
     left: auto;
-    right: 0.5rem;
-    bottom: 0.5rem;
+    right: max(.5rem, env(safe-area-inset-right));
+    bottom: max(.5rem, env(safe-area-inset-bottom));
     width: min(21rem, 48vw);
     max-height: none;
     border-radius: var(--library-radius-surface);
@@ -911,8 +922,8 @@
   left: 0;
   top: 0;
   transform: translate(-50%, -50%);
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -1160,6 +1171,7 @@ body:has(.library-guide[data-step="Together"]) [aria-label^="Chat in this librar
   transform: translateX(-50%);
   padding: .6rem 1rem;
 }
+.library-marker[aria-label^="Sit on sofa"] { --objective: "Sit on sofa"; }
 .library-marker:is(:hover,:focus-visible)::before {
   content: attr(aria-label);
   max-width: min(15rem,46vw);
@@ -1168,10 +1180,15 @@ body:has(.library-guide[data-step="Together"]) [aria-label^="Chat in this librar
 }
 @media (pointer: coarse) {
   .library-workspace-shell kbd { display: none; }
-  .library-walk-controls .library-icon { min-height: 40px; }
+  .library-walk-controls .library-icon, .library-carry-hud button { min-height: 44px; min-width: 44px; }
 }
 @media (max-width: 639px) {
+  .library-walk-controls { max-width: calc(100% - 1rem); flex-wrap: wrap; }
   .library-walk-controls .library-icon { padding-inline: .4rem; }
+  .library-walk-help { flex-wrap: wrap; gap: .1rem; padding: 0 .25rem; }
+  .library-walk-controls .library-touch-tip { display: block; flex-basis: 100%; padding: 0 .4rem .3rem; }
+  .library-carry-hud { flex-wrap: wrap; }
+  .library-carry-hud > button { min-height: 44px; }
   .library-desk-overlay .library-glass-bar:has(.library-look) { flex-wrap: wrap; padding: .35rem; }
   .library-desk-overlay .library-glass-bar:has(.library-look) button { font-size: .75rem; padding-inline: .45rem; }
   .seat-look-tip { position: absolute; bottom: calc(100% + .4rem); color: white; text-shadow: 0 1px 4px black; }
@@ -1247,5 +1264,93 @@ body:has(.library-guide[data-step="Together"]) [aria-label^="Chat in this librar
   .library-handoff-card,
   .library-handoff-status {
     animation: library-desk-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+/* Performant Standard graphics mode: crisp warm walnut surfaces without expensive multi-pass compositor blur over WebGL */
+.library-workspace-shell[data-graphics="standard"] .library-plaque,
+.library-workspace-shell[data-graphics="standard"] .library-sheet.library-plaque,
+.library-workspace-shell[data-graphics="standard"] .library-glass-bar,
+.library-workspace-shell[data-graphics="standard"] .library-glass-pane {
+  background: rgba(21, 17, 14, 0.88);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.library-workspace-shell[data-graphics="standard"] .library-seated-prompt-card {
+  background: rgba(252, 249, 241, 0.94);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+:root[data-theme="dark"] .library-workspace-shell[data-graphics="standard"] .library-seated-prompt-card {
+  background: rgba(22, 18, 15, 0.92);
+}
+
+/* Accessible High Graphics switch & camera perspective control */
+.library-graphics-setting {
+  border-radius: var(--library-radius-control);
+}
+
+.library-switch-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.65rem;
+  min-height: 2.75rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: var(--library-radius-control);
+  font-size: 0.875rem;
+  color: var(--shelf-ink);
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.library-switch-row:hover {
+  background: var(--shelf-canvas);
+}
+
+.library-switch-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 2.15rem;
+  height: 1.25rem;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1px solid var(--shelf-line);
+  background: rgba(255, 255, 255, 0.12);
+  padding: 2px;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.library-switch-pill[data-checked="true"] {
+  background: var(--shelf-accent);
+  border-color: var(--shelf-accent);
+}
+
+.library-switch-thumb {
+  width: 0.9rem;
+  height: 0.9rem;
+  border-radius: 999px;
+  background: #fff9ef;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  transition: transform 150ms ease;
+}
+
+.library-switch-pill[data-checked="true"] .library-switch-thumb {
+  transform: translateX(0.9rem);
+}
+
+.library-perspective-btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--shelf-accent) 20%, transparent);
+  color: var(--shelf-ink);
+}
+
+@media (pointer: coarse), (max-width: 767px) {
+  .library-perspective-btn,
+  .library-switch-row {
+    min-height: 44px;
+    min-width: 44px;
   }
 }

@@ -1,0 +1,735 @@
+{
+  "desktop_standard_1p": {
+    "errors": [],
+    "scenarios": {
+      "shelf": {
+        "renderCpu": {
+          "avgMs": 8.52,
+          "p50Ms": 4.1,
+          "p95Ms": 30.4,
+          "minMs": 2.9,
+          "maxMs": 30.4
+        },
+        "stats": {
+          "drawCalls": 40,
+          "triangles": 55898,
+          "textures": 22,
+          "geometries": 89,
+          "fps": 1,
+          "activeView": "bay:rear_bay_1",
+          "perspective": "first-person",
+          "highGraphics": false,
+          "pixelRatio": 1.117,
+          "bufferWidth": 1429,
+          "bufferHeight": 804,
+          "cameraDistance": 0,
+          "cameraColliding": false,
+          "bufferPixels": 1148916,
+          "shadowMapEnabled": true,
+          "shadowMapSize": 1024,
+          "visibleMeshes": 171,
+          "activePointLights": 1,
+          "shadowLights": 1,
+          "spineLabels": 90,
+          "byGroup": {
+            "LibraryRoomRoot": 111,
+            "LiveCatalogBooks": 11,
+            "LibraryPickVolumes": 28,
+            "LiveReaders": 21
+          }
+        }
+      },
+      "walking": {
+        "frameInterval": {
+          "avgMs": 243.67,
+          "p50Ms": 287.7,
+          "p95Ms": 613.2,
+          "minMs": 0.4,
+          "maxMs": 908.9
+        },
+        "frameStep": {
+          "avgMs": 243.48,
+          "p50Ms": 287.7,
+          "p95Ms": 613.1,
+          "minMs": 0.3,
+          "maxMs": 908.8
+        },
+        "stats": {
+          "drawCalls": 75,
+          "triangles": 163248,
+          "textures": 47,
+          "geometries": 113,
+          "fps": 2,
+          "activeView": "walking",
+          "perspective": "first-person",
+          "highGraphics": false,
+          "pixelRatio": 0.751,
+          "bufferWidth": 961,
+          "bufferHeight": 540,
+          "cameraDistance": 0,
+          "cameraColliding": false,
+          "bufferPixels": 518940,
+          "shadowMapEnabled": true,
+          "shadowMapSize": 1024,
+          "visibleMeshes": 172,
+          "activePointLights": 1,
+          "shadowLights": 1,
+          "spineLabels": 64,
+          "byGroup": {
+            "LibraryRoomRoot": 111,
+            "LiveCatalogBooks": 11,
+            "LibraryPickVolumes": 28,
+            "LiveReaders": 22
+          }
+        }
+      }
+    }
+  },
+  "desktop_standard_3p": {
+    "errors": [],
+    "scenarios": {
+      "shelf": {
+        "renderCpu": {
+          "avgMs": 14.93,
+          "p50Ms": 3.4,
+          "p95Ms": 111.9,
+          "minMs": 1.5,
+          "maxMs": 111.9
+        },
+        "stats": {
+          "drawCalls": 40,
+          "triangles": 55898,
+          "textures": 22,
+          "geometries": 89,
+          "fps": 1,
+          "activeView": "bay:rear_bay_1",
+          "perspective": "third-person",
+          "highGraphics": false,
+          "pixelRatio": 1.117,
+          "bufferWidth": 1429,
+          "bufferHeight": 804,
+          "cameraDistance": 0,
+          "cameraColliding": false,
+          "bufferPixels": 1148916,
+          "shadowMapEnabled": true,
+          "shadowMapSize": 1024,
+          "visibleMeshes": 171,
+          "activePointLights": 1,
+          "shadowLights": 1,
+          "spineLabels": 90,
+          "byGroup": {
+            "LibraryRoomRoot": 111,
+            "LiveCatalogBooks": 11,
+            "LibraryPickVolumes": 28,
+            "LiveReaders": 21
+          }
+        }
+      },
+      "walking": {
+        "frameInterval": {
+          "avgMs": 393.84,
+          "p50Ms": 396.8,
+          "p95Ms": 478.5,
+          "minMs": 301.6,
+          "maxMs": 492.2
+        },
+        "frameStep": {
+          "avgMs": 307.64,
+          "p50Ms": 299.6,
+          "p95Ms": 436.4,
+          "minMs": 169.9,
+          "maxMs": 447.8
+        },
+        "stats": {
+          "drawCalls": 148,
+          "triangles": 200606,
+          "textures": 57,
+          "geometries": 154,
+          "fps": 3,
+          "activeView": "walking",
+          "perspective": "third-person",
+          "highGraphics": false,
+          "pixelRatio": 0.751,
+          "bufferWidth": 961,
+          "bufferHeight": 540,
+          "cameraDistance": 2.35,
+          "cameraColliding": false,
+          "bufferPixels": 518940,
+          "shadowMapEnabled": true,
+          "shadowMapSize": 1024,
+          "visibleMeshes": 210,
+          "activePointLights": 1,
+          "shadowLights": 1,
+          "spineLabels": 64,
+          "byGroup": {
+            "LibraryRoomRoot": 111,
+            "LiveCatalogBooks": 11,
+            "LibraryPickVolumes": 28,
+            "LiveReaders": 60
+          }
+        }
+      }
+    }
+  },
+  "desktop_high_3p": {
+    "errors": [],
+    "scenarios": {
+      "shelf": {
+        "renderCpu": {
+          "avgMs": 7.55,
+          "p50Ms": 5.3,
+          "p95Ms": 37.3,
+          "minMs": 1.8,
+          "maxMs": 37.3
+        },
+        "stats": {
+          "drawCalls": 40,
+          "triangles": 55898,
+          "textures": 22,
+          "geometries": 89,
+          "fps": 1,
+          "activeView": "bay:rear_bay_1",
+          "perspective": "third-person",
+          "highGraphics": true,
+          "pixelRatio": 1.51,
+          "bufferWidth": 1932,
+          "bufferHeight": 1086,
+          "cameraDistance": 0,
+          "cameraColliding": false,
+          "bufferPixels": 2098152,
+          "shadowMapEnabled": true,
+          "shadowMapSize": 2048,
+          "visibleMeshes": 207,
+          "activePointLights": 4,
+          "shadowLights": 1,
+          "spineLabels": 90,
+          "byGroup": {
+            "LibraryRoomRoot": 111,
+            "LiveCatalogBooks": 11,
+            "LibraryPickVolumes": 28,
+            "LiveReaders": 57
+          }
+        }
+      },
+      "walking": {
+        "frameInterval": {
+          "avgMs": 708.93,
+          "p50Ms": 710.5,
+          "p95Ms": 776.3,
+          "minMs": 637.7,
+          "maxMs": 790.1
+        },
+        "frameStep": {
+          "avgMs": 633.06,
+          "p50Ms": 633.3,
+          "p95Ms": 742.9,
+          "minMs": 537.2,
+          "maxMs": 744.1
+        },
+        "stats": {
+          "drawCalls": 148,
+          "triangles": 200670,
+          "textures": 57,
+          "geometries": 154,
+          "fps": 1,
+          "activeView": "walking",
+          "perspective": "third-person",
+          "highGraphics": true,
+          "pixelRatio": 1.042,
+          "bufferWidth": 1333,
+          "bufferHeight": 750,
+          "cameraDistance": 2.35,
+          "cameraColliding": false,
+          "bufferPixels": 999750,
+          "shadowMapEnabled": true,
+          "shadowMapSize": 2048,
+          "visibleMeshes": 282,
+          "activePointLights": 4,
+          "shadowLights": 1,
+          "spineLabels": 96,
+          "byGroup": {
+            "LibraryRoomRoot": 111,
+            "LiveCatalogBooks": 11,
+            "LibraryPickVolumes": 28,
+            "LiveReaders": 132
+          }
+        }
+      }
+    }
+  },
+  "mobile_standard_1p": {
+    "errors": [],
+    "scenarios": {
+      "shelf": {
+        "renderCpu": {
+          "avgMs": 3.03,
+          "p50Ms": 2.3,
+          "p95Ms": 9.4,
+          "minMs": 0.9,
+          "maxMs": 9.4
+        },
+        "stats": {
+          "drawCalls": 46,
+          "triangles": 58388,
+          "textures": 27,
+          "geometries": 91,
+          "fps": 1,
+          "activeView": "bay:rear_bay_1",
+          "perspective": "first-person",
+          "highGraphics": false,
+          "pixelRatio": 1.25,
+          "bufferWidth": 487,
+          "bufferHeight": 1055,
+          "cameraDistance": 0,
+          "cameraColliding": false,
+          "bufferPixels": 513785,
+          "shadowMapEnabled": true,
+          "shadowMapSize": 1024,
+          "visibleMeshes": 171,
+          "activePointLights": 1,
+          "shadowLights": 1,
+          "spineLabels": 90,
+          "byGroup": {
+            "LibraryRoomRoot": 111,
+            "LiveCatalogBooks": 11,
+            "LibraryPickVolumes": 28,
+            "LiveReaders": 21
+          }
+        }
+      },
+      "walking": {
+        "frameInterval": {
+          "avgMs": 135.14,
+          "p50Ms": 143.9,
+          "p95Ms": 409.7,
+          "minMs": 0.3,
+          "maxMs": 659.3
+        },
+        "frameStep": {
+          "avgMs": 134.94,
+          "p50Ms": 142.9,
+          "p95Ms": 409.7,
+          "minMs": 0.3,
+          "maxMs": 659.2
+        },
+        "stats": {
+          "drawCalls": 59,
+          "triangles": 103500,
+          "textures": 43,
+          "geometries": 104,
+          "fps": 3,
+          "activeView": "walking",
+          "perspective": "first-person",
+          "highGraphics": false,
+          "pixelRatio": 1,
+          "bufferWidth": 390,
+          "bufferHeight": 844,
+          "cameraDistance": 0,
+          "cameraColliding": false,
+          "bufferPixels": 329160,
+          "shadowMapEnabled": true,
+          "shadowMapSize": 1024,
+          "visibleMeshes": 172,
+          "activePointLights": 1,
+          "shadowLights": 1,
+          "spineLabels": 64,
+          "byGroup": {
+            "LibraryRoomRoot": 111,
+            "LiveCatalogBooks": 11,
+            "LibraryPickVolumes": 28,
+            "LiveReaders": 22
+          }
+        }
+      }
+    }
+  },
+  "mobile_standard_3p": {
+    "errors": [],
+    "scenarios": {
+      "shelf": {
+        "renderCpu": {
+          "avgMs": 2.79,
+          "p50Ms": 2,
+          "p95Ms": 8.2,
+          "minMs": 1,
+          "maxMs": 8.2
+        },
+        "stats": {
+          "drawCalls": 46,
+          "triangles": 58388,
+          "textures": 27,
+          "geometries": 91,
+          "fps": 2,
+          "activeView": "bay:rear_bay_1",
+          "perspective": "third-person",
+          "highGraphics": false,
+          "pixelRatio": 1.25,
+          "bufferWidth": 487,
+          "bufferHeight": 1055,
+          "cameraDistance": 0,
+          "cameraColliding": false,
+          "bufferPixels": 513785,
+          "shadowMapEnabled": true,
+          "shadowMapSize": 1024,
+          "visibleMeshes": 171,
+          "activePointLights": 1,
+          "shadowLights": 1,
+          "spineLabels": 90,
+          "byGroup": {
+            "LibraryRoomRoot": 111,
+            "LiveCatalogBooks": 11,
+            "LibraryPickVolumes": 28,
+            "LiveReaders": 21
+          }
+        }
+      },
+      "walking": {
+        "frameInterval": {
+          "avgMs": 195.93,
+          "p50Ms": 178.1,
+          "p95Ms": 358,
+          "minMs": 28.3,
+          "maxMs": 513
+        },
+        "frameStep": {
+          "avgMs": 144.55,
+          "p50Ms": 129.3,
+          "p95Ms": 324,
+          "minMs": 4.4,
+          "maxMs": 475
+        },
+        "stats": {
+          "drawCalls": 109,
+          "triangles": 130608,
+          "textures": 53,
+          "geometries": 145,
+          "fps": 5,
+          "activeView": "walking",
+          "perspective": "third-person",
+          "highGraphics": false,
+          "pixelRatio": 1,
+          "bufferWidth": 390,
+          "bufferHeight": 844,
+          "cameraDistance": 2.65,
+          "cameraColliding": false,
+          "bufferPixels": 329160,
+          "shadowMapEnabled": true,
+          "shadowMapSize": 1024,
+          "visibleMeshes": 210,
+          "activePointLights": 1,
+          "shadowLights": 1,
+          "spineLabels": 64,
+          "byGroup": {
+            "LibraryRoomRoot": 111,
+            "LiveCatalogBooks": 11,
+            "LibraryPickVolumes": 28,
+            "LiveReaders": 60
+          }
+        }
+      }
+    }
+  },
+  "mobile_high_3p": {
+    "errors": [],
+    "scenarios": {
+      "shelf": {
+        "renderCpu": {
+          "avgMs": 1.62,
+          "p50Ms": 1.6,
+          "p95Ms": 2.7,
+          "minMs": 0.9,
+          "maxMs": 2.7
+        },
+        "stats": {
+          "drawCalls": 46,
+          "triangles": 58388,
+          "textures": 27,
+          "geometries": 91,
+          "fps": 1,
+          "activeView": "bay:rear_bay_1",
+          "perspective": "third-person",
+          "highGraphics": true,
+          "pixelRatio": 1.5,
+          "bufferWidth": 585,
+          "bufferHeight": 1266,
+          "cameraDistance": 0,
+          "cameraColliding": false,
+          "bufferPixels": 740610,
+          "shadowMapEnabled": true,
+          "shadowMapSize": 2048,
+          "visibleMeshes": 207,
+          "activePointLights": 4,
+          "shadowLights": 1,
+          "spineLabels": 90,
+          "byGroup": {
+            "LibraryRoomRoot": 111,
+            "LiveCatalogBooks": 11,
+            "LibraryPickVolumes": 28,
+            "LiveReaders": 57
+          }
+        }
+      },
+      "walking": {
+        "frameInterval": {
+          "avgMs": 486.34,
+          "p50Ms": 458.3,
+          "p95Ms": 795.4,
+          "minMs": 33.3,
+          "maxMs": 1209.2
+        },
+        "frameStep": {
+          "avgMs": 391.99,
+          "p50Ms": 362,
+          "p95Ms": 771.7,
+          "minMs": 6.6,
+          "maxMs": 1183.3
+        },
+        "stats": {
+          "drawCalls": 109,
+          "triangles": 130672,
+          "textures": 53,
+          "geometries": 145,
+          "fps": 2,
+          "activeView": "walking",
+          "perspective": "third-person",
+          "highGraphics": true,
+          "pixelRatio": 1.5,
+          "bufferWidth": 585,
+          "bufferHeight": 1266,
+          "cameraDistance": 2.65,
+          "cameraColliding": false,
+          "bufferPixels": 740610,
+          "shadowMapEnabled": true,
+          "shadowMapSize": 2048,
+          "visibleMeshes": 282,
+          "activePointLights": 4,
+          "shadowLights": 1,
+          "spineLabels": 96,
+          "byGroup": {
+            "LibraryRoomRoot": 111,
+            "LiveCatalogBooks": 11,
+            "LibraryPickVolumes": 28,
+            "LiveReaders": 132
+          }
+        }
+      }
+    }
+  },
+  "shot_desktop_3p_standard": {
+    "errors": [],
+    "stats": {
+      "drawCalls": 154,
+      "triangles": 214782,
+      "textures": 50,
+      "geometries": 151,
+      "fps": 1,
+      "activeView": "walking",
+      "perspective": "third-person",
+      "highGraphics": false,
+      "pixelRatio": 1,
+      "bufferWidth": 1280,
+      "bufferHeight": 720,
+      "cameraDistance": 2.35,
+      "cameraColliding": false,
+      "bufferPixels": 921600,
+      "shadowMapEnabled": true,
+      "shadowMapSize": 1024,
+      "visibleMeshes": 210,
+      "activePointLights": 1,
+      "shadowLights": 1,
+      "spineLabels": 64,
+      "byGroup": {
+        "LibraryRoomRoot": 111,
+        "LiveCatalogBooks": 11,
+        "LibraryPickVolumes": 28,
+        "LiveReaders": 60
+      }
+    }
+  },
+  "shot_desktop_3p_high": {
+    "errors": [],
+    "stats": {
+      "drawCalls": 179,
+      "triangles": 212078,
+      "textures": 50,
+      "geometries": 151,
+      "fps": 1,
+      "activeView": "walking",
+      "perspective": "third-person",
+      "highGraphics": true,
+      "pixelRatio": 1,
+      "bufferWidth": 1280,
+      "bufferHeight": 720,
+      "cameraDistance": 2.35,
+      "cameraColliding": false,
+      "bufferPixels": 921600,
+      "shadowMapEnabled": true,
+      "shadowMapSize": 2048,
+      "visibleMeshes": 246,
+      "activePointLights": 4,
+      "shadowLights": 1,
+      "spineLabels": 96,
+      "byGroup": {
+        "LibraryRoomRoot": 111,
+        "LiveCatalogBooks": 11,
+        "LibraryPickVolumes": 28,
+        "LiveReaders": 96
+      }
+    }
+  },
+  "shot_desktop_1p_standard": {
+    "errors": [],
+    "stats": {
+      "drawCalls": 75,
+      "triangles": 141524,
+      "textures": 33,
+      "geometries": 107,
+      "fps": 1,
+      "activeView": "walking",
+      "perspective": "first-person",
+      "highGraphics": false,
+      "pixelRatio": 1,
+      "bufferWidth": 1280,
+      "bufferHeight": 720,
+      "cameraDistance": 0,
+      "cameraColliding": false,
+      "bufferPixels": 921600,
+      "shadowMapEnabled": true,
+      "shadowMapSize": 1024,
+      "visibleMeshes": 208,
+      "activePointLights": 1,
+      "shadowLights": 1,
+      "spineLabels": 64,
+      "byGroup": {
+        "LibraryRoomRoot": 111,
+        "LiveCatalogBooks": 11,
+        "LibraryPickVolumes": 28,
+        "LiveReaders": 58
+      }
+    }
+  },
+  "shot_desktop_shelf_standard": {
+    "errors": [],
+    "stats": {
+      "drawCalls": 40,
+      "triangles": 55898,
+      "textures": 22,
+      "geometries": 89,
+      "fps": 1,
+      "activeView": "bay:rear_bay_1",
+      "perspective": "third-person",
+      "highGraphics": false,
+      "pixelRatio": 1,
+      "bufferWidth": 1280,
+      "bufferHeight": 720,
+      "cameraDistance": 0,
+      "cameraColliding": false,
+      "bufferPixels": 921600,
+      "shadowMapEnabled": true,
+      "shadowMapSize": 1024,
+      "visibleMeshes": 171,
+      "activePointLights": 1,
+      "shadowLights": 1,
+      "spineLabels": 90,
+      "byGroup": {
+        "LibraryRoomRoot": 111,
+        "LiveCatalogBooks": 11,
+        "LibraryPickVolumes": 28,
+        "LiveReaders": 21
+      }
+    }
+  },
+  "shot_desktop_shelf_high": {
+    "errors": [],
+    "stats": {
+      "drawCalls": 40,
+      "triangles": 55898,
+      "textures": 22,
+      "geometries": 89,
+      "fps": 1,
+      "activeView": "bay:rear_bay_1",
+      "perspective": "third-person",
+      "highGraphics": true,
+      "pixelRatio": 1,
+      "bufferWidth": 1280,
+      "bufferHeight": 720,
+      "cameraDistance": 0,
+      "cameraColliding": false,
+      "bufferPixels": 921600,
+      "shadowMapEnabled": true,
+      "shadowMapSize": 2048,
+      "visibleMeshes": 207,
+      "activePointLights": 4,
+      "shadowLights": 1,
+      "spineLabels": 90,
+      "byGroup": {
+        "LibraryRoomRoot": 111,
+        "LiveCatalogBooks": 11,
+        "LibraryPickVolumes": 28,
+        "LiveReaders": 57
+      }
+    }
+  },
+  "shot_mobile_3p_standard": {
+    "errors": [],
+    "stats": {
+      "drawCalls": 105,
+      "triangles": 120734,
+      "textures": 39,
+      "geometries": 145,
+      "fps": 2,
+      "activeView": "walking",
+      "perspective": "third-person",
+      "highGraphics": false,
+      "pixelRatio": 1,
+      "bufferWidth": 390,
+      "bufferHeight": 844,
+      "cameraDistance": 2.65,
+      "cameraColliding": false,
+      "bufferPixels": 329160,
+      "shadowMapEnabled": true,
+      "shadowMapSize": 1024,
+      "visibleMeshes": 210,
+      "activePointLights": 1,
+      "shadowLights": 1,
+      "spineLabels": 64,
+      "byGroup": {
+        "LibraryRoomRoot": 111,
+        "LiveCatalogBooks": 11,
+        "LibraryPickVolumes": 28,
+        "LiveReaders": 60
+      }
+    }
+  },
+  "shot_mobile_1p_standard": {
+    "errors": [],
+    "stats": {
+      "drawCalls": 56,
+      "triangles": 80050,
+      "textures": 28,
+      "geometries": 103,
+      "fps": 2,
+      "activeView": "walking",
+      "perspective": "first-person",
+      "highGraphics": false,
+      "pixelRatio": 1,
+      "bufferWidth": 390,
+      "bufferHeight": 844,
+      "cameraDistance": 0,
+      "cameraColliding": false,
+      "bufferPixels": 329160,
+      "shadowMapEnabled": true,
+      "shadowMapSize": 1024,
+      "visibleMeshes": 208,
+      "activePointLights": 1,
+      "shadowLights": 1,
+      "spineLabels": 64,
+      "byGroup": {
+        "LibraryRoomRoot": 111,
+        "LiveCatalogBooks": 11,
+        "LibraryPickVolumes": 28,
+        "LiveReaders": 58
+      }
+    }
+  }
+}

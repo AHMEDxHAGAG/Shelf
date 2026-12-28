@@ -839,6 +839,21 @@ button:not(:disabled) {
 }
 
 
+@media (max-height: 520px) and (max-width: 960px) {
+  .login-pane { padding-block: max(.75rem, env(safe-area-inset-top)) max(.75rem, env(safe-area-inset-bottom)); }
+  .login-main { padding-block: 1rem; }
+  .login-eyebrow { margin-bottom: .6rem; }
+  .login-title { font-size: 2rem; }
+  .login-description { margin-top: .6rem; line-height: 1.45; max-width: 55ch; }
+  .login-action { margin-top: .8rem; gap: .5rem; }
+}
+
+.shelf-dialog-overlay {
+  --gutter: clamp(.5rem, 3vmin, 1rem);
+  padding: max(var(--gutter), env(safe-area-inset-top)) max(var(--gutter), env(safe-area-inset-right))
+    max(var(--gutter), env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left));
+}
+
 .shelf-search {
   border-bottom: 1px solid var(--shelf-line);
   background: linear-gradient(var(--shelf-accent), var(--shelf-accent)) left bottom / 0 2px no-repeat;

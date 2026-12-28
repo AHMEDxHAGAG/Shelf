@@ -43,7 +43,7 @@ export interface ShelfBayManifest {
 export interface SeatAnchor {
   id: string;
   slot: number;
-  kind: "windsor" | "wingback";
+  kind: "windsor" | "wingback" | "sofa";
   desk_id: string | null;
   node_name: string;
   rest_position: Vec3;
@@ -160,6 +160,43 @@ export function validateRoomManifest(raw: unknown): RoomManifest {
   return m as RoomManifest;
 }
 
+// Blender exports the original 36 member anchors. Additional seats do not
+// increase room membership or change anyone's assigned standing position.
+export const deskOffsets: Record<string, [number, number]> = {
+  R1: [-.25, 0], R2: [-.25, .38], R3: [0, 0], R4: [0, .38],
+  R5: [.25, 0], R6: [.25, .38], R7: [.5, 0], R8: [.5, .38],
+};
+
+export function furnishRoom(room: RoomManifest): RoomManifest {
+  const move = ([x,y,z]: Vec3, [dx,dz]: [number,number]): Vec3 => [x+dx, y, z+dz];
+  const seats = room.seats.map(seat => {
+    const offset = seat.desk_id && deskOffsets[seat.desk_id];
+    if (!offset) return seat;
+    return { ...seat, position: move(seat.position, offset), rest_position: move(seat.rest_position, offset),
+      occupied_chair_position: move(seat.occupied_chair_position, offset), book_hold_point: move(seat.book_hold_point, offset) };
+  });
+  // S in art/library/scene.json faces +Z. The three crowned cushions are
+  // 0.602 m wide with 12 mm seams. Sit forward on each pad so bent
+  // knees clear the 0.525 m deep front rail.
+  for (const i of [0, 1, 2]) {
+    const x = 7.55 + (i - 1) * .614;
+    const position: Vec3 = [x, .012, 10.01];
+    const id = "S.cushion_" + (i + 1);
+    seats.push({ id, node_name: id, slot: 36+i, kind: "sofa", desk_id: null,
+      position, rest_position: position, occupied_chair_position: position,
+      facing_yaw: 0, facing_dir: [0,0,1], floor_y: .012, seat_surface_y: .474,
+      hip_lift_y: .032, knee_clearance: .24, book_hold_point: [x,.842,10.36],
+      pull_back_m: 0, conflicting_props: [] });
+  }
+  const interactives = room.interactives.map(item => {
+    const offset = deskOffsets[item.id.replace(/^desk_/, "")];
+    if (!offset) return item;
+    return { ...item, center: move(item.center, offset),
+      bounds: { min: move(item.bounds.min, offset), max: move(item.bounds.max, offset) } };
+  });
+  return { ...room, seats, interactives, landmarks: { ...room.landmarks, desk_R1: move(room.landmarks.desk_R1, deskOffsets.R1!) } };
+}
+
 export async function loadRoomManifest(signal?: AbortSignal): Promise<RoomManifest> {
   if (cachedManifest) return cachedManifest;
   if (!inflightManifest) {
@@ -168,7 +205,7 @@ export async function loadRoomManifest(signal?: AbortSignal): Promise<RoomManife
         if (!res.ok) {
           throw new Error(`Could not load room manifest (HTTP ${res.status}).`);
         }
-        const parsed = validateRoomManifest(await res.json());
+        const parsed = furnishRoom(validateRoomManifest(await res.json()));
         cachedManifest = parsed;
         return parsed;
       })

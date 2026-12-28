@@ -50,7 +50,7 @@ export function LibraryGuide(props: GuideProps) {
       name: "Walk",
       icon: Footprints,
       title: "Look around the room",
-      hint: "Drag to turn. Pinch with two fingers to zoom. Tap the floor or use WASD or the arrows to move. Hold Shift to walk faster.",
+      hint: "Explore in third-person or press V to switch to first-person. Drag to orbit or look, scroll or pinch with two fingers to zoom, and tap the floor or use WASD / arrows to move. Hold Shift to walk faster.",
       label: !walking && !seated ? "Start walking" : "",
       action: props.walk,
     },
@@ -58,7 +58,7 @@ export function LibraryGuide(props: GuideProps) {
       name: "Sit",
       icon: Armchair,
       title: "Take a seat",
-      hint: `Tap a chair marker to walk over and sit. Up close, choose Sit or press ${actionKey}. ${carrying ? "Your book opens at the chair." : "Choose Select a book to browse without leaving your seat."}`,
+      hint: `Tap a chair marker or sofa cushion to sit. Up close, press ${actionKey}. ${carrying ? "Your book opens at the chair." : "Choose Select a book to browse without leaving your seat."}`,
     },
     {
       name: "Read",

@@ -14,7 +14,7 @@ Share a 3D library with friends, read PDFs together, or settle in for a quiet st
   <a href="#for-developers">For developers</a>
 </p>
 
-![A view across the library, with reading desks, shelves and a stained-glass window](docs/screenshots/room.jpg)
+![A group of readers at lamp-lit desks beneath the stained-glass window in Shelf](docs/screenshots/reading-group.jpg)
 
 ## Your first visit
 
@@ -24,13 +24,25 @@ Share a 3D library with friends, read PDFs together, or settle in for a quiet st
 
 Move with **WASD** or the **arrow keys**, drag to look around, and use the action button when you get close to something. Open **More → Library guide** to replay the walkthrough.
 
-![A close look at books on the wooden shelves in Shelf](docs/screenshots/library.jpg)
+At your desk, choose **Look around** to hide the controls. Drag to turn toward the other readers, then press **Escape** to bring the controls back.
+
+<p align="center">
+  <img src="docs/screenshots/look-around.jpg" width="49%" alt="Look around mode facing a table of readers and the stained-glass window">
+  <img src="docs/screenshots/desk.jpg" width="49%" alt="A reading partner across the desk beside a green lamp and the library shelves">
+</p>
 
 ## Inside the reader
 
 Turn the pages of a 3D book or switch to a flat view for a closer look. Shelf remembers your page so you can stop mid-chapter and come back later.
 
-![The PDF reader showing a sample field guide, the page controls and drawing tools](docs/screenshots/reader.jpg)
+![A page about the Moon curls up to reveal Saturn in the 3D reader](docs/screenshots/3d-page-turn.jpg)
+
+<details>
+<summary>See the open book before the page turns</summary>
+
+![A two-page spread showing the Big Dipper and the phases of the Moon](docs/screenshots/open-book.jpg)
+
+</details>
 
 - **Mark a passage.** Highlight a line, sketch in the margin, or press **8** and click the page to type a label.
 - **Give an idea more room.** Open **Private notes** beside the book. Drag the divider or expand the canvas to fill the reader.
@@ -38,18 +50,13 @@ Turn the pages of a 3D book or switch to a flat view for a closer look. Shelf re
 
 ## Reading with friends
 
+![The view from the top of the stairs over the group reading at the tables below](docs/screenshots/balcony.jpg)
+
 Everyone in a space can open its shared PDFs, including members who join later. People can see your page number. Your bookmarks, annotations and private notes stay yours.
 
 Use chat or the shared whiteboard to compare ideas. You join voice muted. Once you turn on your microphone, it stays on while you read or switch tabs. Choose **People → Leave voice** to opt out for the room on this browser.
 
-<details>
-<summary>See the welcome screen on desktop and mobile</summary>
-
-<p align="center">
-  <img src="docs/screenshots/welcome.jpg" width="73%" alt="Shelf sign-in on desktop">
-  <img src="docs/screenshots/mobile.jpg" width="20%" alt="Shelf sign-in on a phone">
-</p>
-</details>
+<sub>Captured in Shelf with demo profiles and a sample astronomy book.</sub>
 
 [Privacy](https://readonshelf.vercel.app/privacy.html) · [Terms](https://readonshelf.vercel.app/terms.html) · [What’s new](CHANGELOG.md)
 

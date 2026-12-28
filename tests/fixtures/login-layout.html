@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sign-in layout</title>
+  <style>#browser-result { display: none }</style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module">
+    import "/src/styles.css";
+    import { createElement as h } from "react";
+    import { createRoot } from "react-dom/client";
+    import { AuthProvider, SignInScreen } from "/src/auth/AuthProvider.tsx";
+
+    window.fetch = async () => Response.json(null);
+    createRoot(document.getElementById("root")).render(h(AuthProvider, null, h(SignInScreen)));
+    while (!document.querySelector(".login-google-button")) await new Promise(requestAnimationFrame);
+    await Promise.all(document.getAnimations().filter(a => a.effect.getTiming().iterations === 1).map(a => a.finished.catch(() => {})));
+    const button = document.querySelector(".login-google-button");
+    const result = document.createElement("pre");
+    result.id = "browser-result";
+    result.textContent = JSON.stringify({
+      nodes: document.querySelectorAll(".login-wall *").length,
+      rows: document.querySelectorAll(".login-bay").length,
+      bottom: Math.ceil(button.getBoundingClientRect().bottom),
+      width: document.documentElement.scrollWidth,
+    });
+    document.body.append(result);
+  </script>
+</body>
+</html>

@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { deskBookCamera, interior, readingCamera } from "@/features/library/atmosphere";
 import { getRowEndBookIds, LibraryBookRenderer } from "@/features/library/bookRenderer";
 import { buildLibraryCatalogLayout } from "@/features/library/layout";
-import { validateRoomManifest } from "@/features/library/manifest";
+import { furnishRoom, validateRoomManifest } from "@/features/library/manifest";
 import { landing, direction, RoomWalk, seatPose } from "@/features/library/navigation";
 import { RoomControls } from "@/features/library/roomControls";
 import type { LibraryReaderManager } from "@/features/library/readerManager";
@@ -12,6 +12,58 @@ import type { LibraryReaderManager } from "@/features/library/readerManager";
 const manifest = validateRoomManifest(JSON.parse(readFileSync("public/library/manifest.json", "utf8")));
 
 describe("walkable floors", () => {
+  it("crosses the desk rows and paired chair backs in both directions without detours", () => {
+    const room = furnishRoom(manifest);
+    const walk = new RoomWalk(room, 0);
+    for (const [start, end] of [
+      [{ x: 2, z: 4.05 }, { x: 13, z: 4.05 }],
+      ...[5.35, 7.85, 10.34].map(x => [{ x, z: 1.3 }, { x, z: 6.4 }] as const),
+    ] as const) {
+      for (const [from, to] of [[start, end], [end, start]] as const) {
+        walk.spawnNear(from, 0);
+        walk.walkTo(to);
+        for (let i = 0; i < 160 && walk.moving; i++) {
+          walk.advance(new Set(), 0, .05);
+          expect(walk.free(walk.pose)).toBe(true);
+          expect(start.x === end.x ? walk.pose.x : walk.pose.z).toBeCloseTo(start.x === end.x ? start.x : start.z);
+        }
+        expect(walk.pose).toMatchObject(to);
+        walk.spawnNear(from, 0);
+        const key = from.x === to.x ? (from.z < to.z ? "KeyS" : "KeyW") : (from.x < to.x ? "KeyD" : "KeyA");
+        const steps = Math.floor(Math.hypot(to.x - from.x, to.z - from.z) / (.05 * 2.35));
+        for (let i = 0; i < steps; i++) expect(walk.advance(new Set([key]), 0, .05)).toBe(true);
+        expect(Math.hypot(to.x - walk.pose.x, to.z - walk.pose.z)).toBeLessThan(.12);
+      }
+    }
+  });
+
+  it("routes to a free sofa cushion, publishes the pose and stands in front on keyboard input", () => {
+    const room = furnishRoom(manifest);
+    const actions = { publish: vi.fn(), sync: vi.fn(), walkView: vi.fn(), readView: vi.fn(), stand: vi.fn() };
+    const controls = new RoomControls(document.createElement("div"), room, { move: vi.fn() } as unknown as LibraryReaderManager, actions);
+    const camera = new THREE.PerspectiveCamera();
+    const player = { id: "me", slot: 0, reading: false, firstPerson: false, serverTime: null };
+    try {
+      controls.sync(player, []);
+      for (const seat of room.seats.filter(s => s.kind === "sofa")) {
+        controls.spawnAtShelf({ x: 5, z: 8 }, 0);
+        controls.tap(new THREE.Vector3(seat.position[0], .47, 9.86));
+        for (let i = 0; i < 200; i++) controls.step(camera, .05);
+        expect(actions.publish.mock.lastCall?.[0]).toMatchObject(seatPose(seat));
+        window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyE" }));
+        expect(controls.pose?.seat).toBeUndefined();
+        expect(new RoomWalk(room, 0).free(controls.pose!)).toBe(true);
+        expect(controls.action).toBe("Sit on sofa");
+        window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyE" }));
+        expect(controls.pose?.seat).toBe(seat.slot);
+        controls.standUp();
+      }
+      controls.sync(player, [{ user_id: "friend", slot: 2, state: "browsing", pose: seatPose(room.seats[37]!) }]);
+      controls.chooseChair(room.seats[37]!);
+      expect(controls.pose?.seat).toBeUndefined();
+    } finally { controls.dispose(); }
+  });
+
   it("keeps WASD and arrows view-relative and normalizes diagonal speed", () => {
     expect(direction(new Set(["KeyD"]), 0)).toEqual({ x: 1, z: 0 });
     expect(direction(new Set(["ArrowUp"]), Math.PI / 2).x).toBeCloseTo(-1);
@@ -304,13 +356,11 @@ it("swings hovered 3D books out toward the viewer with lit PBR covers and typogr
   expect(coverMat.map!.anisotropy).toBe(8);
   expect(coverMat.map!.minFilter).toBe(THREE.LinearMipmapLinearFilter);
 
-  // Spine overlay also uses lit PBR MeshStandardMaterial
-  const spineMesh = renderer.group.children.find(
-    (child): child is THREE.Mesh => child instanceof THREE.Mesh && child.name === "SpineLabel_b1",
-  );
-  expect(spineMesh).toBeDefined();
-  expect(spineMesh!.material).toBeInstanceOf(THREE.MeshStandardMaterial);
-  expect((spineMesh!.material as THREE.MeshStandardMaterial).toneMapped).toBe(true);
+  // Batched spine atlas uses lit PBR MeshStandardMaterial in a single draw call
+  expect(renderer.hasSpineLabel("b1")).toBe(true);
+  expect(renderer.spineAtlasMesh.visible).toBe(true);
+  expect(renderer.spineAtlasMesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+  expect((renderer.spineAtlasMesh.material as THREE.MeshStandardMaterial).toneMapped).toBe(true);
 
   renderer.dispose();
 });
@@ -472,7 +522,8 @@ describe("room interactions", () => {
       const layout = buildLibraryCatalogLayout([{id:"1",title:"First",author:"Author",cover:null,readers:[],version:"1"}], room);
       books.setPlacements(layout.placements,null);
       books.setNearbyBays(controls.nearbyShelves.map(s => s.bay.id));
-      expect(books.group.getObjectByName("SpineLabel_1")).toBeDefined();
+      expect(books.hasSpineLabel("1")).toBe(true);
+      expect(books.spineAtlasMesh.visible).toBe(true);
     } finally { controls.dispose(); books.dispose(); }
   });
 

@@ -16,7 +16,6 @@ import (
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
-	"github.com/AHMEDxHAGAG/Shelf/internal/spaces"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -125,7 +124,7 @@ func (p *Pose) valid() bool {
 		return *p.Z >= -6.38 && *p.Z <= .2 && (p.Seat == nil || *p.Seat >= 20 && *p.Seat < 32)
 	}
 	return (p.Zone == "stacks" || p.Zone == "lounge" || p.Zone == "desks") &&
-		*p.Z >= 0 && *p.Z <= 13.2 && (p.Seat == nil || *p.Seat >= 0 && *p.Seat < 20 || *p.Seat >= 32 && *p.Seat < spaces.MaxSpaceMembers)
+		*p.Z >= 0 && *p.Z <= 13.2 && (p.Seat == nil || *p.Seat >= 0 && *p.Seat < 20 || *p.Seat >= 32 && *p.Seat < 39)
 }
 
 func validMessage(s string, state string) bool {
