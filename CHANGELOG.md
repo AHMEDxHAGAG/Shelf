@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.0
+
+- Explore the room in third person. Press V to switch views or use the camera button. Toggle High graphics to adjust rendering quality.
+- Walk between the desks more easily and take a seat on the sofa. Sign-in and account controls now fit smaller screens.
+- Import chapters from a PDF outline or review chapter suggestions from Open Library, Harvard Library, the Library of Congress and Crossref.
+
+No database migration or configuration change is required. The optional chapter backfill runs separately from deployment.
+
 ## 0.16.0
 
 - Open Shelf at https://readonshelf.vercel.app/ and sign in with Google.

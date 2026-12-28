@@ -11,6 +11,10 @@ On 28 December 2026 Shelf updated the PDF reader from [Folio 1.0.3, commit d9735
 - `src/features/pdfs/folio/` contains the adapted JavaScript book geometry, materials, lighting and page-turn code. Shelf connects it to private PDF rendering, reading progress and the live room.
 - `public/folio/assets/` contains upstream binding, paper, page edge, desk and lighting textures.
 
+## Chapter suggestions
+
+Shelf can look up tables of contents using book metadata from Open Library, Harvard Library, the Library of Congress and Crossref. The chapter editor shows the source of each suggestion. PDF outlines are read in the browser.
+
 ## Library and media
 
 - Shelf's Blender source and character work live in `art/library/` and `art/reader/`. The web exporter produces the Winter Garden room in `public/library/`. The [asset ledger](art/library/assets/sources.csv) records generated illustrations, textures and edits.
