@@ -376,3 +376,16 @@ func TestSuggestChaptersPriorityAndSources(t *testing.T) {
 		}
 	})
 }
+
+func TestChapterSuggestCacheDistinguishesLibraryOfCongressEditions(t *testing.T) {
+	q := ChapterQuery{Title: "Field guide", LCCNs: []string{"2024123456"}}
+	first := chapterSuggestCacheKey(q)
+	q.LCCNs = []string{"2024-123456", "2024123456"}
+	if chapterSuggestCacheKey(q) != first {
+		t.Fatal("equivalent identifiers should use the same cache entry")
+	}
+	q.LCCNs = []string{"2025123456"}
+	if chapterSuggestCacheKey(q) == first {
+		t.Fatal("different editions shared the same cache entry")
+	}
+}

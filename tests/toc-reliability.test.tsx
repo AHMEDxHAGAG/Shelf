@@ -83,6 +83,17 @@ describe("PDF outline single-root unwrapping", () => {
     ]);
   });
 
+  it("includes skipped subheadings in parent ranges without changing the full outline", () => {
+    const entries = [
+      { id: "a", title: "Part I", startPage: 1, endPage: 2, depth: 0 },
+      { id: "b", title: "A", startPage: 3, endPage: 12, depth: 1 },
+      { id: "c", title: "Part II", startPage: 13, endPage: 14, depth: 0 },
+      { id: "d", title: "B", startPage: 15, endPage: 20, depth: 1 },
+    ];
+    expect(selectTopLevelOutlineEntries(entries).map(e => e.endPage)).toEqual([12, 20]);
+    expect(entries.map(e => e.endPage)).toEqual([2, 12, 14, 20]);
+  });
+
   it("keeps depth-0 entries when multiple root chapters exist", () => {
     const entries: PdfOutlineEntry[] = [
       { id: "o-0", title: "Part I", startPage: 1, endPage: 50, depth: 0 },

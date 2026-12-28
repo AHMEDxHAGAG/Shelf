@@ -149,9 +149,9 @@ export async function extractPdfOutline(
   const visited = new Set<RawOutlineNode>();
   while (stack.length && flat.length < 1000 && visited.size < 5000) {
     const { node, depth } = stack.pop()!;
-    if (visited.has(node)) continue;
+    if (!node || typeof node !== "object" || visited.has(node)) continue;
     visited.add(node);
-    const title = (node.title ?? "").replace(/\s+/g, " ").trim();
+    const title = (typeof node.title === "string" ? node.title : "").replace(/\s+/g, " ").trim();
     if (title) flat.push({ title, dest: node.dest, depth });
     if (Array.isArray(node.items)) {
       const capacity = Math.max(0, 5000 - visited.size - stack.length);
@@ -207,19 +207,31 @@ export async function extractPdfOutline(
  * children at depth 1 are the actual chapters) so top-level extraction does not
  * collapse the entire book into one item.
  */
-export function selectTopLevelOutlineEntries<T extends { depth: number }>(
-  entries: readonly T[],
-): T[] {
+export function selectTopLevelOutlineEntries(
+  entries: readonly PdfOutlineEntry[],
+): PdfOutlineEntry[] {
   if (entries.length === 0) return [];
   const minDepth = Math.min(...entries.map((entry) => entry.depth));
   const atMin = entries.filter((entry) => entry.depth === minDepth);
-  if (atMin.length === 1) {
-    const children = entries.filter((entry) => entry.depth === minDepth + 1);
-    if (children.length >= 2) {
-      return children;
+  const children = entries.filter((entry) => entry.depth === minDepth + 1);
+  const depth = atMin.length === 1 && children.length >= 2 ? minDepth + 1 : minDepth;
+  // Once subheadings are omitted, their pages belong to the retained parent.
+  // Keep full-outline navigation and all-entry imports unchanged.
+  const top: PdfOutlineEntry[] = [];
+  let parent: PdfOutlineEntry | undefined;
+  for (const entry of entries) {
+    if (entry.depth === depth) {
+      parent = { ...entry };
+      top.push(parent);
+    } else if (parent && entry.depth > parent.depth) {
+      parent.endPage = Math.max(parent.endPage, entry.endPage);
     }
   }
-  return atMin;
+  return top.map((entry, i) => {
+    const next = top[i + 1];
+    if (next && next.startPage > entry.startPage) entry.endPage = next.startPage - 1;
+    return entry;
+  });
 }
 
 /**

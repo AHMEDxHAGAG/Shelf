@@ -69,15 +69,23 @@ export async function validatePdfFile(file: File): Promise<ValidatedPdfFile> {
   };
 }
 
+// Cache only counts, never file bytes or PDF.js handles. A form submission
+// can then reuse the inspection performed for its outline preview.
+const pageCounts = new WeakMap<File, number>();
+
 export async function inspectPdfLocalSummary(
   file: File,
   signal?: AbortSignal,
+  includeOutline = true,
 ): Promise<{ pageCount: number; outline: PdfOutlineEntry[] } | null> {
-  if (signal?.aborted) return null;
+  if (signal?.aborted || file.size < 5 || file.size > MAX_PDF_BYTES) return null;
   let task: { promise: Promise<import("pdfjs-dist").PDFDocumentProxy>; destroy: () => Promise<void> } | null = null;
-  const onAbort = () => {
-    if (task) void task.destroy();
+  let destruction: Promise<void> | undefined;
+  const destroy = () => {
+    if (task) destruction ??= task.destroy().catch(() => {});
+    return destruction;
   };
+  const onAbort = () => { void destroy(); };
   signal?.addEventListener("abort", onAbort, { once: true });
   try {
     const { pdfjsLib } = await import("./pdfRuntime");
@@ -90,6 +98,8 @@ export async function inspectPdfLocalSummary(
     });
     const doc = await task.promise;
     if (signal?.aborted || doc.numPages < 1) return null;
+    pageCounts.set(file, doc.numPages);
+    if (!includeOutline) return { pageCount: doc.numPages, outline: [] };
     let outline: PdfOutlineEntry[] = [];
     try {
       outline = await extractPdfOutline(doc, signal);
@@ -102,9 +112,7 @@ export async function inspectPdfLocalSummary(
     return null;
   } finally {
     signal?.removeEventListener("abort", onAbort);
-    if (task) {
-      await task.destroy().catch(() => {});
-    }
+    await destroy();
   }
 }
 
@@ -112,7 +120,10 @@ export async function inspectPdfPageCount(
   file: File,
   signal?: AbortSignal,
 ): Promise<number | null> {
-  const summary = await inspectPdfLocalSummary(file, signal);
+  if (signal?.aborted) return null;
+  const known = pageCounts.get(file);
+  if (known !== undefined) return known;
+  const summary = await inspectPdfLocalSummary(file, signal, false);
   return summary ? summary.pageCount : null;
 }
 

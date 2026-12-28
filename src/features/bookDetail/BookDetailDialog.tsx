@@ -713,12 +713,14 @@ function AddEditionModal({
           rows={rows}
           tocSource={tocSource}
           maxPage={pages.trim() && Number.isInteger(Number(pages.trim())) ? Number(pages.trim()) : null}
+          lookupKey={JSON.stringify([spaceId, bookId, bookTitle, bookAuthor, olWorkId, isbn13, olEditionId])}
           onFetchChapters={
             bookTitle?.trim()
-              ? async () => {
+              ? async (signal) => {
                   const parsedIsbn = parseOptionalIsbn13(isbn13);
                   const validIsbn = parsedIsbn.ok ? parsedIsbn.value : null;
                   const { data } = await api.GET("/spaces/{spaceId}/chapters/suggest", {
+                    signal,
                     params: {
                       path: { spaceId },
                       query: {
