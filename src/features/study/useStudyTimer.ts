@@ -4,10 +4,11 @@ import { computeLiveElapsedSeconds, type StudySession } from "./format";
 
 export interface UseStudyTimerOptions {
   enabled?: boolean;
+  includeHistory?: boolean;
   spaceId?: string;
 }
 
-export function useStudyTimer({ enabled = true, spaceId }: UseStudyTimerOptions = {}) {
+export function useStudyTimer({ enabled = true, includeHistory = true, spaceId }: UseStudyTimerOptions = {}) {
   const [session, setSession] = useState<StudySession | null>(null);
   const [shareStudyTime, setShareStudyTime] = useState(false);
   const [history, setHistory] = useState<StudySession[]>([]);
@@ -23,14 +24,14 @@ export function useStudyTimer({ enabled = true, spaceId }: UseStudyTimerOptions 
     try {
       const [activeRes, historyRes] = await Promise.all([
         api.GET("/study/active"),
-        api.GET("/study/sessions", { params: { query: { limit: 100 } } }),
+        includeHistory ? api.GET("/study/sessions", { params: { query: { limit: 100 } } }) : null,
       ]);
       if (activeRes.data) {
         setSession(activeRes.data.session);
         setShareStudyTime(activeRes.data.share_study_time);
         setNowMs(Date.now());
       }
-      if (historyRes.data) {
+      if (historyRes?.data) {
         setHistory(historyRes.data.sessions);
       }
     } catch (err) {
@@ -38,7 +39,7 @@ export function useStudyTimer({ enabled = true, spaceId }: UseStudyTimerOptions 
     } finally {
       setLoading(false);
     }
-  }, [enabled]);
+  }, [enabled, includeHistory]);
 
   useEffect(() => {
     void refresh();

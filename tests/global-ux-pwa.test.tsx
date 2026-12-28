@@ -311,6 +311,17 @@ describe("URL panel state and browser Back", () => {
     expect(buildSpaceHref("s1", "b1", "invites")).toBe("/spaces/s1?book=b1");
   });
 
+  it("opens nested book links directly and honors Back to the picker", () => {
+    window.history.replaceState(null, "", "/spaces/room-1/books/b_2/?book=ignored&panel=add");
+    const { result } = renderHook(() => useShelfRoute());
+    expect(result.current.route).toMatchObject({ notFound: false, spaceId: "room-1", bookId: "b_2", panel: null });
+    act(() => {
+      window.history.replaceState(null, "", "/");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(result.current.route).toMatchObject({ spaceId: null, bookId: null, panel: null });
+  });
+
   it("navigates to panels via query params and clears panel on popstate", () => {
     window.history.replaceState(null, "", "/spaces/s1");
     const { result } = renderHook(() => useShelfRoute());
