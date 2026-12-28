@@ -170,6 +170,7 @@ export function BookSearchPanel({
               provider: hit.provider,
               providerId: hit.provider_id,
             },
+            ...(hit.isbn13 ? { query: { isbn13: hit.isbn13 } } : {}),
           },
           signal: controller.signal,
         });

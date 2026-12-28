@@ -209,7 +209,7 @@ func TestProviderSearchPrefillAndDisabledGoogle(t *testing.T) {
 	defer ol.Close()
 	client := New(database, Config{OpenLibraryContact: "books@example.test"})
 	client.olURL, client.googleURL = ol.URL, google.URL
-	client.audibleURL, client.audnexURL = "", ""
+	client.harvardURL, client.locURL, client.locTocURL, client.crossrefURL = "", "", "", ""
 
 	page, next, err := client.search(t.Context(), "A book", "", "", 0)
 	if err != nil || next != 1 || len(page.Items) != 1 || page.Items[0].ProviderID != "OL1W" {
@@ -223,7 +223,7 @@ func TestProviderSearchPrefillAndDisabledGoogle(t *testing.T) {
 	if err != nil || len(page.Items) != 1 || *page.Items[0].ISBN13 != "9780306406157" || *page.Items[0].CoverRef != "10" {
 		t.Fatalf("ISBN search = %+v, err=%v", page, err)
 	}
-	prefill, err := client.olPrefill(t.Context(), "OL1W", "OL3M")
+	prefill, err := client.olPrefill(t.Context(), "OL1W", "OL3M", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,8 +299,8 @@ func TestProviderSearchPrefillAndDisabledGoogle(t *testing.T) {
 	// Use a separate instance, like a subsequent Vercel invocation.
 	staleClient := New(database, Config{OpenLibraryContact: "books@example.test"})
 	staleClient.olURL = outage.URL
-	staleClient.audibleURL, staleClient.audnexURL = "", ""
-	prefill, err = staleClient.olPrefill(t.Context(), "OL1W", "OL3M")
+	staleClient.harvardURL, staleClient.locURL, staleClient.locTocURL, staleClient.crossrefURL = "", "", "", ""
+	prefill, err = staleClient.olPrefill(t.Context(), "OL1W", "OL3M", "")
 	if err != nil || !strings.Contains(strings.Join(prefill.Warnings, " "), "cached result") {
 		t.Fatalf("stale prefill warnings = %v, err=%v", prefill.Warnings, err)
 	}
@@ -308,7 +308,7 @@ func TestProviderSearchPrefillAndDisabledGoogle(t *testing.T) {
 	if err != nil || len(page.Items) != 0 || googleCalls.Load() != 0 {
 		t.Fatalf("disabled Google fallback: page=%+v, requests=%d, err=%v", page, googleCalls.Load(), err)
 	}
-	if _, err := client.googlePrefill(t.Context(), "abcd"); !errors.Is(err, errNotFound) || googleCalls.Load() != 0 {
+	if _, err := client.googlePrefill(t.Context(), "abcd", ""); !errors.Is(err, errNotFound) || googleCalls.Load() != 0 {
 		t.Fatalf("disabled Google prefill: requests=%d, err=%v", googleCalls.Load(), err)
 	}
 }
@@ -376,7 +376,7 @@ func TestGoogleFallbackAndCoverCache(t *testing.T) {
 	defer google.Close()
 	client := New(database, Config{OpenLibraryContact: "library@example.test", GoogleBooksAPIKey: "test-key"})
 	client.olURL, client.googleURL = ol.URL, google.URL
-	client.audibleURL, client.audnexURL = "", ""
+	client.harvardURL, client.locURL, client.locTocURL, client.crossrefURL = "", "", "", ""
 	if page, _, err := client.search(t.Context(), "complete", "", "", 0); err != nil || len(page.Items) != 1 ||
 		page.Items[0].Provider != openLibrary || googleCalls.Load() != 0 {
 		t.Fatalf("complete OL search = %+v, err=%v, Google calls=%d", page, err, googleCalls.Load())
@@ -389,11 +389,11 @@ func TestGoogleFallbackAndCoverCache(t *testing.T) {
 	if err != nil || link != "https://books.google.com/books/content?id=volume_A" {
 		t.Fatalf("cached thumbnail = %q, err=%v", link, err)
 	}
-	prefill, err := client.googlePrefill(t.Context(), "volume_A")
+	prefill, err := client.googlePrefill(t.Context(), "volume_A", "")
 	if err != nil || prefill.Title != "Fallback book" || len(prefill.Editions) != 0 {
 		t.Fatalf("Google prefill = %+v, err=%v", prefill, err)
 	}
-	prefill, err = client.olPrefill(t.Context(), "OL9W", "")
+	prefill, err = client.olPrefill(t.Context(), "OL9W", "", "")
 	if err != nil || prefill.Provider != googleBooks || prefill.ProviderID != "volume_A" || prefill.CoverRef == nil ||
 		*prefill.CoverRef != "volume_A" || prefill.OLWorkID == nil || *prefill.OLWorkID != "OL9W" ||
 		prefill.Description == nil || *prefill.Description != "Open Library description" ||
@@ -589,9 +589,9 @@ func TestOpenLibraryPrefillResolvesISBNFallbacks(t *testing.T) {
 
 	client := New(database, Config{OpenLibraryContact: "books@example.test"})
 	client.olURL = ol.URL
-	client.audibleURL, client.audnexURL = "", ""
+	client.harvardURL, client.locURL, client.locTocURL, client.crossrefURL = "", "", "", ""
 
-	prefill, err := client.olPrefill(t.Context(), "OL100W", "")
+	prefill, err := client.olPrefill(t.Context(), "OL100W", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -599,7 +599,7 @@ func TestOpenLibraryPrefillResolvesISBNFallbacks(t *testing.T) {
 		t.Fatalf("secondary edition ISBN fallback = %v, want 9780441172719", prefill.ISBN13)
 	}
 
-	prefill2, err := client.olPrefill(t.Context(), "OL200W", "")
+	prefill2, err := client.olPrefill(t.Context(), "OL200W", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -715,7 +715,7 @@ func TestSearchSupportsNonEnglishAndOptionalLang(t *testing.T) {
 
 	client := New(database, Config{GoogleBooksAPIKey: "test-key"})
 	client.olURL, client.googleURL = ol.URL, google.URL
-	client.audibleURL, client.audnexURL = "", ""
+	client.harvardURL, client.locURL, client.locTocURL, client.crossrefURL = "", "", "", ""
 
 	// Unrestricted default sends no lang/langRestrict.
 	page, _, err := client.search(t.Context(), "ألف ليلة", "", "", 0)
@@ -807,17 +807,17 @@ func TestOpenLibraryPrefillParallelRequestsAndCancellation(t *testing.T) {
 
 	client := New(database, Config{})
 	client.olURL = ol.URL
-	client.audibleURL, client.audnexURL = "", ""
+	client.harvardURL, client.locURL, client.locTocURL, client.crossrefURL = "", "", "", ""
 	// Bypass provider_gate spacing in this test by checking parallel work/search/editions/requested execution
 	// with a cancelled context first.
 	cancelledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := client.olPrefill(cancelledCtx, "OL50W", "OL51M"); !errors.Is(err, context.Canceled) {
+	if _, err := client.olPrefill(cancelledCtx, "OL50W", "OL51M", ""); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled olPrefill err = %v, want context.Canceled", err)
 	}
 
 	// Now warm all 4 cache rows in DB and call olPrefill to confirm it succeeds cleanly.
-	prefill, err := client.olPrefill(t.Context(), "OL50W", "OL51M")
+	prefill, err := client.olPrefill(t.Context(), "OL50W", "OL51M", "")
 	if err != nil || prefill.Title != "Parallel Book" || len(prefill.Editions) != 1 {
 		t.Fatalf("olPrefill = %+v, err=%v", prefill, err)
 	}

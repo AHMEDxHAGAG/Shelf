@@ -135,6 +135,20 @@ func (c *Client) HandlePrefill(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.Invalid("edition_id"))
 		return
 	}
+	reqISBN := ""
+	if params.Has("isbn13") {
+		if len(params["isbn13"]) != 1 {
+			httpx.WriteError(w, r, httpx.Invalid("isbn13"))
+			return
+		}
+		if raw := strings.TrimSpace(params.Get("isbn13")); raw != "" {
+			reqISBN = isbn13(raw)
+			if reqISBN == "" {
+				httpx.WriteError(w, r, httpx.Invalid("isbn13"))
+				return
+			}
+		}
+	}
 	var prefill Prefill
 	switch provider {
 	case openLibrary:
@@ -142,13 +156,13 @@ func (c *Client) HandlePrefill(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, r, httpx.Invalid("providerId"))
 			return
 		}
-		prefill, err = c.olPrefill(ctx, id, edition)
+		prefill, err = c.olPrefill(ctx, id, edition, reqISBN)
 	case googleBooks:
 		if !googleIDPattern.MatchString(id) {
 			httpx.WriteError(w, r, httpx.Invalid("providerId"))
 			return
 		}
-		prefill, err = c.googlePrefill(ctx, id)
+		prefill, err = c.googlePrefill(ctx, id, reqISBN)
 	default:
 		httpx.WriteError(w, r, httpx.Invalid("provider"))
 		return
@@ -197,7 +211,43 @@ func (c *Client) HandleSuggestChapters(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	suggestion := c.suggestChapters(ctx, strings.TrimSpace(title), strings.TrimSpace(author), workID)
+	editionID := ""
+	if params.Has("ol_edition_id") {
+		rawEd := strings.TrimSpace(params.Get("ol_edition_id"))
+		if len(params["ol_edition_id"]) != 1 {
+			httpx.WriteError(w, r, httpx.Invalid("ol_edition_id"))
+			return
+		}
+		if rawEd != "" {
+			editionID = olID(rawEd, "/books/", editionIDPattern)
+			if editionID == "" {
+				httpx.WriteError(w, r, httpx.Invalid("ol_edition_id"))
+				return
+			}
+		}
+	}
+	reqISBN := ""
+	if params.Has("isbn13") {
+		rawISBN := strings.TrimSpace(params.Get("isbn13"))
+		if len(params["isbn13"]) != 1 {
+			httpx.WriteError(w, r, httpx.Invalid("isbn13"))
+			return
+		}
+		if rawISBN != "" {
+			reqISBN = isbn13(rawISBN)
+			if reqISBN == "" {
+				httpx.WriteError(w, r, httpx.Invalid("isbn13"))
+				return
+			}
+		}
+	}
+	suggestion := c.SuggestChapters(ctx, ChapterQuery{
+		Title:       strings.TrimSpace(title),
+		Author:      strings.TrimSpace(author),
+		ISBN13:      reqISBN,
+		OLWorkID:    workID,
+		OLEditionID: editionID,
+	})
 	httpx.JSON(w, http.StatusOK, suggestion)
 }
 

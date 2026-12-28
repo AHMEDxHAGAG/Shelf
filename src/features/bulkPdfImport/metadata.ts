@@ -1,5 +1,5 @@
 import { parseOptionalIsbn13 } from "@/features/bookForm/isbn";
-import type { PdfOutlineEntry } from "@/features/pdfs/searchAndOutline";
+import { selectTopLevelOutlineEntries, type PdfOutlineEntry } from "@/features/pdfs/searchAndOutline";
 import type {
   AuthorSource,
   BulkChapterDraft,
@@ -451,7 +451,7 @@ export function normalizeOutlineChapters(
   const maxPage = pageCount && pageCount > 0 ? pageCount : MAX_PAGES;
   const filtered = includeSubheadings
     ? entries
-    : entries.filter((entry) => entry.depth === 0);
+    : selectTopLevelOutlineEntries(entries);
   return filtered.slice(0, MAX_CHAPTERS).map((entry) => {
     const startPage = Math.max(1, Math.min(maxPage, Math.round(entry.startPage)));
     const endPage = Math.max(startPage, Math.min(maxPage, Math.round(entry.endPage)));

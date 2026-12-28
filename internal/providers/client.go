@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -22,11 +23,16 @@ import (
 const (
 	openLibrary   = "ol"
 	googleBooks   = "google"
+	harvardSource = "harvard"
+	locSource     = "loc"
+	crossrefSource = "crossref"
 	searchTTL     = 6 * time.Hour
 	detailTTL     = 7 * 24 * time.Hour
 	missTTL       = time.Hour
 	staleTTL      = 7 * 24 * time.Hour
 	maxJSON       = 4 << 20
+	maxXML        = 2 << 20
+	maxHTML       = 512 << 10
 	maxRetryAfter = 5 * time.Minute
 	maxOLHops     = 3
 )
@@ -37,16 +43,20 @@ type Config struct {
 }
 
 type Client struct {
-	database   *db.DB
-	olURL      string
-	googleURL  string
-	audibleURL string
-	audnexURL  string
-	userAgent  string
-	googleKey  string
-	http       *http.Client
-	flights    singleflight.Group
-	nextPrune  atomic.Int64
+	database      *db.DB
+	olURL         string
+	googleURL     string
+	harvardURL    string
+	locURL        string
+	locTocURL     string
+	crossrefURL   string
+	userAgent     string
+	googleKey     string
+	http          *http.Client
+	flights       singleflight.Group
+	nextPrune     atomic.Int64
+	localGateMu   sync.Mutex
+	localGateNext map[string]time.Time
 }
 
 func buildUserAgent(contact string) string {
@@ -57,6 +67,10 @@ func buildUserAgent(contact string) string {
 	return "Shelf/1.0 (" + contact + ")"
 }
 
+func sameOrigin(a, b *url.URL) bool {
+	return a != nil && b != nil && a.Scheme == b.Scheme && strings.EqualFold(a.Host, b.Host)
+}
+
 func (c *Client) checkRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) == 0 || len(via) > maxOLHops {
 		return http.ErrUseLastResponse
@@ -64,15 +78,28 @@ func (c *Client) checkRedirect(req *http.Request, via []*http.Request) error {
 	if req.URL.User != nil || req.URL.Opaque != "" {
 		return http.ErrUseLastResponse
 	}
-	olBase, err := url.Parse(c.olURL)
-	if err != nil {
-		return http.ErrUseLastResponse
-	}
 	orig := via[0].URL
-	if orig.Scheme != olBase.Scheme || !strings.EqualFold(orig.Host, olBase.Host) {
-		return http.ErrUseLastResponse
+	allowed := false
+	for _, rawBase := range []string{c.olURL, c.locURL, c.locTocURL} {
+		if rawBase == "" {
+			continue
+		}
+		base, err := url.Parse(rawBase)
+		if err != nil {
+			continue
+		}
+		if sameOrigin(orig, base) && sameOrigin(req.URL, base) {
+			allowed = true
+			break
+		}
 	}
-	if req.URL.Scheme != olBase.Scheme || !strings.EqualFold(req.URL.Host, olBase.Host) {
+	// Allow LoC catdir redirects strictly between www.loc.gov and catdir.loc.gov over HTTPS on /catdir/toc/.
+	if !allowed && orig.Scheme == "https" && req.URL.Scheme == "https" &&
+		isLoCTocHost(orig.Host) && isLoCTocHost(req.URL.Host) &&
+		strings.HasPrefix(req.URL.Path, "/catdir/toc/") {
+		allowed = true
+	}
+	if !allowed {
 		return http.ErrUseLastResponse
 	}
 	req.Header.Del("Authorization")
@@ -83,13 +110,15 @@ func (c *Client) checkRedirect(req *http.Request, via []*http.Request) error {
 
 func New(database *db.DB, config Config) *Client {
 	c := &Client{
-		database:   database,
-		olURL:      "https://openlibrary.org",
-		googleURL:  "https://www.googleapis.com",
-		audibleURL: defaultAudibleURL,
-		audnexURL:  defaultAudnexURL,
-		userAgent:  buildUserAgent(config.OpenLibraryContact),
-		googleKey:  strings.TrimSpace(config.GoogleBooksAPIKey),
+		database:    database,
+		olURL:       "https://openlibrary.org",
+		googleURL:   "https://www.googleapis.com",
+		harvardURL:  defaultHarvardURL,
+		locURL:      defaultLoCURL,
+		locTocURL:   defaultLoCTocURL,
+		crossrefURL: defaultCrossrefURL,
+		userAgent:   buildUserAgent(config.OpenLibraryContact),
+		googleKey:   strings.TrimSpace(config.GoogleBooksAPIKey),
 		http: &http.Client{
 			Timeout: 8 * time.Second,
 		},
@@ -161,18 +190,21 @@ var errNotFound = errors.New("book provider record not found")
 
 func (c *Client) load(ctx context.Context, provider, key, path string, params url.Values, ttl time.Duration, valid func([]byte) bool) (cachedResponse, error) {
 	var cached cachedResponse
-	err := c.database.QueryRow(ctx, `SELECT status, payload, expires_at <= now()
-		FROM shelf.provider_cache WHERE provider = $1 AND cache_key = $2
-		  AND (expires_at > now() OR (status = 200 AND expires_at > now() - $3::interval))`,
-		provider, key, staleTTL).Scan(&cached.status, &cached.body, &cached.stale)
-	if err == nil && !cached.stale {
-		return cached, nil
-	}
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return cachedResponse{}, err
+	if c.database != nil {
+		err := c.database.QueryRow(ctx, `SELECT status, payload, expires_at <= now()
+			FROM shelf.provider_cache WHERE provider = $1 AND cache_key = $2
+			  AND (expires_at > now() OR (status = 200 AND expires_at > now() - $3::interval))`,
+			provider, key, staleTTL).Scan(&cached.status, &cached.body, &cached.stale)
+		if err == nil && !cached.stale {
+			return cached, nil
+		}
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return cachedResponse{}, err
+		}
 	}
 
 	var response cachedResponse
+	var err error
 	for attempt := 0; ; attempt++ {
 		response, err = c.fetch(ctx, provider, path, params)
 		if err == nil && response.status == http.StatusOK && !valid(response.body) {
@@ -200,14 +232,16 @@ func (c *Client) load(ctx context.Context, provider, key, path string, params ur
 	if response.status == http.StatusNotFound {
 		ttl = missTTL
 	}
-	if _, err := c.database.Exec(ctx, `INSERT INTO shelf.provider_cache (provider, cache_key, status, payload, fetched_at, expires_at)
-		VALUES ($1,$2,$3,$4,now(),now()+$5::interval)
-		ON CONFLICT (provider, cache_key) DO UPDATE
-		SET status=EXCLUDED.status, payload=EXCLUDED.payload, fetched_at=EXCLUDED.fetched_at, expires_at=EXCLUDED.expires_at`,
-		provider, key, response.status, response.body, ttl); err == nil {
-		c.prune(ctx)
-	} else {
-		slog.WarnContext(ctx, "failed to write provider cache", "provider", provider, "err", err)
+	if c.database != nil {
+		if _, err := c.database.Exec(ctx, `INSERT INTO shelf.provider_cache (provider, cache_key, status, payload, fetched_at, expires_at)
+			VALUES ($1,$2,$3,$4,now(),now()+$5::interval)
+			ON CONFLICT (provider, cache_key) DO UPDATE
+			SET status=EXCLUDED.status, payload=EXCLUDED.payload, fetched_at=EXCLUDED.fetched_at, expires_at=EXCLUDED.expires_at`,
+			provider, key, response.status, response.body, ttl); err == nil {
+			c.prune(ctx)
+		} else {
+			slog.WarnContext(ctx, "failed to write provider cache", "provider", provider, "err", err)
+		}
 	}
 	return response, nil
 }
@@ -268,7 +302,7 @@ func (c *Client) fetch(ctx context.Context, provider, path string, params url.Va
 		if res.StatusCode == http.StatusTooManyRequests && retry == 0 {
 			retry = time.Second
 		}
-		if provider == openLibrary && retry > 0 {
+		if provider == openLibrary && retry > 0 && c.database != nil {
 			if err := c.pauseOpenLibrary(ctx, retry); err != nil {
 				return cachedResponse{}, err
 			}

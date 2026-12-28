@@ -10,6 +10,7 @@ import {
   Upload,
 } from "lucide-react";
 import { ApiError, api } from "@/api/client";
+import { PostImportTocFill, type ImportedBookTarget } from "@/features/chapters";
 import { Button, Dialog, ErrorBanner, LoadingState, useToast } from "@/ui";
 import { handleTabKeys } from "@/ui/tabKeys";
 import {
@@ -504,6 +505,26 @@ export function CatalogTransferDialog({
                   {commitResponse.failed} failed
                 </p>
               </div>
+
+              <PostImportTocFill
+                spaceId={spaceId}
+                books={commitResponse.results
+                  .filter((row): row is ImportRowResult & { book_id: string } =>
+                    row.outcome === "added" && Boolean(row.book_id),
+                  )
+                  .map((row): ImportedBookTarget => {
+                    const source = batchBooks[row.index];
+                    return {
+                      bookId: row.book_id,
+                      title: row.title,
+                      author: row.author,
+                      isbn13: source?.isbn13 ?? null,
+                      olWorkId: source?.ol_work_id ?? null,
+                      olEditionId: source?.ol_edition_id ?? null,
+                    };
+                  })}
+                onCompleted={onImported}
+              />
 
               <ImportResultsTable results={commitResponse.results} books={batchBooks} />
 
