@@ -37,9 +37,10 @@
           view.setAnnotations({ [spot.page]: [{ ...stroke, note: "Reading" }] });
           return true;
         }
-        if (stroke?.tool !== "pencil") return false;
-        result.notePage = spot.page;
-        return true;
+        return false;
+      },
+      onCommitStroke: (page, stroke) => {
+        if (stroke.tool === "pencil" && !stroke.note && stroke.points.length === 2) result.dotPage = page;
       },
       container: document.querySelector("#reader"), bookId: "detail", bookTitle: "Test",
       pageCount: 1, initialPage: 1, lighting: "daylight", zoom: 1, maxCanvasDim: 2048,

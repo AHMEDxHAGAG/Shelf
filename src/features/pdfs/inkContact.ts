@@ -42,11 +42,9 @@ export function finishDot(stroke: PDFAnnotationStroke) {
   stroke.points.push([x! + (x! > 0.5 ? -0.0001 : 0.0001), y!]);
 }
 
-// Keep a stylus dot (and the dot of a recently written i) as ordinary ink.
-export function inkTap(stroke: PDFAnnotationStroke, pointerType: string, page: number,
-  aspect: number, renderedHeight: number, last?: { page: number; u: number; v: number; at: number }) {
+// Only the highlighter intercepts a tap. Pens always commit ink, including dots.
+export function highlightTap(stroke: PDFAnnotationStroke, aspect: number, renderedHeight: number) {
+  if (stroke.tool !== "highlighter") return false;
   const [u, v] = stroke.points[0]!;
-  if (stroke.tool !== "highlighter" && (pointerType === "pen" ||
-    (last?.page === page && performance.now() - last.at < 1500 && Math.hypot(last.u - u!, last.v - v!) < 0.12))) return false;
   return stroke.points.every(([x, y]) => Math.hypot((x! - u!) * aspect, y! - v!) * renderedHeight < 5);
 }

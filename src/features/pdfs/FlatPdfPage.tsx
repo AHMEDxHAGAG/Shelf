@@ -3,7 +3,7 @@ import { useFlatNavigation } from "./useFlatNavigation";
 import type { FolioPaperMood } from "./FolioBookView";
 import type { MarkHandlers } from "./PageMarks";
 import { cachedHighlightRange } from "./textHighlights";
-import { finishDot, inkContact, inkTap } from "./inkContact";
+import { finishDot, inkContact, highlightTap } from "./inkContact";
 import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { PDFAnnotationStroke } from "./api";
@@ -39,7 +39,6 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
   const host = useRef<HTMLDivElement>(null);
   const paper = useRef<HTMLDivElement>(null);
   const ink = useRef<HTMLCanvasElement>(null);
-  const lastInk = useRef<{ page: number; u: number; v: number; at: number } | undefined>(undefined);
   const gesture = useRef<Gesture | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [failed, setFailed] = useState(false);
@@ -58,7 +57,11 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
 
   const sizeSheet = useFlatNavigation(host, paper, {
     zoom, direction, onZoom, onStep, reading: tool === "read",
-    onTap: (u, v, aspect) => !!onInkTap?.({ page, u, v }, aspect),
+    onTap: (u, v, aspect) => {
+      const rect = ink.current!.getBoundingClientRect();
+      return !!onInkTap?.({ page, u, v }, aspect, undefined,
+        { x: rect.left + u * rect.width, y: rect.top + v * rect.height, height: rect.height });
+    },
     cancelInk() {
       const active = gesture.current;
       if (!active) return;
@@ -278,7 +281,7 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
       const end = point(e.clientX, e.clientY);
       if (end.u >= 0 && end.u <= 1 && end.v >= 0 && end.v <= 1) {
         finishLabelGesture({ onInkTap, onMoveLabel }, point(x, y), end, rect.width / rect.height,
-          Math.hypot(x - e.clientX, y - e.clientY));
+          Math.hypot(x - e.clientX, y - e.clientY), { x, y, height: rect.height });
       }
       return;
     }
@@ -288,14 +291,13 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
         const rect = e.currentTarget.getBoundingClientRect();
         const aspect = rect.width / rect.height;
         const [u, v] = stroke.points[0]!;
-        const tapped = inkTap(stroke, e.pointerType, page, aspect, rect.height, lastInk.current);
+        const tapped = highlightTap(stroke, aspect, rect.height);
         if (!(tapped && onInkTap?.({ page, u: u!, v: v! }, aspect, stroke))) {
           const lines = snapped(stroke);
           if (lines) onHighlight?.(lines);
           else {
             finishDot(stroke);
             onCommitStroke(page, { ...stroke, points: boundStrokePoints(stroke.points) });
-            if (stroke.tool !== "highlighter") lastInk.current = { page, u: u!, v: v!, at: performance.now() };
           }
         }
       }

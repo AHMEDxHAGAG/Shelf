@@ -694,8 +694,7 @@ describe("PrivatePdfReaderModal", () => {
     expect(screen.queryByLabelText("Label text")).toBeNull();
     fireEvent.pointerDown(ink, contact);
     fireEvent.pointerUp(ink, contact);
-    // Touch browsers can retarget the opening click to the newly mounted dialog.
-    fireEvent.click(screen.getByLabelText("Text label"));
+    expect(screen.getByLabelText("Label text").closest("dialog")).toBeNull();
     expect(screen.getByText("Save label")).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "Chapter 8\nتم" } });
     for (const name of ["Text Forest", "Mono", "L", "Align center"]) {
@@ -710,7 +709,7 @@ describe("PrivatePdfReaderModal", () => {
     fireEvent.pointerDown(ink, end);
     fireEvent.pointerUp(ink, end);
     expect(screen.getByLabelText("Label text")).toHaveValue("Chapter 8\nتم");
-    fireEvent.click(screen.getByText("Remove"));
+    fireEvent.click(screen.getByLabelText("Remove"));
     fireEvent.click(screen.getByLabelText("Undo annotation"));
     fireEvent.click(screen.getByLabelText("Close reader"));
     await waitFor(() => expect(apiMock.putAnnotations).toHaveBeenCalled());
@@ -720,36 +719,46 @@ describe("PrivatePdfReaderModal", () => {
     ]);
   });
 
-  it("types, edits and undoes a note as a single mark, then saves it on close", async () => {
+  it("makes pen and pencil dots and reserves handwriting for the inline text tool", async () => {
     localStorage.setItem("shelf.pdf.view", "2d");
     renderDesk();
     const ink = await screen.findByLabelText("PDF page 1");
     vi.spyOn(ink, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 400));
     await waitFor(() => expect(screen.getByLabelText("Pen tool")).toBeEnabled());
-    fireEvent.click(screen.getByLabelText("Pen tool"));
-    const tap = () => {
-      const contact = { pointerId: 1, pointerType: "mouse", button: 0, clientX: 45, clientY: 55 };
+    const tap = (pointerType: string) => {
+      const contact = { pointerId: 1, pointerType, button: 0, clientX: 45, clientY: 55 };
       fireEvent.pointerDown(ink, contact);
       fireEvent.pointerUp(ink, contact);
     };
-    tap();
-    const field = screen.getByLabelText("Note text");
-    expect(screen.getByText("Save note")).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("Pen tool"));
+    tap("mouse");
+    fireEvent.click(screen.getByLabelText("Pencil tool"));
+    tap("touch");
+    expect(screen.queryByRole("textbox", { name: /Note text|Label text/ })).toBeNull();
+    fireEvent.click(screen.getByLabelText("Text tool"));
+    tap("mouse");
+    const field = screen.getByLabelText("Label text");
+    expect(field).toHaveFocus();
+    fireEvent.click(screen.getByText("Handwriting"));
     fireEvent.change(field, { target: { value: "Hello α" } });
-    expect(screen.getByLabelText("Undo annotation")).toBeDisabled();
-    fireEvent.click(screen.getByText("Save note"));
-    tap();
-    expect(screen.getByLabelText("Note text")).toHaveValue("Hello α");
-    fireEvent.change(screen.getByLabelText("Note text"), { target: { value: "Edited" } });
-    fireEvent.click(screen.getByText("Save note"));
-    fireEvent.click(screen.getByLabelText("Undo annotation"));
-    fireEvent.click(screen.getByLabelText("Hand tool"));
-    expect(screen.getByLabelText("Pen tool")).toHaveAttribute("aria-pressed", "false");
+    fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+    tap("mouse");
+    expect(screen.getByLabelText("Label text")).toHaveValue("Hello α");
+    fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "Edited" } });
+    fireEvent.keyDown(screen.getByLabelText("Label text"), { key: "Escape" });
     fireEvent.click(screen.getByLabelText("Close reader"));
-    await waitFor(() => expect(apiMock.putAnnotations).toHaveBeenCalledOnce());
-    expect(apiMock.putAnnotations.mock.calls[0]![3].pages[1]).toEqual([
-      expect.objectContaining({ note: "Hello α", tool: "pen", points: [[0.15, 0.1375], [0.15, 0.1375]] }),
+    await waitFor(() => expect(apiMock.putAnnotations).toHaveBeenCalled());
+    const strokes = apiMock.putAnnotations.mock.calls.at(-1)![3].pages[1];
+    expect(strokes).toEqual([
+      expect.objectContaining({ tool: "pen" }),
+      expect.objectContaining({ tool: "pencil" }),
+      expect.objectContaining({ note: "Hello α", label: { font: "hand", align: "left" } }),
     ]);
+    for (const dot of strokes.slice(0, 2)) {
+      expect(dot.note).toBeUndefined();
+      expect(dot.points).toHaveLength(2);
+      expect(dot.points[0]).not.toEqual(dot.points[1]);
+    }
   });
 
   it("recolors a highlight across a spread and undoes its removal in one step", async () => {

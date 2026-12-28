@@ -2451,7 +2451,7 @@ export interface components {
             /** @description Typeset a pen note using two identical anchor points. Width is the font size as a fraction of the longer page edge (0.015, 0.022, 0.03 or 0.04). Minimum opacity is 0.1. */
             label?: {
                 /** @enum {string} */
-                font: "sans" | "serif" | "mono";
+                font: "sans" | "serif" | "mono" | "hand";
                 /** @enum {string} */
                 align: "left" | "center" | "right";
             };

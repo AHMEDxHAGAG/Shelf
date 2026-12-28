@@ -851,7 +851,7 @@ export default function PrivatePdfReaderModal({
   // Capture Escape and keyboard navigation at window level.
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent) => {
-      if (document.querySelector(".desk-popup[open], dialog[data-page-mark][open]")) return;
+      if (document.querySelector(".desk-popup[open], dialog[data-page-mark][open], [data-inline-label]")) return;
       if (panel === "notes" && event.target instanceof Element && event.target.closest('[aria-label="Private notes"][role="dialog"]')) return;
       if (event.key === "Escape" && event.target instanceof Element &&
           event.target.closest("[data-ink-size]")?.querySelector('[aria-expanded="true"]')) return;
@@ -1717,14 +1717,14 @@ export default function PrivatePdfReaderModal({
           )}
 
           {marks.editor}
-          {tool !== "read" && tool !== "eraser" && !loading && hintVisible && (
+          {!marks.typing && tool !== "read" && tool !== "eraser" && !loading && hintVisible && (
             <div className={`reader-hint pointer-events-none absolute top-3 left-1/2 max-w-[95%] -translate-x-1/2 rounded-full px-3 py-1 text-center text-[11px] ${chrome.hint}`}>
-              {tool === "text" ? "Tap to add or edit text · Drag a label to move" : tool === "highlighter" ? "Drag over text · Tap a highlight to edit" : "Tap to type a note · Drag to write"}
+              {tool === "text" ? "Tap to add or edit text · Drag a label to move" : tool === "highlighter" ? "Drag over text · Tap a highlight to edit" : "Tap for a dot · Drag to draw"}
             </div>
           )}
 
           {/* Shared ink tray */}
-          {!error && !webglUnavailable ? (
+          {!marks.typing && !error && !webglUnavailable ? (
             <div
               role="toolbar"
               aria-label="In-book marking tools"

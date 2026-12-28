@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.0
+
+- Tap with Pen or Pencil to draw a single dot. Drag to draw a line.
+- Select Text or press 8 to type directly on a PDF page. Choose Handwriting or another font from the bottom bar. Tap outside to save or press Escape to cancel.
+- Edit existing handwritten notes with Text or Hand. Original strokes remain intact until you change the note.
+
+Deploy the reader and annotation API together. No database migration is required.
+
 ## 0.14.0
 
 - Resize private notes by dragging the divider or using the arrow keys. Double-click the divider to reset its width. Expand the canvas to fill the reader and restore it without closing your notes.

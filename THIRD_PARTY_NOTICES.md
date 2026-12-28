@@ -108,6 +108,8 @@ The two MIT-licensed sketches credit [the original 3D Book Browsing CodePen by j
 
 ## Whiteboard editor
 
+The PDF label editor also uses the Virgil handwriting font bundled with Excalidraw.
+
 The editor uses [Excalidraw 0.18.1](https://github.com/excalidraw/excalidraw/tree/v0.18.1) and [Radix Primitives](https://github.com/radix-ui/primitives). Their npm archives omit the standalone licenses. The notice generator uses copies of the upstream [Excalidraw license](https://github.com/excalidraw/excalidraw/blob/v0.18.1/LICENSE) and [Radix license](https://github.com/radix-ui/primitives/blob/main/LICENSE) in `scripts/licenses`. See [Dependency licenses](DEPENDENCIES.md) for the texts.
 
 ## Bundled frontend dependencies
