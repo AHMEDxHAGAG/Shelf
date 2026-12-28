@@ -6,6 +6,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { configDefaults, defineConfig } from "vitest/config";
 
 const referenceDirectories = [
+  "folio",
   "beui-bookshelf",
   "vanilla-javascript-and-css-library",
   "3d-book-browsing",

@@ -38,8 +38,17 @@ test("portrait Folio pinch pans without turning, releases context and reopens", 
     assert.equal(result.panning, true);
     assert.deepEqual(result.gestureTurns, []);
     assert.deepEqual(result.turns, [2, 4]);
+    assert.equal(result.reversed, true);
     assert.equal(result.finalSpread, 2);
     assert.equal(result.zoomNavigation, true);
+    assert.deepEqual(result.wheelCrossIn, [1.03]);
+    assert.equal(result.wheelCrossTiny.length, 1);
+    assert.ok(result.wheelCrossTiny[0] > 1.01, JSON.stringify(result.wheelCrossTiny));
+    assert.equal(result.wheelCrossOut.length, 1);
+    assert.ok(result.wheelCrossOut[0] <= 1.01, JSON.stringify(result.wheelCrossOut));
+    assert.deepEqual(result.wheelThrottled, []);
+    assert.deepEqual(result.reversedZoomTurn, { s: 1, panMatches: true });
+    assert.equal(result.zoomedDeskStripMode, "pan");
     assert.equal(result.lost, 1);
     assert.equal(result.cleaned, true);
   } finally { await server.stop(); }
@@ -121,8 +130,22 @@ test("space cards and seated book selection fit phone, tablet and desktop", {tim
       screenshot:"test-results/catalog-desk-"+width+".png",
     })));
     for(const doc of docs) assert.deepEqual(browserResult(doc),{
-      catalogAudit:[],dialogAudit:[],cards:3,fits:true,targets:true,names:true,lazy:true,focus:true,selected:"room1",
+      catalogAudit:[],dialogAudit:[],cards:3,study:true,fits:true,targets:true,names:true,lazy:true,focus:true,selected:"room1",
       search:true,popupFits:true,locked:true,switched:"room0",
     });
   } finally {await server.stop();}
+});
+
+test("login and account settings fit touch screens and restore keyboard focus", { timeout: 120_000 }, async () => {
+  const server = await startVite();
+  try {
+    const views = [[360,800], [390,844], [844,390], [768,1024], [1024,768]];
+    const docs = await renderBrowsers(views.map(([width,height]) => ({
+      url: server.url + "/tests/fixtures/account-mobile.html", width, height,
+      screenshot: "test-results/account-" + width + ".png",
+    })));
+    for (const doc of docs) assert.deepEqual(browserResult(doc), {
+      login: true, loginAudit: [], settings: true, settingsAudit: [], trapped: true,
+    });
+  } finally { await server.stop(); }
 });

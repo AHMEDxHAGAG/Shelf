@@ -156,6 +156,14 @@ function getSafeCallbackURL(callbackURL?: string): string {
     }
     if (rawPath !== url.pathname) return "/";
   }
+  // Keep the callback within the existing server allowlist. The book in
+  // the path takes precedence over any conflicting query parameters.
+  const book = /^\/spaces\/([A-Za-z0-9_-]+)\/books\/([A-Za-z0-9_-]+)\/?$/.exec(url.pathname);
+  if (book) {
+    url.pathname = "/spaces/" + book[1];
+    url.searchParams.set("book", book[2]!);
+    url.searchParams.delete("panel");
+  }
   const path = normalizeCallbackPath(url.pathname);
   if (!path) return "/";
   url.searchParams.delete(VERIFIER_PARAM);

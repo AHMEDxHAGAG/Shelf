@@ -329,6 +329,12 @@ describe("AuthProvider and SignInScreen", () => {
       expected: "/spaces/abc?book=123",
     },
     {
+      name: "nested book survives sign-in through the canonical callback",
+      location: "/spaces/room-1/books/book_2/?book=other&panel=add&neon_auth_session_verifier=ver_old",
+      callbackURL: undefined,
+      expected: "/spaces/room-1?book=book_2",
+    },
+    {
       name: "deep link strips verifier",
       location: "/spaces/AbC/?book=123&neon_auth_session_verifier=ver_old",
       callbackURL: undefined,

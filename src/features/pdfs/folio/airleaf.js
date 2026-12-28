@@ -29,7 +29,7 @@ const UCOL = (() => {
   u[NU] = 1;
   return u;
 })();
-const NC = NARC + 1;
+export const NC = NARC + 1;
 /** Rows a leaf is drawn with: the light map's own, and more between them. */
 export const LV = (() => {
   const cut = [1, 1, 2, 3, 4, 5, 5, 4, 3, 2, 1, 1];
@@ -104,7 +104,7 @@ export class Rest {
 const INNER = STATIONS.findIndex((t) => t > 0.1); // inside this station a leaf lies as the part just outside it does
 
 export class LeafMesh {
-  /** Two materials for the same leaf (bookmats.makePageMaterial): lying on the block, and in the air. */
+  /** The leaf's materials (bookmats.makePageMaterials): lying on the right and on the left; in the air, its front and its back. */
   constructor(rest, air) {
     const n = NC * NR;
     const g = new THREE.BufferGeometry();
@@ -136,12 +136,13 @@ export class LeafMesh {
     g.setAttribute('aLm', new THREE.BufferAttribute(lm, 2));
     g.setAttribute('aLc', new THREE.BufferAttribute(lc, 2));
     g.setIndex(idx);
+    for (const face of [0, 1]) g.addGroup(0, idx.length, face); // (in the air each of its faces is drawn by itself)
     this.geometry = g;
     this.restMat = rest;
     this.airMat = air;
     // (it goes anywhere over the book: one sphere for all of that, or a finger's ray would miss it)
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 60);
-    this.mesh = new THREE.Mesh(g, rest);
+    this.mesh = new THREE.Mesh(g, rest[0]);
     this.mesh.frustumCulled = false;
     this.mesh.userData.leaf = this;
   }
@@ -167,7 +168,7 @@ export class LeafMesh {
         N[q + 2] = sd ? -R[i * 4 + 3] : R[i * 4 + 3];
       }
     this.R.fill(sd ? -1 : 1);
-    this.mesh.material = this.restMat;
+    this.mesh.material = this.restMat[sd];
     this.moved();
   }
 
@@ -816,6 +817,7 @@ void main() {
     this.scene.add(this.mesh);
     this.camera = new THREE.Camera();
     this.on = true; // (drawn once, empty, before it is first used)
+    this.used = PASSES;
   }
 
   /** Spread the shadow's lights over the rig's window and flames. */
@@ -838,6 +840,8 @@ void main() {
     put(0, KEYS, rig.key, false);
     put(KEYS, FLAMES, rig.points.filter((l) => !l.group), true);
     put(KEYS + FLAMES, FLAMES, rig.points.filter((l) => l.group), true);
+    // (the lamps that aren't there needn't be gone through)
+    this.used = !rig.points.length ? KEYS : rig.points.some((l) => l.group) ? PASSES : KEYS + FLAMES;
     let x = 0;
     let y = 0;
     let z = 0;
@@ -868,7 +872,7 @@ void main() {
     this.geometry.attributes.position.needsUpdate = true;
     this.geometry.attributes.off.needsUpdate = true;
     this.geometry.setDrawRange(0, n * NU * NV * 6);
-    this.geometry.instanceCount = PASSES;
+    this.geometry.instanceCount = this.used;
     this.level = level;
     this.material.uniforms.level.value = level;
     const old = renderer.getRenderTarget();

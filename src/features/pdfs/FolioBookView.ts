@@ -1,5 +1,8 @@
-import { finishDot, inkContact } from "./inkContact";
-import { renderPageCanvas } from "./pageScale";
+import type { MarkHandlers } from "./PageMarks";
+import { cachedHighlightRange, type PagePoint } from "./textHighlights";
+import { finishDot, inkContact, inkTap } from "./inkContact";
+import { computeCappedScale, renderPageCanvas, type PageCrop } from "./pageScale";
+import { visibleCrop } from "./pageDetail";
 import * as THREE from "three";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import {
@@ -36,6 +39,7 @@ import {
   END_OF_SKIN,
   END_TINT,
   dressOpenBook,
+  fitPages,
   edgesPicture,
   lightUniforms,
   openBookMaterials,
@@ -66,7 +70,7 @@ export type FolioLightingPreset =
   | "dark";
 
 export type FolioBindingMaterial = "cloth" | "leather";
-export type FolioPaperMood = "wove" | "bright" | "cream" | "aged";
+export type FolioPaperMood = "wove" | "bright" | "cream" | "aged" | "dark";
 
 export interface FolioBookAppearance {
   material: FolioBindingMaterial;
@@ -82,7 +86,7 @@ export interface FolioBookmarkEntry {
   label?: string;
 }
 
-export interface FolioBookOptions {
+export interface FolioBookOptions extends MarkHandlers {
   deskSurface?: import("../library/deskTransition").DeskSurface;
   container: HTMLElement;
   bookId: string;
@@ -110,6 +114,14 @@ interface InkLayerRecord {
   dirty: boolean;
 }
 
+interface PageJob {
+  page: number;
+  height: number;
+  priority: number;
+  visit: object;
+  detail?: { crop: PageCrop; goal: string; leaf: Leaf; maxPixels: number };
+}
+
 interface PageRecord {
   tex: THREE.CanvasTexture | null;
   height: number;
@@ -130,6 +142,7 @@ const ROOM_LIGHT_IDS = ["desk", "oil", "fire", "sun", "rain"] as const;
 const EDGE_BEYOND_CM = 2.5;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 6;
+const ZOOMED_THRESHOLD = 1.01;
 const ZOOM_MAX_TEX_DIM = 3072;
 const ZOOM_MAX_TEX_PIXELS = 8_000_000;
 const MIN_TILT_DEG = 0;
@@ -283,7 +296,7 @@ export class FolioBookView {
   isOpen = true;
 
   get zoomed(): boolean {
-    return this.zoomTarget > 1.01;
+    return this.zoomTarget > ZOOMED_THRESHOLD;
   }
 
   // Shelf integration state
@@ -303,12 +316,10 @@ export class FolioBookView {
   private placeholder: THREE.Texture;
   private blankPaper: THREE.Texture;
   private activeTasks = new Set<RenderTask>();
-  private renderQueue: Array<{
-    page: number;
-    height: number;
-    priority: number;
-    visit: object;
-  }> = [];
+  private renderQueue: PageJob[] = [];
+  private detailGoal = "";
+  private detailTask?: RenderTask;
+  private details = new Map<number, { leaf: Leaf; tex: THREE.CanvasTexture }>();
   private renderRunning = false;
   private visit: object = {};
   private annotations: Record<string, PDFAnnotationStroke[]> = {};
@@ -356,6 +367,10 @@ export class FolioBookView {
   private onPageChange: (page: number) => void;
   private onZoomChange?: (zoom: number) => void;
   private onTiltChange?: (tiltDeg: number) => void;
+  private marks: MarkHandlers;
+  private lastInk?: PagePoint & { at: number };
+  private highlightEnd?: PagePoint;
+  private highlightPreview?: Record<string, PDFAnnotationStroke[]>;
   private onCommitStroke?: (page: number, stroke: PDFAnnotationStroke) => void;
   private onEraseStrokes?: FolioBookOptions["onEraseStrokes"];
   private erasedStrokes = new Map<number, Set<string>>();
@@ -413,6 +428,8 @@ export class FolioBookView {
   declare updateFlights: (dt: number) => boolean;
   declare updateHover: (dt: number) => boolean;
   declare finishFlights: (force: boolean) => void;
+  declare heading: (flight: Record<string, unknown>) => 1 | -1;
+  declare turnRound: (flight: Record<string, unknown>) => boolean;
   declare turnOne: (dir: 1 | -1) => boolean;
   declare jump: (s1: number) => void;
   declare startDrag: (dir: 1 | -1, x: number, y: number, fromSwipe?: boolean) => boolean;
@@ -431,6 +448,7 @@ export class FolioBookView {
     this.onPageChange = opts.onPageChange;
     this.onZoomChange = opts.onZoomChange;
     this.onTiltChange = opts.onTiltChange;
+    this.marks = { onInkTap: opts.onInkTap, onHighlight: opts.onHighlight };
     this.onCommitStroke = opts.onCommitStroke;
     this.onEraseStrokes = opts.onEraseStrokes;
     this.onRenderError = opts.onRenderError;
@@ -666,7 +684,7 @@ export class FolioBookView {
 
   private inkTexture(page: number): THREE.CanvasTexture | null {
     const strokes = this.annotations[String(page)];
-    const hasLive = this.liveStroke && this.liveStroke.page === page;
+    const hasLive = this.liveStroke?.page === page || this.highlightPreview?.[page];
     if ((!strokes || strokes.length === 0) && !hasLive) {
       const existing = this.inkLayers.get(page);
       if (existing) {
@@ -701,7 +719,8 @@ export class FolioBookView {
       if (!layer.dirty) continue;
       const { ctx, canvas } = layer;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      const live = this.liveStroke?.page === page ? this.liveStroke.stroke : null;
+      const live = this.highlightPreview?.[page] ??
+        (this.liveStroke?.page === page ? [this.liveStroke.stroke] : null);
       if (live && this.inkBase?.page === page) {
         ctx.drawImage(this.inkBase.canvas, 0, 0);
       } else {
@@ -721,7 +740,7 @@ export class FolioBookView {
           }
         }
       }
-      if (live) renderStrokesOnCanvas(ctx, canvas.width, canvas.height, [live]);
+      if (live) renderStrokesOnCanvas(ctx, canvas.width, canvas.height, live);
       // A live overlay is uploaded every frame. Rebuild its mip chain once
       // when the gesture ends, including cancellation and the last erase.
       const editing = !!live || !!this.erasedStrokes.get(page)?.size;
@@ -850,7 +869,7 @@ export class FolioBookView {
 
   private clampPan() {
     const z = this.zoomTarget;
-    if (z <= 1.01) {
+    if (z <= ZOOMED_THRESHOLD) {
       this.panTarget.set(0, 0);
       return;
     }
@@ -946,15 +965,52 @@ export class FolioBookView {
     this.texH = Math.round(clamp(onScreen * 1.45, 960, Math.min(this.maxCanvasDim, maxTex, 1850)));
   }
 
+  private dropDetail(page: number) {
+    const piece = this.details.get(page);
+    if (!piece) return;
+    if (piece.leaf.close === piece.tex) piece.leaf.setClose(0, null);
+    piece.tex.dispose();
+    this.details.delete(page);
+  }
+
+  private clearDetails() {
+    this.detailGoal = "";
+    this.detailTask?.cancel();
+    this.renderQueue = this.renderQueue.filter(job => !job.detail);
+    for (const page of this.details.keys()) this.dropDetail(page);
+  }
+
+  // Once the camera rests, spend the zoom budget on visible paper. Keep the
+  // ordinary page underneath during motion and if a detail render fails.
   private sharpenVisibleSpread() {
     if (!this.doc || this.disposed) return;
-    const want = Math.round(
-      clamp(this.texH * Math.max(1, this.zoomLevel * 0.92), 960, this.texMax),
-    );
-    if (want <= this.texH * 1.08) return;
-    const { left, right } = pagesAt(this.d.from, this.d.pages, this.s);
-    if (left) this.requestPage(left, 0, want);
-    if (right) this.requestPage(right, 0, want);
+    const goal = [this.s, this.zoomTarget, this.panTarget.x, this.panTarget.y, this.pitchTarget,
+      this.app.width, this.app.height, this.look.readingDirection].join("/");
+    if (goal === this.detailGoal) return;
+    this.detailGoal = goal;
+    this.detailTask?.cancel();
+    this.renderQueue = this.renderQueue.filter(job => !job.detail);
+    const aspect = this.d.Wp / this.d.Hp;
+    const want = Math.round(this.texH * Math.max(1, this.zoomLevel * 0.92));
+    const full = computeCappedScale(aspect, 1, want, this.texMax, ZOOM_MAX_TEX_PIXELS) ?? this.texH;
+    const crops = new Map<number, { leaf: Leaf; crop: PageCrop }>();
+    for (const page of Object.values(pagesAt(this.d.from, this.d.pages, this.s))) {
+      if (!page) continue;
+      const leaf = this.leafOf.get(this.leafWith(page));
+      if (want > full * 1.08 && leaf?.resting) {
+        const crop = visibleCrop(leaf.mesh, this.camera, leaf.side === 0, this.look.readingDirection);
+        if (crop) crops.set(page, { leaf, crop });
+      } else {
+        this.requestPage(page, 0, want);
+      }
+    }
+    for (const page of this.details.keys()) if (!crops.has(page)) this.dropDetail(page);
+    const budget = this.constrained ? this.maxCanvasPixels : ZOOM_MAX_TEX_PIXELS;
+    for (const [page, { leaf, crop }] of crops) {
+      this.renderQueue.push({ page, height: want, priority: 1, visit: this.visit,
+        detail: { crop, leaf, goal, maxPixels: Math.floor(budget / crops.size) } });
+    }
+    this.pumpRenderQueue();
   }
 
   // ---- Public API ----
@@ -993,7 +1049,7 @@ export class FolioBookView {
   }
 
   focusPage(page: number) {
-    if (this.zoomTarget <= 1.01) return;
+    if (this.zoomTarget <= ZOOMED_THRESHOLD) return;
     const side = (page - this.d.from) % 2 === 0 ? 1 : -1;
     this.panTarget.x = readingSign(this.look.readingDirection) * side * this.d.Wp / 2;
     this.panTarget.y = Math.max(0, this.d.Hc / 2 - this.worldPerPx(this.zoomTarget) * this.app.height * .44);
@@ -1006,6 +1062,20 @@ export class FolioBookView {
     const target = clamp(spreadOf(this.d.from, Math.max(1, page)), 0, this.d.leaves);
     this.focusPage(page);
     if (target === this.s && !this.flights.length && !this.fan) return;
+    // Navigation keys and rails can reverse the current leaf before it lands.
+    if (!this.fan && this.flights.length === 1 && this.flights[0]!.mode !== "drag") {
+      const flight = this.flights[0]!;
+      const dir = flight.dir as 1 | -1;
+      if (target === this.s || target === this.s + dir) {
+        const desired = target === this.s ? -dir : dir;
+        if (this.heading(flight) !== desired) {
+          this.turnRound(flight);
+          return;
+        }
+        // A second request for the same spread can focus its other page.
+        // Settle immediately so the active spread and reported page agree.
+      }
+    }
     this.jumpTarget = target;
     try {
       if (this.fan) this.updateFlights(Number(this.fan.total));
@@ -1029,7 +1099,7 @@ export class FolioBookView {
   }
 
   turnBy(delta: 1 | -1) {
-    if (this.disposed || (delta > 0 && this.s >= spreadOf(this.d.from, this.d.pages))) return;
+    if (this.disposed || (delta > 0 && !this.flights.length && this.s >= spreadOf(this.d.from, this.d.pages))) return;
     if (prefersReducedMotion()) {
       const next = clamp(this.s + delta, 0, this.d.leaves);
       if (next !== this.s) {
@@ -1055,7 +1125,6 @@ export class FolioBookView {
       this.placeReadingPose();
       this.placeLightFrame();
       this.computeTexHeight();
-      this.sharpenVisibleSpread();
     } else {
       this.zoomSettleAt = this.app.clock + 0.28;
     }
@@ -1119,6 +1188,7 @@ export class FolioBookView {
       this.pointerState = null;
       this.liveStroke?.contact.stop();
       this.liveStroke = null;
+      this.updateHighlight();
       this.finishFlights(true);
       this.hover.target = 0;
     }
@@ -1134,6 +1204,9 @@ export class FolioBookView {
     }
     if (visualChanged) {
       this.applyAppearanceUniforms();
+      if (this.app.lighting.store.dark !== (next.paper === "dark" || this.lightingPreset === "dark")) {
+        this.applyLightingPreset(this.lightingPreset, false);
+      }
     }
     if (tiltChanged) {
       this.setTiltDeg(next.tiltDeg, false);
@@ -1218,7 +1291,7 @@ export class FolioBookView {
       }
     }
 
-    if (preset === "dark") {
+    if (preset === "dark" || this.look.paper === "dark") {
       l.store.dark = true;
       l.store.day = 0.25;
       this.app.palette.set("dark", this.look, immediate);
@@ -1240,7 +1313,7 @@ export class FolioBookView {
     l.at = 1;
     l.update(immediate ? 1 : 0.016);
     if (immediate) {
-      lightUniforms.dusk.value = preset === "dark" ? 1 : 0;
+      lightUniforms.dusk.value = l.store.dark ? 1 : 0;
       this.app.palette.update(10, l.evening);
       this.container.style.backgroundColor = `#${this.app.palette.bg.getHexString()}`;
     }
@@ -1447,7 +1520,7 @@ export class FolioBookView {
     }
     const enough = height * 0.9;
     if (rec.height >= enough) return;
-    const existing = this.renderQueue.find((j) => j.page === n);
+    const existing = this.renderQueue.find((j) => !j.detail && j.page === n);
     if (rec.pending >= enough) {
       if (existing) existing.priority = Math.min(existing.priority, priority);
       return;
@@ -1470,7 +1543,7 @@ export class FolioBookView {
     this.activePage = next.page;
     void this.renderPageJob(next)
       .catch((cause: unknown) => {
-        if (this.disposed || next.visit !== this.visit) return;
+        if (next.detail || this.disposed || next.visit !== this.visit) return;
         const name = cause instanceof Error ? cause.name : "";
         if (name === "RenderingCancelledException" || name === "AbortException") return;
         this.onRenderError?.(
@@ -1486,29 +1559,47 @@ export class FolioBookView {
       });
   }
 
-  private async renderPageJob(job: {
-    page: number;
-    height: number;
-    visit: object;
-  }) {
+  private async renderPageJob(job: PageJob) {
     const doc = this.doc;
     if (!doc || this.disposed || job.visit !== this.visit) return;
+    const { detail } = job;
+    const stale = () => this.disposed || job.visit !== this.visit || (detail && (
+      detail.goal !== this.detailGoal || this.leafOf.get(this.leafWith(job.page)) !== detail.leaf ||
+      !detail.leaf.resting || this.sidesOf(detail.leaf.k ?? -1)[detail.leaf.side] !== job.page));
     const pdfPage = await doc.getPage(job.page);
     try {
-      if (this.disposed || job.visit !== this.visit) return;
+      if (stale()) return;
       const aspect = this.d.Wp / this.d.Hp;
       const pageMaxDim = job.height > this.maxCanvasDim ? Math.max(this.maxCanvasDim, this.texMax) : this.maxCanvasDim;
       const pageMaxPixels = job.height > this.maxCanvasDim ? Math.max(this.maxCanvasPixels, ZOOM_MAX_TEX_PIXELS) : this.maxCanvasPixels;
-      const { canvas, task } = renderPageCanvas(pdfPage, aspect, job.height, pageMaxDim, pageMaxPixels);
+      const { canvas, task } = renderPageCanvas(pdfPage, aspect, job.height,
+        detail ? this.texMax : pageMaxDim, detail?.maxPixels ?? pageMaxPixels, detail?.crop);
+      if (detail) this.detailTask = task;
       this.activeTasks.add(task);
       try {
         await task.promise;
       } finally {
         this.activeTasks.delete(task);
+        if (task === this.detailTask) this.detailTask = undefined;
       }
 
-      if (this.disposed || job.visit !== this.visit) {
+      if (stale()) {
         canvas.width = canvas.height = 1;
+        return;
+      }
+
+      // Always create a fresh CanvasTexture per rendered page so WebGL2 immutable texStorage2D
+      // never overflows, then free the 2D canvas right after GPU upload.
+      const tex = canvasTexture(canvas, { aniso: this.app.maxAniso });
+      tex.onUpdate = () => {
+        canvas.width = canvas.height = 1;
+        tex.onUpdate = null;
+      };
+      if (detail) {
+        this.dropDetail(job.page);
+        detail.leaf.setClose(detail.leaf.side, tex, detail.crop);
+        this.details.set(job.page, { leaf: detail.leaf, tex });
+        this.invalidate(1);
         return;
       }
 
@@ -1518,13 +1609,6 @@ export class FolioBookView {
       this.pages.set(job.page, rec);
       if (rec.pending === job.height) rec.pending = 0;
 
-      // Always create a fresh CanvasTexture per rendered page so WebGL2 immutable texStorage2D
-      // never overflows, then free the 2D canvas right after GPU upload.
-      const tex = canvasTexture(canvas, { aniso: this.app.maxAniso });
-      tex.onUpdate = () => {
-        canvas.width = canvas.height = 1;
-        tex.onUpdate = null;
-      };
       if (rec.tex) rec.tex.dispose();
       rec.tex = tex;
       rec.height = job.height;
@@ -1558,6 +1642,7 @@ export class FolioBookView {
       for (const task of this.activeTasks) task.cancel();
     }
     this.renderQueue = this.renderQueue.filter(job => {
+      if (job.detail) return job.page === left || job.page === right;
       if (job.page >= keepMin && job.page <= keepMax) return true;
       const record = this.pages.get(job.page);
       if (record) record.pending = 0;
@@ -1607,6 +1692,7 @@ export class FolioBookView {
   }
 
   private clearPageTextures() {
+    this.clearDetails();
     for (const task of this.activeTasks) {
       try {
         task.cancel();
@@ -1660,6 +1746,21 @@ export class FolioBookView {
       v: clampNorm(documentUV.v),
       uvx: hit.uv.x,
     };
+  }
+
+  private updateHighlight(end?: PagePoint) {
+    const previous = this.highlightEnd;
+    this.highlightEnd = end;
+    const live = this.liveStroke;
+    const start = live?.stroke.points[0];
+    this.highlightPreview = end && live && start && this.doc
+      ? cachedHighlightRange(this.doc, { page: live.page, u: start[0]!, v: start[1]! }, end, live.stroke) ?? undefined
+      : undefined;
+    if (previous && previous.page !== end?.page) this.markInkDirty(previous.page);
+    if (end) {
+      if (live && live.page !== end.page) this.markInkDirty(live.page);
+      this.markInkDirty(end.page);
+    }
   }
 
   private tryEraseAt(page: number, u: number, v: number) {
@@ -1750,7 +1851,9 @@ export class FolioBookView {
         const count = Math.min(samples.length, this.constrained ? 2 : 6);
         for (let i = 1; i <= count; i++) {
           const ev = samples[Math.ceil(i * samples.length / count) - 1]!;
-          const hit = this.hitPage(ev.clientX, ev.clientY, st.inkLeaf);
+          const selecting = this.liveStroke.stroke.tool === "highlighter" && this.marks.onHighlight;
+          const hit = this.hitPage(ev.clientX, ev.clientY, selecting ? undefined : st.inkLeaf);
+          if (selecting && hit && i === count) this.updateHighlight({ page: hit.page, u: hit.u, v: hit.v });
           if (!hit || hit.leaf !== st.inkLeaf || hit.front !== st.inkFront || hit.page !== st.inkPage) {
             continue;
           }
@@ -1872,9 +1975,11 @@ export class FolioBookView {
       if (this.pointers.size > 1) {
         if (this.pointerState?.mode === "turn-drag") this.releaseDrag(true);
         if (this.pointerState?.mode === "erase") this.finishEraseGesture(true);
-        if (this.liveStroke) this.markInkDirty(this.liveStroke.page);
-        this.liveStroke?.contact.stop();
+        const live = this.liveStroke;
+        live?.contact.stop();
         this.liveStroke = null;
+        this.updateHighlight();
+        if (live) this.markInkDirty(live.page);
         this.pointerState = null;
         this.pinching = true;
         return;
@@ -2011,7 +2116,10 @@ export class FolioBookView {
           : -1
         : 0
       : this.hitEdge(e.clientX, e.clientY);
-    if (!dir || (dir > 0 && this.s >= spreadOf(this.d.from, this.d.pages))) return;
+    if (!dir || (dir > 0 && !this.flights.length && this.s >= spreadOf(this.d.from, this.d.pages))) {
+      if (hit) this.marks.onInkTap?.(hit, this.d.Wp / this.d.Hp);
+      return;
+    }
 
     this.pointerState = {
       pointerId: e.pointerId,
@@ -2054,15 +2162,28 @@ export class FolioBookView {
     }
     if (st.mode === "ink") {
       const live = this.liveStroke;
-      this.liveStroke?.contact.stop();
+      const end = this.highlightEnd;
+      live?.contact.stop();
       this.liveStroke = null;
+      this.updateHighlight();
       if (live) {
         if (e.type === "pointerup") {
-          finishDot(live.stroke);
-          this.onCommitStroke?.(live.page, {
-            ...live.stroke,
-            points: boundStrokePoints(live.stroke.points),
-          });
+          const { page, stroke } = live;
+          const [u, v] = stroke.points[0]!;
+          const start = { page, u: u!, v: v! };
+          const aspect = this.d.Wp / this.d.Hp;
+          const tapped = (!end || end.page === page) &&
+            inkTap(stroke, e.pointerType, page, aspect, this.d.Hp / this.worldPerPx(), this.lastInk);
+          if (!(tapped && this.marks.onInkTap?.(start, aspect, stroke))) {
+            const lines = stroke.tool === "highlighter" && this.doc && this.marks.onHighlight &&
+              cachedHighlightRange(this.doc, start, end ?? start, stroke);
+            if (lines) this.marks.onHighlight?.(lines);
+            else {
+              finishDot(stroke);
+              this.onCommitStroke?.(page, { ...stroke, points: boundStrokePoints(stroke.points) });
+              if (stroke.tool !== "highlighter") this.lastInk = { ...start, at: performance.now() };
+            }
+          }
         }
         this.markInkDirty(live.page);
       }
@@ -2081,6 +2202,14 @@ export class FolioBookView {
       this.renderer.domElement.style.cursor = this.zoomed ? "grab" : "default";
       this.invalidate(4);
       return;
+    }
+    if (e.type === "pointerup" && (st.mode === "pan" || st.mode === "turn-pending") &&
+        Math.hypot(e.clientX - st.startX, e.clientY - st.startY) < 6) {
+      const hit = this.hitPage(e.clientX, e.clientY);
+      if (hit && this.marks.onInkTap?.(hit, this.d.Wp / this.d.Hp)) {
+        this.renderer.domElement.style.cursor = this.zoomed ? "grab" : "default";
+        return;
+      }
     }
     if (st.mode === "pan") {
       this.renderer.domElement.style.cursor = this.zoomed ? "grab" : "default";
@@ -2135,9 +2264,18 @@ export class FolioBookView {
     this.zoomTarget = next;
     this.clampPan();
     this.zoomSettleAt = this.app.clock + 0.25;
-    if (Math.abs(next - this.lastReportedZoom) >= 0.04 || next === MIN_ZOOM || next === MAX_ZOOM) {
-      this.lastReportedZoom = next;
-      this.onZoomChange?.(Number(next.toFixed(2)));
+    const crossedZoom = (next > ZOOMED_THRESHOLD) !== (this.lastReportedZoom > ZOOMED_THRESHOLD);
+    if (
+      crossedZoom ||
+      Math.abs(next - this.lastReportedZoom) >= 0.04 ||
+      next === MIN_ZOOM ||
+      next === MAX_ZOOM
+    ) {
+      const rounded = Number(next.toFixed(2));
+      // Preserve sub-hundredth precision if rounding would drop back across the zoomed threshold.
+      const reported = (next > ZOOMED_THRESHOLD) !== (rounded > ZOOMED_THRESHOLD) ? next : rounded;
+      this.lastReportedZoom = reported;
+      this.onZoomChange?.(reported);
     }
     this.invalidate(8);
   };
@@ -2226,7 +2364,6 @@ export class FolioBookView {
     if (this.zoomSettleAt > 0 && this.app.clock >= this.zoomSettleAt) {
       this.zoomSettleAt = 0;
       this.computeTexHeight();
-      this.sharpenVisibleSpread();
     }
 
     // Ease gutter fold depth toward measured inner margin so text never hides in the crease.
@@ -2274,6 +2411,8 @@ export class FolioBookView {
 
     // Reduce fill cost during motion only. Keep the full text textures for settling.
     const moving = !!(wasTurning || hoverMoved || cameraMoved || this.zoomSettleAt > 0 || this.pointerState);
+    if (wasTurning && this.detailGoal) this.clearDetails();
+    if (!moving && !this.lifted) this.sharpenVisibleSpread();
     // Adapt in coarse steps only after sustained pressure. Ignore wake-up
     // latency and hold the reading resolution whenever the camera settles.
     if (moving && this.wasMoving) {
@@ -2300,6 +2439,7 @@ export class FolioBookView {
   };
 
   private beforeRender() {
+    fitPages(this.paper);
     this.flushInkLayers();
     this.placeLightFrame();
     this.rigNow();
@@ -2345,10 +2485,10 @@ export class FolioBookView {
     this.lamps.dispose();
     this.app.lighting.dispose();
     this.paper.dispose();
-    for (const { mesh } of this.pool.splice(0)) {
+    for (const { mesh, restMat, airMat } of [...this.pool, ...this.ends, ...this.leafOf.values()]) {
       mesh.removeFromParent();
       mesh.geometry.dispose();
-      for (const material of [mesh.material].flat()) material.dispose();
+      for (const material of [...restMat, ...airMat]) material.dispose();
     }
     this.model.group.traverse((obj: THREE.Object3D) => {
       if (obj instanceof THREE.Mesh && !obj.userData?.flag) {

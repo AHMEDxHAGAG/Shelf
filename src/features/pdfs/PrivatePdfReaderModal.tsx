@@ -23,6 +23,7 @@ import {
   Download,
   Eraser,
   Highlighter,
+  Hand,
   ListTree,
   MoreHorizontal,
   NotebookPen,
@@ -55,6 +56,8 @@ import { ReaderRails } from "./ReaderRails";
 import { draftSlot, hasDraftStorage } from "./readerDrafts";
 import { PdfPositions, usePdfPosition } from "./PdfPositions";
 import { InkSize, useInkSizes } from "./InkSize";
+import { usePageMarks } from "./PageMarks";
+import { prepareHighlightPage } from "./textHighlights";
 import { FlatPdfPage } from "./FlatPdfPage";
 import { MAX_CANVAS_DIM, MAX_CANVAS_PIXELS } from "./pageScale";
 export { computeCappedScale } from "./pageScale";
@@ -121,7 +124,7 @@ function loadSavedAppearance(bookId: string): FolioBookAppearance {
       readingDirection: parsed.readingDirection === "rtl" ? "rtl" : "ltr",
       cloth: typeof parsed.cloth === "string" && /^#[0-9a-fA-F]{6}$/.test(parsed.cloth) ? parsed.cloth : fallback.cloth,
       paper:
-        parsed.paper === "bright" || parsed.paper === "cream" || parsed.paper === "aged"
+        parsed.paper === "dark" || parsed.paper === "bright" || parsed.paper === "cream" || parsed.paper === "aged"
           ? parsed.paper
           : "wove",
       tiltDeg:
@@ -147,6 +150,7 @@ const FOLIO_PAPER_OPTIONS: ReadonlyArray<{ id: FolioPaperMood; label: string }> 
   { id: "bright", label: "Bright" },
   { id: "cream", label: "Warm cream" },
   { id: "aged", label: "Aged" },
+  { id: "dark", label: "Dark paper" },
 ];
 
 export type PageSyncResult =
@@ -377,6 +381,7 @@ export default function PrivatePdfReaderModal({
   const annHistoryRef = useRef(annHistory);
   annHistoryRef.current = annHistory;
   const canEditAnnotations = annPersist.status === "ready" && !error && !webglUnavailable;
+  const marks = usePageMarks(docRef, annotations.pages, applyAnnotationMutationRef, canEditAnnotations);
   const logicalPage = Math.max(1, page - pdf.printed_page_offset);
   const activeChapter = useMemo(
     () => findChapterForPage(edition?.chapters, logicalPage),
@@ -386,6 +391,13 @@ export default function PrivatePdfReaderModal({
   activeChapterRef.current = activeChapter;
   const spread = spreadOf(1, page);
   const { left, right } = pagesAt(1, numPages, spread);
+  useEffect(() => {
+    const doc = docRef.current;
+    if (!doc || loading || tool !== "highlighter") return;
+    for (const n of flat ? [page] : [left, right]) {
+      if (n) void prepareHighlightPage(doc, n);
+    }
+  }, [loading, tool, flat, page, left, right]);
   const isOpenPage = (n: number) => flat ? n === page : n === left || n === right;
   const isCurrentPageBookmarked = annotations.bookmarks.some(bm => isOpenPage(bm.page));
 
@@ -660,6 +672,7 @@ export default function PrivatePdfReaderModal({
     loadingTask = pdfjsLib.getDocument({
       ...(driveBytes ? { data: driveBytes } : { range: transport, rangeChunkSize: chunkSize }),
       ...PDFJS_DOCUMENT_OPTIONS,
+      disableWorkerRendering: false,
     });
 
     void loadingTask.promise
@@ -837,7 +850,7 @@ export default function PrivatePdfReaderModal({
   // Capture Escape and keyboard navigation at window level.
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent) => {
-      if (document.querySelector(".desk-popup[open]")) return;
+      if (document.querySelector(".desk-popup[open], dialog[data-page-mark][open]")) return;
       if (panel === "notes" && event.target instanceof Element && event.target.closest('[aria-label="Private notes"][role="dialog"]')) return;
       if (event.key === "Escape" && event.target instanceof Element &&
           event.target.closest("[data-ink-size]")?.querySelector('[aria-expanded="true"]')) return;
@@ -965,6 +978,7 @@ export default function PrivatePdfReaderModal({
       },
       onTiltChange: (tiltDeg) => setAppearance((prev) => ({ ...prev, tiltDeg })),
       ...inkHandlers,
+      ...marks.handlers,
       onRenderError: (msg) => setRenderError(msg),
       onWebGLUnavailable: () => setWebglUnavailable(true),
     });
@@ -980,7 +994,7 @@ export default function PrivatePdfReaderModal({
       folioViewRef.current = null;
       view.dispose();
     };
-  }, [flat, inkHandlers, deskSurface, entranceRevealed, error, webglUnavailable, webglRetryTick, bookId, bookTitle]);
+  }, [flat, inkHandlers, marks.handlers, deskSurface, entranceRevealed, error, webglUnavailable, webglRetryTick, bookId, bookTitle]);
 
   // Attach Shelf's authenticated Range PDFDocumentProxy once loaded, sampling median aspect across interior pages.
   useEffect(() => {
@@ -1025,8 +1039,8 @@ export default function PrivatePdfReaderModal({
   }, [zoom, sceneReady]);
 
   useEffect(() => {
-    folioViewRef.current?.setAnnotations(annotations.pages);
-  }, [annotations.pages, sceneReady]);
+    folioViewRef.current?.setAnnotations(marks.preview);
+  }, [marks.preview, sceneReady]);
 
   useEffect(() => {
     folioViewRef.current?.setTool(canEditAnnotations ? tool : "read", inkColor, toolWidth);
@@ -1045,6 +1059,7 @@ export default function PrivatePdfReaderModal({
   // Shared tool selection and history across both renderers.
   const selectTool = (nextTool: AnnotationTool) => {
     setTool(nextTool);
+    setHintVisible(nextTool !== "read");
     if (nextTool === "pen" || nextTool === "pencil" || nextTool === "highlighter") {
       setInkColor(TOOL_DEFAULTS[nextTool].color);
     }
@@ -1273,6 +1288,7 @@ export default function PrivatePdfReaderModal({
         pdf,
         source: pdf.drive ? await docRef.current?.getData() : undefined,
         pages: annotations.pages,
+        sheetAspect: docRef.current ? (await sampleBookMetrics(docRef.current)).aspect : undefined,
         signal: controller.signal,
         onProgress: (stage) => {
           if (!controller.signal.aborted) setExportStatus(stage);
@@ -1653,7 +1669,7 @@ export default function PrivatePdfReaderModal({
             <FlatPdfPage key={page} cache={flatPages.current} doc={docRef.current} page={page} zoom={zoom}
               direction={readingSign(appearance.readingDirection)} mood={appearance.paper}
               bookmarked={isCurrentPageBookmarked} onStep={navigate} onZoom={setZoom}
-              strokes={annotations.pages[page]} tool={canEditAnnotations ? tool : "read"}
+              strokes={marks.preview[page]} {...marks.handlers} tool={canEditAnnotations ? tool : "read"}
               color={inkColor} toolWidth={toolWidth} onError={setRenderError} {...inkHandlers} />
           )}
           {flat && !error && !loading && hintVisible && tool === "read" && (
@@ -1669,11 +1685,9 @@ export default function PrivatePdfReaderModal({
                 data-testid="pdf-reader-3d-mount"
                 className="h-full w-full touch-none"
               />
-              {!loading && hintVisible ? (
+              {!loading && hintVisible && tool === "read" ? (
                 <div className={`reader-hint pointer-events-none pointer-coarse:hidden max-w-[95%] truncate absolute top-3 left-1/2 -translate-x-1/2 rounded-full px-3.5 py-1 text-[11px] whitespace-nowrap ${chrome.hint}`}>
-                  {tool !== "read"
-                    ? "Drag on page to mark · Shift+drag to tilt · Scroll to zoom · Press 0 to reset"
-                    : "Drag corners to turn · Shift+drag to tilt · Scroll or double-click to zoom · Press 0 to reset"}
+                  Drag corners to turn · Shift+drag to tilt · Scroll or double-click to zoom · Press 0 to reset
                 </div>
               ) : null}
             </>
@@ -1698,6 +1712,13 @@ export default function PrivatePdfReaderModal({
               }} />
           )}
 
+          {marks.editor}
+          {tool !== "read" && tool !== "eraser" && !loading && hintVisible && (
+            <div className={`reader-hint pointer-events-none absolute top-3 left-1/2 max-w-[95%] -translate-x-1/2 rounded-full px-3 py-1 text-center text-[11px] ${chrome.hint}`}>
+              {tool === "highlighter" ? "Drag over text · Tap a highlight to edit" : "Tap to type a note · Drag to write"}
+            </div>
+          )}
+
           {/* Shared ink tray */}
           {!error && !webglUnavailable ? (
             <div
@@ -1707,6 +1728,7 @@ export default function PrivatePdfReaderModal({
             >
               {(
                 [
+                  ["read", Hand, "Hand tool"],
                   ["pen", Pen, "Pen tool"],
                   ["pencil", Pencil, "Pencil tool"],
                   ["highlighter", Highlighter, "Highlighter tool"],

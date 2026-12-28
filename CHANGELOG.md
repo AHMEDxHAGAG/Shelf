@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.13.0
+
+- Tap with the pen or pencil to type an editable handwritten note. Drag to draw as before.
+- Highlight selectable PDF text across facing pages, then copy, recolor or remove the selection. Scans still support freehand highlights.
+- Read with sharper 3D zoom, dark paper and reversible page turns. Keep page navigation in sync when a small wheel gesture crosses the zoom threshold.
+- Choose a book and edition during batch PDF import, including for scans without metadata. Batch uploads protect existing PDFs from replacement.
+- See study progress and resume a book from the space catalog. Follow direct book links through sign-in.
+- Stay seated when returning from a book. Use larger drawing controls and keep keyboard focus inside private notes on phones.
+
+No database migration is required. Deploy the API and reader together to preserve note and highlight group data.
+
 ## 0.12.0
 
 - Choose a space from the home catalog before loading the 3D room. Cards show books, members, role and the most recently visited space on this device.

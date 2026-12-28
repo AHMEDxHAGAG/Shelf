@@ -2446,6 +2446,10 @@ export interface components {
             id: string;
             /** @enum {string} */
             tool: "pen" | "pencil" | "highlighter";
+            /** @description Editable handwriting for a pen or pencil. The first point anchors the note on the page. */
+            note?: string;
+            /** @description Shared ID for highlighter lines belonging to the same text selection, including across pages. */
+            group?: string;
             color: string;
             width: number;
             opacity: number;
@@ -2475,6 +2479,8 @@ export interface components {
             };
         };
         PDFCompleteInput: {
+            /** @description Refuse to replace an existing PDF at commit time. Omit for ordinary single-file replacement. */
+            only_if_empty?: boolean;
             /** Format: uuid */
             attempt_id: string;
             page_count: number;
@@ -7362,6 +7368,7 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
             413: components["responses"]["TooLarge"];
             415: components["responses"]["UnsupportedMedia"];
             422: components["responses"]["InvalidInput"];

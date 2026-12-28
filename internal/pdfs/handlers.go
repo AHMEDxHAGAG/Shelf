@@ -58,6 +58,7 @@ type UploadIntentResponse struct {
 }
 
 type CompleteInput struct {
+	OnlyIfEmpty       bool   `json:"only_if_empty"`
 	AttemptID         string `json:"attempt_id"`
 	PageCount         int    `json:"page_count"`
 	PrintedPageOffset int    `json:"printed_page_offset"`
@@ -245,8 +246,13 @@ func (h *Handler) HandleComplete(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.Temporary)
 		return
 	}
+	attempt.OnlyIfEmpty = input.OnlyIfEmpty
 	pdf, err := h.store.CommitUpload(r.Context(), attempt, etag, input.PageCount, input.PrintedPageOffset)
 	if err != nil {
+		var conflict *httpx.Error
+		if input.OnlyIfEmpty && errors.As(err, &conflict) && conflict.Code == "stale_version" {
+			_ = h.store.FailAttempt(r.Context(), attempt.ID, true)
+		}
 		if limit, ok := isAdmissionLimit(err); ok {
 			w.Header().Set("Retry-After", strconv.FormatInt(limit.retryAfter, 10))
 			httpx.WriteError(w, r, &httpx.Error{

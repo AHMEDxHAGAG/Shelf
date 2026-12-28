@@ -1,3 +1,4 @@
+  export function fitPages(paper: import("./papermaps").PaperMaps): void;
   export const END_TINT: import("three").Color;
   export const END_OF_SKIN: import("three").Color;
   export const lightUniforms: {

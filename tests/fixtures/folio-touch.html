@@ -38,11 +38,59 @@
     canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
     view.dispose();
     const reopened = open();
+    reopened.goToPage(2);
+    reopened.updateFlights(.12);
+    const turning = reopened.flights[0];
+    reopened.goToPage(1);
+    const reversed = reopened.flights[0] === turning && turning.goal === 0;
+    for (let i = 0; i < 120 && reopened.flights.length; ++i) reopened.updateFlights(1/60);
+    result.reversed = reversed && !reopened.flights.length && reopened.s === 0;
     reopened.goToPage(18);
     reopened.goToPage(5);
     reopened.updateFlights(2);
     result.finalSpread = reopened.s;
     reopened.dispose();
+    const wheelZooms = [];
+    const wheelView = new FolioBookView({
+      container, bookId: "wheel", bookTitle: "Wheel", pageCount: 9, initialPage: 8,
+      lighting: "lamp", zoom: 1, maxCanvasDim: 2048, maxCanvasPixels: 4194304,
+      onPageChange: () => {},
+      onZoomChange: z => wheelZooms.push(z),
+    });
+    const wheelCanvas = container.querySelector("canvas");
+    const wheel = deltaY => wheelCanvas.dispatchEvent(new WheelEvent("wheel", {
+      deltaY, clientX: 180, clientY: 350, cancelable: true, bubbles: true,
+    }));
+    wheel(-16); // ~1.00 -> 1.029
+    result.wheelCrossIn = wheelZooms.slice();
+    wheelZooms.length = 0;
+    wheelView.setZoom(1, true);
+    wheel(-8); // ~1.00 -> 1.0145 (must stay > 1.01)
+    result.wheelCrossTiny = wheelZooms.slice();
+    wheelZooms.length = 0;
+    wheelView.setZoom(1.04, true);
+    wheel(18); // ~1.04 -> 1.007
+    result.wheelCrossOut = wheelZooms.slice();
+    wheelZooms.length = 0;
+    wheelView.setZoom(2, true);
+    wheel(-6); // away from 1.01: throttling remains active
+    result.wheelThrottled = wheelZooms.slice();
+    wheelView.goToPage(3);
+    for (let i = 0; i < 60; i++) wheelView.updateFlights(0.05);
+    const panAtPage3 = wheelView.panTarget.x;
+    wheelView.goToPage(4);
+    wheelView.updateFlights(0.15);
+    wheelView.goToPage(3);
+    for (let i = 0; i < 60; i++) wheelView.updateFlights(0.05);
+    result.reversedZoomTurn = { s: wheelView.s, panMatches: Math.abs(wheelView.panTarget.x - panAtPage3) < 0.01 };
+    wheelCanvas.dispatchEvent(new PointerEvent("pointerdown", {
+      pointerId: 9, pointerType: "mouse", button: 0, clientX: 345, clientY: 10, bubbles: true,
+    }));
+    result.zoomedDeskStripMode = wheelView.pointerState?.mode;
+    wheelCanvas.dispatchEvent(new PointerEvent("pointerup", {
+      pointerId: 9, pointerType: "mouse", button: 0, clientX: 345, clientY: 10, bubbles: true,
+    }));
+    wheelView.dispose();
     result.cleaned = container.childElementCount === 0;
   } catch (error) {
     result.error = String(error);

@@ -15,6 +15,7 @@ const FORBIDDEN_UPLOAD_HEADERS = new Set(["content-length", "host"]);
 // Self-hosted PDF.js v6 document options: pdfjs-dist v6 permanently removed eval()
 // font/function compilation, so no external CDN/font/WASM fetches are needed.
 export const PDFJS_DOCUMENT_OPTIONS = {
+  disableWorkerRendering: true,
   cMapUrl: "/pdfjs/cmaps/",
   cMapPacked: true,
   standardFontDataUrl: "/pdfjs/standard_fonts/",
@@ -120,6 +121,7 @@ export async function uploadEditionPdf(params: {
   editionId: string;
   file: File;
   legalAttestation: boolean;
+  onlyIfEmpty?: boolean;
   pageCount: number;
   printedPageOffset?: number;
   signal?: AbortSignal;
@@ -193,6 +195,7 @@ export async function uploadEditionPdf(params: {
       },
       body: {
         attempt_id: intent.attempt_id,
+        ...(params.onlyIfEmpty ? { only_if_empty: true } : {}),
         page_count: Math.max(1, Math.min(100000, Math.round(params.pageCount))),
         printed_page_offset: Math.round(params.printedPageOffset ?? 0),
       },
