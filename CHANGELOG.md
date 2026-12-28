@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.16.0
+
+- Open Shelf at https://readonshelf.vercel.app/ and sign in with Google.
+- Look for the new open-book mark on the welcome screen, installed app and shared links.
+- Explore the library and reader in the illustrated README, with separate guides for hosting and development.
+
+No database migration is required. See [Changing domains](docs/SELF-HOSTING.md#changing-domains) for the origin settings.
+
 ## 0.15.0
 
 - Tap with Pen or Pencil to draw a single dot. Drag to draw a line.

@@ -61,11 +61,11 @@ export function ShelfBrand({
       aria-label={ariaLabel}
       onClick={handleClick}
       className={cx(
-        "shelf-brand inline-flex shrink-0 items-center gap-2 rounded-lg font-serif text-[1.85rem] leading-none tracking-[-.045em] text-accent transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+        "shelf-brand inline-flex shrink-0 items-center gap-2 rounded-lg font-serif text-[1.85rem] leading-none tracking-[-.045em] text-ink transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
         className,
       )}
     >
-      <img src="/shelf-mark.svg" alt="" width="29" height="31" />
+      <img src="/shelf-mark.svg" alt="" width="32" height="32" />
       <span>Shelf</span>
     </a>
   );

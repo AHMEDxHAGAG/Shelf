@@ -338,7 +338,6 @@ button:not(:disabled) {
 }
 .shelf-brand { font-weight: 600; }
 .shelf-brand span { padding-top: .18em; }
-.shelf-masthead .shelf-brand { color: #fff5e4; }
 .shelf-space-tools { min-width: 0; }
 .shelf-space-tools::before {
   content: "";
@@ -462,6 +461,7 @@ button:not(:disabled) {
 }
 
 .login-title em {
+  display: block;
   color: var(--shelf-accent);
 }
 
