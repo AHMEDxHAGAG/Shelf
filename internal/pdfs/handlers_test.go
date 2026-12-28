@@ -467,6 +467,7 @@ func TestAnnotationsValidationAndHandlers(t *testing.T) {
 			return in
 		}
 		in := labelInput()
+		in.Pages["2"][0].Label.Font = "hand"
 		out, err := in.validate(10)
 		if err != nil {
 			t.Fatal(err)
