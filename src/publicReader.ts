@@ -25,11 +25,16 @@ export async function openBook(source: string, size: number, signal: AbortSignal
   if (new TextDecoder().decode(head.subarray(0, 5)) !== "%PDF-") throw new Error("Invalid PDF");
   const range = new pdfjsLib.PDFDataRangeTransport(size, head);
   range.abort = cancel;
+  // PDF.js can leave a pending page promise when a custom range fails.
+  // Reject the active operation as well as shutting down the worker.
+  const interrupted = new Promise<never>((_, reject) => {
+    network.signal.addEventListener("abort", () => reject(new Error("Interrupted document")), { once: true });
+  });
   range.requestDataRange = (begin, end) => {
     void bytes(begin, end).then(data => range.onDataRange(begin, data)).catch(() => destroy());
   };
   const task = pdfjsLib.getDocument({
-    range, length: size, rangeChunkSize: chunk, disableStream: true, disableAutoFetch: true,
+    range, rangeChunkSize: chunk, disableStream: true, disableAutoFetch: true,
     enableXfa: false, disableWorkerRendering: true, useSystemFonts: false,
     cMapUrl: "/pdfjs/cmaps/", cMapPacked: true, standardFontDataUrl: "/pdfjs/standard_fonts/",
     wasmUrl: "/pdfjs/wasm/",
@@ -39,7 +44,7 @@ export async function openBook(source: string, size: number, signal: AbortSignal
     void task.destroy();
   }
   signal.addEventListener("abort", destroy, { once: true });
-  const doc = await task.promise.finally(() => {
+  const doc = await Promise.race([task.promise, interrupted]).finally(() => {
     signal.removeEventListener("abort", destroy);
     signal.removeEventListener("abort", cancel);
   });
@@ -47,14 +52,14 @@ export async function openBook(source: string, size: number, signal: AbortSignal
     destroy,
     pages: doc.numPages,
     async page(number: number) {
-      const page = await doc.getPage(number);
+      const page = await Promise.race([doc.getPage(number), interrupted]);
       const base = page.getViewport({ scale: 1 });
       const viewport = page.getViewport({ scale: 1600 / Math.max(base.width, base.height) });
       const canvas = document.createElement("canvas");
       canvas.width = Math.ceil(viewport.width);
       canvas.height = Math.ceil(viewport.height);
-      await page.render({ canvas, viewport }).promise;
-      const text = await page.getTextContent();
+      await Promise.race([page.render({ canvas, viewport }).promise, interrupted]);
+      const text = await Promise.race([page.getTextContent(), interrupted]);
       canvas.setAttribute("role", "img");
       canvas.setAttribute("aria-label", text.items.map(item => "str" in item ? item.str : "").join(" ") || "Page " + number);
       page.cleanup();

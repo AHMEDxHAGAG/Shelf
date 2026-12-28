@@ -130,6 +130,8 @@ async function read(index) {
     renderText(raw);
   } catch {
     if (!controller.signal.aborted) {
+      pdf?.destroy();
+      pdf = undefined;
       article.textContent = "This section could not be opened. ";
       const retry = element("button", "Try again");
       retry.onclick = () => read(index);
