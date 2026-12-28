@@ -21,6 +21,20 @@ export default defineConfig({
     react(),
     tailwindcss(),
     {
+      // The isolated public entry loads only PDF.js, without booting the account app.
+      name: "public-pdf-reader",
+      configureServer(server) {
+        server.middlewares.use("/public-reader.js", (_req, res) => {
+          res.setHeader("Content-Type", "text/javascript");
+          res.end('export * from "/src/publicReader.ts"');
+        });
+      },
+      buildStart() {
+        if (this.meta.watchMode) return;
+        this.emitFile({ type: "chunk", id: fileURLToPath(new URL("./src/publicReader.ts", import.meta.url)), fileName: "public-reader.js", preserveSignature: "strict" });
+      },
+    },
+    {
       name: "shelf-license-notices",
       apply: "build",
       generateBundle() {

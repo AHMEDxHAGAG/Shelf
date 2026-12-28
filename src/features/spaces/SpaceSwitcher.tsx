@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent
 import { SpaceCatalog, JoinLink } from "./SpaceCatalog";
 import { DriveSetup } from "./DriveSetup";
 import { driveEnabled } from "../pdfs/drive";
-import { HardDrive, Check, ChevronDown, LogOut, Plus } from "lucide-react";
+import { BookOpen, HardDrive, Check, ChevronDown, LogOut, Plus } from "lucide-react";
 import type { components } from "@/api/generated/schema";
 import { LoginShelfWall } from "@/auth/LoginShelfWall";
 import { Avatar, Button, cx } from "@/ui";
@@ -296,6 +296,10 @@ export function SpaceSwitcher({
 
           <div ref={toolbarRef} className="shelf-toolbar" />
           <div className="shelf-account">
+            <a href="/classics.html" className="inline-flex min-h-10 items-center gap-1 px-1 text-xs font-medium"
+              aria-label="Explore the public library" title="Public library">
+              <BookOpen size={17} aria-hidden="true" /><span className="hidden lg:inline">Public library</span>
+            </a>
             {profile && (
               onOpenProfile ? (
                 <button type="button" className="shelf-profile" onClick={onOpenProfile}

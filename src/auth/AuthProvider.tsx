@@ -611,6 +611,9 @@ export function SignInScreen({ callbackURL, className }: SignInScreenProps) {
             <p id="login-google-hint" className="login-google-hint">
               Free to join. No setup.
             </p>
+            <a className="mt-4 inline-block py-2 text-sm underline underline-offset-4" href="/classics.html">
+              Explore the public library without signing in
+            </a>
           </div>
         </main>
 

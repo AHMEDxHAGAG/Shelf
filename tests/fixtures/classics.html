@@ -8,16 +8,26 @@
     if (frame.contentDocument.readyState !== "complete" || frame.contentWindow.location.href === "about:blank")
       await new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
     const doc = frame.contentDocument;
-    const covers = Array.from(doc.querySelectorAll("summary"));
-    for (const cover of covers) cover.click();
+    if (!doc.querySelector(".book")) await new Promise(resolve => {
+      const observer = new MutationObserver(() => { observer.disconnect(); resolve(); });
+      observer.observe(doc.querySelector("#shelves"), {childList:true});
+    });
+    const covers = Array.from(doc.querySelectorAll(".book"));
     const report = {
-      titles: doc.querySelectorAll("details[open]").length,
+      titles: covers.length,
       fits: doc.documentElement.scrollWidth <= innerWidth,
-      targets: [...doc.querySelectorAll("a, summary")].every(el => el.offsetHeight >= 44 && el.offsetWidth >= 44),
-      links: [...doc.querySelectorAll("main a")].map(a => a.href),
-      privateRequests: frame.contentWindow.performance.getEntriesByType("resource")
-        .filter(entry => new URL(entry.name).pathname.startsWith("/api/")).length,
+      targets: covers.every(el => el.offsetHeight >= 44 && el.offsetWidth >= 44),
     };
+    const search = doc.querySelector("input");
+    search.value = "hamlet";
+    search.dispatchEvent(new Event("input"));
+    doc.querySelector(".book").click();
+    report.detail = doc.querySelector("dialog[open] h2").textContent;
+    doc.querySelector("#close").click();
+    search.value = "";
+    search.dispatchEvent(new Event("input"));
+    report.privateRequests = frame.contentWindow.performance.getEntriesByType("resource")
+      .filter(entry => new URL(entry.name).pathname.startsWith("/api/")).length;
     const pre = document.createElement("pre");
     pre.id = "browser-result";
     pre.textContent = JSON.stringify(report);

@@ -8,7 +8,7 @@
   },
   "headers": [
     {
-      "source": "/classics.:ext(html|css)",
+      "source": "/classics.:ext(html|css|js|json|png)",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400" }
       ]
