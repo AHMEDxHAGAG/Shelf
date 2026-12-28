@@ -356,13 +356,11 @@ it("swings hovered 3D books out toward the viewer with lit PBR covers and typogr
   expect(coverMat.map!.anisotropy).toBe(8);
   expect(coverMat.map!.minFilter).toBe(THREE.LinearMipmapLinearFilter);
 
-  // Spine overlay also uses lit PBR MeshStandardMaterial
-  const spineMesh = renderer.group.children.find(
-    (child): child is THREE.Mesh => child instanceof THREE.Mesh && child.name === "SpineLabel_b1",
-  );
-  expect(spineMesh).toBeDefined();
-  expect(spineMesh!.material).toBeInstanceOf(THREE.MeshStandardMaterial);
-  expect((spineMesh!.material as THREE.MeshStandardMaterial).toneMapped).toBe(true);
+  // Batched spine atlas uses lit PBR MeshStandardMaterial in a single draw call
+  expect(renderer.hasSpineLabel("b1")).toBe(true);
+  expect(renderer.spineAtlasMesh.visible).toBe(true);
+  expect(renderer.spineAtlasMesh.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+  expect((renderer.spineAtlasMesh.material as THREE.MeshStandardMaterial).toneMapped).toBe(true);
 
   renderer.dispose();
 });
@@ -524,7 +522,8 @@ describe("room interactions", () => {
       const layout = buildLibraryCatalogLayout([{id:"1",title:"First",author:"Author",cover:null,readers:[],version:"1"}], room);
       books.setPlacements(layout.placements,null);
       books.setNearbyBays(controls.nearbyShelves.map(s => s.bay.id));
-      expect(books.group.getObjectByName("SpineLabel_1")).toBeDefined();
+      expect(books.hasSpineLabel("1")).toBe(true);
+      expect(books.spineAtlasMesh.visible).toBe(true);
     } finally { controls.dispose(); books.dispose(); }
   });
 

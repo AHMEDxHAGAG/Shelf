@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import type { GraphicsProfile } from "./graphicsSettings";
 import type { BookPlacement } from "./layout";
 
 const MAX_INSTANCES = 2048;
@@ -14,7 +15,11 @@ const SWING_LIFT_M = 0.016;
 const SPINE_LABEL_WIDTH = 160;
 const SPINE_LABEL_HEIGHT = 896;
 const COVER_CANVAS_HEIGHT = 1024;
-const MAX_SPINE_TEXTURES = 96;
+const SPINE_ATLAS_COLS = 16;
+const SPINE_ATLAS_ROWS = 6;
+const MAX_SPINE_TEXTURES = SPINE_ATLAS_COLS * SPINE_ATLAS_ROWS; // 96 slots in 1 draw call
+const SPINE_ATLAS_WIDTH = 2048;
+const SPINE_ATLAS_PADDING = 2;
 
 function coverCanvasDims(placement: BookPlacement, height: number): { width: number; height: number } {
   const aspect = Math.max(0.55, Math.min(1.65, placement.depth / Math.max(0.05, placement.height)));
@@ -24,12 +29,10 @@ function coverCanvasDims(placement: BookPlacement, height: number): { width: num
   };
 }
 
-interface SpineOverlay {
+interface SpineSlotEntry {
   bookId: string;
+  slot: number;
   labelKey: string;
-  mesh: THREE.Mesh;
-  material: THREE.MeshStandardMaterial;
-  texture: THREE.CanvasTexture;
 }
 
 function configureCrispTexture(texture: THREE.Texture, anisotropy: number) {
@@ -246,76 +249,79 @@ function createHardcoverArtTexture(
   return texture;
 }
 
-function createSpineLabelTexture(placement: BookPlacement, anisotropy: number): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  // Draw in design coordinates, with a smaller backing store per spine.
-  canvas.width = SPINE_LABEL_WIDTH * 0.625;
-  canvas.height = SPINE_LABEL_HEIGHT * 0.625;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    ctx.scale(0.625, 0.625);
-    // Rich cloth base with subtle vertical hinge shading
-    const grad = ctx.createLinearGradient(0, 0, SPINE_LABEL_WIDTH, 0);
-    grad.addColorStop(0, "rgba(0,0,0,0.34)");
-    grad.addColorStop(0.14, "rgba(0,0,0,0.06)");
-    grad.addColorStop(0.5, "rgba(255,255,255,0.05)");
-    grad.addColorStop(0.86, "rgba(0,0,0,0.08)");
-    grad.addColorStop(1, "rgba(0,0,0,0.36)");
+function drawSpineLabelToContext(
+  ctx: CanvasRenderingContext2D,
+  placement: BookPlacement,
+  destX: number,
+  destY: number,
+  destW: number,
+  destH: number,
+) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(destX, destY, destW, destH);
+  ctx.clip();
+  ctx.translate(destX, destY);
+  ctx.scale(destW / SPINE_LABEL_WIDTH, destH / SPINE_LABEL_HEIGHT);
 
-    ctx.fillStyle = placement.cloth;
-    ctx.fillRect(0, 0, SPINE_LABEL_WIDTH, SPINE_LABEL_HEIGHT);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, SPINE_LABEL_WIDTH, SPINE_LABEL_HEIGHT);
+  // Rich cloth base with subtle vertical hinge shading
+  const grad = ctx.createLinearGradient(0, 0, SPINE_LABEL_WIDTH, 0);
+  grad.addColorStop(0, "rgba(0,0,0,0.34)");
+  grad.addColorStop(0.14, "rgba(0,0,0,0.06)");
+  grad.addColorStop(0.5, "rgba(255,255,255,0.05)");
+  grad.addColorStop(0.86, "rgba(0,0,0,0.08)");
+  grad.addColorStop(1, "rgba(0,0,0,0.36)");
 
-    // Restrained brass spine bands top & bottom
-    ctx.fillStyle = placement.foil;
-    ctx.globalAlpha = 0.65;
-    ctx.fillRect(10, 30, SPINE_LABEL_WIDTH - 20, 5);
-    ctx.fillRect(10, 44, SPINE_LABEL_WIDTH - 20, 3);
-    ctx.fillRect(10, SPINE_LABEL_HEIGHT - 47, SPINE_LABEL_WIDTH - 20, 3);
-    ctx.fillRect(10, SPINE_LABEL_HEIGHT - 35, SPINE_LABEL_WIDTH - 20, 5);
-    ctx.globalAlpha = 1;
+  ctx.fillStyle = placement.cloth;
+  ctx.fillRect(0, 0, SPINE_LABEL_WIDTH, SPINE_LABEL_HEIGHT);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, SPINE_LABEL_WIDTH, SPINE_LABEL_HEIGHT);
 
-    // Vertical spine title (handles Latin, Arabic/RTL, and long titles via clipping)
-    ctx.save();
-    ctx.translate(SPINE_LABEL_WIDTH * 0.5, SPINE_LABEL_HEIGHT * 0.5);
-    ctx.rotate(-Math.PI / 2);
-    ctx.fillStyle = placement.ink;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
+  // Restrained brass spine bands top & bottom
+  ctx.fillStyle = placement.foil;
+  ctx.globalAlpha = 0.65;
+  ctx.fillRect(10, 30, SPINE_LABEL_WIDTH - 20, 5);
+  ctx.fillRect(10, 44, SPINE_LABEL_WIDTH - 20, 3);
+  ctx.fillRect(10, SPINE_LABEL_HEIGHT - 47, SPINE_LABEL_WIDTH - 20, 3);
+  ctx.fillRect(10, SPINE_LABEL_HEIGHT - 35, SPINE_LABEL_WIDTH - 20, 5);
+  ctx.globalAlpha = 1;
 
-    const maxTextWidth = SPINE_LABEL_HEIGHT - 134;
-    const rawTitle = placement.card.title.trim() || "Untitled";
-    let displayTitle = rawTitle;
-    ctx.font = '700 54px Georgia, "Times New Roman", serif';
-    if (ctx.measureText(displayTitle).width > maxTextWidth) {
-      ctx.font = '700 44px Georgia, "Times New Roman", serif';
-    }
-    while (displayTitle.length > 4 && ctx.measureText(`${displayTitle}…`).width > maxTextWidth) {
-      displayTitle = displayTitle.slice(0, -1);
-    }
-    if (displayTitle !== rawTitle) {
-      displayTitle = `${displayTitle.trimEnd()}…`;
-    }
-    ctx.fillText(displayTitle, 0, -20);
+  // Vertical spine title (handles Latin, Arabic/RTL, and long titles via clipping)
+  ctx.save();
+  ctx.translate(SPINE_LABEL_WIDTH * 0.5, SPINE_LABEL_HEIGHT * 0.5);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillStyle = placement.ink;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
 
-    const rawAuthor = placement.card.author?.trim() ?? "";
-    if (rawAuthor) {
-      ctx.font = '600 34px system-ui, -apple-system, sans-serif';
-      ctx.globalAlpha = 1;
-      let authorLine = rawAuthor;
-      while (authorLine.length > 3 && ctx.measureText(`${authorLine}…`).width > maxTextWidth) {
-        authorLine = authorLine.slice(0, -1);
-      }
-      if (authorLine !== rawAuthor) authorLine = `${authorLine.trimEnd()}…`;
-      ctx.fillText(authorLine, 0, 30);
-    }
-    ctx.restore();
+  const maxTextWidth = SPINE_LABEL_HEIGHT - 134;
+  const rawTitle = placement.card.title.trim() || "Untitled";
+  let displayTitle = rawTitle;
+  ctx.font = '700 54px Georgia, "Times New Roman", serif';
+  if (ctx.measureText(displayTitle).width > maxTextWidth) {
+    ctx.font = '700 44px Georgia, "Times New Roman", serif';
   }
+  while (displayTitle.length > 4 && ctx.measureText(`${displayTitle}…`).width > maxTextWidth) {
+    displayTitle = displayTitle.slice(0, -1);
+  }
+  if (displayTitle !== rawTitle) {
+    displayTitle = `${displayTitle.trimEnd()}…`;
+  }
+  ctx.fillText(displayTitle, 0, -20);
 
-  const texture = new THREE.CanvasTexture(canvas);
-  configureCrispTexture(texture, anisotropy);
-  return texture;
+  const rawAuthor = placement.card.author?.trim() ?? "";
+  if (rawAuthor) {
+    ctx.font = '600 34px system-ui, -apple-system, sans-serif';
+    ctx.globalAlpha = 1;
+    let authorLine = rawAuthor;
+    while (authorLine.length > 3 && ctx.measureText(`${authorLine}…`).width > maxTextWidth) {
+      authorLine = authorLine.slice(0, -1);
+    }
+    if (authorLine !== rawAuthor) authorLine = `${authorLine.trimEnd()}…`;
+    ctx.fillText(authorLine, 0, 30);
+  }
+  ctx.restore();
+  ctx.restore();
 }
 
 export function loadBookCover(
@@ -393,7 +399,22 @@ export class LibraryBookRenderer {
   private readonly pagesMesh: THREE.InstancedMesh;
   private readonly bandMesh: THREE.InstancedMesh;
   private readonly highlightBox: THREE.Mesh;
-  private readonly spinePlaneGeo: THREE.PlaneGeometry;
+
+  // Single batched draw call for all readable book spines via a shared CanvasTexture atlas.
+  private spineAtlasHeight = 2048;
+  private maxSpineOverlays = MAX_SPINE_TEXTURES;
+  private spineAtlasCanvas: HTMLCanvasElement;
+  private spineAtlasTexture: THREE.CanvasTexture;
+  private readonly spineAtlasMat: THREE.MeshStandardMaterial;
+  private readonly spineAtlasGeo: THREE.BufferGeometry;
+  readonly spineAtlasMesh: THREE.Mesh;
+  private readonly spinePositions = new Float32Array(MAX_SPINE_TEXTURES * 4 * 3);
+  private readonly spineNormals = new Float32Array(MAX_SPINE_TEXTURES * 4 * 3);
+  private readonly spineUvs = new Float32Array(MAX_SPINE_TEXTURES * 4 * 2);
+  private readonly spineColors = new Float32Array(MAX_SPINE_TEXTURES * 4 * 3);
+  private readonly spineSlots = new Map<string, SpineSlotEntry>();
+  private readonly freeSpineSlots: number[] = [];
+  private _spineAtlasRevision = 0;
 
   private placements: BookPlacement[] = [];
   private indexByBookId = new Map<string, number>();
@@ -401,8 +422,8 @@ export class LibraryBookRenderer {
   private hoveredBookId: string | null = null;
   private focusedBookId: string | null = null;
   private focusedBayId: string | null = null;
+  private activeRowCoverFloor: "lower" | "upper" | null = null;
 
-  private spineOverlays = new Map<string, SpineOverlay>();
   private readonly dummy = new THREE.Object3D();
   private readonly tempColor = new THREE.Color();
   private readonly tempEuler = new THREE.Euler(0, 0, 0, "YXZ");
@@ -412,6 +433,9 @@ export class LibraryBookRenderer {
     Math.PI / 2,
   );
   private readonly tempOffset = new THREE.Vector3();
+  private readonly tempNormal = new THREE.Vector3();
+  private readonly tempRight = new THREE.Vector3();
+  private readonly tempUp = new THREE.Vector3();
   private readonly dimColor = new THREE.Color("#2a221b");
 
   onChange?: () => void;
@@ -427,7 +451,46 @@ export class LibraryBookRenderer {
     this.group.add(this.cover);
     this.pagesGeo = new THREE.BoxGeometry(0.83, 0.95, 0.895);
     this.bandGeo = new THREE.BoxGeometry(1.03, 0.04, 0.06);
-    this.spinePlaneGeo = new THREE.PlaneGeometry(1, 1);
+
+    for (let s = MAX_SPINE_TEXTURES - 1; s >= 0; s -= 1) this.freeSpineSlots.push(s);
+    this.spineAtlasCanvas = document.createElement("canvas");
+    this.spineAtlasCanvas.width = SPINE_ATLAS_WIDTH;
+    this.spineAtlasCanvas.height = this.spineAtlasHeight;
+    this.spineAtlasTexture = new THREE.CanvasTexture(this.spineAtlasCanvas);
+    configureCrispTexture(this.spineAtlasTexture, this.maxAnisotropy);
+    this.spineAtlasMat = new THREE.MeshStandardMaterial({
+      map: this.spineAtlasTexture,
+      roughness: 0.62,
+      metalness: 0.06,
+      toneMapped: true,
+      vertexColors: true,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const spineIndices = new Uint16Array(MAX_SPINE_TEXTURES * 6);
+    for (let i = 0; i < MAX_SPINE_TEXTURES; i += 1) {
+      const v = i * 4;
+      const idx = i * 6;
+      spineIndices[idx] = v;
+      spineIndices[idx + 1] = v + 1;
+      spineIndices[idx + 2] = v + 2;
+      spineIndices[idx + 3] = v;
+      spineIndices[idx + 4] = v + 2;
+      spineIndices[idx + 5] = v + 3;
+    }
+    this.spineAtlasGeo = new THREE.BufferGeometry();
+    this.spineAtlasGeo.setIndex(new THREE.BufferAttribute(spineIndices, 1));
+    this.spineAtlasGeo.setAttribute("position", new THREE.BufferAttribute(this.spinePositions, 3).setUsage(THREE.DynamicDrawUsage));
+    this.spineAtlasGeo.setAttribute("normal", new THREE.BufferAttribute(this.spineNormals, 3).setUsage(THREE.DynamicDrawUsage));
+    this.spineAtlasGeo.setAttribute("uv", new THREE.BufferAttribute(this.spineUvs, 2).setUsage(THREE.DynamicDrawUsage));
+    this.spineAtlasGeo.setAttribute("color", new THREE.BufferAttribute(this.spineColors, 3).setUsage(THREE.DynamicDrawUsage));
+    this.spineAtlasGeo.setDrawRange(0, 0);
+    this.spineAtlasMesh = new THREE.Mesh(this.spineAtlasGeo, this.spineAtlasMat);
+    this.spineAtlasMesh.name = "CatalogBookSpineAtlas";
+    this.spineAtlasMesh.receiveShadow = true;
+    this.spineAtlasMesh.frustumCulled = false;
+    this.spineAtlasMesh.visible = false;
 
     this.bodyMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -476,7 +539,55 @@ export class LibraryBookRenderer {
     this.highlightBox.name = "CatalogBookBrassRim";
     this.highlightBox.visible = false;
 
-    this.group.add(this.bodyMesh, this.pagesMesh, this.bandMesh, this.highlightBox);
+    this.group.add(this.bodyMesh, this.pagesMesh, this.bandMesh, this.spineAtlasMesh, this.highlightBox);
+  }
+
+  get spineAtlasRevision(): number {
+    return this._spineAtlasRevision;
+  }
+
+  get spineLabelCount(): number {
+    return this.spineSlots.size;
+  }
+
+  hasSpineLabel(bookId: string): boolean {
+    return this.spineSlots.has(bookId);
+  }
+
+  setGraphicsProfile(profile: GraphicsProfile, rendererMaxAnisotropy: number) {
+    this.setMaxAnisotropy(Math.min(profile.maxAnisotropy, rendererMaxAnisotropy));
+    this.maxSpineOverlays = Math.min(MAX_SPINE_TEXTURES, profile.maxSpineOverlays);
+    this.spineAtlasMesh.receiveShadow = profile.spineReceiveShadow;
+    if (this.spineAtlasHeight !== profile.spineAtlasHeight) {
+      this.spineAtlasHeight = profile.spineAtlasHeight;
+      this.spineAtlasCanvas = document.createElement("canvas");
+      this.spineAtlasCanvas.width = SPINE_ATLAS_WIDTH;
+      this.spineAtlasCanvas.height = this.spineAtlasHeight;
+      const oldTex = this.spineAtlasTexture;
+      this.spineAtlasTexture = new THREE.CanvasTexture(this.spineAtlasCanvas);
+      configureCrispTexture(this.spineAtlasTexture, this.maxAnisotropy);
+      this.spineAtlasMat.map = this.spineAtlasTexture;
+      this.spineAtlasMat.needsUpdate = true;
+      oldTex.dispose();
+      // Repaint every active spine into the resized atlas.
+      for (const entry of this.spineSlots.values()) {
+        const placement = this.getPlacement(entry.bookId);
+        if (placement) this.paintSpineSlot(entry.slot, placement);
+      }
+      this.spineAtlasTexture.needsUpdate = true;
+      this._spineAtlasRevision += 1;
+    }
+    this.syncSpineOverlays();
+  }
+
+  setVisibleRowCoverFloor(floor: "lower" | "upper" | null) {
+    if (this.activeRowCoverFloor === floor) return;
+    this.activeRowCoverFloor = floor;
+    for (const [id, entry] of this.rowCovers) {
+      const p = this.getPlacement(id);
+      if (!p) continue;
+      entry.mesh.visible = floor === null || (p.center[1] > 2 ? "upper" : "lower") === floor;
+    }
   }
 
   setMaxAnisotropy(maxAnisotropy: number) {
@@ -487,10 +598,8 @@ export class LibraryBookRenderer {
       this.coverMat.map.anisotropy = next;
       this.coverMat.map.needsUpdate = true;
     }
-    for (const overlay of this.spineOverlays.values()) {
-      overlay.texture.anisotropy = next;
-      overlay.texture.needsUpdate = true;
-    }
+    this.spineAtlasTexture.anisotropy = next;
+    this.spineAtlasTexture.needsUpdate = true;
   }
 
   get pickTarget(): THREE.InstancedMesh {
@@ -571,6 +680,7 @@ export class LibraryBookRenderer {
       this.pagesMesh.instanceMatrix.needsUpdate = true;
       this.bandMesh.instanceMatrix.needsUpdate = true;
       this.bodyMesh.boundingSphere = null;
+      this.rebuildSpineAtlasGeometry();
       this.updateHighlightRim();
     }
     return changed;
@@ -637,18 +747,6 @@ export class LibraryBookRenderer {
 
     const rowCover = this.rowCovers.get(p.bookId);
     if (rowCover) this.positionCover(rowCover.mesh, p, px, py, pz, quat);
-
-    // Keep close-up spine overlay locked to the swinging volume
-    const overlay = this.spineOverlays.get(p.bookId);
-    if (overlay) {
-      this.tempOffset.set(0, 0, p.depth * 0.5 + 0.0018).applyQuaternion(quat);
-      overlay.mesh.position.set(
-        px + this.tempOffset.x,
-        py + this.tempOffset.y,
-        pz + this.tempOffset.z,
-      );
-      overlay.mesh.quaternion.copy(quat);
-    }
   }
 
   private rebuildInstances() {
@@ -746,6 +844,7 @@ export class LibraryBookRenderer {
         this.paintCover(mesh, p, ROW_COVER_HEIGHT, () => this.rowCovers.get(id)?.mesh === mesh);
       }
       entry.mesh.material.color.set(this.matchingIds && !this.matchingIds.has(id) ? 0x908478 : 0xffffff);
+      entry.mesh.visible = this.activeRowCoverFloor === null || (p.center[1] > 2 ? "upper" : "lower") === this.activeRowCoverFloor;
     }
   }
 
@@ -769,79 +868,150 @@ export class LibraryBookRenderer {
     if (!this.focusedBayId) this.syncSpineOverlays();
   }
 
+  private paintSpineSlot(slot: number, placement: BookPlacement) {
+    const ctx = this.spineAtlasCanvas.getContext("2d");
+    if (!ctx) return;
+    const col = slot % SPINE_ATLAS_COLS;
+    const row = Math.floor(slot / SPINE_ATLAS_COLS);
+    const cellW = SPINE_ATLAS_WIDTH / SPINE_ATLAS_COLS;
+    const cellH = Math.floor(this.spineAtlasHeight / SPINE_ATLAS_ROWS);
+    const x = col * cellW;
+    const y = row * cellH;
+    // Fill cell including padding with cloth color so bilinear edges never bleed.
+    ctx.fillStyle = placement.cloth;
+    ctx.fillRect(x, y, cellW, cellH);
+    drawSpineLabelToContext(
+      ctx,
+      placement,
+      x + SPINE_ATLAS_PADDING,
+      y + SPINE_ATLAS_PADDING,
+      cellW - SPINE_ATLAS_PADDING * 2,
+      cellH - SPINE_ATLAS_PADDING * 2,
+    );
+  }
+
+  private rebuildSpineAtlasGeometry() {
+    let quadIndex = 0;
+    const cellW = SPINE_ATLAS_WIDTH / SPINE_ATLAS_COLS;
+    const cellH = Math.floor(this.spineAtlasHeight / SPINE_ATLAS_ROWS);
+    const padU = (SPINE_ATLAS_PADDING + 0.5) / SPINE_ATLAS_WIDTH;
+    const padV = (SPINE_ATLAS_PADDING + 0.5) / this.spineAtlasHeight;
+
+    for (const entry of this.spineSlots.values()) {
+      const p = this.getPlacement(entry.bookId);
+      if (!p) continue;
+      const t = this.getSwingProgress(p.bookId);
+      const { px, py, pz, quat } = this.computeBookTransform(p, t);
+
+      this.tempOffset.set(0, 0, p.depth * 0.5 + 0.0018).applyQuaternion(quat);
+      const cx = px + this.tempOffset.x;
+      const cy = py + this.tempOffset.y;
+      const cz = pz + this.tempOffset.z;
+
+      this.tempRight.set(1, 0, 0).applyQuaternion(quat).multiplyScalar(p.thickness * 0.48);
+      this.tempUp.set(0, 1, 0).applyQuaternion(quat).multiplyScalar(p.height * 0.485);
+      this.tempNormal.set(0, 0, 1).applyQuaternion(quat).normalize();
+
+      const col = entry.slot % SPINE_ATLAS_COLS;
+      const row = Math.floor(entry.slot / SPINE_ATLAS_COLS);
+      const u0 = (col * cellW) / SPINE_ATLAS_WIDTH + padU;
+      const u1 = ((col + 1) * cellW) / SPINE_ATLAS_WIDTH - padU;
+      // CanvasTexture flips Y by default: canvas top (row * cellH) maps to V = 1 - y / height.
+      const vTop = 1 - (row * cellH) / this.spineAtlasHeight - padV;
+      const vBottom = 1 - ((row + 1) * cellH) / this.spineAtlasHeight + padV;
+
+      const dimmed = this.matchingIds !== null && !this.matchingIds.has(entry.bookId);
+      const cr = dimmed ? 0.42 : 1;
+      const cg = dimmed ? 0.38 : 1;
+      const cb = dimmed ? 0.35 : 1;
+
+      // Quad corners: bottom-left, bottom-right, top-right, top-left (CCW front face)
+      const vBase = quadIndex * 4;
+      const corners: readonly [number, number, number, number][] = [
+        [-1, -1, u0, vBottom],
+        [1, -1, u1, vBottom],
+        [1, 1, u1, vTop],
+        [-1, 1, u0, vTop],
+      ];
+      for (let c = 0; c < 4; c += 1) {
+        const [sx, sy, u, v] = corners[c]!;
+        const pIdx = (vBase + c) * 3;
+        this.spinePositions[pIdx] = cx + this.tempRight.x * sx + this.tempUp.x * sy;
+        this.spinePositions[pIdx + 1] = cy + this.tempRight.y * sx + this.tempUp.y * sy;
+        this.spinePositions[pIdx + 2] = cz + this.tempRight.z * sx + this.tempUp.z * sy;
+        this.spineNormals[pIdx] = this.tempNormal.x;
+        this.spineNormals[pIdx + 1] = this.tempNormal.y;
+        this.spineNormals[pIdx + 2] = this.tempNormal.z;
+        this.spineColors[pIdx] = cr;
+        this.spineColors[pIdx + 1] = cg;
+        this.spineColors[pIdx + 2] = cb;
+        const uvIdx = (vBase + c) * 2;
+        this.spineUvs[uvIdx] = u;
+        this.spineUvs[uvIdx + 1] = v;
+      }
+      quadIndex += 1;
+    }
+
+    this.spineAtlasMesh.visible = quadIndex > 0;
+    this.spineAtlasGeo.setDrawRange(0, quadIndex * 6);
+    if (quadIndex > 0) {
+      (this.spineAtlasGeo.getAttribute("position") as THREE.BufferAttribute).needsUpdate = true;
+      (this.spineAtlasGeo.getAttribute("normal") as THREE.BufferAttribute).needsUpdate = true;
+      (this.spineAtlasGeo.getAttribute("uv") as THREE.BufferAttribute).needsUpdate = true;
+      (this.spineAtlasGeo.getAttribute("color") as THREE.BufferAttribute).needsUpdate = true;
+    }
+  }
+
   private syncSpineOverlays() {
-    // Retain nearby titles while walking, sharing the focused view's texture budget.
+    // Retain nearby titles while walking, sharing one batched atlas texture.
     const desired = new Set<string>();
+    const cap = this.focusedBayId ? MAX_SPINE_TEXTURES : this.maxSpineOverlays;
     const bays = this.focusedBayId ? [this.focusedBayId] : this.nearBays.split("|");
     for (const id of bays) {
+      if (!id) continue;
       for (const p of this.placements) {
-        if (desired.size >= MAX_SPINE_TEXTURES) break;
+        if (desired.size >= cap) break;
         if (p.address.bayId === id) desired.add(p.bookId);
       }
     }
-    if (this.hoveredBookId) desired.add(this.hoveredBookId);
-    if (this.focusedBookId) desired.add(this.focusedBookId);
+    if (this.hoveredBookId && this.indexByBookId.has(this.hoveredBookId)) desired.add(this.hoveredBookId);
+    if (this.focusedBookId && this.indexByBookId.has(this.focusedBookId)) desired.add(this.focusedBookId);
 
-    // Dispose overlays no longer needed
-    for (const [bookId, overlay] of this.spineOverlays) {
+    // Release slots no longer needed.
+    for (const [bookId, entry] of this.spineSlots) {
       if (!desired.has(bookId) || !this.indexByBookId.has(bookId)) {
-        this.group.remove(overlay.mesh);
-        overlay.material.dispose();
-        overlay.texture.dispose();
-        this.spineOverlays.delete(bookId);
+        this.freeSpineSlots.push(entry.slot);
+        this.spineSlots.delete(bookId);
       }
     }
 
-    // Create missing overlays
+    // Allocate or repaint missing/edited slots in the shared atlas.
+    let painted = false;
     for (const bookId of desired) {
       const p = this.getPlacement(bookId);
       if (!p) continue;
       const labelKey = JSON.stringify([p.card.title, p.card.author, p.depth, p.height, p.cloth, p.foil, p.ink]);
-      let overlay = this.spineOverlays.get(bookId);
-      if (overlay && overlay.labelKey !== labelKey) {
-        const texture = createSpineLabelTexture(p, this.maxAnisotropy);
-        overlay.texture.dispose();
-        overlay.texture = texture;
-        overlay.labelKey = labelKey;
-        overlay.material.map = texture;
-        overlay.material.needsUpdate = true;
+      const existing = this.spineSlots.get(bookId);
+      if (existing) {
+        if (existing.labelKey !== labelKey) {
+          existing.labelKey = labelKey;
+          this.paintSpineSlot(existing.slot, p);
+          painted = true;
+        }
+        continue;
       }
-      if (!overlay) {
-        const texture = createSpineLabelTexture(p, this.maxAnisotropy);
-        const material = new THREE.MeshStandardMaterial({
-          map: texture,
-          roughness: 0.62,
-          metalness: 0.06,
-          toneMapped: true,
-          polygonOffset: true,
-          polygonOffsetFactor: -1,
-          polygonOffsetUnits: -1,
-        });
-        const mesh = new THREE.Mesh(this.spinePlaneGeo, material);
-        mesh.name = `SpineLabel_${bookId}`;
-        mesh.receiveShadow = true;
-        mesh.scale.set(p.thickness * 0.96, p.height * 0.97, 1);
-        this.group.add(mesh);
-        overlay = { bookId, labelKey, mesh, material, texture };
-        this.spineOverlays.set(bookId, overlay);
-      }
-      const t = this.getSwingProgress(p.bookId);
-      const { px, py, pz, quat } = this.computeBookTransform(p, t);
-      this.tempOffset.set(0, 0, p.depth * 0.5 + 0.0018).applyQuaternion(quat);
-      overlay.mesh.position.set(
-        px + this.tempOffset.x,
-        py + this.tempOffset.y,
-        pz + this.tempOffset.z,
-      );
-      overlay.mesh.quaternion.copy(quat);
-      overlay.mesh.scale.set(p.thickness * 0.96, p.height * 0.97, 1);
-      overlay.material.opacity = this.matchingIds !== null && !this.matchingIds.has(bookId) ? 0.35 : 1;
-      const transparent = overlay.material.opacity < 1;
-      if (overlay.material.transparent !== transparent) {
-        overlay.material.transparent = transparent;
-        overlay.material.needsUpdate = true;
-      }
+      const slot = this.freeSpineSlots.pop();
+      if (slot === undefined) break;
+      this.spineSlots.set(bookId, { bookId, slot, labelKey });
+      this.paintSpineSlot(slot, p);
+      painted = true;
     }
+
+    if (painted) {
+      this.spineAtlasTexture.needsUpdate = true;
+      this._spineAtlasRevision += 1;
+    }
+    this.rebuildSpineAtlasGeometry();
   }
 
   /**
@@ -901,12 +1071,12 @@ export class LibraryBookRenderer {
   }
 
   dispose() {
-    for (const overlay of this.spineOverlays.values()) {
-      this.group.remove(overlay.mesh);
-      overlay.material.dispose();
-      overlay.texture.dispose();
-    }
-    this.spineOverlays.clear();
+    this.spineSlots.clear();
+    this.freeSpineSlots.length = 0;
+    this.group.remove(this.spineAtlasMesh);
+    this.spineAtlasTexture.dispose();
+    this.spineAtlasMat.dispose();
+    this.spineAtlasGeo.dispose();
     this.rowEnds.clear();
     this.syncRowCovers();
     this.coverKey = undefined;
@@ -920,7 +1090,6 @@ export class LibraryBookRenderer {
     this.bodyGeo.dispose();
     this.pagesGeo.dispose();
     this.bandGeo.dispose();
-    this.spinePlaneGeo.dispose();
     this.highlightBox.geometry.dispose();
     this.bodyMat.dispose();
     this.pagesMat.dispose();

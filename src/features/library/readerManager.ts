@@ -1,4 +1,5 @@
 import { CarriedBook } from "./carriedBook";
+import type { CameraPerspective } from "./cameraRig";
 import { LibraryEmoteAnimator } from "./emoteAnimator";
 import type { EmoteEvent } from "./emotes";
 import type { RoomPose } from "./navigation";
@@ -189,8 +190,13 @@ function loadReaderTemplate(url: string): Promise<ReaderTemplate> {
 export class LibraryReaderManager {
   firstPerson: string | null = null;
   localBrowsingViewer: string | null = null;
+  localCameraPerspective: CameraPerspective = "third-person";
+  localAvatarOpacity = 1;
   pdfReading = false;
   readonly group = new THREE.Group();
+
+  private lodEnterDistanceSq = 3.3 ** 2;
+  private lodExitDistanceSq = 2.7 ** 2;
 
   private readonly manifest: RoomManifest;
   private readonly roomRoot: THREE.Object3D;
@@ -311,6 +317,15 @@ export class LibraryReaderManager {
     this.emoteAnimator.setViewerPreferences(viewerId, noBonks);
   }
 
+  setLodDistances(enterM: number, exitM: number) {
+    const nextEnterSq = Math.max(1, enterM) ** 2;
+    const nextExitSq = Math.max(0.8, Math.min(enterM, exitM)) ** 2;
+    if (this.lodEnterDistanceSq === nextEnterSq && this.lodExitDistanceSq === nextExitSq) return;
+    this.lodEnterDistanceSq = nextEnterSq;
+    this.lodExitDistanceSq = nextExitSq;
+    this.onNeedsRender();
+  }
+
   projectEmotes(camera: THREE.Camera) {
     this.emoteAnimator.project(camera, (userId) => this.head(userId));
   }
@@ -381,12 +396,13 @@ export class LibraryReaderManager {
 
   // Three raycasts hidden meshes too. Reject entire avatars outside the ray
   // before visiting their many animated parts and morph targets.
-  pick(ray: THREE.Raycaster) {
+  pick(ray: THREE.Raycaster, excludeUserId?: string | null) {
     const sphere = new THREE.Sphere(new THREE.Vector3(), 1.65);
     const hits: THREE.Intersection[] = [];
     this.group.updateWorldMatrix(true, false);
     for (const reader of this.readers.values()) {
       if (!reader.root.visible) continue;
+      if (excludeUserId && reader.userId === excludeUserId) continue;
       reader.root.getWorldPosition(sphere.center);
       sphere.center.y += .85;
       if (!ray.ray.intersectsSphere(sphere)) continue;
@@ -736,10 +752,20 @@ export class LibraryReaderManager {
     const reader = this.readers.get(userId);
     if (!reader) return;
     reader.pose = pose;
-    if (userId === this.localBrowsingViewer && pose.seat === undefined) {
+    if (
+      userId === this.localBrowsingViewer &&
+      pose.seat === undefined &&
+      (this.localCameraPerspective === "first-person" || this.reducedMotion)
+    ) {
       reader.root.rotation.y = pose.yaw;
     }
     reader.root.visible = !this.blocksFocusedBay(reader);
+  }
+
+  getCarriedBookRect(userId: string, camera: THREE.Camera, viewport: DOMRect) {
+    const reader = this.readers.get(userId);
+    if (!reader?.carriedBook?.parent) return null;
+    return reader.carriedBook.coverRect(camera, viewport);
   }
 
   head(userId: string) {
@@ -817,8 +843,17 @@ export class LibraryReaderManager {
     for (const reader of this.readers.values()) {
       reader.root.getWorldPosition(worldPosition);
       const firstPerson = this.firstPerson === reader.userId;
-      if (reader.headNode) reader.headNode.visible = !firstPerson && reader.userId !== this.localBrowsingViewer;
-      const ownAvatarHidden = reader.userId === this.localBrowsingViewer && !firstPerson;
+      const isLocalViewer = reader.userId === this.localBrowsingViewer;
+      const thirdPersonLocal = isLocalViewer && !firstPerson && this.localCameraPerspective === "third-person";
+      const ownAvatarHidden = isLocalViewer && !firstPerson && (
+        this.localCameraPerspective === "first-person" || this.localAvatarOpacity < 0.08
+      );
+      if (reader.headNode) reader.headNode.visible = !firstPerson && !ownAvatarHidden;
+      if (thirdPersonLocal && !reader.transition) {
+        this.applyReaderOpacity(reader, this.localAvatarOpacity);
+      } else if (isLocalViewer && !firstPerson && !reader.transition && reader.currentOpacity < 0.99) {
+        this.applyReaderOpacity(reader, 1);
+      }
       const carrying = Boolean(reader.pose?.carrying && reader.state === "browsing" && !ownAvatarHidden);
       if (carrying && reader.grip) {
         if (!reader.carriedBook) {
@@ -842,9 +877,9 @@ export class LibraryReaderManager {
       }
       const walking = this.isReaderWalking(reader);
       const emoting = this.emoteAnimator.isEmoting(reader.userId);
-      const distant = !firstPerson && !carrying && !emoting && !reader.transition && !walking && (camera instanceof THREE.OrthographicCamera
+      const distant = !firstPerson && !thirdPersonLocal && !carrying && !emoting && !reader.transition && !walking && (camera instanceof THREE.OrthographicCamera
         ? (camera.right - camera.left) / camera.zoom > 8
-        : camera.position.distanceToSquared(worldPosition) > (reader.distant ? 2.7 ** 2 : 3.3 ** 2));
+        : camera.position.distanceToSquared(worldPosition) > (reader.distant ? this.lodExitDistanceSq : this.lodEnterDistanceSq));
       if (distant && (!reader.distantPose || reader.distantState !== reader.state)) {
         if (reader.distantPose) reader.root.remove(reader.distantPose);
         reader.poseArm(undefined, 0);

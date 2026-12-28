@@ -1,6 +1,7 @@
 import type { ActionKey } from "./actionKey";
 import { useEffect, useImperativeHandle, useRef, forwardRef } from "react";
 import type { components } from "@/api/generated/schema";
+import type { CameraPerspective } from "./cameraRig";
 import type { BookPlacement, LibraryCatalogLayout } from "./layout";
 import type { InteractiveVolume, RoomManifest } from "./manifest";
 import { LibrarySceneController, type SceneHoverHint, type SceneMetrics } from "./sceneController";
@@ -24,6 +25,9 @@ export interface LiveLibraryCanvasHandle {
   focusBook: (placement: BookPlacement) => void;
   focusReader: (userId: string) => boolean;
   setFocusedBook: (bookId: string | null) => void;
+  setCameraPerspective: (perspective: CameraPerspective, immediate?: boolean) => void;
+  setHighGraphics: (enabled: boolean) => void;
+  adjustThirdPersonZoom: (delta: number) => void;
   standUp: () => boolean;
   getHeldBookRect: () => ReturnType<LibrarySceneController["getHeldBookRect"]>;
   getBookScreenRect: (bookId: string) => { left: number; top: number; width: number; height: number } | null;
@@ -56,6 +60,8 @@ export interface LiveLibraryCanvasProps {
   focusedBookId: string | null;
   paused: boolean;
   reducedMotion: boolean;
+  cameraPerspective: CameraPerspective;
+  highGraphics: boolean;
   debugVisible: boolean;
   bottomInsetPx: number;
   rightInsetPx: number;
@@ -103,6 +109,9 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
         focusBook: (placement) => controllerRef.current?.focusBook(placement),
         focusReader: (userId) => controllerRef.current?.focusReader(userId) ?? false,
         setFocusedBook: (bookId) => controllerRef.current?.setFocusedBook(bookId),
+        setCameraPerspective: (perspective, immediate) => controllerRef.current?.setCameraPerspective?.(perspective, immediate),
+        setHighGraphics: (enabled) => controllerRef.current?.setHighGraphics?.(enabled),
+        adjustThirdPersonZoom: (delta) => controllerRef.current?.adjustThirdPersonZoom?.(delta),
         standUp: () => controllerRef.current?.standUp() ?? false,
         getHeldBookRect: () => controllerRef.current?.getHeldBookRect() ?? null,
         getBookScreenRect: (bookId) => controllerRef.current?.getBookScreenRect(bookId) ?? null,
@@ -140,6 +149,9 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
           onReady: () => callbacksRef.current.onReady(),
           onError: (msg) => callbacksRef.current.onError(msg),
           onContextLost: (perm) => callbacksRef.current.onContextLost(perm),
+        }, {
+          perspective: callbacksRef.current.cameraPerspective,
+          highGraphics: callbacksRef.current.highGraphics,
         });
       } catch (err) {
         callbacksRef.current.onError(
@@ -196,6 +208,14 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
     useEffect(() => {
       controllerRef.current?.setReducedMotion(props.reducedMotion);
     }, [props.reducedMotion]);
+
+    useEffect(() => {
+      controllerRef.current?.setCameraPerspective?.(props.cameraPerspective);
+    }, [props.cameraPerspective, props.manifest]);
+
+    useEffect(() => {
+      controllerRef.current?.setHighGraphics?.(props.highGraphics);
+    }, [props.highGraphics, props.manifest]);
 
     useEffect(() => {
       controllerRef.current?.setDebugVisible(props.debugVisible);

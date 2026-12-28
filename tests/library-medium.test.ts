@@ -21,27 +21,28 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-it("refreshes edited label metadata and colors and releases the superseded GPU texture", () => {
+it("refreshes edited label metadata and colors in the shared spine atlas and releases slots when cleared", () => {
   const renderer = new LibraryBookRenderer();
   const p = buildLibraryCatalogLayout([card], manifest).placements[0]!;
   renderer.setPlacements([p], null);
   renderer.setHighlightState({ hoveredBookId: null, focusedBookId: null, focusedBayId: p.address.bayId });
-  const overlay = renderer["spineOverlays"].get("book")!;
-  let texture = overlay.texture;
+  expect(renderer.hasSpineLabel("book")).toBe(true);
+  expect(renderer.spineLabelCount).toBe(1);
+  let rev = renderer.spineAtlasRevision;
   for (const edit of [{ card: { ...card, title: "After" } }, { card: { ...card, title: "After", author: "New Author" } }, { cloth: "#ff0000", ink: "#00ff00", foil: "#0000ff" }]) {
-    const dispose = vi.spyOn(texture, "dispose");
     Object.assign(p, edit);
     renderer.setPlacements([p], null);
-    expect(overlay.texture).not.toBe(texture);
-    expect(overlay.material.map).toBe(overlay.texture);
-    expect(dispose).toHaveBeenCalledOnce();
-    texture = overlay.texture;
+    expect(renderer.spineAtlasRevision).toBeGreaterThan(rev);
+    rev = renderer.spineAtlasRevision;
   }
   renderer.setPlacements([p], null);
-  expect(overlay.texture).toBe(texture);
+  expect(renderer.spineAtlasRevision).toBe(rev);
   renderer.setPlacements([], null);
-  expect(renderer["spineOverlays"].size).toBe(0);
+  expect(renderer.spineLabelCount).toBe(0);
+  expect(renderer.spineAtlasMesh.visible).toBe(false);
+  const texDispose = vi.spyOn(renderer["spineAtlasTexture"], "dispose");
   renderer.dispose();
+  expect(texDispose).toHaveBeenCalledOnce();
 });
 
 function mesh(z: number) {
@@ -162,9 +163,9 @@ describe("real reader GLB distance detail", () => {
 it("limits walking buffers while preserving ordinary displays and sharper shelf views", () => {
   expect(roomPixelRatio(960, 640, 1, true)).toBe(1);
   expect(roomPixelRatio(390, 844, 3, false)).toBe(1.5);
-  expect(roomPixelRatio(390, 844, 3, true, 4)).toBe(1);
-  expect(roomPixelRatio(390, 844, 3, false, 4)).toBe(1.5);
-  expect(roomPixelRatio(390, 844, 3, true, 8)).toBe(1.5);
+  expect(roomPixelRatio(390, 844, 3, true, true, 4)).toBe(1);
+  expect(roomPixelRatio(390, 844, 3, false, true, 4)).toBe(1.5);
+  expect(roomPixelRatio(390, 844, 3, true, true, 8)).toBe(1.5);
   const moving = roomPixelRatio(2560, 1440, 2, true);
   expect(2560 * 1440 * moving ** 2).toBeCloseTo(1_000_000);
   expect(roomPixelRatio(2560, 1440, 2, false)).toBeGreaterThan(moving);
@@ -261,4 +262,50 @@ it("uses the last held cover position when sitting hides the walking camera", ()
   held.setCover(undefined, () => {});
   expect(held.coverRect(camera, viewport)).toBeNull();
   held.dispose();
+});
+
+it("shows local avatar with head in third-person, hides in first-person, and excludes self from picking", async () => {
+  const readerGlb = await new GLTFLoader().parseAsync(Uint8Array.from(readFileSync("public/library/reader.glb")).buffer, "");
+  const roomGlb = await roomLoader().parseAsync(Uint8Array.from(readFileSync("public/library/room.glb")).buffer, "");
+  const manager = new LibraryReaderManager({ manifest, roomRoot: roomGlb.scene, onNeedsRender: vi.fn() });
+  manager["template"] = { scene: readerGlb.scene, clip: readerGlb.animations[0]! };
+  try {
+    manager.syncPresence({
+      scopeKey: "tp-test",
+      roster: [
+        { user_id: "me", slot: 0, state: "browsing", pose: { x: 5, z: 5, yaw: 0, zone: "desks" } },
+        { user_id: "friend", slot: 1, state: "browsing", pose: { x: 5, z: 3, yaw: 0, zone: "desks" } },
+      ],
+      membersById: {},
+    });
+    manager.localBrowsingViewer = "me";
+    manager.localCameraPerspective = "third-person";
+    manager.localAvatarOpacity = 1;
+
+    const cam = new THREE.PerspectiveCamera(58, 16 / 9, 0.06, 100);
+    cam.position.set(5, 2.0, 7.5);
+    cam.lookAt(5, 1.3, 5);
+    cam.updateMatrixWorld(true);
+
+    manager.setView(cam, false);
+    const me = manager["readers"].get("me")!;
+    expect(me.model.visible).toBe(true);
+    expect(me.headNode?.visible).toBe(true);
+    expect(me.distant).toBe(false);
+
+    // Ray through local avatar toward friend excludes "me" when excludeUserId is passed
+    const ray = new THREE.Raycaster(new THREE.Vector3(5, 1.0, 7.5), new THREE.Vector3(0, 0, -1));
+    const hitWithoutExclude = manager.pick(ray);
+    expect(manager.getUserIdFromHit(hitWithoutExclude?.object ?? null)).toBe("me");
+    const hitExcludingSelf = manager.pick(ray, "me");
+    expect(manager.getUserIdFromHit(hitExcludingSelf?.object ?? null)).toBe("friend");
+
+    // Switching to first-person hides local avatar & head
+    manager.localCameraPerspective = "first-person";
+    manager.setView(cam, false);
+    expect(me.model.visible).toBe(false);
+    expect(me.headNode?.visible).toBe(false);
+  } finally {
+    manager.dispose();
+  }
 });

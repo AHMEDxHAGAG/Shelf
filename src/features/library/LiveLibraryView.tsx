@@ -14,7 +14,16 @@ import { RoomMic, RoomSoundPanel, RadioDial } from "./AudioControls";
 import { MusicMiniPlayer, MusicPanel } from "./MusicPanel";
 import { usePersonalMusic } from "./usePersonalMusic";
 import { EmptyState, LoadingState } from "@/ui/Feedback";
-import { ScanEye, Mic, MicOff, Music2, PenTool, Radio } from "lucide-react";
+import { ScanEye, Eye, Mic, MicOff, Music2, PenTool, Radio, Sparkles } from "lucide-react";
+import {
+  loadSavedCameraPerspective,
+  saveCameraPerspective,
+  type CameraPerspective,
+} from "./cameraRig";
+import {
+  loadSavedHighGraphics,
+  saveHighGraphics,
+} from "./graphicsSettings";
 import { DeskControls, DeskReadyContext } from "./deskTransition";
 import { hasKeyboardOverlay, isEditableTarget } from "@/features/shortcuts/useGlobalShortcuts";
 import {
@@ -297,6 +306,22 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const [upstairs, setUpstairs] = useState(false);
   const [action, setAction] = useState<RoomAction | null>(null);
   const [actionKey, setActionKey] = useState<ActionKey>(savedActionKey);
+  const [cameraPerspective, setCameraPerspective] = useState<CameraPerspective>(loadSavedCameraPerspective);
+  const [highGraphics, setHighGraphics] = useState<boolean>(() => loadSavedHighGraphics());
+  const toggleCameraPerspective = useCallback(() => {
+    setCameraPerspective((cur) => {
+      const next: CameraPerspective = cur === "third-person" ? "first-person" : "third-person";
+      saveCameraPerspective(next);
+      return next;
+    });
+  }, []);
+  const toggleHighGraphics = useCallback(() => {
+    setHighGraphics((cur) => {
+      const next = !cur;
+      saveHighGraphics(next);
+      return next;
+    });
+  }, []);
   const [localPose, setLocalPose] = useState<RoomPose | undefined>(undefined);
   const [emoteAnnouncement, setEmoteAnnouncement] = useState<string | null>(null);
   const handleEmotePlayed = useCallback((actorId: string, emote: EmoteEvent) => {
@@ -1037,6 +1062,29 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     return () => window.removeEventListener("keydown", restore, true);
   }, [looking, presence.pdfReading]);
 
+  // Press V to switch smoothly between third-person and first-person exploration.
+  useEffect(() => {
+    if ((!browsing && !looking) || presence.pdfReading || !sceneReady || roomFailed || whiteboardOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.repeat ||
+        event.isComposing ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        isEditableTarget(event.target) ||
+        hasKeyboardOverlay()
+      ) return;
+      if (event.code === "KeyV" || event.key.toLowerCase() === "v") {
+        event.preventDefault();
+        toggleCameraPerspective();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [browsing, looking, presence.pdfReading, roomFailed, sceneReady, toggleCameraPerspective, whiteboardOpen]);
+
   const roomTools = (
     <div
       className="library-hud-top"
@@ -1194,6 +1242,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       aria-label={`${space.name} 3D library`}
       data-reading={Boolean(readingBookId)}
       data-scene-ready={sceneReady ? "true" : "false"}
+      data-perspective={cameraPerspective}
+      data-graphics={highGraphics ? "high" : "standard"}
     >
       {guide && sceneReady && (
         <LibraryGuide moved={moved} walking={walking} carrying={!!heldBook} seated={localSeat !== undefined || !!readingBookId}
@@ -1280,6 +1330,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             paused={(!browsing && !readingBookId) || whiteboardOpen || (presence.pdfReading && !!deskReady)}
             onDeskReady={setDeskReady}
             reducedMotion={reducedMotion}
+            cameraPerspective={cameraPerspective}
+            highGraphics={highGraphics}
             debugVisible={debugVisible}
             bottomInsetPx={sheetHeightPx}
             rightInsetPx={sheetWidthPx}
@@ -1353,6 +1405,17 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       {looking && (readingBookId || seatedWithoutBook) && !presence.pdfReading &&
         <div className="library-plaque seat-return">
           <span className="seat-look-tip" role="status">Drag to look around</span>
+          <button
+            type="button"
+            className="library-pill-btn"
+            aria-pressed={cameraPerspective === "third-person"}
+            aria-keyshortcuts="v"
+            aria-label={cameraPerspective === "third-person" ? "Switch to first-person view" : "Switch to third-person view"}
+            onClick={toggleCameraPerspective}
+          >
+            {cameraPerspective === "third-person" ? <UserRound size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
+            <span>{cameraPerspective === "third-person" ? "3rd person" : "1st person"}</span>
+          </button>
           <button type="button" aria-label={returnLabel} onClick={() => setLooking(false)} className="library-pill-btn">
             <ArrowLeft size={15} aria-hidden="true" />{returnLabel}
             <kbd aria-hidden="true" className="library-desktop-only text-[10px]">Esc</kbd>
@@ -1544,11 +1607,32 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               )}
               {walking && !activeSheet && (
                 <div className="library-walk-help">
+                  <button
+                    type="button"
+                    className="library-icon library-perspective-btn"
+                    aria-pressed={cameraPerspective === "third-person"}
+                    aria-keyshortcuts="v"
+                    aria-label={cameraPerspective === "third-person" ? "Third-person view active, switch to first person" : "First-person view active, switch to third person"}
+                    title="Switch between third-person and first-person view (V)"
+                    onClick={toggleCameraPerspective}
+                  >
+                    {cameraPerspective === "third-person" ? <UserRound size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+                    <span>{cameraPerspective === "third-person" ? "3rd" : "1st"}</span>
+                    <kbd aria-hidden="true" className="library-desktop-only rounded border border-line/80 bg-canvas/70 px-1 text-[10px] font-sans text-muted">V</kbd>
+                  </button>
                   <button className="library-icon" aria-label={upstairs ? "Walk downstairs" : "Walk upstairs"} title={upstairs ? "Walk downstairs" : "Walk upstairs"} onClick={() => canvasRef.current?.goToStairs()}><ArrowUpDown size={15}/>{upstairs ? "Downstairs" : "Upstairs"}</button>
                   {!upstairs && localSeat==null && <button className="library-icon" aria-label="Find globe radio" title="Find globe radio" onClick={()=>canvasRef.current?.goRadio()}><Radio size={15}/>Radio</button>}
                   <button className="library-icon" aria-label="Open whiteboard" title="Open whiteboard" onClick={()=>canvasRef.current?.goWhiteboard()}><PenTool size={15}/>Board</button>
-                  <span className="library-desktop-only whitespace-nowrap">Click to walk · Drag to look · {actionKey} to interact</span>
-                  <span className="library-touch-tip">Tap the floor to walk · Drag to look</span>
+                  <span className="library-desktop-only whitespace-nowrap">
+                    {cameraPerspective === "third-person"
+                      ? "WASD / arrows · Drag to orbit · Scroll to zoom"
+                      : `Click to walk · Drag to look · ${actionKey} to interact`}
+                  </span>
+                  <span className="library-touch-tip">
+                    {cameraPerspective === "third-person"
+                      ? "Tap floor to walk · Drag to orbit · Pinch to zoom"
+                      : "Tap the floor to walk · Drag to look"}
+                  </span>
                 </div>
               )}
               <button type="button" className="library-icon" aria-label="Open library guide" title="Library guide" onClick={() => { startPosition.current = null; setMoved(false); setGuide(true); }}><CircleHelp size={16}/>Guide</button>
@@ -2350,6 +2434,42 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   </Button>
                 )}
                 <h3>Controls &amp; help</h3>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-pressed={cameraPerspective === "third-person"}
+                  aria-keyshortcuts="v"
+                  className="min-h-10 w-full justify-start gap-2.5 text-sm"
+                  onClick={toggleCameraPerspective}
+                >
+                  {cameraPerspective === "third-person"
+                    ? <UserRound size={15} className="text-accent" aria-hidden="true" />
+                    : <Eye size={15} className="text-muted" aria-hidden="true" />}
+                  <span>Camera view</span>
+                  <span className="ml-auto text-xs text-muted">
+                    {cameraPerspective === "third-person" ? "3rd person" : "1st person"}
+                  </span>
+                </Button>
+                <div className="library-graphics-setting">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={highGraphics}
+                    aria-describedby="library-high-graphics-desc"
+                    onClick={toggleHighGraphics}
+                    className="library-switch-row focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  >
+                    <Sparkles size={15} className={highGraphics ? "text-accent shrink-0" : "text-muted shrink-0"} aria-hidden="true" />
+                    <span className="min-w-0 flex-1 text-left">High graphics</span>
+                    <span className="library-switch-pill" data-checked={highGraphics ? "true" : "false"} aria-hidden="true">
+                      <span className="library-switch-thumb" />
+                    </span>
+                    <span className="text-xs font-medium text-muted tabular-nums">{highGraphics ? "On" : "Off"}</span>
+                  </button>
+                  <p id="library-high-graphics-desc" className="px-2 pb-1 text-[11px] leading-snug text-muted">
+                    Higher resolution, sharper shadows, and extra lamp lighting. Turn off for smoother motion on lower-end hardware.
+                  </p>
+                </div>
                 <div className="flex items-center gap-2 px-3 py-1 text-sm">
                   <Keyboard size={16}/> Interact key
                   <SelectMenu className="ml-auto" size="sm" align="right" aria-label="Interact key" value={actionKey}

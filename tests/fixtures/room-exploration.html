@@ -1,0 +1,360 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Shelf 3D Library Third-Person &amp; Graphics Verification</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #14110e; }
+  #host { position: fixed; inset: 0; width: 100vw; height: 100vh; }
+</style>
+<div id="host" class="library-canvas-host"></div>
+<script type="module">
+  import * as THREE from "three";
+  import { loadRoomManifest } from "/src/features/library/manifest.ts";
+  import { buildLibraryCatalogLayout } from "/src/features/library/layout.ts";
+  import { LibrarySceneController } from "/src/features/library/sceneController.ts";
+
+  const params = new URLSearchParams(location.search);
+  const mode = params.get("mode") || "verify"; // "verify" | "shot" | "bench"
+  const perspective = params.get("perspective") === "first-person" ? "first-person" : "third-person";
+  const highGraphics = params.get("high") === "1";
+  const view = params.get("view") || "walking"; // "walking" | "shelf" | "seated"
+  const bookCount = Number(params.get("books") || 120);
+  const memberCount = Number(params.get("members") || 8);
+  const framesToMeasure = Number(params.get("frames") || 24);
+  const warmupFrames = Number(params.get("warmup") || 6);
+
+  const frame = () => new Promise(requestAnimationFrame);
+  const result = { errors: [] };
+
+  function makeBooks(n) {
+    const titles = [
+      "Invisible Cities", "The Name of the Rose", "Ficciones", "The Left Hand of Darkness",
+      "A Wizard of Earthsea", "The Dispossessed", "Piranesi", "Shadow of the Wind",
+      "The Master and Margarita", "The Book of Sand", "One Hundred Years of Solitude",
+      "If on a winter's night a traveler", "Solaris", "Roadside Picnic", "The Star Diaries",
+      "The Glass Bead Game", "Siddhartha", "Steppenwolf", "The Unbearable Lightness of Being",
+      "The Brothers Karamazov",
+    ];
+    const authors = [
+      "Italo Calvino", "Umberto Eco", "Jorge Luis Borges", "Ursula K. Le Guin",
+      "Susanna Clarke", "Carlos Ruiz Zafon", "Mikhail Bulgakov", "Gabriel Garcia Marquez",
+      "Stanislaw Lem", "Hermann Hesse", "Milan Kundera", "Fyodor Dostoevsky",
+    ];
+    return Array.from({ length: n }, (_, i) => ({
+      id: `bench-book-${i}`,
+      title: `${titles[i % titles.length]} Vol. ${Math.floor(i / titles.length) + 1}`,
+      author: authors[i % authors.length],
+      cover: null,
+      version: "1",
+      readers: [],
+      tags: [],
+      has_chapters: true,
+      series_name: null,
+      series_number: null,
+    }));
+  }
+
+  function makeMembers(n) {
+    const names = ["Ahmed", "Sara", "Nadia", "Omar", "Lina", "Tariq", "Mona", "Kareem", "Zaid", "Hana"];
+    const membersById = {};
+    const roster = [];
+    for (let i = 0; i < n; i++) {
+      const id = `u${i}`;
+      membersById[id] = {
+        profile: { id, display_name: names[i % names.length], avatar_url: null },
+        is_owner: i === 0,
+        flags: { can_add_books: true, can_edit_books: true, can_delete_books: true, can_invite: true, can_track_progress: true },
+        version: "1",
+        joined_at: "2026-12-01T00:00:00Z",
+        room_slot: i,
+      };
+      roster.push({
+        user_id: id,
+        slot: i,
+        state: i > 0 && i % 2 === 1 ? "reading" : "browsing",
+      });
+    }
+    return { membersById, roster };
+  }
+
+  function summarize(samples) {
+    const sorted = [...samples].sort((a, b) => a - b);
+    const avg = samples.reduce((a, b) => a + b, 0) / Math.max(1, samples.length);
+    const p50 = sorted[Math.floor(sorted.length * 0.5)] ?? 0;
+    const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? 0;
+    return {
+      avgMs: Number(avg.toFixed(2)),
+      p50Ms: Number(p50.toFixed(2)),
+      p95Ms: Number(p95.toFixed(2)),
+      minMs: Number((sorted[0] ?? 0).toFixed(2)),
+      maxMs: Number((sorted[sorted.length - 1] ?? 0).toFixed(2)),
+    };
+  }
+
+  function inspectScene(controller) {
+    const scene = controller.scene;
+    const renderer = controller.renderer;
+    const byGroup = {};
+    let visibleMeshes = 0;
+    let activePointLights = 0;
+    let shadowLights = 0;
+    scene.traverse((obj) => {
+      if (obj.isLight && obj.visible) {
+        if (obj.isPointLight) activePointLights++;
+        if (obj.castShadow) shadowLights++;
+      }
+      if (obj.isMesh && obj.visible) {
+        let cur = obj;
+        while (cur) { if (!cur.visible) return; cur = cur.parent; }
+        visibleMeshes++;
+        let top = obj;
+        while (top.parent && top.parent !== scene) top = top.parent;
+        const key = top.name || top.type;
+        byGroup[key] = (byGroup[key] || 0) + 1;
+      }
+    });
+    const canvas = renderer.domElement;
+    return {
+      ...controller.getMetrics(),
+      bufferPixels: canvas.width * canvas.height,
+      shadowMapEnabled: renderer.shadowMap.enabled,
+      shadowMapSize: controller.keyLight?.shadow?.mapSize?.x ?? 0,
+      visibleMeshes,
+      activePointLights,
+      shadowLights,
+      spineLabels: controller.bookRenderer.spineLabelCount,
+      byGroup,
+    };
+  }
+
+  async function renderFrames(controller, count = 4) {
+    for (let i = 0; i < count; i++) {
+      controller.needsRender = true;
+      await frame();
+    }
+  }
+
+  let controller;
+  try {
+    const host = document.getElementById("host");
+    const manifest = await loadRoomManifest();
+    const books = makeBooks(bookCount);
+    const layout = buildLibraryCatalogLayout(books, manifest);
+    const { membersById, roster } = makeMembers(memberCount);
+
+    let readyResolve;
+    const readyPromise = new Promise((r) => { readyResolve = r; });
+
+    controller = new LibrarySceneController(host, manifest, {
+      onSelectBay() {},
+      onHoverBook() {},
+      onSelectBook() {},
+      onSelectReader() {},
+      onInteractiveAction() {},
+      onContextLost() {},
+      onReady: () => readyResolve(),
+      onError: (msg) => { result.errors.push(msg); readyResolve(); },
+    }, { perspective, highGraphics });
+
+    await readyPromise;
+    controller.updateCatalog(layout, 0, null);
+    const basePlayer = {
+      id: "u0",
+      slot: 0,
+      reading: false,
+      firstPerson: false,
+      carrying: false,
+      serverTime: "2026-12-28T12:00:00Z",
+    };
+    controller.updatePresence("u0:test", roster, membersById, basePlayer, false);
+
+    if (mode === "shot") {
+      if (view === "shelf") {
+        controller.focusBay("rear_bay_1", undefined, true);
+        await renderFrames(controller, 6);
+      } else {
+        controller.walkAround(true);
+        // Open scenic main aisle looking across walnut stacks, readers, and warm desks
+        controller.controls.spawnAtShelf({ x: 5.8, z: 4.35 }, 2.65, false);
+        controller.walkYaw = -0.45;
+        controller.walkPitch = -0.22;
+        controller.placeWalkingCamera(0, true);
+        await renderFrames(controller, 6);
+      }
+      result.stats = inspectScene(controller);
+    } else if (mode === "bench") {
+      result.scenarios = {};
+
+      // 1. Shelf bay close-up
+      controller.focusBay("rear_bay_1", undefined, true);
+      await renderFrames(controller, 6);
+      const shelfCpu = [];
+      for (let i = 0; i < 12; i++) {
+        const t0 = performance.now();
+        controller.renderer.render(controller.scene, controller.activeCamera);
+        shelfCpu.push(performance.now() - t0);
+        await frame();
+      }
+      result.scenarios.shelf = {
+        renderCpu: summarize(shelfCpu),
+        stats: inspectScene(controller),
+      };
+
+      // 2. Walking / orbiting continuous motion
+      controller.walkAround(true);
+      controller.controls.spawnAtShelf({ x: 6.2, z: 3.8 }, 0.35, false);
+      controller.walkYaw = 2.6;
+      controller.walkPitch = -0.18;
+      controller.placeWalkingCamera(0, true);
+      await renderFrames(controller, 3);
+
+      const frameIntervals = [];
+      const frameSteps = [];
+      let lastTs = performance.now();
+      for (let i = 0; i < warmupFrames + framesToMeasure; i++) {
+        controller.walkYaw += 0.025;
+        controller.lastMotion = performance.now();
+        controller.placeWalkingCamera(0.016, false);
+        const t0 = performance.now();
+        controller.needsRender = true;
+        await frame();
+        const now = performance.now();
+        if (i >= warmupFrames) {
+          frameIntervals.push(now - lastTs);
+          frameSteps.push(now - t0);
+        }
+        lastTs = now;
+      }
+      result.scenarios.walking = {
+        frameInterval: summarize(frameIntervals),
+        frameStep: summarize(frameSteps),
+        stats: inspectScene(controller),
+      };
+    } else {
+      // Comprehensive functional verification of 3rd person, 1st person, transitions, collision, seating & graphics
+      controller.walkAround(true);
+      controller.controls.spawnAtShelf({ x: 5.8, z: 4.35 }, 2.65, false);
+      controller.walkYaw = -0.45;
+      controller.walkPitch = -0.22;
+      controller.placeWalkingCamera(0, true);
+      await renderFrames(controller, 2);
+
+      const localReader = controller.readerManager.readers.get("u0");
+      result.thirdPersonOpen = {
+        perspective: controller.getCameraPerspective(),
+        avatarVisible: Boolean(localReader?.model?.visible),
+        headVisible: Boolean(localReader?.headNode?.visible),
+        carriedHudVisible: controller.carriedBook.visible,
+        metrics: inspectScene(controller),
+      };
+
+      // Orbit drag in third-person changes camera yaw without rotating standing avatar
+      const yawBefore = controller.walkYaw;
+      const avatarYawBefore = controller.controls.pose.yaw;
+      const canvas = controller.renderer.domElement;
+      canvas.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, pointerType: "mouse", button: 0, clientX: 200, clientY: 200 }));
+      canvas.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, pointerType: "mouse", button: 0, clientX: 280, clientY: 220 }));
+      canvas.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, pointerType: "mouse", button: 0, clientX: 280, clientY: 220 }));
+      await renderFrames(controller, 1);
+      result.orbitDrag = {
+        yawChanged: Math.abs(controller.walkYaw - yawBefore) > 0.1,
+        avatarStayedStill: Math.abs(controller.controls.pose.yaw - avatarYawBefore) < 0.001,
+      };
+
+      // Wall collision test: back up near North wall facing South so camera behind avatar hits North shelf/wall
+      controller.controls.spawnAtShelf({ x: 3.5, z: 1.0 }, 0, false);
+      controller.walkYaw = Math.PI; // looking South (+Z), camera tries to sit North (-Z) behind avatar into stacks!
+      controller.walkPitch = -0.15;
+      controller.placeWalkingCamera(0, true);
+      await renderFrames(controller, 1);
+      result.wallCollision = {
+        cameraZ: Number(controller.activeCamera.position.z.toFixed(3)),
+        colliding: controller.getMetrics().cameraColliding,
+        cameraDistance: controller.getMetrics().cameraDistance,
+        stayedInsideRoom: controller.activeCamera.position.z >= 0.4,
+      };
+
+      // Carrying a book in 3rd person vs 1st person
+      controller.setCarriedBook(layout.placements[0]);
+      controller.updatePresence("u0:test", roster, membersById, { ...basePlayer, carrying: true }, false);
+      controller.controls.spawnAtShelf({ x: 5.8, z: 4.35 }, 2.65, false);
+      controller.walkYaw = -0.45;
+      controller.walkPitch = -0.22;
+      controller.placeWalkingCamera(0, true);
+      await renderFrames(controller, 2);
+      result.carryingThirdPerson = {
+        avatarCarriedBookAttached: Boolean(localReader?.carriedBook?.parent),
+        firstPersonHandsVisible: controller.carriedBook.visible,
+      };
+
+      // Switch to First-Person
+      controller.setCameraPerspective("first-person", true);
+      await renderFrames(controller, 2);
+      result.firstPerson = {
+        perspective: controller.getCameraPerspective(),
+        avatarVisible: Boolean(localReader?.model?.visible),
+        headVisible: Boolean(localReader?.headNode?.visible),
+        firstPersonHandsVisible: controller.carriedBook.visible,
+        cameraDistance: controller.getMetrics().cameraDistance,
+      };
+
+      // Switch back to Third-Person
+      controller.setCameraPerspective("third-person", true);
+      await renderFrames(controller, 2);
+      result.backToThirdPerson = {
+        perspective: controller.getCameraPerspective(),
+        avatarVisible: Boolean(localReader?.model?.visible),
+        headVisible: Boolean(localReader?.headNode?.visible),
+        firstPersonHandsVisible: controller.carriedBook.visible,
+      };
+
+      // Enter seated reading mode, verify reading camera, then stand up back to third-person
+      controller.updatePresence("u0:test", roster, membersById, { ...basePlayer, reading: true, firstPerson: true }, false);
+      await renderFrames(controller, 2);
+      result.seatedReading = {
+        activeView: controller.getMetrics().activeView,
+        headHiddenAtDesk: !localReader?.headNode?.visible,
+      };
+      controller.updatePresence("u0:test", roster, membersById, basePlayer, false);
+      await renderFrames(controller, 2);
+      result.stoodUp = {
+        activeView: controller.getMetrics().activeView,
+        perspective: controller.getCameraPerspective(),
+        avatarVisibleAgain: Boolean(localReader?.model?.visible),
+      };
+
+      // Graphics tier toggle check (Standard -> High -> Standard)
+      controller.setHighGraphics(false);
+      await renderFrames(controller, 1);
+      const stdStats = inspectScene(controller);
+      controller.setHighGraphics(true);
+      await renderFrames(controller, 1);
+      const highStats = inspectScene(controller);
+      result.graphicsToggle = {
+        standard: {
+          highGraphics: stdStats.highGraphics,
+          shadowMapSize: stdStats.shadowMapSize,
+          activePointLights: stdStats.activePointLights,
+          bufferPixels: stdStats.bufferPixels,
+          drawCalls: stdStats.drawCalls,
+        },
+        high: {
+          highGraphics: highStats.highGraphics,
+          shadowMapSize: highStats.shadowMapSize,
+          activePointLights: highStats.activePointLights,
+          bufferPixels: highStats.bufferPixels,
+          drawCalls: highStats.drawCalls,
+        },
+      };
+    }
+  } catch (err) {
+    result.errors.push(String(err && err.stack ? err.stack : err));
+  } finally {
+    if (mode !== "shot") controller?.dispose();
+  }
+
+  const pre = document.createElement("pre");
+  pre.id = "browser-result";
+  pre.textContent = JSON.stringify(result);
+  document.body.appendChild(pre);
+</script>
