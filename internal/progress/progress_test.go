@@ -757,9 +757,16 @@ func testIntegrationDB(t *testing.T) *db.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rolesDown, err := migrations.Migrations.ReadFile("migrations/0037_space_roles_and_moderation.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if _, err := database.Exec(ctx, string(rolesDown)); err != nil {
+			t.Error(err)
+		}
 		if _, err := database.Exec(ctx, string(presenceDown)); err != nil {
 			t.Error(err)
 		}
@@ -810,6 +817,13 @@ func testIntegrationDB(t *testing.T) *db.DB {
 		t.Fatal(err)
 	}
 	if _, err := database.Exec(t.Context(), string(presenceMigration)); err != nil {
+		t.Fatal(err)
+	}
+	rolesMigration, err := migrations.Migrations.ReadFile("migrations/0037_space_roles_and_moderation.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(rolesMigration)); err != nil {
 		t.Fatal(err)
 	}
 	return database

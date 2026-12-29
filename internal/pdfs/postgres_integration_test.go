@@ -82,9 +82,11 @@ func pdfIntegrationDB(t *testing.T) pdfTestFixture {
 		"0008_reading_status",
 		"0009_page_tracking",
 		"0010_pdf_annotations",
+		"0014_activity",
 		"0018_live_library_presence",
 		"0029_pdf_positions",
 		"0030_space_drive", "0034_single_owner",
+		"0037_space_roles_and_moderation",
 	}
 	for _, version := range versions {
 		execSQL(version + ".up.sql")
@@ -99,6 +101,7 @@ func pdfIntegrationDB(t *testing.T) pdfTestFixture {
 	})
 
 	// Rehearse 0010 and 0007 down -> up on the live database before seeding rows.
+	execSQL("0037_space_roles_and_moderation.down.sql")
 	execSQL("0034_single_owner.down.sql")
 	execSQL("0030_space_drive.down.sql")
 	execSQL("0029_pdf_positions.down.sql")
@@ -109,6 +112,7 @@ func pdfIntegrationDB(t *testing.T) pdfTestFixture {
 	execSQL("0029_pdf_positions.up.sql")
 	execSQL("0030_space_drive.up.sql")
 	execSQL("0034_single_owner.up.sql")
+	execSQL("0037_space_roles_and_moderation.up.sql")
 
 	spaceID := uuid.New()
 	bookID := uuid.New()

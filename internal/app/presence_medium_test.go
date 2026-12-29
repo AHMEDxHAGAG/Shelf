@@ -13,6 +13,8 @@ import (
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/AHMEDxHAGAG/Shelf/internal/spaces"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 func TestPresenceSharedWifiMemberBudgets(t *testing.T) {
@@ -154,8 +156,17 @@ func TestSlotRepairMigrationPreservesSlotsAndFillsAllHoles(t *testing.T) {
 	database := integrationDBThrough(t, "0018_live_library_presence")
 	p := phase4{t: t, database: database, handler: newHandler(database, nil, verifyFunc(func(_ context.Context, token string) (string, error) { return token, nil }))}
 	p.profiles("owner", "a", "b", "c")
-	space, _ := p.createSpace("owner")
-	if _, err := database.Exec(t.Context(), `INSERT INTO shelf.members(space_id,user_id,room_slot,joined_at) VALUES($1,'a',7,now()),($1,'b',NULL,now()+interval '1 second'),($1,'c',NULL,now()+interval '2 seconds')`, space.ID); err != nil {
+	spaceID := uuid.New()
+	if err := database.Transaction(t.Context(), pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO shelf.spaces(id,name,owner_witness) VALUES($1,'Slot Test','owner')`, spaceID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO shelf.members(space_id,user_id,is_owner,can_add_books,can_edit_books,can_delete_books,can_invite,can_track_progress,room_slot,joined_at) VALUES($1,'owner',true,true,true,true,true,true,0,now())`, spaceID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), `INSERT INTO shelf.members(space_id,user_id,room_slot,joined_at) VALUES($1,'a',7,now()),($1,'b',NULL,now()+interval '1 second'),($1,'c',NULL,now()+interval '2 seconds')`, spaceID); err != nil {
 		t.Fatal(err)
 	}
 	up, _ := migrations.Migrations.ReadFile("migrations/0019_room_slot_reassignment.up.sql")
@@ -169,7 +180,7 @@ func TestSlotRepairMigrationPreservesSlotsAndFillsAllHoles(t *testing.T) {
 		}
 	})
 	var slots []int
-	rows, err := database.Query(t.Context(), `SELECT room_slot FROM shelf.members WHERE space_id=$1 ORDER BY user_id`, space.ID)
+	rows, err := database.Query(t.Context(), `SELECT room_slot FROM shelf.members WHERE space_id=$1 ORDER BY user_id`, spaceID)
 	if err != nil {
 		t.Fatal(err)
 	}

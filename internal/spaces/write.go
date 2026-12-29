@@ -263,11 +263,11 @@ func (r routes) leave(w http.ResponseWriter, req *http.Request) {
 func (r routes) depart(w http.ResponseWriter, req *http.Request, target string, version *int64) {
 	id, _ := httpx.PathUUID(req, "spaceId")
 	err := r.memberWrite(req, id, target, version, func(ctx context.Context, tx pgx.Tx, actor, current policy.Member) (bool, error) {
-		if current.Owner {
-			return false, &httpx.Error{Status: 409, Code: "last_owner", Message: "Transfer ownership before leaving."}
-		}
 		if actor.Profile.ID != target && !actor.CanManageRoleChange(current.EffectiveRole(), policy.RoleGuest) {
 			return false, httpx.Forbidden
+		}
+		if current.Owner {
+			return false, &httpx.Error{Status: 409, Code: "last_owner", Message: "Transfer ownership before leaving."}
 		}
 		if err := kickMemberTx(ctx, tx, id, target); err != nil {
 			return false, err

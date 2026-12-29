@@ -391,13 +391,15 @@ func TestMigration0037ReversibleAndBackfill(t *testing.T) {
 		t.Fatalf("0037 down failed: %v", err)
 	}
 	// Set legacy boolean flags while 0037 is down.
-	if _, err := p.database.Exec(ctx, `
-		UPDATE shelf.members SET can_add_books=true, can_edit_books=true, can_delete_books=true, can_invite=true, can_track_progress=true WHERE space_id=$1 AND user_id='legacy_admin';
-		UPDATE shelf.members SET can_add_books=true, can_edit_books=true, can_delete_books=false, can_invite=false, can_track_progress=true WHERE space_id=$1 AND user_id='legacy_editor';
-		UPDATE shelf.members SET can_add_books=false, can_edit_books=false, can_delete_books=false, can_invite=false, can_track_progress=true WHERE space_id=$1 AND user_id='legacy_reader';
-		UPDATE shelf.members SET can_add_books=false, can_edit_books=false, can_delete_books=false, can_invite=false, can_track_progress=false WHERE space_id=$1 AND user_id='legacy_viewer';
-	`, space.ID); err != nil {
-		t.Fatal(err)
+	for _, stmt := range []string{
+		`UPDATE shelf.members SET can_add_books=true, can_edit_books=true, can_delete_books=true, can_invite=true, can_track_progress=true WHERE space_id=$1 AND user_id='legacy_admin'`,
+		`UPDATE shelf.members SET can_add_books=true, can_edit_books=true, can_delete_books=false, can_invite=false, can_track_progress=true WHERE space_id=$1 AND user_id='legacy_editor'`,
+		`UPDATE shelf.members SET can_add_books=false, can_edit_books=false, can_delete_books=false, can_invite=false, can_track_progress=true WHERE space_id=$1 AND user_id='legacy_reader'`,
+		`UPDATE shelf.members SET can_add_books=false, can_edit_books=false, can_delete_books=false, can_invite=false, can_track_progress=false WHERE space_id=$1 AND user_id='legacy_viewer'`,
+	} {
+		if _, err := p.database.Exec(ctx, stmt, space.ID); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := p.database.Exec(ctx, readScript("up")); err != nil {
 		t.Fatalf("0037 up failed: %v", err)

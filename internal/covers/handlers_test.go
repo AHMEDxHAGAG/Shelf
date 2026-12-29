@@ -55,8 +55,14 @@ func coverDatabase(t *testing.T) *db.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		if downRoles, err := migrations.Migrations.ReadFile("migrations/0037_space_roles_and_moderation.down.sql"); err == nil {
+			_, _ = database.Exec(context.Background(), string(downRoles))
+		}
 		if downPres, err := migrations.Migrations.ReadFile("migrations/0018_live_library_presence.down.sql"); err == nil {
 			_, _ = database.Exec(context.Background(), string(downPres))
+		}
+		if downAct, err := migrations.Migrations.ReadFile("migrations/0014_activity.down.sql"); err == nil {
+			_, _ = database.Exec(context.Background(), string(downAct))
 		}
 		if downPort, err := migrations.Migrations.ReadFile("migrations/0003_reader_portfolio.down.sql"); err == nil {
 			_, _ = database.Exec(context.Background(), string(downPort))
@@ -87,7 +93,21 @@ func coverDatabase(t *testing.T) *db.DB {
 	if _, err := database.Exec(t.Context(), string(up)); err != nil {
 		t.Fatal(err)
 	}
+	up, err = migrations.Migrations.ReadFile("migrations/0014_activity.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(up)); err != nil {
+		t.Fatal(err)
+	}
 	up, err = migrations.Migrations.ReadFile("migrations/0018_live_library_presence.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(up)); err != nil {
+		t.Fatal(err)
+	}
+	up, err = migrations.Migrations.ReadFile("migrations/0037_space_roles_and_moderation.up.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
