@@ -36,7 +36,7 @@ func TestLibraryCatalogGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.database.Exec(t.Context(), "DELETE FROM shelf.public_libraries WHERE slug='midnight-shelf'")
- path := "/api/v1/library"
+	path := "/api/v1/library"
 	public := p.expect("GET", path, "", 200, "").Body.String()
 	if strings.Contains(public, "first") || strings.Contains(public, "second") {
 		t.Fatal("public response contains account ids")

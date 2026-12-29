@@ -31,7 +31,7 @@ export function validateCatalog(entries: PublicEdition[]) {
       !b.license ||
       !["pdf", "epub", "xhtml"].includes(b.format) ||
       ![b.sourceUrl, b.streamUrl].every((u) => /^https:\/\//.test(u)) ||
-      !(b.coverUrl === "/sicp-cover.jpg" || /^https:\/\//.test(b.coverUrl)) ||
+      !(/^\/(?:sicp-cover|cover-[a-z0-9-]+)\.jpg$/.test(b.coverUrl) || /^https:\/\//.test(b.coverUrl)) ||
       !b.chapters?.length ||
       b.chapters.some(
         (c) => !c.title || !Number.isInteger(c.page) || c.page < 1,

@@ -1,4 +1,4 @@
-import { guest, publicSpace, PUBLIC_SPACE } from "@/features/publicLibrary/publicCatalog";
+import { catalog as publicCatalog, guest, publicSpace, PUBLIC_SPACE } from "@/features/publicLibrary/publicCatalog";
 import { Input } from "@/ui/Fields";
 import { StandaloneHeader } from "@/ui/StandaloneHeader";
 import {
@@ -514,9 +514,18 @@ function AuthenticatedShelf({
     wasInCatalog.current = inCatalog;
   }, [inCatalog, refreshSpaces]);
 
+  const [publicName, setPublicName] = useState<string>();
+  useEffect(() => {
+    if (route.spaceId !== PUBLIC_SPACE) return;
+    void publicCatalog().then(data => setPublicName(data.name)).catch(() => {});
+  }, [route.spaceId]);
+  const visibleSpaces = useMemo(() => spaces?.map(item =>
+    item.id === PUBLIC_SPACE && publicName ? { ...item, name: publicName + " ? Public" } : item
+  ), [spaces, publicName]);
+
   const activeSpaceId = route.spaceId ?? (route.profile ? lastSpaceId : undefined);
   const space = activeSpaceId
-    ? spaces?.find((item) => item.id === activeSpaceId) ?? (route.profile ? spaces?.[0] : undefined)
+    ? visibleSpaces?.find((item) => item.id === activeSpaceId) ?? (route.profile ? spaces?.[0] : undefined)
     : route.profile ? spaces?.[0] : undefined;
   const showWelcome = !route.profile && spaces?.every(item=>item.id===PUBLIC_SPACE) === true && !error && !route.spaceId;
 
@@ -560,7 +569,7 @@ function AuthenticatedShelf({
   // After a successful DELETE, land on the next remaining space (replace, so Back does
   // not return to the deleted space) or on "/" where the welcome view shows when none remain.
   function handleSpaceDeleted(id: string) {
-    const next = spaces?.find((item) => item.id !== id);
+    const next = spaces?.find((item) => item.id !== id && item.id !== PUBLIC_SPACE);
     removeSpace(id);
     showToast("Space deleted");
     navigate(next?.id, undefined, true);
@@ -580,7 +589,7 @@ function AuthenticatedShelf({
     >
       <SpaceSwitcher
         toolbarRef={setRoomToolbar}
-        spaces={spaces ?? []}
+        spaces={visibleSpaces ?? []}
         currentSpaceId={space?.id ?? null}
         onSelectSpace={(id) => {
           if (id === space?.id && !route.profile) {

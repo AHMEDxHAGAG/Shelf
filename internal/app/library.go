@@ -66,6 +66,8 @@ func libraryCatalog(database *db.DB) http.HandlerFunc {
 	}
 }
 
+var coverPath = regexp.MustCompile(`^/(sicp-cover|cover-[a-z0-9-]+)\.jpg$`)
+
 func validLibrary(data []byte) bool {
 	var entries []struct {
 		Title, Author, License, Subject, SourceUrl, StreamUrl, CoverUrl, Format string
@@ -83,8 +85,8 @@ func validLibrary(data []byte) bool {
 			return false
 		}
 		seen[e.StreamUrl] = true
-		for _, raw := range []string{e.SourceUrl, e.StreamUrl, e.CoverUrl} {
-			if raw == "/sicp-cover.jpg" && raw == e.CoverUrl {
+		for index, raw := range []string{e.SourceUrl, e.StreamUrl, e.CoverUrl} {
+			if index == 2 && coverPath.MatchString(raw) {
 				continue
 			}
 			u, err := url.Parse(raw)
