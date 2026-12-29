@@ -5,7 +5,7 @@ import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import "@excalidraw/excalidraw/index.css";
 import "./notes.css";
 import { Highlighter, PenLine, Scan } from "lucide-react";
-import { ApiError, isBoardReader } from "@/api/client";
+import { ApiError, isCurrentSubject } from "@/api/client";
 import { draftSlot, lostAccess } from "../pdfs/readerDrafts";
 import {
   BoardConflict,
@@ -102,13 +102,13 @@ export default function BoardEditor({ spaceId, subject, bookId }: BoardProps) {
       capture();
       window.clearTimeout(timer);
       timer = undefined;
-      if (!board || !dirty || conflict || saving || !isBoardReader(subject, spaceId)) return;
+      if (!board || !dirty || conflict || saving || !isCurrentSubject(subject, spaceId)) return;
       const sent = board;
       saving = true;
       try {
         const saved = await saveBoard(scope, sent);
         capture();
-        if (!isBoardReader(subject, spaceId) || !board) return;
+        if (!isCurrentSubject(subject, spaceId) || !board) return;
         if (board === sent) {
           board = saved;
           dirty = false;
@@ -152,7 +152,7 @@ export default function BoardEditor({ spaceId, subject, bookId }: BoardProps) {
 
     async function open() {
       const draft = await slot.read();
-      if (disposed || !isBoardReader(subject, spaceId)) return;
+      if (disposed || !isCurrentSubject(subject, spaceId)) return;
       try {
         if (draft) {
           show(draft);
@@ -161,7 +161,7 @@ export default function BoardEditor({ spaceId, subject, bookId }: BoardProps) {
           return;
         }
         const remote = await fetchBoard(scope, controller.signal);
-        if (disposed || !isBoardReader(subject, spaceId)) return;
+        if (disposed || !isCurrentSubject(subject, spaceId)) return;
         show(remote);
         report("Saved");
       } catch (error) {

@@ -1424,7 +1424,7 @@ export default function PrivatePdfReaderModal({
               </span>
               <span className={`block truncate text-[11px] ${chrome.muted}`} title={pdf.original_filename}>
                 {desk ? "Switch book" : pdf.original_filename}
-                <span className="hidden sm:inline"> · {activeChapter?.title ?? "Private to this space"}</span>
+                <span className="hidden sm:inline"> · {activeChapter?.title ?? (spaceId==="midnight-shelf"?"Public library":"Private to this space")}</span>
               </span>
             </span>
           </ShelfPicker>
@@ -1506,7 +1506,7 @@ export default function PrivatePdfReaderModal({
             Bookmarks ({annotations.bookmarks.length})
           </button>
 
-          <button
+          {spaceId!=="midnight-shelf" && <button
             type="button"
             onClick={() => void handleExportAnnotatedPdf()}
             disabled={Boolean(exportStatus) || loading || Boolean(error)}
@@ -1516,7 +1516,7 @@ export default function PrivatePdfReaderModal({
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="hidden xl:inline">{exportStatus ? "Exporting…" : "Export"}</span>
-          </button>
+          </button>}
 
           <span className={`mx-0.5 h-4 w-px ${chrome.divider}`} aria-hidden="true" />
 

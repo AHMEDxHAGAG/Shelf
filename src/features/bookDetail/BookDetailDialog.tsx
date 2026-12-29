@@ -3115,7 +3115,7 @@ export function BookDetailDialog({
                     <p className="text-xs text-ink/80">
                       {mine
                         ? `Tracking ${cleanEditionLabel(editionLabelsById.get(mine.edition_id) ?? "another edition", book.title)}.`
-                        : "Start tracking to mark your chapter and appear in the reading circle."}
+                        : spaceId==="midnight-shelf" ? "Track chapters and save your reading page privately." : "Start tracking to mark your chapter and appear in the reading circle."}
                     </p>
                     <Button
                       variant="primary"

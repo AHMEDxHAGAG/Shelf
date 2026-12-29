@@ -72,7 +72,7 @@ export function catalog(): Promise<Catalog> {
       res.ok && res.headers.get("content-type")?.includes("application/json")
         ? await res.json()
         : null;
-    if (!res.ok && res.status !== 404)
+    if (!res.ok && res.status !== 404 && !import.meta.env.DEV)
       throw Error("Library is temporarily unavailable");
     const result = data ?? {
       name: "Midnight Shelf",

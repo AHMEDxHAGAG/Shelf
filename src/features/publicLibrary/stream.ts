@@ -125,5 +125,5 @@ export async function openPublicDocument(id: string, signal: AbortSignal) {
   b.pages = doc.numPages;
   b.chapters = rendered.chapters.map((c, i) => ({ ...b.chapters[i], ...c }));
   window.dispatchEvent(new CustomEvent("library-pagination", { detail: id }));
-  return { doc, destroy: () => void doc.destroy() };
+  return { doc, destroy: () => void doc.cleanup() };
 }

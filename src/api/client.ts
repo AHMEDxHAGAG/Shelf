@@ -118,11 +118,8 @@ export function sessionSignal() {
   return session.controller.signal;
 }
 
-export function isBoardReader(subject: string, space: string) {
-  return isCurrentSubject(subject) || (space === "midnight-shelf" && subject === "library-guest" && !session.subject);
-}
-
-export function isCurrentSubject(subject: string) {
+export function isCurrentSubject(subject: string, boardSpace?: string) {
+  if (boardSpace === "midnight-shelf" && subject === "library-guest") return session.subject === null;
   return session.synchronized && session.subject === subject;
 }
 
