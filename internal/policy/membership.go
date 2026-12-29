@@ -73,7 +73,13 @@ const (
 	AddOrEdit
 	InviteOrManage
 	OwnerOrEdit
+	EditOrDelete
 )
+
+// CanDeleteBooks reports whether the member has Editor+ deletion access.
+func (m Member) CanDeleteBooks() bool {
+	return m.Owner || m.Flags.Edit || m.Flags.Trash
+}
 
 func Require(ctx context.Context, q db.Queryer, spaceID uuid.UUID, sub string, capability Capability) (Member, error) {
 	if sub == "" {
@@ -108,6 +114,8 @@ func Require(ctx context.Context, q db.Queryer, spaceID uuid.UUID, sub string, c
 		allowed = member.Flags.Invite || member.Owner
 	case OwnerOrEdit:
 		allowed = member.Owner || member.Flags.Edit
+	case EditOrDelete:
+		allowed = member.CanDeleteBooks()
 	}
 	if !allowed {
 		return Member{}, httpx.Forbidden

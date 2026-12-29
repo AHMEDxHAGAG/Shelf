@@ -20,6 +20,8 @@ type Kind string
 const (
 	KindBookAdded        Kind = "book_added"
 	KindBookRestored     Kind = "book_restored"
+	KindBookTrashed      Kind = "book_trashed"
+	KindBookPurged       Kind = "book_purged"
 	KindMemberJoined     Kind = "member_joined"
 	KindBookStarted      Kind = "book_started"
 	KindBookFinished     Kind = "book_finished"
@@ -96,9 +98,11 @@ func (r routes) list(w http.ResponseWriter, req *http.Request) {
 	var result Page
 	result.Items = []Item{}
 	err = r.database.Snapshot(req.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := policy.RequireRoute(ctx, tx, spaceID, sub, req); err != nil {
+		member, err := policy.RequireRoute(ctx, tx, spaceID, sub, req)
+		if err != nil {
 			return err
 		}
+		canViewTrash := member.CanDeleteBooks()
 		scope := httpx.CursorScope("activity", spaceID)
 		limit, after, _, hasCursor, err := httpx.ParsePageQuery(req.URL.RawQuery, defaultLimit, maxLimit, scope)
 		if err != nil {
@@ -128,10 +132,10 @@ func (r routes) list(w http.ResponseWriter, req *http.Request) {
 			LEFT JOIN shelf.profiles p ON p.id = e.actor_id
 			LEFT JOIN shelf.books b ON b.space_id = e.space_id AND b.id = e.book_id
 			WHERE e.space_id = $1
-				AND (e.book_id IS NULL OR b.active)
+				AND CASE WHEN e.kind='book_trashed' THEN $4::boolean ELSE e.book_id IS NULL OR b.active END
 				AND ($2::bigint IS NULL OR e.id < $2)
 			ORDER BY e.id DESC
-			LIMIT $3`, spaceID, afterID, limit+1)
+			LIMIT $3`, spaceID, afterID, limit+1, canViewTrash)
 		if err != nil {
 			return err
 		}

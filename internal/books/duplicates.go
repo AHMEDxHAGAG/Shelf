@@ -205,7 +205,7 @@ func checkMatches(ctx context.Context, tx pgx.Tx, spaceID uuid.UUID, member poli
 
 func checkTrashMatches(ctx context.Context, tx pgx.Tx, spaceID uuid.UUID, member policy.Member, id identity,
 	excludedBook uuid.UUID, choice *decision) error {
-	if !member.Flags.Trash {
+	if !member.CanDeleteBooks() {
 		return nil
 	}
 	hits, err := matchingBooks(ctx, tx, spaceID, excludedBook, id, false)

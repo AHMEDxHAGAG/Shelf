@@ -265,7 +265,9 @@ func affectsDrivePermissions(pattern string) bool {
 	switch pattern {
 	case "DELETE /api/v1/me", "DELETE " + space, "DELETE " + space + "/members/{userId}",
 		"PATCH " + space + "/members/{userId}", "POST " + space + "/leave", "POST " + space + "/transfer-ownership",
-		"POST " + book + "/delete", "DELETE " + edition, "DELETE " + edition + "/pdf", "POST " + edition + "/pdf/complete":
+		"POST " + book + "/delete", "POST " + book + "/purge",
+		"DELETE " + space + "/trash", "DELETE " + space + "/trash/{bookId}",
+		"DELETE " + edition, "DELETE " + edition + "/pdf", "POST " + edition + "/pdf/complete":
 		return true
 	}
 	return false

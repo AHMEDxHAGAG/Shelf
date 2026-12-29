@@ -513,7 +513,7 @@ export interface paths {
         };
         /**
          * List space activity events
-         * @description Returns newest-first cursor-paginated activity events for active members, excluding events tied to soft-deleted books.
+         * @description Returns newest-first cursor-paginated activity events for active members. Events tied to soft-deleted books are hidden except book_trashed (visible to editors, deleters, and owners), while durable book_purged events remain visible with book_id set to null.
          */
         get: operations["listActivity"];
         put?: never;
@@ -1067,9 +1067,34 @@ export interface paths {
         put?: never;
         /**
          * Move a book to trash
-         * @description If other readers have tracking history, use the aggregate confirmation and its digest.
+         * @description Allowed for editors, deleters, and space owners. Records a book_trashed activity event. If other readers have tracking history, use the aggregate confirmation and its digest.
          */
         post: operations["deleteBook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/books/{bookId}/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Permanently delete a book globally
+         * @description Allowed for editors, deleters, and space owners. Permanently deletes an active or trashed book across the entire space. Calling without a matching confirm_digest returns 409 confirmation_required containing affected_readers, editions_count, pdfs_count, and a deterministic confirmation digest bound to the space, book, version, actor, and impact counts. Calling with the matching confirm_digest purges the book and dependent records atomically, queues PDF/Drive cleanup, retires unreferenced covers, clears active presence references, preserves study sessions with book_id set to null, and records a durable book_purged activity event with book_id set to null.
+         */
+        post: operations["purgeBook"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2966,7 +2991,7 @@ export interface components {
             editions: components["schemas"]["EditionSummary"][];
         };
         /** @enum {string} */
-        ActivityKind: "book_added" | "book_restored" | "member_joined" | "book_started" | "book_finished" | "chapter_milestone";
+        ActivityKind: "book_added" | "book_restored" | "book_trashed" | "book_purged" | "member_joined" | "book_started" | "book_finished" | "chapter_milestone";
         ActivityEvent: {
             /** @description Monotonic event sequence identifier. */
             id: string;
@@ -3088,6 +3113,21 @@ export interface components {
             version: components["schemas"]["Version"];
             /** @description Opaque server-issued confirmation digest. */
             confirmation?: string;
+        };
+        PurgeBook: {
+            version: components["schemas"]["Version"];
+            /** @description Opaque server-issued confirmation digest returned by the unconfirmed 409 impact preview. */
+            confirm_digest?: string;
+        };
+        PurgeBookResult: {
+            /** Format: uuid */
+            deleted_book_id: string;
+            title: string;
+            author: string;
+            affected_readers: number;
+            editions_count: number;
+            pdfs_count: number;
+            was_trashed: boolean;
         };
         RestoreBook: {
             version: components["schemas"]["Version"];
@@ -3305,6 +3345,9 @@ export interface components {
             request_id: string;
             details: {
                 affected_count: number;
+                affected_readers?: number;
+                editions_count?: number;
+                pdfs_count?: number;
                 /** @description Opaque server-issued confirmation digest. */
                 digest: string;
             };
@@ -6402,6 +6445,47 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["DeleteBookConflict"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    purgeBook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PurgeBook"];
+            };
+        };
+        responses: {
+            /** @description The book was permanently deleted across the space. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurgeBookResult"];
+                };
             };
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];

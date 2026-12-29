@@ -17,6 +17,25 @@ export function useShelfPolling(spaceId: string, cache: ShelfCache) {
   );
   const refresh = useRef<() => void>(() => {});
   const invalidate = useCallback(() => refresh.current(), []);
+  const removeBook = useCallback(
+    (bookId: string) => {
+      const cached = cache.get(spaceId);
+      if (cached) {
+        const nextSnapshot: Snapshot = {
+          ...cached.snapshot,
+          books: cached.snapshot.books.filter((book) => book.id !== bookId),
+        };
+        cache.set(spaceId, { snapshot: nextSnapshot, etag: null });
+      }
+      setResultState((current) => {
+        if (current.spaceId !== spaceId || !current.snapshot) return current;
+        const filtered = current.snapshot.books.filter((book) => book.id !== bookId);
+        if (filtered.length === current.snapshot.books.length) return current;
+        return { spaceId, snapshot: { ...current.snapshot, books: filtered } };
+      });
+    },
+    [cache, spaceId],
+  );
 
   useEffect(() => {
     let request: AbortController | undefined;
@@ -111,5 +130,6 @@ export function useShelfPolling(spaceId: string, cache: ShelfCache) {
     error: error?.spaceId === spaceId ? error.message : null,
     unavailable: error?.spaceId === spaceId && (error.status === 403 || error.status === 404),
     invalidate,
+    removeBook,
   };
 }

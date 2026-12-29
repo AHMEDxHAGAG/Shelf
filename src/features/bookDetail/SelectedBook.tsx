@@ -15,6 +15,7 @@ import {
   type PageSyncResult,
 } from "./BookDetailDialog";
 import type { Collection } from "@/features/collections";
+import type { PurgeBookResult } from "@/features/trash/BookDeleteDialogs";
 import type { BookDetailCache } from "./bookDetailCache";
 
 type Book = components["schemas"]["Book"];
@@ -48,6 +49,8 @@ interface SelectedBookProps {
   onBookTitleLoaded?: (bookId: string, title: string) => void;
   onClose: (deleted?: boolean) => void;
   onChanged: () => void;
+  onTrashed?: (bookId: string) => void;
+  onPurged?: (result: PurgeBookResult, bookId: string) => void;
   onOpenPortfolio?: (handle: string) => void;
   collections?: Collection[];
   onCollectionsChange?: (next: Collection[]) => void;
@@ -141,6 +144,8 @@ export function SelectedBook({
   onBookTitleLoaded,
   onClose,
   onChanged,
+  onTrashed,
+  onPurged,
   onOpenPortfolio,
   collections,
   onCollectionsChange,
@@ -1021,9 +1026,17 @@ export function SelectedBook({
           showToast("Edition deleted");
           changed();
         }}
-        onDeleted={() => {
-          bookDetailCache?.invalidateBook(spaceId, bookId);
+        onDeleted={(deletedId) => {
+          bookDetailCache?.invalidateBook(spaceId, deletedId);
           showToast("Moved book to trash");
+          onTrashed?.(deletedId);
+          onChanged();
+          onClose(true);
+        }}
+        onPurged={(result, purgedId) => {
+          bookDetailCache?.invalidateBook(spaceId, purgedId);
+          showToast(`Permanently deleted "${result.title}"`);
+          onPurged?.(result, purgedId);
           onChanged();
           onClose(true);
         }}

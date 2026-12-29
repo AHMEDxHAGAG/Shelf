@@ -7,6 +7,7 @@ import { DeskControls } from "@/features/library/deskTransition";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   ArrowLeft,
+  AlertTriangle,
   Bookmark,
   Check,
   CheckCircle2,
@@ -64,6 +65,11 @@ import { PrivatePdfPanel, type PageSyncOptions, type PageSyncResult } from "@/fe
 import { BookReviewsSection } from "@/features/reviews";
 import { BookDiscussionsSection } from "@/features/discussions";
 import { BookOrganizationSection, type Collection } from "@/features/collections";
+import {
+  MoveBookToTrashDialog,
+  PurgeBookDialog,
+  type PurgeBookResult,
+} from "@/features/trash/BookDeleteDialogs";
 import {
   READING_STATUS_META,
   READING_STATUS_OPTIONS,
@@ -128,6 +134,7 @@ export interface BookDetailDialogProps {
   onEditionUpdated?: (edition: Edition) => void;
   onEditionDeleted?: (editionId: string, migratedToEditionId: string | null) => void;
   onDeleted?: (bookId: string) => void;
+  onPurged?: (result: PurgeBookResult, bookId: string) => void;
   pendingChapterIds?: ReadonlySet<string> | readonly string[];
   isTrackingPending?: boolean;
   progressBusy?: boolean;
@@ -805,6 +812,7 @@ export function BookDetailDialog({
   onEditionUpdated,
   onEditionDeleted,
   onDeleted,
+  onPurged,
   pendingChapterIds,
   isTrackingPending = false,
   progressBusy = false,
@@ -848,13 +856,8 @@ export function BookDetailDialog({
   const [addEditionOpen, setAddEditionOpen] = useState(false);
   const [editEditionOpen, setEditEditionOpen] = useState(false);
   const [deleteEditionOpen, setDeleteEditionOpen] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [deleteConfirm, setDeleteConfirm] = useState<{
-    affectedCount: number;
-    digest: string;
-  } | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [purgeOpen, setPurgeOpen] = useState(false);
   const [stopTrackingOpen, setStopTrackingOpen] = useState(false);
   const [stoppingTracking, setStoppingTracking] = useState(false);
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
@@ -915,9 +918,7 @@ export function BookDetailDialog({
       setEditEditionOpen(false);
       setDeleteEditionOpen(false);
       setDeleteOpen(false);
-      setDeleteConfirm(null);
-      setDeleteError(null);
-      setDeleting(false);
+      setPurgeOpen(false);
       setStopTrackingOpen(false);
       setStoppingTracking(false);
       setManageMenuOpen(false);
@@ -1654,47 +1655,6 @@ export function BookDetailDialog({
     void executeSetPosition("current", chapter);
   }
 
-  function closeDeleteDialog() {
-    setDeleteOpen(false);
-    setDeleteConfirm(null);
-    setDeleteError(null);
-  }
-
-  async function handleDelete(confirmationDigest?: string) {
-    if (!book || !spaceId || deleting) return;
-    setDeleting(true);
-    setDeleteError(null);
-    try {
-      await api.POST("/spaces/{spaceId}/books/{bookId}/delete", {
-        params: { path: { spaceId, bookId: book.id } },
-        body: {
-          version: book.version,
-          ...(confirmationDigest ? { confirmation: confirmationDigest } : {}),
-        },
-      });
-      setDeleteConfirm(null);
-      setDeleteError(null);
-      setDeleteOpen(false);
-      onDeleted?.(book.id);
-    } catch (cause) {
-      if (
-        cause instanceof ApiError &&
-        cause.payload.code === "confirmation_required"
-      ) {
-        setDeleteConfirm({
-          affectedCount: cause.payload.details.affected_count,
-          digest: cause.payload.details.digest,
-        });
-      } else if (cause instanceof ApiError && cause.code === "stale_version") {
-        setDeleteError("This book changed elsewhere. Reload and try again.");
-      } else {
-        setDeleteError(cause instanceof ApiError ? cause.message : "Could not delete book.");
-      }
-    } finally {
-      setDeleting(false);
-    }
-  }
-
   useEffect(() => {
     if (!open || notesOpen) return;
     function onEscape(event: KeyboardEvent) {
@@ -1995,14 +1955,6 @@ export function BookDetailDialog({
           <ErrorBanner
             message={error}
             onRetry={progressBusy ? undefined : onRetry}
-            className="mt-3 shrink-0"
-          />
-        ) : null}
-
-        {deleteError && !deleteOpen ? (
-          <ErrorBanner
-            message={deleteError}
-            onDismiss={() => setDeleteError(null)}
             className="mt-3 shrink-0"
           />
         ) : null}
@@ -2342,17 +2294,26 @@ export function BookDetailDialog({
                           <Button
                             size="sm"
                             variant="ghost"
-                            disabled={deleting}
                             onClick={() => {
                               setManageMenuOpen(false);
-                              setDeleteConfirm(null);
-                              setDeleteError(null);
                               setDeleteOpen(true);
                             }}
-                            className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-muted hover:bg-danger-soft hover:text-danger-text"
+                            className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-muted hover:bg-canvas hover:text-ink"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>{deleting ? "Deleting..." : "Delete Book"}</span>
+                            <span>Move to Trash</span>
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setManageMenuOpen(false);
+                              setPurgeOpen(true);
+                            }}
+                            className="min-h-9 w-full justify-start rounded-lg px-2.5 text-xs font-medium text-danger-text hover:bg-danger-soft"
+                          >
+                            <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Delete Permanently</span>
                           </Button>
                         </>
                       ) : null}
@@ -3830,43 +3791,30 @@ export function BookDetailDialog({
         </div>
       </Dialog>
 
-      <Dialog
-        open={Boolean(deleteOpen && book && canDeleteBooks)}
-        onClose={closeDeleteDialog}
-        title="Move book to trash?"
-        description="Readers will no longer see it on the shelf, but history is preserved if restored."
-        size="sm"
-        dismissible={!deleting}
-      >
-        {book ? (
-          <div className="space-y-4">
-            {deleteError && <ErrorBanner message={deleteError} />}
-            {deleteConfirm && (
-              <p className="text-sm text-ink">
-                <strong>{deleteConfirm.affectedCount}</strong>{" "}
-                {deleteConfirm.affectedCount === 1 ? "reader has" : "readers have"} tracking
-                history for this book.
-              </p>
-            )}
-            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <Button
-                variant="secondary"
-                disabled={deleting}
-                onClick={closeDeleteDialog}
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="danger"
-                disabled={deleting}
-                onClick={() => void handleDelete(deleteConfirm?.digest)}
-              >
-                {deleting ? "Moving to trash..." : "Move to trash"}
-              </Button>
-            </div>
-          </div>
-        ) : null}
-      </Dialog>
+      {spaceId && book && canDeleteBooks ? (
+        <>
+          <MoveBookToTrashDialog
+            open={deleteOpen}
+            spaceId={spaceId}
+            book={{ id: book.id, title: book.title, author: book.author, version: book.version }}
+            onClose={() => setDeleteOpen(false)}
+            onTrashed={(bookId) => {
+              setDeleteOpen(false);
+              onDeleted?.(bookId);
+            }}
+          />
+          <PurgeBookDialog
+            open={purgeOpen}
+            spaceId={spaceId}
+            book={{ id: book.id, title: book.title, author: book.author, version: book.version }}
+            onClose={() => setPurgeOpen(false)}
+            onPurged={(result, bookId) => {
+              setPurgeOpen(false);
+              onPurged?.(result, bookId);
+            }}
+          />
+        </>
+      ) : null}
     </>
   );
 }

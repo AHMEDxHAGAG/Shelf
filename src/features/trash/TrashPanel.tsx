@@ -446,7 +446,7 @@ export function TrashPanel({
       <section aria-label="Trash" className={cx("space-y-4", className)}>
         {!hideHeading ? <h2 className="font-serif text-xl font-semibold text-ink">Trash</h2> : null}
         <p className="rounded-lg border border-dashed border-line px-4 py-6 text-sm text-muted">
-          Only members with delete permission can view and restore deleted books.
+          Only editors, owners, or members with delete permission can view and restore deleted books.
         </p>
       </section>
     );

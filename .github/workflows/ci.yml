@@ -49,6 +49,7 @@ jobs:
           go run ./cmd/migrate -dir up
           go run ./cmd/migrate -dir down
           go run ./cmd/migrate -dir up
+          go run ./cmd/migrate -dir down -version 0036_book_purge_activity
           go run ./cmd/migrate -dir down -version 0035_community
           go run ./cmd/migrate -dir down -version 0034_single_owner
           go run ./cmd/migrate -dir down -version 0033_private_boards
@@ -85,6 +86,7 @@ jobs:
           go run ./cmd/migrate -dir up -version 0033_private_boards
           go run ./cmd/migrate -dir up -version 0034_single_owner
           go run ./cmd/migrate -dir up -version 0035_community
+          go run ./cmd/migrate -dir up -version 0036_book_purge_activity
 
       - name: Create isolated empty databases for Go integration tests
         env:
