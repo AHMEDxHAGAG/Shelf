@@ -7,6 +7,13 @@ const shoulder = new THREE.Vector3(-0.101, 0.951, 0.019);
 const extendedArm = new THREE.Vector3(-0.249, 0.989, 0.504).sub(shoulder);
 const mittenRadius = 0.056;
 
+// Both sleeve meshes are authored in the reader's local frame. Their shared
+// parent is at the feet, so compensate for the pitch about the shoulder line.
+export function pitchReaderArms(arms: THREE.Object3D, pitch: number) {
+  arms.rotation.x = pitch;
+  arms.position.copy(shoulder).applyQuaternion(arms.quaternion).negate().add(shoulder);
+}
+
 export function standYaw(stand: StandAnchor) {
   return stand.facing_yaw + (stand.slot % 2 === 0 ? 0.28 : -0.28);
 }
