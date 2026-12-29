@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.19.0
+
+- Browse 800 open editions in Midnight Shelf at `/library` without signing in. Read PDF, EPUB and XHTML books, or upload a private EPUB to your own space.
+- Label shelves, organize books by collection, start a shared focus timer and schedule book club meetings.
+- Choose Low, Medium or High graphics. High keeps the reader at full resolution during page turns. Running, Book Bonk, chat and the whiteboard controls now work more smoothly.
+- Editors can review the impact of deleting a book, restore it from Trash or confirm permanent deletion.
+- Platform administrators can manage accounts and spaces, inspect storage and review an audit log at `/admin`.
+- Hosts can connect in-app feedback to Linear.
+
+Thanks to GoBloxy for the public library, deletion controls, administration, feedback and room layout work in #254, #276, #278 and #279, and to sohayla314 for reporting the Book Bonk issue in #253.
+
+Apply migrations `0036` through `0040` before deploying. Follow [the self-hosting guide](docs/SELF-HOSTING.md) to grant the first administrator role. Feedback delivery requires `LINEAR_API_KEY` and `LINEAR_TEAM_ID`.
+
 ## 0.18.0
 
 - Create public spaces or keep them invite-only. Discover groups, preview open books in 3D and join with a Shelf account.
