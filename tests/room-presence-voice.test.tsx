@@ -280,6 +280,7 @@ describe("tab/program switch resilience and speaker-default voice", () => {
     const membersById = { u1: m1, u2: m2 };
     const audio = {
       voiceId: undefined,
+      voiceMuted: false, voiceMutedUntil: null, voiceMutedForever: false, radioLocked: false,
       camera: false, cameraPending: false, cameraError: "", cameraTracks: new Map(), toggleCamera: vi.fn(),
       mic: false,
       connected: 0,

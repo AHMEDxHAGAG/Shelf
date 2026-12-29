@@ -4,6 +4,7 @@ import { MessageCircle, Minus, Send } from "lucide-react";
 import { hasKeyboardOverlay, isEditableTarget } from "@/features/shortcuts/useGlobalShortcuts";
 import { Avatar, Button } from "@/ui";
 import type { components } from "@/api/generated/schema";
+import { formatRestrictionExpiry, isChatMuted } from "@/features/members/presets";
 import type { RoomPresenceValue } from "./useRoomPresence";
 
 type Member = components["schemas"]["Member"];
@@ -65,6 +66,10 @@ export function RoomChat({
   setTypingRef.current = presence.setTyping;
 
   const connected = presence.status === "live" && Boolean(presence.sendMessage);
+  const chatMuted = isChatMuted(presence.myRestrictions);
+  const chatMutedLabel = chatMuted
+    ? `Muted in chat ${formatRestrictionExpiry(presence.myRestrictions?.chat_muted_until, Boolean(presence.myRestrictions?.chat_muted_forever))}`
+    : null;
 
   const stopTyping = useCallback(() => {
     window.clearTimeout(typingIdleTimer.current);
@@ -203,7 +208,7 @@ export function RoomChat({
 
   const submitMessage = useCallback(async () => {
     const message = draft.trim();
-    if (!message || !connected || cooldown || sending) return;
+    if (!message || !connected || chatMuted || cooldown || sending) return;
     setError(false);
     setSending(true);
     window.clearTimeout(typingIdleTimer.current);
@@ -304,8 +309,9 @@ export function RoomChat({
                 dir="auto"
                 maxLength={160}
                 value={draft}
+                disabled={chatMuted}
                 readOnly={sending}
-                placeholder="Message the room"
+                placeholder={chatMuted ? "Chat muted" : "Message the room"}
                 aria-label="Message the room"
                 onCompositionStart={() => { composingRef.current = true; }}
                 onCompositionEnd={() => { composingRef.current = false; }}
@@ -337,11 +343,13 @@ export function RoomChat({
                 }}
               />
               <Button type="submit" variant="primary" size="sm" aria-label="Send" className="min-h-10 px-3"
-                disabled={!connected || !draft.trim() || cooldown || sending}><Send size={16} aria-hidden="true" /></Button>
+                disabled={!connected || chatMuted || !draft.trim() || cooldown || sending}><Send size={16} aria-hidden="true" /></Button>
             </div>
-            {error
-              ? <p className="text-xs text-danger-text" role="alert">Couldn’t send. Try again in a few seconds.</p>
-              : <p className="text-[11px] text-muted">{cooldown ? "Sent · Ready to send again shortly" : draft.length >= 130 ? `${draft.length} / 160` : "Messages stay here until you leave."}</p>}
+            {chatMuted && chatMutedLabel
+              ? <p className="text-xs text-warning-text" role="status">{chatMutedLabel}</p>
+              : error
+                ? <p className="text-xs text-danger-text" role="alert">Couldn’t send. Try again in a few seconds.</p>
+                : <p className="text-[11px] text-muted">{cooldown ? "Sent · Ready to send again shortly" : draft.length >= 130 ? `${draft.length} / 160` : "Messages stay here until you leave."}</p>}
           </form>
         </section>
       )}

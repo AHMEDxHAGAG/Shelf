@@ -162,7 +162,7 @@ export function SpaceCatalog({ spaces, user, onSelect, onCreate }: Props) {
                   </div>
                   <div className="p-5">
                     <div className="flex items-center gap-2 text-xs font-medium text-muted">
-                      {derivePreset(m.is_owner, m.flags)}
+                      {derivePreset(m.is_owner, m.flags, m.role)}
                       {id === recent && <span>· Last visited</span>}
                       <ArrowUpRight className="ml-auto" size={19} aria-hidden />
                     </div>

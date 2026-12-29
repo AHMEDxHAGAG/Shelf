@@ -262,8 +262,12 @@ func (r routes) createComment(w http.ResponseWriter, req *http.Request) {
 	body := strings.TrimSpace(input.Body)
 	var created ChapterComment
 	err = r.database.WithSpaceLock(req.Context(), spaceID, func(ctx context.Context, tx pgx.Tx, _ int64) error {
-		if _, err := policy.RequireRoute(ctx, tx, spaceID, sub, req); err != nil {
+		member, err := policy.RequireRoute(ctx, tx, spaceID, sub, req)
+		if err != nil {
 			return err
+		}
+		if member.EffectiveRole() == policy.RoleGuest {
+			return httpx.Forbidden
 		}
 		if err := ensureActiveBook(ctx, tx, spaceID, bookID); err != nil {
 			return err
@@ -276,7 +280,7 @@ func (r routes) createComment(w http.ResponseWriter, req *http.Request) {
 			spaceID, bookID, editionID, chapterID).Scan(&ok); err != nil {
 			return err
 		}
-		err := tx.QueryRow(ctx, `
+		err = tx.QueryRow(ctx, `
 			INSERT INTO shelf.chapter_comments (space_id, book_id, edition_id, chapter_id, user_id, body)
 			VALUES ($1, $2, $3, $4, $5, $6)
 			RETURNING id, edition_id, chapter_id, user_id, body, created_at, updated_at`,
@@ -327,7 +331,7 @@ func (r routes) deleteComment(w http.ResponseWriter, req *http.Request) {
 		if err != nil {
 			return err
 		}
-		if authorID != sub && !member.Owner {
+		if authorID != sub && !member.IsOwnerOrCoOwner() {
 			return httpx.Forbidden
 		}
 		_, err = tx.Exec(ctx, `DELETE FROM shelf.chapter_comments WHERE space_id = $1 AND book_id = $2 AND id = $3`,
@@ -366,8 +370,12 @@ func (r routes) toggleReaction(w http.ResponseWriter, req *http.Request) {
 	sub := auth.Subject(req.Context())
 	var summary []ReactionSummary
 	err = r.database.WithSpaceLock(req.Context(), spaceID, func(ctx context.Context, tx pgx.Tx, _ int64) error {
-		if _, err := policy.RequireRoute(ctx, tx, spaceID, sub, req); err != nil {
+		member, err := policy.RequireRoute(ctx, tx, spaceID, sub, req)
+		if err != nil {
 			return err
+		}
+		if member.EffectiveRole() == policy.RoleGuest {
+			return httpx.Forbidden
 		}
 		if err := ensureActiveBook(ctx, tx, spaceID, bookID); err != nil {
 			return err
@@ -456,8 +464,12 @@ func (r routes) createNote(w http.ResponseWriter, req *http.Request) {
 	body := strings.TrimSpace(input.Body)
 	var created ReadingNote
 	err = r.database.WithSpaceLock(req.Context(), spaceID, func(ctx context.Context, tx pgx.Tx, _ int64) error {
-		if _, err := policy.RequireRoute(ctx, tx, spaceID, sub, req); err != nil {
+		member, err := policy.RequireRoute(ctx, tx, spaceID, sub, req)
+		if err != nil {
 			return err
+		}
+		if member.EffectiveRole() == policy.RoleGuest {
+			return httpx.Forbidden
 		}
 		if err := ensureActiveBook(ctx, tx, spaceID, bookID); err != nil {
 			return err
@@ -472,7 +484,7 @@ func (r routes) createNote(w http.ResponseWriter, req *http.Request) {
 				return err
 			}
 		}
-		err := tx.QueryRow(ctx, `
+		err = tx.QueryRow(ctx, `
 			INSERT INTO shelf.reading_notes (space_id, book_id, edition_id, chapter_id, user_id, kind, body, quote, page_number, is_shared)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 			RETURNING id, edition_id, chapter_id, user_id, kind, body, quote, page_number, is_shared, created_at, updated_at`,
@@ -527,8 +539,12 @@ func (r routes) updateNote(w http.ResponseWriter, req *http.Request) {
 	sub := auth.Subject(req.Context())
 	var updated ReadingNote
 	err = r.database.WithSpaceLock(req.Context(), spaceID, func(ctx context.Context, tx pgx.Tx, _ int64) error {
-		if _, err := policy.RequireRoute(ctx, tx, spaceID, sub, req); err != nil {
+		member, err := policy.RequireRoute(ctx, tx, spaceID, sub, req)
+		if err != nil {
 			return err
+		}
+		if member.EffectiveRole() == policy.RoleGuest {
+			return httpx.Forbidden
 		}
 		if err := ensureActiveBook(ctx, tx, spaceID, bookID); err != nil {
 			return err
@@ -548,7 +564,7 @@ func (r routes) updateNote(w http.ResponseWriter, req *http.Request) {
 		if input.IsShared != nil {
 			curShared = *input.IsShared
 		}
-		err := tx.QueryRow(ctx, `
+		err = tx.QueryRow(ctx, `
 			UPDATE shelf.reading_notes SET body = $4, is_shared = $5, updated_at = now()
 			WHERE space_id = $1 AND book_id = $2 AND id = $3
 			RETURNING id, edition_id, chapter_id, user_id, kind, body, quote, page_number, is_shared, created_at, updated_at`,
@@ -586,8 +602,12 @@ func (r routes) deleteNote(w http.ResponseWriter, req *http.Request) {
 	}
 	sub := auth.Subject(req.Context())
 	err = r.database.WithSpaceLock(req.Context(), spaceID, func(ctx context.Context, tx pgx.Tx, _ int64) error {
-		if _, err := policy.RequireRoute(ctx, tx, spaceID, sub, req); err != nil {
+		member, err := policy.RequireRoute(ctx, tx, spaceID, sub, req)
+		if err != nil {
 			return err
+		}
+		if member.EffectiveRole() == policy.RoleGuest {
+			return httpx.Forbidden
 		}
 		if err := ensureActiveBook(ctx, tx, spaceID, bookID); err != nil {
 			return err
@@ -600,7 +620,7 @@ func (r routes) deleteNote(w http.ResponseWriter, req *http.Request) {
 		if authorID != sub {
 			return httpx.Forbidden
 		}
-		_, err := tx.Exec(ctx, `DELETE FROM shelf.reading_notes WHERE space_id = $1 AND book_id = $2 AND id = $3`,
+		_, err = tx.Exec(ctx, `DELETE FROM shelf.reading_notes WHERE space_id = $1 AND book_id = $2 AND id = $3`,
 			spaceID, bookID, noteID)
 		return err
 	})

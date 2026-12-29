@@ -791,8 +791,9 @@ function SpaceWorkspace({
   const [roomUnavailable, setRoomUnavailable] = useState(false);
   const [lastClosedBookId, setLastClosedBookId] = useState<string | null>(null);
   const [returnToShelfBookId, setReturnToShelfBookId] = useState<string | null>(null);
-  const canSeeInvites = flags.can_invite || membership.is_owner;
-  const canExportCatalog = membership.is_owner || flags.can_edit_books;
+  const isOwnerOrCo = membership.is_owner || membership.role === "co_owner";
+  const canSeeInvites = flags.can_invite || isOwnerOrCo;
+  const canExportCatalog = isOwnerOrCo || flags.can_edit_books;
   const canTransferCatalog = canExportCatalog || flags.can_add_books;
 
   useEffect(() => {
@@ -877,6 +878,8 @@ function SpaceWorkspace({
     const prev = space.my_membership;
     const changed =
       current.is_owner !== prev.is_owner ||
+      current.role !== prev.role ||
+      current.can_moderate !== prev.can_moderate ||
       current.version !== prev.version ||
       current.profile.display_name !== prev.profile.display_name ||
       current.profile.avatar_url !== prev.profile.avatar_url ||
@@ -886,7 +889,8 @@ function SpaceWorkspace({
       current.flags.can_edit_books !== prev.flags.can_edit_books ||
       current.flags.can_delete_books !== prev.flags.can_delete_books ||
       current.flags.can_invite !== prev.flags.can_invite ||
-      current.flags.can_track_progress !== prev.flags.can_track_progress;
+      current.flags.can_track_progress !== prev.flags.can_track_progress ||
+      JSON.stringify(current.restrictions ?? null) !== JSON.stringify(prev.restrictions ?? null);
     if (changed) {
       onMembershipChanged(space.id, current);
     }
@@ -899,7 +903,8 @@ function SpaceWorkspace({
       (routePanel === "invites" && !canSeeInvites) ||
       (routePanel === "trash" && !flags.can_delete_books) ||
       (routePanel === "transfer" && !canTransferCatalog) ||
-      ((routePanel === "rename" || routePanel === "delete-space") && !membership.is_owner)
+      (routePanel === "rename" && !isOwnerOrCo) ||
+      (routePanel === "delete-space" && !membership.is_owner)
     ) {
       openedPanelFromShelfRef.current = false;
       onSelectPanel(null, false, true);
@@ -909,6 +914,7 @@ function SpaceWorkspace({
     canTransferCatalog,
     flags.can_add_books,
     flags.can_delete_books,
+    isOwnerOrCo,
     membership.is_owner,
     onSelectPanel,
     routePanel,
@@ -1263,7 +1269,7 @@ function SpaceWorkspace({
           </Suspense>
         </Dialog>
       )}
-      {!selectedBookId && panel === "rename" && membership.is_owner && (
+      {!selectedBookId && panel === "rename" && isOwnerOrCo && (
         <RenameSpaceDialog space={space} latestRevision={snapshot?.revision ?? space.revision}
           returnFocusRef={heading} onClose={() => closePanel()} onSaved={(saved) => {
           onSpaceSaved(saved);
@@ -1285,7 +1291,7 @@ function SpaceWorkspace({
               spaceRevision={snapshot?.revision ?? space.revision}
               readingStatsByUserId={memberReadingStats}
               onOpenPortfolio={onOpenPortfolio}
-              canManage={membership.is_owner} hideHeading onLeftSpace={onLeft} onRefresh={directory.refresh}
+              canManage={isOwnerOrCo} hideHeading onLeftSpace={onLeft} onRefresh={directory.refresh}
               onMemberUpdated={(member) => {
                 directory.update(member);
                 showToast(`Permissions updated for ${member.profile.display_name}`);
@@ -1444,6 +1450,7 @@ function SpaceWorkspace({
             openRoutePanel("add");
           }}
           onOpenMembers={() => openRoutePanel("members")}
+          onRefreshMembers={directory.refresh}
           onOpenInvites={() => openRoutePanel("invites")}
           onOpenTrash={() => openRoutePanel("trash")}
           onOpenActivity={() => {

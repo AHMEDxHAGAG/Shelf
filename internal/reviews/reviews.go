@@ -279,8 +279,12 @@ func (r routes) upsertMine(w http.ResponseWriter, req *http.Request) {
 	ratingStr := fmt.Sprintf("%.1f", parsed.rating)
 	var saved *Review
 	err = r.database.WithSpaceLock(req.Context(), spaceID, func(ctx context.Context, tx pgx.Tx, _ int64) error {
-		if _, err := policy.RequireRoute(ctx, tx, spaceID, sub, req); err != nil {
+		member, err := policy.RequireRoute(ctx, tx, spaceID, sub, req)
+		if err != nil {
 			return err
+		}
+		if member.EffectiveRole() == policy.RoleGuest {
+			return httpx.Forbidden
 		}
 		if err := ensureActiveBook(ctx, tx, spaceID, bookID); err != nil {
 			return err
@@ -290,7 +294,7 @@ func (r routes) upsertMine(w http.ResponseWriter, req *http.Request) {
 		var existingBody string
 		var existingSpoilers bool
 		var existingVersion int64
-		err := tx.QueryRow(ctx, `
+		err = tx.QueryRow(ctx, `
 			SELECT rating::double precision, body, has_spoilers, version
 			FROM shelf.book_reviews
 			WHERE space_id = $1 AND book_id = $2 AND user_id = $3
@@ -358,13 +362,17 @@ func (r routes) deleteMine(w http.ResponseWriter, req *http.Request) {
 	}
 	sub := auth.Subject(req.Context())
 	err = r.database.WithSpaceLock(req.Context(), spaceID, func(ctx context.Context, tx pgx.Tx, _ int64) error {
-		if _, err := policy.RequireRoute(ctx, tx, spaceID, sub, req); err != nil {
+		member, err := policy.RequireRoute(ctx, tx, spaceID, sub, req)
+		if err != nil {
 			return err
+		}
+		if member.EffectiveRole() == policy.RoleGuest {
+			return httpx.Forbidden
 		}
 		if err := ensureActiveBook(ctx, tx, spaceID, bookID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `DELETE FROM shelf.book_reviews
+		_, err = tx.Exec(ctx, `DELETE FROM shelf.book_reviews
 			WHERE space_id = $1 AND book_id = $2 AND user_id = $3`, spaceID, bookID, sub)
 		return err
 	})

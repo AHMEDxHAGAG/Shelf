@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { Avatar, Button, EmptyState, ErrorBanner, LoadingState } from "@/ui";
-import { Bell, BookOpen, CheckCircle2, RotateCcw, Sparkles, UserPlus } from "lucide-react";
+import { Ban, Bell, BookOpen, CheckCircle2, RotateCcw, ShieldAlert, Sparkles, UserCheck, UserPlus, UserX } from "lucide-react";
 import { useActivityUnread, writeSeenId } from "./useActivityUnread";
 
 export { useActivityUnread, writeSeenId };
@@ -41,6 +41,14 @@ function eventIcon(kind: ActivityEvent["kind"]) {
       return <CheckCircle2 className="h-3.5 w-3.5 text-accent" aria-hidden="true" />;
     case "chapter_milestone":
       return <Bell className="h-3.5 w-3.5 text-gold-text" aria-hidden="true" />;
+    case "member_kicked":
+      return <UserX className="h-3.5 w-3.5 text-warning-text" aria-hidden="true" />;
+    case "member_banned":
+      return <Ban className="h-3.5 w-3.5 text-danger-text" aria-hidden="true" />;
+    case "member_unbanned":
+      return <UserCheck className="h-3.5 w-3.5 text-accent" aria-hidden="true" />;
+    case "member_restricted":
+      return <ShieldAlert className="h-3.5 w-3.5 text-warning-text" aria-hidden="true" />;
   }
 }
 
@@ -109,6 +117,42 @@ function eventSummary(item: ActivityEvent, onSelectBook?: (bookId: string) => vo
           ) : null}
         </>
       );
+    case "member_kicked": {
+      const targetName = typeof payload.target_name === "string" && payload.target_name ? payload.target_name : "a member";
+      return (
+        <>
+          <span className="font-medium text-ink">{actor}</span> removed{" "}
+          <span className="font-medium text-ink">{targetName}</span> from the space
+        </>
+      );
+    }
+    case "member_banned": {
+      const targetName = typeof payload.target_name === "string" && payload.target_name ? payload.target_name : "a member";
+      return (
+        <>
+          <span className="font-medium text-ink">{actor}</span> banned{" "}
+          <span className="font-medium text-ink">{targetName}</span>
+        </>
+      );
+    }
+    case "member_unbanned": {
+      const targetName = typeof payload.target_name === "string" && payload.target_name ? payload.target_name : "a member";
+      return (
+        <>
+          <span className="font-medium text-ink">{actor}</span> lifted the ban on{" "}
+          <span className="font-medium text-ink">{targetName}</span>
+        </>
+      );
+    }
+    case "member_restricted": {
+      const targetName = typeof payload.target_name === "string" && payload.target_name ? payload.target_name : "a member";
+      return (
+        <>
+          <span className="font-medium text-ink">{actor}</span> updated room restrictions for{" "}
+          <span className="font-medium text-ink">{targetName}</span>
+        </>
+      );
+    }
   }
 }
 

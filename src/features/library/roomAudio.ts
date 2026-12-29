@@ -1,6 +1,7 @@
 import { microphoneInputs, openMicrophone } from "./microphone";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { floorY, type RoomPose } from "./navigation";
+import { isVoiceMuted } from "@/features/members/presets";
 import type { PresenceEntry, RoomPresenceValue, RoomRadio, VoiceLink } from "./useRoomPresence";
 
 export const radioPoint = { x: 8.55, z: 7.81, zone: "lounge", yaw: 0 } satisfies RoomPose;
@@ -720,6 +721,10 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   const [near, setNear] = useState(false);
   const [dial, setDial] = useState(false);
   const [loop, setLoop] = useState<File | string | null>(null);
+  const voiceMuted = isVoiceMuted(presence.myRestrictions);
+  const radioLocked = Boolean(presence.myRestrictions?.radio_locked);
+  const voiceMutedUntil = presence.myRestrictions?.voice_muted_until ?? null;
+  const voiceMutedForever = Boolean(presence.myRestrictions?.voice_muted_forever);
   const shared = presence.radio?.station;
   const host = shared === "local" ? presence.radio?.host_user : undefined;
   const hosting = host === uid && !!voiceId && presence.radio?.host_voice === voiceId;
@@ -901,7 +906,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
 
   // Save the choice to listen, never permission or intent to transmit.
   useEffect(() => {
-    if (!pageActive || (!joined && !host && !dial) || !hasSlot || presence.voiceLeaseValid === false) {
+    if (!pageActive || (!joined && !host && !dial) || !hasSlot || presence.voiceLeaseValid === false || voiceMuted) {
       if (voice.current) disconnect();
       return;
     }
@@ -919,7 +924,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     } catch {
       setError("Voice unavailable. Check your audio settings and try again.");
     }
-  }, [pageActive, host, dial, joined, hasSlot, presence.voiceLeaseValid, presence.status, presence.command, uid, space, disconnect, unlock, handleAutoplayBlocked]);
+  }, [pageActive, host, dial, joined, hasSlot, presence.voiceLeaseValid, presence.status, presence.command, uid, space, voiceMuted, disconnect, unlock, handleAutoplayBlocked]);
 
   useEffect(() => {
     if (voiceId && presence.status === "live") voice.current?.sync(host, presence.roster, joined, hasPose);
@@ -1000,7 +1005,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     if (!host) disconnect();
   }
   function join() {
-    if (!hasSlot || presence.status !== "live") return;
+    if (!hasSlot || presence.status !== "live" || voiceMuted) return;
     setError("");
     setPreferences(old => ({ ...old, joined: true }));
     unlock();
@@ -1011,6 +1016,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     else setPreferences(old => ({ ...old, input: id }));
   }
   async function toggleMic() {
+    if (voiceMuted) return;
     if (!mic) return startMic(input);
     micRequest.current++;
     voice.current?.setTrack();
@@ -1020,7 +1026,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   }
   async function startMic(id: string) {
     const room = voice.current;
-    if (!room || !joined || pending) return;
+    if (!room || !joined || pending || voiceMuted) return;
     const request = ++micRequest.current;
     setError("");
     setPending(true);
@@ -1158,6 +1164,10 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     });
   }
   async function tune(next: RoomRadio["station"]) {
+    if (radioLocked) {
+      setError("You are locked from changing the room radio.");
+      return;
+    }
     unlock();
     setError("");
     if (!near || !(await presence.command?.({ station: next })))
@@ -1167,6 +1177,10 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   return {
     voiceId: joined ? voiceId : undefined,
     transportId: voiceId,
+    voiceMuted,
+    voiceMutedUntil,
+    voiceMutedForever,
+    radioLocked,
     mic,
     camera, cameraPending, cameraError, cameraTracks, toggleCamera,
     connected,

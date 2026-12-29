@@ -59,11 +59,13 @@ x-shelf-permissions:
   U: Authenticated bearer subject.
   M: Active space membership.
   O: Active space owner.
+  CO: Active space co-owner.
   A: Active member with can_add_books.
   E: Active member with can_edit_books.
   D: Active member with can_delete_books.
   I: Active member with can_invite.
   T: Active member with can_track_progress.
+  M (mod): Active owner, co-owner, or editor with can_moderate.
   session: Valid first-party Neon Auth session cookie.
 paths:
   /me:
@@ -866,7 +868,7 @@ paths:
       tags: [spaces]
       summary: Rename a space
       operationId: updateSpace
-      x-shelf-permission: O
+      x-shelf-permission: O | CO
       requestBody:
         required: true
         content:
@@ -1117,6 +1119,8 @@ paths:
           $ref: '#/components/responses/Malformed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/Unavailable'
         '413':
@@ -1221,6 +1225,8 @@ paths:
           $ref: '#/components/responses/Malformed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/Unavailable'
         '413':
@@ -1241,7 +1247,7 @@ paths:
       tags: [whiteboard]
       summary: Clear shared room whiteboard
       operationId: clearSpaceWhiteboard
-      x-shelf-permission: E | O
+      x-shelf-permission: E | CO | O
       description: Removes all elements from the shared whiteboard and resets the background color. Allowed for editors and space owners.
       responses:
         '200':
@@ -1313,7 +1319,7 @@ paths:
       tags: [members]
       summary: Update a member's access
       operationId: updateMember
-      x-shelf-permission: O
+      x-shelf-permission: O | CO
       requestBody:
         required: true
         content:
@@ -1355,7 +1361,7 @@ paths:
       tags: [members]
       summary: Remove a member
       operationId: removeMember
-      x-shelf-permission: O
+      x-shelf-permission: O | CO
       parameters:
         - $ref: '#/components/parameters/Version'
       responses:
@@ -1373,6 +1379,183 @@ paths:
           $ref: '#/components/responses/MemberConflict'
         '422':
           $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/members/{userId}/kick:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/UserId'
+    post:
+      tags: [members]
+      summary: Kick a member from the space and live room
+      operationId: kickMember
+      x-shelf-permission: M (mod)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KickMemberRequest'
+      responses:
+        '204':
+          description: The member was removed and disconnected from the live room.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/members/{userId}/ban:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/UserId'
+    post:
+      tags: [members]
+      summary: Ban a member from the space
+      operationId: banMember
+      x-shelf-permission: M (mod)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BanMemberRequest'
+      responses:
+        '200':
+          description: The active ban record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpaceBan'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/members/{userId}/restrictions:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/UserId'
+    put:
+      tags: [members]
+      summary: Update real-time moderation restrictions for a member
+      operationId: restrictMember
+      x-shelf-permission: E | CO | O
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMemberRestrictionsRequest'
+      responses:
+        '200':
+          description: Updated member including active restrictions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/bans:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [members]
+      summary: List active bans in a space
+      operationId: listSpaceBans
+      x-shelf-permission: M (mod)
+      responses:
+        '200':
+          description: Active space bans.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SpaceBan'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/bans/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/UserId'
+    delete:
+      tags: [members]
+      summary: Lift a member ban
+      operationId: unbanMember
+      x-shelf-permission: M (mod)
+      responses:
+        '204':
+          description: The ban was removed.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -1415,8 +1598,8 @@ paths:
       tags: [invites]
       summary: List invitations
       operationId: listInvites
-      x-shelf-permission: I (own) | O
-      description: Owners can see all invitations. Other inviters can see invitations they created.
+      x-shelf-permission: I (own) | O | CO
+      description: Owners and co-owners can see all invitations. Other inviters can see invitations they created.
       parameters:
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/ListLimit'
@@ -1498,7 +1681,7 @@ paths:
       tags: [invites]
       summary: Revoke an invitation
       operationId: revokeInvite
-      x-shelf-permission: (I & creator) | O
+      x-shelf-permission: (I & creator) | O | CO
       responses:
         '204':
           description: The invitation was revoked or was already revoked. Existing memberships are retained.
@@ -1582,6 +1765,8 @@ paths:
           $ref: '#/components/responses/Malformed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/InviteUnavailable'
         '409':
@@ -1999,7 +2184,7 @@ paths:
       tags: [books]
       summary: Export full space catalog
       operationId: exportSpaceCatalog
-      x-shelf-permission: E | O
+      x-shelf-permission: E | CO | O
       description: >-
         Exports all active books in the space along with editions, ISBNs,
         chapter counts, and active member reading progress as JSON or
@@ -5516,6 +5701,119 @@ components:
           type: integer
           minimum: 1
           description: Maximum allowed current members in the space (36).
+    SpaceRole:
+      type: string
+      enum: [owner, co_owner, editor, member, guest]
+    MemberRestrictions:
+      type: object
+      additionalProperties: false
+      required:
+        - voice_muted_until
+        - voice_muted_forever
+        - chat_muted_until
+        - chat_muted_forever
+        - whiteboard_locked
+        - radio_locked
+      properties:
+        voice_muted_until:
+          type: [string, 'null']
+          format: date-time
+          pattern: Z$
+        voice_muted_forever:
+          type: boolean
+        chat_muted_until:
+          type: [string, 'null']
+          format: date-time
+          pattern: Z$
+        chat_muted_forever:
+          type: boolean
+        whiteboard_locked:
+          type: boolean
+        radio_locked:
+          type: boolean
+        reason:
+          type: string
+          maxLength: 500
+        updated_by:
+          type: [string, 'null']
+        updated_at:
+          type: [string, 'null']
+          format: date-time
+          pattern: Z$
+    SpaceBan:
+      type: object
+      additionalProperties: false
+      required:
+        - user_id
+        - display_name
+        - avatar_url
+        - banned_by
+        - banned_by_name
+        - reason
+        - created_at
+        - expires_at
+      properties:
+        user_id:
+          type: string
+          minLength: 1
+        display_name:
+          type: string
+        avatar_url:
+          type: [string, 'null']
+          format: uri-reference
+        banned_by:
+          type: [string, 'null']
+        banned_by_name:
+          type: [string, 'null']
+        reason:
+          type: string
+          maxLength: 500
+        created_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+          pattern: Z$
+    KickMemberRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+    BanMemberRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+    UpdateMemberRestrictionsRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        voice_muted_until:
+          type: [string, 'null']
+          format: date-time
+        voice_muted_forever:
+          type: boolean
+        chat_muted_until:
+          type: [string, 'null']
+          format: date-time
+        chat_muted_forever:
+          type: boolean
+        whiteboard_locked:
+          type: boolean
+        radio_locked:
+          type: boolean
+        reason:
+          type: string
+          maxLength: 500
     Member:
       type: object
       additionalProperties: false
@@ -5524,6 +5822,10 @@ components:
         profile:
           $ref: '#/components/schemas/Profile'
         is_owner:
+          type: boolean
+        role:
+          $ref: '#/components/schemas/SpaceRole'
+        can_moderate:
           type: boolean
         flags:
           $ref: '#/components/schemas/Flags'
@@ -5538,6 +5840,8 @@ components:
           minimum: 0
           maximum: 35
           description: Stable server-assigned room slot (0..35) mapping to a unique chair and standing anchor, or null for legacy overflow members.
+        restrictions:
+          $ref: '#/components/schemas/MemberRestrictions'
     PresenceState:
       type: string
       enum: [browsing, reading]
@@ -5681,6 +5985,9 @@ components:
         no_bonks:
           type: boolean
           description: True when this member has opted out of targeted book bonks.
+        voice_muted:
+          type: boolean
+          description: True when this member is currently voice-muted by a moderator.
         link:
           $ref: '#/components/schemas/VoiceLink'
     PresenceSnapshot:
@@ -5701,6 +6008,8 @@ components:
           description: Recipient-only book handoff offers and responses addressed exclusively to the authenticated caller.
           items:
             $ref: '#/components/schemas/BookHandoff'
+        my_restrictions:
+          $ref: '#/components/schemas/MemberRestrictions'
         server_time:
           type: string
           format: date-time
@@ -5807,6 +6116,8 @@ components:
           type: string
           pattern: '^#[0-9a-fA-F]{6}$'
         can_delete_any:
+          type: boolean
+        write_locked:
           type: boolean
         unchanged:
           type: boolean
@@ -7072,6 +7383,10 @@ components:
         - book_started
         - book_finished
         - chapter_milestone
+        - member_kicked
+        - member_banned
+        - member_unbanned
+        - member_restricted
     ActivityEvent:
       type: object
       additionalProperties: false
@@ -7230,13 +7545,18 @@ components:
       type: object
       description: Only non-owner roles can be edited. Ownership changes require a dedicated transfer.
       additionalProperties: false
-      required: [version, is_owner, flags]
+      required: [version]
       properties:
         version:
           $ref: '#/components/schemas/Version'
         is_owner:
           type: boolean
           const: false
+        role:
+          type: string
+          enum: [co_owner, editor, member, guest]
+        can_moderate:
+          type: boolean
         flags:
           $ref: '#/components/schemas/Flags'
     CreateInvite:
@@ -8084,6 +8404,82 @@ components:
         request_id:
           type: string
           minLength: 1
+    SpaceBannedError:
+      type: object
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: space_banned
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+    VoiceMutedError:
+      type: object
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: voice_muted
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+        details:
+          type: object
+          additionalProperties: true
+    ChatMutedError:
+      type: object
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: chat_muted
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+        details:
+          type: object
+          additionalProperties: true
+    RadioLockedError:
+      type: object
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: radio_locked
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+    WhiteboardLockedError:
+      type: object
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: whiteboard_locked
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
     ErrorResponse:
       type: object
       additionalProperties: false
@@ -8095,6 +8491,11 @@ components:
             - $ref: '#/components/schemas/QueryTooShortError'
             - $ref: '#/components/schemas/UnauthenticatedError'
             - $ref: '#/components/schemas/ForbiddenError'
+            - $ref: '#/components/schemas/SpaceBannedError'
+            - $ref: '#/components/schemas/VoiceMutedError'
+            - $ref: '#/components/schemas/ChatMutedError'
+            - $ref: '#/components/schemas/RadioLockedError'
+            - $ref: '#/components/schemas/WhiteboardLockedError'
             - $ref: '#/components/schemas/UnavailableError'
             - $ref: '#/components/schemas/NotFoundError'
             - $ref: '#/components/schemas/HandleTakenError'

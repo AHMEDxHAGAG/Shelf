@@ -24,6 +24,10 @@ const (
 	KindBookStarted      Kind = "book_started"
 	KindBookFinished     Kind = "book_finished"
 	KindChapterMilestone Kind = "chapter_milestone"
+	KindMemberKicked     Kind = "member_kicked"
+	KindMemberBanned     Kind = "member_banned"
+	KindMemberUnbanned   Kind = "member_unbanned"
+	KindMemberRestricted Kind = "member_restricted"
 )
 
 const (

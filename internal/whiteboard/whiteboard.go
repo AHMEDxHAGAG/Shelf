@@ -44,10 +44,17 @@ type Snapshot struct {
 	ResetRevision   string          `json:"reset_revision"`
 	BackgroundColor string          `json:"background_color"`
 	CanDeleteAny    bool            `json:"can_delete_any"`
+	WriteLocked     bool            `json:"write_locked,omitempty"`
 	Unchanged       bool            `json:"unchanged,omitempty"`
 	Reset           bool            `json:"reset,omitempty"`
 	Elements        []ElementRecord `json:"elements"`
 	RejectedIDs     []string        `json:"rejected_ids,omitempty"`
+}
+
+var whiteboardLockedError = &httpx.Error{
+	Status:  http.StatusForbidden,
+	Code:    "whiteboard_locked",
+	Message: "You are locked from editing the whiteboard.",
 }
 
 type ElementInput struct {
@@ -120,7 +127,7 @@ func isNewerVersion(inVer int32, inNonce int64, inDeleted bool, curVer int32, cu
 }
 
 func canDeleteAny(member policy.Member) bool {
-	return member.Owner || member.Flags.Edit
+	return member.IsOwnerOrCoOwner() || member.Flags.Edit
 }
 
 func parseSinceRevision(req *http.Request) (*int64, error) {
@@ -202,12 +209,18 @@ func (r routes) get(w http.ResponseWriter, req *http.Request) {
 			return err
 		}
 		editorPlus := canDeleteAny(member)
+		restrictions, err := policy.LoadRestriction(ctx, tx, spaceID, sub)
+		if err != nil {
+			return err
+		}
+		writeLocked := restrictions.IsWhiteboardLocked() || member.EffectiveRole() == policy.RoleGuest
 		if sinceRev != nil && *sinceRev == meta.revision {
 			snap = Snapshot{
 				Revision:        httpx.Version(meta.revision),
 				ResetRevision:   httpx.Version(meta.resetRevision),
 				BackgroundColor: meta.backgroundColor,
 				CanDeleteAny:    editorPlus,
+				WriteLocked:     writeLocked,
 				Unchanged:       true,
 				Elements:        []ElementRecord{},
 			}
@@ -222,6 +235,7 @@ func (r routes) get(w http.ResponseWriter, req *http.Request) {
 			ResetRevision:   httpx.Version(meta.resetRevision),
 			BackgroundColor: meta.backgroundColor,
 			CanDeleteAny:    editorPlus,
+			WriteLocked:     writeLocked,
 			Reset:           sinceRev != nil && *sinceRev < meta.resetRevision,
 			Elements:        elements,
 		}
@@ -283,6 +297,16 @@ func (r routes) patch(w http.ResponseWriter, req *http.Request) {
 		member, err := policy.RequireRoute(ctx, tx, spaceID, sub, req)
 		if err != nil {
 			return err
+		}
+		restrictions, err := policy.LoadRestriction(ctx, tx, spaceID, sub)
+		if err != nil {
+			return err
+		}
+		if restrictions.IsWhiteboardLocked() {
+			return whiteboardLockedError
+		}
+		if member.EffectiveRole() == policy.RoleGuest {
+			return httpx.Forbidden
 		}
 		editorPlus := canDeleteAny(member)
 		if _, err := tx.Exec(ctx, `INSERT INTO shelf.room_whiteboards (space_id) VALUES ($1) ON CONFLICT (space_id) DO NOTHING`, spaceID); err != nil {

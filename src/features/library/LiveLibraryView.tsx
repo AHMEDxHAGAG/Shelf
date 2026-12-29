@@ -58,6 +58,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Shield,
   Timer,
   Trash2,
   UserRound,
@@ -84,6 +85,8 @@ import type { BookLaunchOrigin } from "@/features/shelf/types";
 import { ContinueReadingCard } from "@/features/shelf/ContinueReadingCard";
 import { StudyControls, StudyMenuLabel } from "@/features/study/StudyControls";
 import { Avatar, BookCover, Button, SelectMenu, useToast } from "@/ui";
+import { ModerationPopover } from "@/features/members/ModerationPopover";
+import { canKickOrBan, canSoftModerate, getEffectiveRole, isOwnerOrCoOwner } from "@/features/members/presets";
 import { MoveBookDialog } from "./MoveBookDialog";
 import { RoomJoystick } from "./RoomJoystick";
 import { buildLibraryCatalogLayout } from "./layout";
@@ -180,6 +183,7 @@ export interface LiveLibraryViewProps {
   placedBookId?: string;
   onPlacementShown?: () => void;
   onOpenMembers: () => void;
+  onRefreshMembers?: () => Promise<void> | void;
   onOpenInvites: () => void;
   onOpenTrash: () => void;
   onOpenActivity: () => void;
@@ -448,7 +452,11 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const [hoverHint, setHoverHint] = useState<SceneHoverHint | null>(null);
   const [activeSheet, setActiveSheet] = useState<LibrarySheet>(null);
   const [selectedReaderId, setSelectedReaderId] = useState<string | null>(null);
+  const [moderatingUserId, setModeratingUserId] = useState<string | null>(null);
   const [localSeat, setLocalSeat] = useState<number | undefined>(undefined);
+  const actorMember = membersById[currentUserId] ?? space.my_membership;
+  const actorRole = getEffectiveRole(actorMember);
+  const isOwnerOrCo = isOwnerOrCoOwner(actorMember);
   const publicBook = readingBookId || heldBook?.id;
   useEffect(() => {
     presence.share?.({ book_id: publicBook, study: !publicBook && localSeat!=null ? study || undefined : undefined,
@@ -2154,13 +2162,20 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                         const isSelected = selectedReaderId === member.profile.id;
                         const isReading = pEntry?.state === "reading";
                         const title = pEntry?.pose?.book_id && cardsById.get(pEntry.pose.book_id)?.title;
+                        const targetRole = getEffectiveRole(member);
+                        const canModerateRow =
+                          !isSelf &&
+                          !member.is_owner &&
+                          (canSoftModerate(actorRole, targetRole) ||
+                            canKickOrBan(actorRole, Boolean(actorMember.can_moderate), targetRole));
                         return (
                           <li
                             key={member.profile.id}
-                            className={`flex items-center gap-2.5 rounded-xl border p-2 ${
+                            className={`rounded-xl border p-2 ${
                               isSelected ? "border-accent bg-accent/10" : "border-line/80 bg-canvas/65"
                             }`}
                           >
+                            <div className="flex items-center gap-2.5">
                             <Avatar
                               name={member.profile.display_name}
                               avatarUrl={member.profile.avatar_url}
@@ -2172,6 +2187,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                                 {isSelf && <span className="ml-1 text-xs font-normal text-muted">(you)</span>}
                               </p>
                               <p className="text-[11px] font-medium text-accent">
+                                {pEntry?.voice_muted && <MicOff aria-label="Voice muted" className="mr-1 inline text-warning-text" size={12}/>}
                                 {pEntry?.pose?.camera && <Video aria-label="Camera on" className="mr-1 inline" size={12}/>}
                                 {pEntry?.pose?.voice && (pEntry.pose.mic ? <Mic className="mr-1 inline" size={12}/> : <MicOff className="mr-1 inline" size={12}/>)}
                                 <span className="break-words">{title ? (isReading ? "Reading · " : "Carrying · ") + title : pEntry?.pose?.study || (isReading ? "Reading · seated" : pEntry?.pose?.seat != null ? "Browsing · seated" : pEntry?.pose ? `Browsing · ${pEntry.pose.zone}` : "Browsing · at the stacks")}</span>
@@ -2190,6 +2206,18 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                                 >
                                   {handoff.pendingOutgoing?.to === member.profile.id ? "Pending…" : "Hand book"}
                                 </Button>
+                              )}
+                              {canModerateRow && (
+                                <button
+                                  type="button"
+                                  className="library-icon"
+                                  aria-expanded={moderatingUserId === member.profile.id}
+                                  onClick={() => setModeratingUserId((cur) => (cur === member.profile.id ? null : member.profile.id))}
+                                  aria-label={`Moderate ${member.profile.display_name}`}
+                                  title={`Moderate ${member.profile.display_name}`}
+                                >
+                                  <Shield size={15} aria-hidden="true" />
+                                </button>
                               )}
                               {!isSelf && (
                                 <button
@@ -2226,6 +2254,19 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                                 </button>
                               )}
                             </div>
+                            </div>
+                            {moderatingUserId === member.profile.id && canModerateRow && (
+                              <ModerationPopover
+                                spaceId={space.id}
+                                actor={actorMember}
+                                target={member}
+                                className="mt-2"
+                                onClose={() => setModeratingUserId(null)}
+                                onModerated={() => {
+                                  void props.onRefreshMembers?.();
+                                }}
+                              />
+                            )}
                           </li>
                         );
                       })}
@@ -2529,7 +2570,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   className="block rounded px-3 py-2 text-sm text-muted hover:text-ink focus-visible:underline">
                   Source code and licenses
                 </a>
-                {isOwner && (
+                {isOwnerOrCo && (
                   <details>
                     <summary>Space settings</summary>
                     <Button
@@ -2544,18 +2585,20 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                       <Pencil size={15} className="text-muted" aria-hidden="true" />
                       <span>Rename space</span>
                     </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="min-h-10 w-full justify-start gap-2.5 text-sm text-danger-text hover:bg-danger-soft"
-                      onClick={() => {
-                        setActiveSheet(null);
-                        onOpenDeleteSpace();
-                      }}
-                    >
-                      <Trash2 size={15} aria-hidden="true" />
-                      <span>Delete space</span>
-                    </Button>
+                    {isOwner && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="min-h-10 w-full justify-start gap-2.5 text-sm text-danger-text hover:bg-danger-soft"
+                        onClick={() => {
+                          setActiveSheet(null);
+                          onOpenDeleteSpace();
+                        }}
+                      >
+                        <Trash2 size={15} aria-hidden="true" />
+                        <span>Delete space</span>
+                      </Button>
+                    )}
                   </details>
                 )}
               </div>

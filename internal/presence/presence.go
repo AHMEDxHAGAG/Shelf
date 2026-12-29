@@ -149,6 +149,7 @@ type Entry struct {
 	Emote        *EmoteEvent `json:"emote,omitempty"`
 	EmoteUntil   *time.Time  `json:"emote_until,omitempty"`
 	NoBonks      bool        `json:"no_bonks,omitempty"`
+	VoiceMuted   bool        `json:"voice_muted,omitempty"`
 	UserID       string      `json:"user_id"`
 	State        string      `json:"state"`
 	Slot         *int        `json:"slot"`
@@ -156,11 +157,41 @@ type Entry struct {
 }
 
 type Snapshot struct {
-	Radio           *Radio        `json:"radio,omitempty"`
-	Handoffs        []BookHandoff `json:"handoffs,omitempty"`
-	ServerTime      time.Time     `json:"server_time"`
-	LeaseTTLSeconds int           `json:"lease_ttl_seconds"`
-	Members         []Entry       `json:"members"`
+	Radio           *Radio               `json:"radio,omitempty"`
+	Handoffs        []BookHandoff        `json:"handoffs,omitempty"`
+	MyRestrictions  *policy.Restrictions `json:"my_restrictions,omitempty"`
+	ServerTime      time.Time            `json:"server_time"`
+	LeaseTTLSeconds int                  `json:"lease_ttl_seconds"`
+	Members         []Entry              `json:"members"`
+}
+
+type muteDetails struct {
+	Until   *time.Time `json:"until"`
+	Forever bool       `json:"forever"`
+}
+
+func voiceMutedError(r *policy.Restrictions) *httpx.Error {
+	return &httpx.Error{
+		Status:  http.StatusForbidden,
+		Code:    "voice_muted",
+		Message: "You are muted in voice chat.",
+		Details: muteDetails{Until: r.VoiceMutedUntil, Forever: r.VoiceMutedForever},
+	}
+}
+
+func chatMutedError(r *policy.Restrictions) *httpx.Error {
+	return &httpx.Error{
+		Status:  http.StatusForbidden,
+		Code:    "chat_muted",
+		Message: "You are muted in room chat.",
+		Details: muteDetails{Until: r.ChatMutedUntil, Forever: r.ChatMutedForever},
+	}
+}
+
+var radioLockedError = &httpx.Error{
+	Status:  http.StatusForbidden,
+	Code:    "radio_locked",
+	Message: "You are locked from changing the room radio.",
 }
 
 type routes struct {
@@ -208,12 +239,14 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 			first_value(l.emote) OVER emote_win AS emote,
 			first_value(l.emote_at) OVER emote_win AS emote_at,
 			bool_or(l.block_targeted_emotes) OVER (PARTITION BY m.user_id) AS no_bonks,
+			bool_or(COALESCE(mr.voice_muted_forever, false) OR (mr.voice_muted_until IS NOT NULL AND mr.voice_muted_until > now())) OVER (PARTITION BY m.user_id) AS voice_muted,
 			row_number() OVER (
 				PARTITION BY m.user_id
 				ORDER BY (l.state='reading') DESC, l.updated_at DESC, l.session_id
 			) AS priority
 		FROM shelf.presence_leases l
 		JOIN shelf.members m ON m.space_id=l.space_id AND m.user_id=l.user_id
+		LEFT JOIN shelf.member_restrictions mr ON mr.space_id=l.space_id AND mr.user_id=l.user_id
 		LEFT JOIN radio_info r ON r.host_user=l.user_id AND r.host_voice IS NOT NULL AND r.host_voice<>''
 		WHERE l.space_id=$1 AND m.left_at IS NULL
 			AND l.membership_joined_at=m.joined_at AND l.expires_at>now()
@@ -235,12 +268,16 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 		CASE WHEN effective_reading THEN 'reading' ELSE 'browsing' END,
 		room_slot,
 		CASE
+			WHEN voice_muted THEN CASE
+				WHEN pose IS NULL OR jsonb_typeof(pose)<>'object' THEN NULL
+				ELSE pose - 'voice' - 'mic' - 'camera'
+			END
 			WHEN pose IS NULL OR jsonb_typeof(pose)<>'object' THEN voice_pose
 			WHEN COALESCE(voice_pose->>'voice', '')='' THEN pose - 'voice' - 'mic' - 'camera'
 			ELSE (pose - 'voice' - 'mic' - 'camera') || jsonb_strip_nulls(jsonb_build_object(
 				'voice', voice_pose->'voice', 'mic', voice_pose->'mic', 'camera', voice_pose->'camera'))
 		END,
-		voice_link,
+		CASE WHEN voice_muted THEN NULL ELSE voice_link END,
 		CASE WHEN NOT effective_reading AND sent>now()-interval '10 seconds' THEN message END,
 		CASE WHEN NOT effective_reading AND sent>now()-interval '10 seconds' AND message IS NOT NULL
 			THEN sent+interval '10 seconds' END,
@@ -249,7 +286,8 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 		CASE WHEN NOT effective_reading AND emote_at>now()-interval '4 seconds' THEN emote END,
 		CASE WHEN NOT effective_reading AND emote_at>now()-interval '4 seconds' AND emote IS NOT NULL
 			THEN emote_at+interval '4 seconds' END,
-		no_bonks
+		no_bonks,
+		voice_muted
 	FROM active WHERE priority=1
 	ORDER BY room_slot NULLS LAST, user_id`, spaceID, viewer)
 	if err != nil {
@@ -257,7 +295,7 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 	}
 	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
 		var e Entry
-		err := row.Scan(&e.UserID, &e.State, &e.Slot, &e.Pose, &e.Link, &e.Message, &e.MessageUntil, &e.TypingUntil, &e.Emote, &e.EmoteUntil, &e.NoBonks)
+		err := row.Scan(&e.UserID, &e.State, &e.Slot, &e.Pose, &e.Link, &e.Message, &e.MessageUntil, &e.TypingUntil, &e.Emote, &e.EmoteUntil, &e.NoBonks, &e.VoiceMuted)
 		return e, err
 	})
 	if err != nil {
@@ -310,8 +348,12 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 	if len(handoffs) == 0 {
 		handoffs = nil
 	}
+	myRestrictions, err := policy.LoadRestriction(ctx, q, spaceID, viewer)
+	if err != nil {
+		return Snapshot{}, err
+	}
 	return Snapshot{
-		Radio: radio, Handoffs: handoffs, ServerTime: serverNow.UTC(),
+		Radio: radio, Handoffs: handoffs, MyRestrictions: myRestrictions, ServerTime: serverNow.UTC(),
 		LeaseTTLSeconds: LeaseTTLSeconds,
 		Members:         entries,
 	}, nil
@@ -436,6 +478,48 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 		member, err := policy.RequireRoute(ctx, tx, spaceID, sub, req)
 		if err != nil {
 			return err
+		}
+		restrictions, err := policy.LoadRestriction(ctx, tx, spaceID, sub)
+		if err != nil {
+			return err
+		}
+		var dbNow time.Time
+		if err := tx.QueryRow(ctx, "SELECT now()").Scan(&dbNow); err != nil {
+			return err
+		}
+		if restrictions.IsVoiceMuted(dbNow) {
+			if len(input.Links) > 0 || input.Station == "local" {
+				return voiceMutedError(restrictions)
+			}
+			if input.Pose != nil && (input.Pose.Mic || input.Pose.Voice != "" || input.Pose.Camera) {
+				stripped := *input.Pose
+				stripped.Mic = false
+				stripped.Voice = ""
+				stripped.Camera = false
+				raw, err := json.Marshal(&stripped)
+				if err != nil {
+					return err
+				}
+				value := string(raw)
+				pose = &value
+			}
+		}
+		if restrictions.IsChatMuted(dbNow) {
+			if input.Message != nil {
+				return chatMutedError(restrictions)
+			}
+			if input.Typing != nil && *input.Typing {
+				f := false
+				input.Typing = &f
+			}
+		}
+		if input.Station != "" && !remoteStop {
+			if member.EffectiveRole() == policy.RoleGuest {
+				return httpx.Forbidden
+			}
+			if restrictions.IsRadioLocked() {
+				return radioLockedError
+			}
 		}
 		// Serialize sends across tabs and server instances. Release keeps the timestamps
 		// so reopening a tab cannot bypass cooldowns.

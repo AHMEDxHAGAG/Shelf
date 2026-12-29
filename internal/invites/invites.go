@@ -41,6 +41,7 @@ const columns = "id, creator, expires_at, revoked_at, max_uses, uses, created_at
 
 var unavailable = &httpx.Error{Status: 404, Code: "invite_unavailable", Message: "The invite is unavailable."}
 var spaceFull = &httpx.Error{Status: 409, Code: "space_full", Message: "This space is full. A spot opens when someone leaves."}
+var spaceBanned = &httpx.Error{Status: 403, Code: "space_banned", Message: "You are banned from this space."}
 
 func scan(row pgx.Row) (Invite, error) {
 	var item Invite
@@ -98,7 +99,7 @@ func (r routes) list(w http.ResponseWriter, req *http.Request) {
 		if err != nil {
 			return err
 		}
-		scope := httpx.CursorScope("invites", id, member.Owner, sub)
+		scope := httpx.CursorScope("invites", id, member.IsOwnerOrCoOwner(), sub)
 		limit, after, _, hasCursor, err := httpx.ParsePageQuery(req.URL.RawQuery, defaultInvitesLimit, maxInvitesLimit, scope)
 		if err != nil {
 			return err
@@ -118,7 +119,7 @@ func (r routes) list(w http.ResponseWriter, req *http.Request) {
 			WHERE space_id=$1 AND ($2::boolean OR creator=$3)
 				AND ($4::timestamptz IS NULL OR (created_at, id) < ($4, $5))
 			ORDER BY created_at DESC, id DESC
-			LIMIT $6`, id, member.Owner, sub, afterAt, afterID, limit+1)
+			LIMIT $6`, id, member.IsOwnerOrCoOwner(), sub, afterAt, afterID, limit+1)
 		if err != nil {
 			return err
 		}
@@ -208,7 +209,7 @@ func (r routes) revoke(w http.ResponseWriter, req *http.Request) {
 		}
 		query := "SELECT id FROM shelf.invites WHERE space_id=$1 AND id=$2"
 		args := []any{id, inviteID}
-		if !member.Owner {
+		if !member.IsOwnerOrCoOwner() {
 			query += " AND creator=$3"
 			args = append(args, sub)
 		}
@@ -303,6 +304,17 @@ func (r routes) accept(w http.ResponseWriter, req *http.Request) {
 		if !valid {
 			return unavailable
 		}
+		var banned bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(
+			SELECT 1 FROM shelf.space_bans
+			WHERE space_id=$1 AND user_id=$2
+				AND (expires_at IS NULL OR expires_at > now())
+		)`, id, sub).Scan(&banned); err != nil {
+			return err
+		}
+		if banned {
+			return spaceBanned
+		}
 		member, err := policy.Require(ctx, tx, id, sub, policy.Membership)
 		if errors.Is(err, httpx.Unavailable) {
 			var activeCount int
@@ -333,9 +345,9 @@ func (r routes) accept(w http.ResponseWriter, req *http.Request) {
 				VALUES ($1,'Shelf reader') ON CONFLICT (id) DO NOTHING`, sub); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO shelf.members (space_id,user_id,can_track_progress,room_slot)
-				VALUES ($1,$2,true,$3) ON CONFLICT (space_id,user_id) DO UPDATE SET left_at=NULL, joined_at=now(),
-				room_slot=$3, is_owner=false, can_add_books=false, can_edit_books=false, can_delete_books=false,
+			if _, err := tx.Exec(ctx, `INSERT INTO shelf.members (space_id,user_id,role,can_moderate,can_track_progress,room_slot)
+				VALUES ($1,$2,'member',false,true,$3) ON CONFLICT (space_id,user_id) DO UPDATE SET left_at=NULL, joined_at=now(),
+				room_slot=$3, is_owner=false, role='member', can_moderate=false, can_add_books=false, can_edit_books=false, can_delete_books=false,
 				can_invite=false, can_track_progress=true, version=shelf.members.version+1`, id, sub, slot); err != nil {
 				return err
 			}

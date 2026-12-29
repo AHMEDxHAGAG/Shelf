@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { stations, type useRoomAudio } from "./roomAudio";
+import { formatRestrictionExpiry } from "@/features/members/presets";
 type Audio = ReturnType<typeof useRoomAudio>;
 
 export function MicrophonePicker({ audio }: { audio: Audio }) {
@@ -77,25 +78,35 @@ export function RoomMic({
   compact?: boolean;
   showError?: boolean;
 }) {
-  const label = (audio.pending && !audio.mic)
-    ? "Waiting for microphone permission"
-    : audio.voiceId
-      ? audio.mic
-        ? "Mute microphone"
-        : "Unmute microphone"
-      : "Join voice";
+  const voiceMutedLabel = audio.voiceMuted
+    ? `Voice muted ${formatRestrictionExpiry(audio.voiceMutedUntil, audio.voiceMutedForever)}`
+    : null;
+  const label = audio.voiceMuted
+    ? voiceMutedLabel ?? "Voice muted"
+    : (audio.pending && !audio.mic)
+      ? "Waiting for microphone permission"
+      : audio.voiceId
+        ? audio.mic
+          ? "Mute microphone"
+          : "Unmute microphone"
+        : "Join voice";
   return (
     <div className="room-mic">
       <button
         type="button"
         className="library-pill-btn room-mic-button"
-        disabled={(audio.pending && !audio.mic) || (!audio.voiceId && !canJoin)}
+        disabled={audio.voiceMuted || (audio.pending && !audio.mic) || (!audio.voiceId && !canJoin)}
         onClick={audio.voiceId ? audio.toggleMic : audio.join}
         aria-label={label}
         data-mic-live={audio.mic}
-        title={audio.voiceId ? label : "Join voice (speakers on, mic off)"}
+        title={label}
       >
-        {(audio.pending && !audio.mic) ? (
+        {audio.voiceMuted ? (
+          <>
+            <MicOff size={17} aria-hidden="true" />
+            {!compact && <span className="room-join-label">Muted</span>}
+          </>
+        ) : (audio.pending && !audio.mic) ? (
           <LoaderCircle size={17} className="animate-spin" aria-hidden="true" />
         ) : audio.mic ? (
           <Mic size={17} aria-hidden="true" />
@@ -217,14 +228,19 @@ export function RadioDial({ audio, onOpenMusic }: { audio: Audio; onOpenMusic?: 
           <X size={16} />
         </button>
       </div>
-      <p className="mb-3 text-xs text-muted">Changes the station for everyone in this room.</p>
+      <p className="mb-3 text-xs text-muted">
+        {audio.radioLocked
+          ? "You are locked from changing the room radio."
+          : "Changes the station for everyone in this room."}
+      </p>
       {(["quiet", "lofi", "off"] as const).map((key, i) => (
         <button
           key={key}
           type="button"
+          disabled={audio.radioLocked}
           aria-pressed={key === audio.station}
           onClick={() => audio.tune(key)}
-          className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left text-sm hover:bg-white/5 aria-pressed:bg-accent/15 aria-pressed:text-accent"
+          className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left text-sm hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-50 aria-pressed:bg-accent/15 aria-pressed:text-accent"
         >
           {key === "off" ? (
             <Power size={14} />

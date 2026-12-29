@@ -181,7 +181,7 @@ describe("MembersPanel", () => {
 
     expect(screen.getByAltText("Maya Lin")).toHaveAttribute("referrerpolicy", "no-referrer");
     expect(screen.getAllByText("Owner").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText("Reader").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("Member").length).toBeGreaterThanOrEqual(1);
 
     const addSwitch = screen.getByRole("switch", { name: "Add books for Omar Farouk" });
     expect(addSwitch).toHaveAttribute("aria-checked", "false");
@@ -234,16 +234,18 @@ describe("MembersPanel", () => {
     expect(onRefresh).toHaveBeenCalledTimes(1);
   });
 
-  it("protects the owner and assigns admin without promoting a second owner", async () => {
+  it("protects the owner and promotes Co-Owner without promoting a second primary owner", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const req = input as Request;
       const body = await req.json();
-      expect(body).toMatchObject({ is_owner: false, flags: { can_invite: true } });
+      expect(body).toMatchObject({ role: "co_owner", can_moderate: true, flags: { can_invite: true } });
       return Response.json({
-        ...ownerMember,
-        is_owner: body.is_owner,
+        ...readerMember,
+        is_owner: false,
+        role: "co_owner",
+        can_moderate: true,
         flags: body.flags,
-        version: "2",
+        version: "3",
       });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -260,15 +262,15 @@ describe("MembersPanel", () => {
 
     expect(screen.queryByRole("heading", { level: 2, name: "Members" })).not.toBeInTheDocument();
 
-    // Clicking active preset does not send a PATCH.
-    const readerGroup = screen.getByRole("group", { name: "Role presets for Omar Farouk" });
-    fireEvent.click(readerGroup.querySelectorAll("button")[2]!); // Reader preset
+    // Clicking active role does not send a PATCH.
+    const readerGroup = screen.getByRole("group", { name: "Role for Omar Farouk" });
+    fireEvent.click(readerGroup.querySelectorAll("button")[2]!); // Member role
     expect(fetchMock).not.toHaveBeenCalled();
 
     expect(screen.queryByRole("switch", { name: "Invite members for Maya Lin" })).toBeNull();
-    expect(screen.queryByRole("group", { name: "Role presets for Maya Lin" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Role for Maya Lin" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Owner" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Admin" }));
+    fireEvent.click(screen.getByRole("button", { name: "Co-Owner" }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expect(fetchMock.mock.calls[0]![0]).toBeInstanceOf(Request);
   });

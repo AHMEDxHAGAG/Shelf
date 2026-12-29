@@ -1,15 +1,40 @@
 import { OwnershipRequest } from "./OwnershipRequest";
-import { useId, useState } from "react";
-import { ArrowRightLeft, ExternalLink, LogOut, Search, Trash2 } from "lucide-react";
+import { ModerationPopover } from "./ModerationPopover";
+import { useCallback, useEffect, useId, useState } from "react";
+import {
+  ArrowRightLeft,
+  Ban,
+  ExternalLink,
+  LogOut,
+  MessageSquareOff,
+  MicOff,
+  PenTool,
+  Radio,
+  Search,
+  Shield,
+  Trash2,
+} from "lucide-react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { Avatar, Button, ErrorBanner, SelectMenu, cx } from "@/ui";
 import {
   FLAG_DESCRIPTORS,
-  MEMBER_PRESETS,
-  derivePreset,
-  type MemberPreset,
-  type MemberPresetLabel,
+  ROLE_DEFAULT_FLAGS,
+  ROLE_DESCRIPTIONS,
+  ROLE_LABELS,
+  assignableRolesFor,
+  canKickOrBan,
+  canManageBans,
+  canManageRoleChange,
+  canSoftModerate,
+  canToggleModerate,
+  formatRestrictionExpiry,
+  getEffectiveRole,
+  isChatMuted,
+  isVoiceMuted,
+  roleBadgeClass,
+  type SpaceBan,
+  type SpaceRole,
 } from "./presets";
 
 type Flags = components["schemas"]["Flags"];
@@ -63,22 +88,6 @@ const LAST_OWNER_MESSAGE = "Transfer ownership before leaving this space.";
 const STALE_VERSION_MESSAGE = "This member's permissions changed elsewhere. Please review the latest state and try again.";
 const STALE_TRANSFER_MESSAGE = "This space or member changed elsewhere. Please review the latest state and try again.";
 
-function badgeClass(preset: MemberPresetLabel): string {
-  switch (preset) {
-    case "Owner":
-      return "border-accent/40 bg-accent/15 text-accent";
-    case "Admin":
-    case "Editor":
-      return "border-[var(--shelf-reader-self-ring)]/40 bg-[var(--shelf-reader-self-soft)] text-[var(--shelf-reader-self-text)]";
-    case "Reader":
-      return "border-[var(--shelf-reader-1-ring)]/40 bg-[var(--shelf-reader-1-soft)] text-[var(--shelf-reader-1-text)]";
-    case "Viewer":
-      return "border-line bg-canvas/70 text-muted";
-    case "Custom":
-      return "border-warning-border bg-warning-soft text-warning-text";
-  }
-}
-
 function formatJoinedDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
@@ -87,6 +96,18 @@ function formatJoinedDate(iso: string): string {
     day: "numeric",
     year: "numeric",
   });
+}
+
+function formatBanExpiry(iso: string | null): string {
+  if (!iso) return "Permanent";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return `Until ${date.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  })}`;
 }
 
 function getPublicPortfolioHandle(profile: Member["profile"]): string | null {
@@ -122,8 +143,14 @@ export function MembersPanel({
   className,
 }: MembersPanelProps) {
   const targetSelectId = useId();
+  const [activeTab, setActiveTab] = useState<"members" | "bans">("members");
   const [searchQuery, setSearchQuery] = useState("");
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [moderatingUserId, setModeratingUserId] = useState<string | null>(null);
+  const [bans, setBans] = useState<SpaceBan[]>([]);
+  const [bansLoading, setBansLoading] = useState(false);
+  const [bansError, setBansError] = useState<string | null>(null);
+  const [unbanningUserId, setUnbanningUserId] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
@@ -138,21 +165,51 @@ export function MembersPanel({
   const actionsDisabled = busyUserId !== null || leaving || transferring;
 
   const currentMember = members.find((member) => member.profile.id === currentUserId);
-  const currentIsOwner = currentMember?.is_owner === true;
+  const actorRole: SpaceRole = currentMember ? getEffectiveRole(currentMember) : "guest";
+  const actorCanModerate = Boolean(currentMember?.can_moderate);
+  const currentIsOwner = actorRole === "owner";
   const isSoloOwner = currentIsOwner;
-  // The members list only contains active members, so anyone else is eligible.
+  const allowBansTab = Boolean(currentMember && canManageBans(actorRole, actorCanModerate));
+  const assignableRoles = currentMember && canManage ? assignableRolesFor(actorRole) : [];
+
   const eligibleMembers = members.filter((member) => member.profile.id !== currentUserId);
   const selectedTarget =
     eligibleMembers.find((member) => member.profile.id === selectedTargetId);
   const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
   const filteredMembers = normalizedQuery
     ? members.filter((member) => {
-        const preset = derivePreset(member.is_owner, member.flags);
+        const roleLabel = ROLE_LABELS[getEffectiveRole(member)];
         const publicHandle = getPublicPortfolioHandle(member.profile) ?? "";
-        const haystack = `${member.profile.display_name} ${publicHandle} ${preset}`.toLocaleLowerCase();
+        const haystack = `${member.profile.display_name} ${publicHandle} ${roleLabel}`.toLocaleLowerCase();
         return haystack.includes(normalizedQuery);
       })
     : members;
+
+  const loadBans = useCallback(async () => {
+    if (!allowBansTab) return;
+    setBansLoading(true);
+    setBansError(null);
+    try {
+      const { data } = await api.GET("/spaces/{spaceId}/bans", {
+        params: { path: { spaceId } },
+      });
+      setBans(data ?? []);
+    } catch (cause) {
+      setBansError(cause instanceof ApiError ? cause.message : "Could not load banned users.");
+    } finally {
+      setBansLoading(false);
+    }
+  }, [allowBansTab, spaceId]);
+
+  useEffect(() => {
+    if (!allowBansTab) {
+      setActiveTab("members");
+      return;
+    }
+    if (activeTab === "bans") {
+      void loadBans();
+    }
+  }, [activeTab, allowBansTab, loadBans]);
 
   function openTransfer(action: PreviousOwnerAction) {
     setError(null);
@@ -163,8 +220,16 @@ export function MembersPanel({
     setTransferOpen(true);
   }
 
-  async function updateMember(member: Member, nextFlags: Flags) {
-    if (!canManage || !currentIsOwner || member.is_owner || busyUserId || leaving || transferring) return;
+  async function patchMember(
+    member: Member,
+    body: {
+      role?: "co_owner" | "editor" | "member" | "guest";
+      can_moderate?: boolean;
+      flags?: Flags;
+      is_owner?: false;
+    },
+  ) {
+    if (!currentMember || member.is_owner || actionsDisabled) return;
     setError(null);
     setBusyUserId(member.profile.id);
     try {
@@ -172,8 +237,7 @@ export function MembersPanel({
         params: { path: { spaceId, userId: member.profile.id } },
         body: {
           version: member.version,
-          is_owner: false,
-          flags: nextFlags,
+          ...body,
         },
       });
       if (!data) throw new Error("Could not update member permissions.");
@@ -192,20 +256,40 @@ export function MembersPanel({
     }
   }
 
-  function handlePreset(member: Member, preset: MemberPreset) {
-    if (actionsDisabled) return;
-    const currentPreset = derivePreset(member.is_owner, member.flags);
-    if (currentPreset === preset.name) return;
-    void updateMember(member, { ...preset.flags });
+  function handleRoleChange(member: Member, nextRole: SpaceRole) {
+    if (nextRole === "owner") return;
+    const targetRole = getEffectiveRole(member);
+    if (targetRole === nextRole) return;
+    if (!canManageRoleChange(actorRole, targetRole, nextRole)) return;
+    void patchMember(member, {
+      role: nextRole,
+      flags: { ...ROLE_DEFAULT_FLAGS[nextRole] },
+      can_moderate: nextRole === "co_owner" ? true : nextRole === "editor" ? Boolean(member.can_moderate) : false,
+    });
+  }
+
+  function handleToggleModerate(member: Member) {
+    const targetRole = getEffectiveRole(member);
+    if (!canToggleModerate(actorRole, targetRole)) return;
+    void patchMember(member, {
+      can_moderate: !member.can_moderate,
+    });
   }
 
   function handleToggleFlag(member: Member, key: keyof Flags) {
-    if (actionsDisabled) return;
-    void updateMember(member, { ...member.flags, [key]: !member.flags[key] });
+    const targetRole = getEffectiveRole(member);
+    if (!canManageRoleChange(actorRole, targetRole, targetRole)) return;
+    if (targetRole === "co_owner") return;
+    void patchMember(member, {
+      is_owner: false,
+      flags: { ...member.flags, [key]: !member.flags[key] },
+    });
   }
 
   async function handleRemove(member: Member) {
-    if (!canManage || !currentIsOwner || member.is_owner || busyUserId || leaving || transferring) return;
+    const targetRole = getEffectiveRole(member);
+    if (!currentMember || member.is_owner || actionsDisabled) return;
+    if (!canManageRoleChange(actorRole, targetRole, "guest")) return;
     setError(null);
     setBusyUserId(member.profile.id);
     try {
@@ -231,10 +315,25 @@ export function MembersPanel({
     }
   }
 
+  async function handleUnban(userId: string) {
+    if (!allowBansTab || unbanningUserId) return;
+    setBansError(null);
+    setUnbanningUserId(userId);
+    try {
+      await api.DELETE("/spaces/{spaceId}/bans/{userId}", {
+        params: { path: { spaceId, userId } },
+      });
+      setBans((prev) => prev.filter((item) => item.user_id !== userId));
+      await onRefresh?.();
+    } catch (cause) {
+      setBansError(cause instanceof ApiError ? cause.message : "Could not unban member.");
+    } finally {
+      setUnbanningUserId(null);
+    }
+  }
+
   function handleLeaveClick() {
     if (actionsDisabled) return;
-    // A solo owner cannot leave directly; guide them into transferring
-    // ownership instead of sending a leave request that would fail.
     if (isSoloOwner) {
       openTransfer("leave");
       return;
@@ -273,7 +372,7 @@ export function MembersPanel({
         },
       });
       if (data?.pending) {
-        setRequestVersion(n => n + 1);
+        setRequestVersion((n) => n + 1);
         setTransferOpen(false);
         return;
       }
@@ -322,7 +421,6 @@ export function MembersPanel({
       onLeftSpace?.();
     } catch (cause) {
       if (cause instanceof ApiError && cause.code === "last_owner") {
-        // Ownership changed elsewhere; guide the owner into a transfer now.
         setError(LAST_OWNER_MESSAGE);
         setConfirmLeave(false);
         setPreviousOwnerAction("leave");
@@ -345,7 +443,7 @@ export function MembersPanel({
         <div>
           {!hideHeading ? <h2 className="font-serif text-xl font-semibold text-ink">Members</h2> : null}
           <p className={cx("text-sm text-muted tabular-nums", !hideHeading && "mt-0.5")}>
-            {normalizedQuery
+            {normalizedQuery && activeTab === "members"
               ? `Showing ${filteredMembers.length} of ${members.length} ${members.length === 1 ? "member" : "members"} (${members.length}/${maxMembers} capacity).`
               : `${members.length} of ${maxMembers} ${members.length === 1 ? "member" : "members"} in this space.`}
           </p>
@@ -402,6 +500,41 @@ export function MembersPanel({
         </div>
       </div>
 
+      {allowBansTab ? (
+        <div role="tablist" aria-label="Member sections" className="flex items-center gap-1 border-b border-line pb-2">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "members"}
+            onClick={() => setActiveTab("members")}
+            className={cx(
+              "rounded-lg px-3 py-1.5 text-sm font-medium transition-colors",
+              activeTab === "members"
+                ? "bg-accent/15 text-accent"
+                : "text-muted hover:bg-canvas hover:text-ink",
+            )}
+          >
+            Members ({members.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "bans"}
+            onClick={() => setActiveTab("bans")}
+            className={cx(
+              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors",
+              activeTab === "bans"
+                ? "bg-accent/15 text-accent"
+                : "text-muted hover:bg-canvas hover:text-ink",
+            )}
+          >
+            <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Banned users</span>
+            {bans.length > 0 ? <span className="tabular-nums">({bans.length})</span> : null}
+          </button>
+        </div>
+      ) : null}
+
       {error ? (
         <ErrorBanner message={error} onDismiss={() => setError(null)} />
       ) : null}
@@ -448,7 +581,7 @@ export function MembersPanel({
                   }}
                   options={eligibleMembers.map((member) => ({
                     value: member.profile.id,
-                    label: `${member.profile.display_name}${member.is_owner ? " (owner)" : ""}`,
+                    label: `${member.profile.display_name} (${ROLE_LABELS[getEffectiveRole(member)]})`,
                   }))}
                   className="mt-1.5 w-full"
                 />
@@ -523,231 +656,423 @@ export function MembersPanel({
         </div>
       ) : null}
 
-      {members.length > 0 ? (
-        <label className="flex min-h-10 w-full items-center gap-2 rounded-lg border border-line bg-canvas/50 px-3 text-muted focus-within:border-accent sm:max-w-xs">
-          <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <input
-            type="search"
-            aria-label="Search members"
-            placeholder="Search name, role, or handle..."
-            value={searchQuery}
-            onChange={(event) => setSearchQuery(event.target.value)}
-            className="h-full min-w-0 flex-1 bg-transparent py-2 text-sm text-ink placeholder:text-muted/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-          />
-        </label>
-      ) : null}
-
-      {filteredMembers.length === 0 && normalizedQuery ? (
-        <div className="space-y-2 rounded-xl border border-dashed border-line px-4 py-8 text-center text-sm text-muted">
-          <p>No members match &ldquo;{searchQuery.trim()}&rdquo;.</p>
-          <Button variant="ghost" size="sm" onClick={() => setSearchQuery("")}>
-            Clear search
-          </Button>
+      {activeTab === "bans" && allowBansTab ? (
+        <div role="tabpanel" aria-label="Banned users" className="space-y-3">
+          {bansError ? (
+            <ErrorBanner message={bansError} onDismiss={() => setBansError(null)} />
+          ) : null}
+          {bansLoading ? (
+            <p className="py-6 text-center text-sm text-muted">Loading banned users...</p>
+          ) : bans.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-line px-4 py-8 text-center text-sm text-muted">
+              No users are currently banned from this space.
+            </div>
+          ) : (
+            <ul className="space-y-2">
+              {bans.map((ban) => (
+                <li
+                  key={ban.user_id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface p-3.5"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Avatar name={ban.display_name} avatarUrl={ban.avatar_url} size="sm" />
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-ink">{ban.display_name}</p>
+                      <p className="text-xs text-muted">
+                        {formatBanExpiry(ban.expires_at)}
+                        {ban.banned_by_name ? ` · Banned by ${ban.banned_by_name}` : ""}
+                      </p>
+                      {ban.reason ? (
+                        <p className="mt-1 text-xs text-ink/85">Reason: {ban.reason}</p>
+                      ) : null}
+                    </div>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={unbanningUserId !== null}
+                    onClick={() => void handleUnban(ban.user_id)}
+                  >
+                    {unbanningUserId === ban.user_id ? "Unbanning..." : "Unban"}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       ) : (
-      <ul className="space-y-3">
-        {filteredMembers.map((member) => {
-          const userId = member.profile.id;
-          const displayName = member.profile.display_name;
-          const isYou = userId === currentUserId;
-          const preset = derivePreset(member.is_owner, member.flags);
-          const isBusy = busyUserId === userId;
-          const portfolioHandle = getPublicPortfolioHandle(member.profile);
-          const portfolioHref = portfolioHandle
-            ? `/u/${encodeURIComponent(portfolioHandle.toLowerCase())}`
-            : null;
-          const readingStats = readingStatsByUserId
-            ? readingStatsByUserId[userId]
-            : undefined;
+        <>
+          {members.length > 0 ? (
+            <label className="flex min-h-10 w-full items-center gap-2 rounded-lg border border-line bg-canvas/50 px-3 text-muted focus-within:border-accent sm:max-w-xs">
+              <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <input
+                type="search"
+                aria-label="Search members"
+                placeholder="Search name, role, or handle..."
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                className="h-full min-w-0 flex-1 bg-transparent py-2 text-sm text-ink placeholder:text-muted/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              />
+            </label>
+          ) : null}
 
-          return (
-            <li
-              key={userId}
-              className="rounded-xl border border-line bg-surface p-4 shadow-xs"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex min-w-0 items-center gap-3">
-                  <Avatar
-                    name={displayName}
-                    avatarUrl={member.profile.avatar_url}
-                    size="md"
-                  />
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="truncate font-medium text-ink">
-                        {displayName}
-                      </span>
-                      {isYou ? (
-                        <span className="text-xs font-normal text-muted">(you)</span>
-                      ) : null}
-                      <span
-                        className={cx(
-                          "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium",
-                          badgeClass(preset),
-                        )}
-                      >
-                        {preset}
-                      </span>
-                      {portfolioHref && portfolioHandle ? (
-                        <a
-                          href={portfolioHref}
-                          aria-label={`View ${displayName}'s reading portfolio`}
-                          onClick={(event) => {
-                            if (
-                              onOpenPortfolio &&
-                              !event.metaKey &&
-                              !event.ctrlKey &&
-                              !event.shiftKey &&
-                              !event.altKey &&
-                              event.button === 0
-                            ) {
-                              event.preventDefault();
-                              onOpenPortfolio(portfolioHandle);
-                            }
-                          }}
-                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-accent hover:bg-accent/10 hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
-                        >
-                          <span>@{portfolioHandle}</span>
-                          <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
-                        </a>
-                      ) : null}
-                    </div>
-                    <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted tabular-nums">
-                      <span>Joined {formatJoinedDate(member.joined_at)}</span>
-                      {readingStatsByUserId ? (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>{formatReadingSummary(readingStats)}</span>
-                        </>
-                      ) : null}
-                    </p>
-                  </div>
-                </div>
+          {filteredMembers.length === 0 && normalizedQuery ? (
+            <div className="space-y-2 rounded-xl border border-dashed border-line px-4 py-8 text-center text-sm text-muted">
+              <p>No members match &ldquo;{searchQuery.trim()}&rdquo;.</p>
+              <Button variant="ghost" size="sm" onClick={() => setSearchQuery("")}>
+                Clear search
+              </Button>
+            </div>
+          ) : (
+            <ul className="space-y-3">
+              {filteredMembers.map((member) => {
+                const userId = member.profile.id;
+                const displayName = member.profile.display_name;
+                const isYou = userId === currentUserId;
+                const targetRole = getEffectiveRole(member);
+                const roleLabel = ROLE_LABELS[targetRole];
+                const isBusy = busyUserId === userId;
+                const portfolioHandle = getPublicPortfolioHandle(member.profile);
+                const portfolioHref = portfolioHandle
+                  ? `/u/${encodeURIComponent(portfolioHandle.toLowerCase())}`
+                  : null;
+                const readingStats = readingStatsByUserId
+                  ? readingStatsByUserId[userId]
+                  : undefined;
 
-                {canManage && currentIsOwner && !isYou && !member.is_owner ? (
-                  confirmRemoveId === userId ? (
-                    <div className="flex items-center gap-2">
-                      <Button
-                        variant="danger"
-                        size="sm"
-                        disabled={actionsDisabled}
-                        onClick={() => void handleRemove(member)}
-                      >
-                        {isBusy ? "Removing..." : "Confirm remove"}
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        disabled={actionsDisabled}
-                        onClick={() => setConfirmRemoveId(null)}
-                      >
-                        Cancel
-                      </Button>
-                    </div>
-                  ) : (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={actionsDisabled}
-                      onClick={() => {
-                        setError(null);
-                        setConfirmRemoveId(userId);
-                      }}
-                      aria-label={`Remove ${displayName}`}
-                      className="text-muted hover:text-accent"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                      <span>Remove</span>
-                    </Button>
-                  )
-                ) : null}
-              </div>
+                const canEditTargetRole =
+                  Boolean(currentMember) &&
+                  canManage &&
+                  !isYou &&
+                  !member.is_owner &&
+                  canManageRoleChange(actorRole, targetRole, targetRole);
+                const canRemoveTarget =
+                  Boolean(currentMember) &&
+                  canManage &&
+                  !isYou &&
+                  !member.is_owner &&
+                  canManageRoleChange(actorRole, targetRole, "guest");
+                const canModerateTarget =
+                  Boolean(currentMember) &&
+                  !isYou &&
+                  !member.is_owner &&
+                  (canSoftModerate(actorRole, targetRole) ||
+                    canKickOrBan(actorRole, actorCanModerate, targetRole));
+                const canToggleTargetMod =
+                  Boolean(currentMember) &&
+                  canManage &&
+                  !isYou &&
+                  canToggleModerate(actorRole, targetRole);
 
-              {canManage && currentIsOwner && !member.is_owner ? (
-                <div className="mt-4 space-y-4 border-t border-line/70 pt-4">
-                  <div>
-                    <p className="mb-2 text-xs font-medium tracking-wide text-muted uppercase">
-                      Role preset
-                    </p>
-                    <div
-                      role="group"
-                      aria-label={`Role presets for ${displayName}`}
-                      className="flex flex-wrap gap-1.5"
-                    >
-                      {MEMBER_PRESETS.map((option) => {
-                        const active = preset === option.name;
-                        return (
-                          <Button
-                            key={option.name}
-                            size="sm"
-                            variant={active ? "primary" : "secondary"}
-                            aria-pressed={active}
-                            disabled={actionsDisabled}
-                            onClick={() => handlePreset(member, option)}
-                            title={option.description}
-                          >
-                            {option.name}
-                          </Button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                const voiceMuted = isVoiceMuted(member.restrictions);
+                const chatMuted = isChatMuted(member.restrictions);
+                const wbLocked = Boolean(member.restrictions?.whiteboard_locked);
+                const radioLocked = Boolean(member.restrictions?.radio_locked);
 
-                  <div>
-                    <p className="mb-2 text-xs font-medium tracking-wide text-muted uppercase">
-                      Permissions
-                    </p>
-                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                      {FLAG_DESCRIPTORS.map((descriptor) => {
-                        const checked = member.flags[descriptor.key];
-                        return (
-                          <button
-                            key={descriptor.key}
-                            type="button"
-                            role="switch"
-                            aria-checked={checked}
-                            aria-label={`${descriptor.label} for ${displayName}`}
-                            disabled={actionsDisabled}
-                            onClick={() => handleToggleFlag(member, descriptor.key)}
-                            className={cx(
-                              "flex min-h-11 w-full cursor-pointer items-start justify-between gap-3 rounded-lg border px-3 py-2 text-left text-sm transition-colors reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-55",
-                              checked
-                                ? "border-accent/40 bg-accent/10 text-ink"
-                                : "border-line bg-canvas/40 text-muted hover:text-ink",
-                            )}
-                          >
-                            <span className="min-w-0">
-                              <span className="block font-medium">{descriptor.label}</span>
-                              <span className="mt-0.5 block text-xs font-normal text-muted">
-                                {descriptor.description}
-                              </span>
+                return (
+                  <li
+                    key={userId}
+                    className="rounded-xl border border-line bg-surface p-4 shadow-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <Avatar
+                          name={displayName}
+                          avatarUrl={member.profile.avatar_url}
+                          size="md"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="truncate font-medium text-ink">
+                              {displayName}
                             </span>
+                            {isYou ? (
+                              <span className="text-xs font-normal text-muted">(you)</span>
+                            ) : null}
                             <span
-                              aria-hidden="true"
                               className={cx(
-                                "relative mt-0.5 inline-flex h-5 w-9 shrink-0 rounded-full border border-transparent transition-colors reduce-motion",
-                                checked ? "bg-accent" : "bg-line",
+                                "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium",
+                                roleBadgeClass(targetRole),
                               )}
                             >
-                              <span
-                                className={cx(
-                                  "pointer-events-none inline-block h-4 w-4 rounded-full bg-surface shadow transition-transform reduce-motion",
-                                  checked ? "translate-x-4" : "translate-x-0.5",
-                                  "mt-[1px]",
-                                )}
-                              />
+                              {roleLabel}
                             </span>
-                          </button>
-                        );
-                      })}
+                            {targetRole === "editor" && member.can_moderate ? (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent">
+                                <Shield className="h-3 w-3" aria-hidden="true" />
+                                Mod
+                              </span>
+                            ) : null}
+                            {voiceMuted ? (
+                              <span
+                                title={`Voice muted ${formatRestrictionExpiry(member.restrictions?.voice_muted_until, Boolean(member.restrictions?.voice_muted_forever))}`}
+                                className="inline-flex items-center gap-1 rounded-full border border-warning-border bg-warning-soft px-2 py-0.5 text-[11px] font-medium text-warning-text"
+                              >
+                                <MicOff className="h-3 w-3" aria-hidden="true" />
+                                Voice muted
+                              </span>
+                            ) : null}
+                            {chatMuted ? (
+                              <span
+                                title={`Chat muted ${formatRestrictionExpiry(member.restrictions?.chat_muted_until, Boolean(member.restrictions?.chat_muted_forever))}`}
+                                className="inline-flex items-center gap-1 rounded-full border border-warning-border bg-warning-soft px-2 py-0.5 text-[11px] font-medium text-warning-text"
+                              >
+                                <MessageSquareOff className="h-3 w-3" aria-hidden="true" />
+                                Chat muted
+                              </span>
+                            ) : null}
+                            {wbLocked ? (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-warning-border bg-warning-soft px-2 py-0.5 text-[11px] font-medium text-warning-text">
+                                <PenTool className="h-3 w-3" aria-hidden="true" />
+                                WB locked
+                              </span>
+                            ) : null}
+                            {radioLocked ? (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-warning-border bg-warning-soft px-2 py-0.5 text-[11px] font-medium text-warning-text">
+                                <Radio className="h-3 w-3" aria-hidden="true" />
+                                Radio locked
+                              </span>
+                            ) : null}
+                            {portfolioHref && portfolioHandle ? (
+                              <a
+                                href={portfolioHref}
+                                aria-label={`View ${displayName}'s reading portfolio`}
+                                onClick={(event) => {
+                                  if (
+                                    onOpenPortfolio &&
+                                    !event.metaKey &&
+                                    !event.ctrlKey &&
+                                    !event.shiftKey &&
+                                    !event.altKey &&
+                                    event.button === 0
+                                  ) {
+                                    event.preventDefault();
+                                    onOpenPortfolio(portfolioHandle);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-accent hover:bg-accent/10 hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                              >
+                                <span>@{portfolioHandle}</span>
+                                <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              </a>
+                            ) : null}
+                          </div>
+                          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted tabular-nums">
+                            <span>Joined {formatJoinedDate(member.joined_at)}</span>
+                            {readingStatsByUserId ? (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>{formatReadingSummary(readingStats)}</span>
+                              </>
+                            ) : null}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {canModerateTarget ? (
+                          <Button
+                            variant={moderatingUserId === userId ? "primary" : "secondary"}
+                            size="sm"
+                            disabled={actionsDisabled}
+                            onClick={() =>
+                              setModeratingUserId((cur) => (cur === userId ? null : userId))
+                            }
+                            aria-expanded={moderatingUserId === userId}
+                            aria-label={`Moderate ${displayName}`}
+                          >
+                            <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Moderate</span>
+                          </Button>
+                        ) : null}
+
+                        {canRemoveTarget ? (
+                          confirmRemoveId === userId ? (
+                            <div className="flex items-center gap-2">
+                              <Button
+                                variant="danger"
+                                size="sm"
+                                disabled={actionsDisabled}
+                                onClick={() => void handleRemove(member)}
+                              >
+                                {isBusy ? "Removing..." : "Confirm remove"}
+                              </Button>
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                disabled={actionsDisabled}
+                                onClick={() => setConfirmRemoveId(null)}
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                          ) : (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={actionsDisabled}
+                              onClick={() => {
+                                setError(null);
+                                setConfirmRemoveId(userId);
+                              }}
+                              aria-label={`Remove ${displayName}`}
+                              className="text-muted hover:text-accent"
+                            >
+                              <Trash2 className="h-4 w-4" aria-hidden="true" />
+                              <span>Remove</span>
+                            </Button>
+                          )
+                        ) : null}
+                      </div>
                     </div>
-                  </div>
-                </div>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
+
+                    {moderatingUserId === userId && currentMember && canModerateTarget ? (
+                      <ModerationPopover
+                        spaceId={spaceId}
+                        actor={currentMember}
+                        target={member}
+                        className="mt-3"
+                        onClose={() => setModeratingUserId(null)}
+                        onModerated={(action, updated) => {
+                          if (action === "restrict" && updated) {
+                            onMemberUpdated?.(updated);
+                          } else if (action === "kick" || action === "ban") {
+                            onMemberRemoved?.(userId);
+                            void onRefresh?.();
+                            if (activeTab === "bans") void loadBans();
+                          }
+                        }}
+                      />
+                    ) : null}
+
+                    {canEditTargetRole ? (
+                      <div className="mt-4 space-y-4 border-t border-line/70 pt-4">
+                        <div className="flex flex-wrap items-end justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <p className="mb-2 text-xs font-medium tracking-wide text-muted uppercase">
+                              Role
+                            </p>
+                            <div
+                              role="group"
+                              aria-label={`Role for ${displayName}`}
+                              className="flex flex-wrap gap-1.5"
+                            >
+                              {assignableRoles.map((option) => {
+                                const active = targetRole === option;
+                                return (
+                                  <Button
+                                    key={option}
+                                    size="sm"
+                                    variant={active ? "primary" : "secondary"}
+                                    aria-pressed={active}
+                                    disabled={actionsDisabled}
+                                    onClick={() => handleRoleChange(member, option)}
+                                    title={ROLE_DESCRIPTIONS[option]}
+                                  >
+                                    {ROLE_LABELS[option]}
+                                  </Button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {canToggleTargetMod ? (
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={Boolean(member.can_moderate)}
+                              aria-label={`Allow ${displayName} to kick and ban lower ranks`}
+                              disabled={actionsDisabled}
+                              onClick={() => handleToggleModerate(member)}
+                              className={cx(
+                                "flex min-h-10 cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-left text-xs transition-colors reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-55",
+                                member.can_moderate
+                                  ? "border-accent/40 bg-accent/10 text-ink"
+                                  : "border-line bg-canvas/40 text-muted hover:text-ink",
+                              )}
+                            >
+                              <span className="font-medium">Can kick &amp; ban</span>
+                              <span
+                                aria-hidden="true"
+                                className={cx(
+                                  "relative inline-flex h-5 w-9 shrink-0 rounded-full border border-transparent transition-colors reduce-motion",
+                                  member.can_moderate ? "bg-accent" : "bg-line",
+                                )}
+                              >
+                                <span
+                                  className={cx(
+                                    "pointer-events-none mt-[1px] inline-block h-4 w-4 rounded-full bg-surface shadow transition-transform reduce-motion",
+                                    member.can_moderate ? "translate-x-4" : "translate-x-0.5",
+                                  )}
+                                />
+                              </span>
+                            </button>
+                          ) : null}
+                        </div>
+
+                        {targetRole !== "co_owner" ? (
+                          <div>
+                            <p className="mb-2 text-xs font-medium tracking-wide text-muted uppercase">
+                              Permissions
+                            </p>
+                            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                              {FLAG_DESCRIPTORS.map((descriptor) => {
+                                const checked = member.flags[descriptor.key];
+                                return (
+                                  <button
+                                    key={descriptor.key}
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={checked}
+                                    aria-label={`${descriptor.label} for ${displayName}`}
+                                    disabled={actionsDisabled}
+                                    onClick={() => handleToggleFlag(member, descriptor.key)}
+                                    className={cx(
+                                      "flex min-h-11 w-full cursor-pointer items-start justify-between gap-3 rounded-lg border px-3 py-2 text-left text-sm transition-colors reduce-motion focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-55",
+                                      checked
+                                        ? "border-accent/40 bg-accent/10 text-ink"
+                                        : "border-line bg-canvas/40 text-muted hover:text-ink",
+                                    )}
+                                  >
+                                    <span className="min-w-0">
+                                      <span className="block font-medium">{descriptor.label}</span>
+                                      <span className="mt-0.5 block text-xs font-normal text-muted">
+                                        {descriptor.description}
+                                      </span>
+                                    </span>
+                                    <span
+                                      aria-hidden="true"
+                                      className={cx(
+                                        "relative mt-0.5 inline-flex h-5 w-9 shrink-0 rounded-full border border-transparent transition-colors reduce-motion",
+                                        checked ? "bg-accent" : "bg-line",
+                                      )}
+                                    >
+                                      <span
+                                        className={cx(
+                                          "pointer-events-none inline-block h-4 w-4 rounded-full bg-surface shadow transition-transform reduce-motion",
+                                          checked ? "translate-x-4" : "translate-x-0.5",
+                                          "mt-[1px]",
+                                        )}
+                                      />
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="text-xs text-muted">
+                            Co-Owners share space settings, invites, curation, and moderation. Only the primary Owner manages Google Drive, transfers ownership, or deletes the space.
+                          </p>
+                        )}
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
       )}
     </section>
   );

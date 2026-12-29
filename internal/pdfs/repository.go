@@ -442,7 +442,7 @@ func (s *pgStore) RetirePDF(ctx context.Context, spaceID, bookID, editionID uuid
 		if err != nil {
 			return err
 		}
-		if !member.Owner && !member.Flags.Edit && !member.Flags.Trash && uploadedBy != sub {
+		if !member.IsOwnerOrCoOwner() && !member.Flags.Edit && !member.Flags.Trash && uploadedBy != sub {
 			return httpx.Forbidden
 		}
 		if _, err := tx.Exec(ctx, `UPDATE shelf.edition_pdfs SET retiring_at = clock_timestamp()

@@ -1833,7 +1833,9 @@ export function BookDetailDialog({
       canManageAnyPdf={Boolean(
         canEditBooks ||
           canDeleteBooks ||
-          (currentUserId && membersById[currentUserId]?.is_owner),
+          (currentUserId &&
+            (membersById[currentUserId]?.is_owner ||
+              membersById[currentUserId]?.role === "co_owner")),
       )}
       initialPage={progress?.mine?.edition_id === edition.id ? progress.mine.current_page ?? null : null}
       progressVersion={progress?.mine?.version ?? "0"}
@@ -2867,7 +2869,11 @@ export function BookDetailDialog({
                       checked: checkedSet.has(chapter.id),
                     }))}
                     currentUserId={currentUserId}
-                    isOwner={Boolean(currentUserId && membersById[currentUserId]?.is_owner)}
+                    isOwner={Boolean(
+                      currentUserId &&
+                        (membersById[currentUserId]?.is_owner ||
+                          membersById[currentUserId]?.role === "co_owner"),
+                    )}
                     onCommentCountsChange={setCommentCounts}
                   />
                 </div>

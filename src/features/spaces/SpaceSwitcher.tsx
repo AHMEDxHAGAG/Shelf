@@ -251,9 +251,9 @@ export function SpaceSwitcher({
                                 {space.name}
                               </span>
                               <span className="flex shrink-0 items-center gap-1.5">
-                                {space.my_membership.is_owner ? (
+                                {space.my_membership.is_owner || space.my_membership.role === "co_owner" ? (
                                   <span className="rounded-full bg-canvas px-1.5 py-0.5 text-[10px] font-medium text-muted">
-                                    Owner
+                                    {space.my_membership.is_owner ? "Owner" : "Co-Owner"}
                                   </span>
                                 ) : null}
                                 {selected ? (

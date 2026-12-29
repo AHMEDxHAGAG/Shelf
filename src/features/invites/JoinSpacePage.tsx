@@ -166,9 +166,11 @@ export function JoinSpacePage({ onJoined, onCancel }: JoinSpacePageProps) {
       setError(cause instanceof ApiError
         ? cause.code === "invite_unavailable"
           ? INVITE_UNAVAILABLE_MESSAGE
-          : cause.code === "space_full"
-            ? "This space is full. A spot opens when someone leaves."
-            : cause.message
+          : cause.code === "space_banned"
+            ? "You are banned from this space."
+            : cause.code === "space_full"
+              ? "This space is full. A spot opens when someone leaves."
+              : cause.message
         : "Could not accept this invite link.");
     } finally {
       if (acceptance.current === controller) {

@@ -244,9 +244,9 @@ func deleteAccountData(ctx context.Context, database *db.DB, sub string) error {
 			}
 			for _, spaceID := range refSpaces {
 				if _, err := tx.Exec(ctx, `INSERT INTO shelf.members
-					(space_id, user_id, is_owner, can_add_books, can_edit_books,
+					(space_id, user_id, is_owner, role, can_moderate, can_add_books, can_edit_books,
 					 can_delete_books, can_invite, can_track_progress, left_at, version)
-					VALUES ($1, $2, false, false, false, false, false, false, now(), 1)`, spaceID, anonID); err != nil {
+					VALUES ($1, $2, false, 'guest', false, false, false, false, false, false, now(), 1)`, spaceID, anonID); err != nil {
 					return err
 				}
 				for _, stmt := range []string{

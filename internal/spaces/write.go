@@ -78,43 +78,156 @@ func (f *flagInput) flags() (policy.Flags, bool) {
 
 func (r routes) updateMember(w http.ResponseWriter, req *http.Request) {
 	var input struct {
-		Version string     `json:"version"`
-		Owner   *bool      `json:"is_owner"`
-		Flags   *flagInput `json:"flags"`
+		Version     string     `json:"version"`
+		Owner       *bool      `json:"is_owner"`
+		Role        *string    `json:"role"`
+		CanModerate *bool      `json:"can_moderate"`
+		Flags       *flagInput `json:"flags"`
 	}
 	if err := httpx.DecodeJSON(w, req, &input); err != nil {
 		httpx.WriteError(w, req, err)
 		return
 	}
 	version, ok := httpx.ParseVersion(input.Version, false)
-	flags, complete := input.Flags.flags()
-	if !ok || !complete || input.Owner == nil || *input.Owner {
+	if !ok || (input.Owner != nil && *input.Owner) {
 		httpx.WriteError(w, req, httpx.Invalid("version", "is_owner", "flags"))
 		return
 	}
+	var requestedRole policy.Role
+	if input.Role != nil {
+		requestedRole = policy.Role(*input.Role)
+		if !requestedRole.Valid() || requestedRole == policy.RoleOwner {
+			httpx.WriteError(w, req, httpx.Invalid("role"))
+			return
+		}
+	}
+	var providedFlags policy.Flags
+	hasFlags := input.Flags != nil
+	if hasFlags {
+		var complete bool
+		providedFlags, complete = input.Flags.flags()
+		if !complete {
+			httpx.WriteError(w, req, httpx.Invalid("version", "is_owner", "flags"))
+			return
+		}
+	}
+	// Preserve legacy payload contract when neither role nor can_moderate is provided.
+	if input.Role == nil && input.CanModerate == nil {
+		if input.Owner == nil || !hasFlags {
+			httpx.WriteError(w, req, httpx.Invalid("version", "is_owner", "flags"))
+			return
+		}
+	}
+	if input.Role != nil && requestedRole == policy.RoleCoOwner {
+		if hasFlags && !policy.AllFlagsTrue(providedFlags) {
+			httpx.WriteError(w, req, httpx.Invalid("flags"))
+			return
+		}
+		if input.CanModerate != nil && !*input.CanModerate {
+			httpx.WriteError(w, req, httpx.Invalid("can_moderate"))
+			return
+		}
+	}
+
 	id, _ := httpx.PathUUID(req, "spaceId")
 	target := req.PathValue("userId")
 	var updated policy.Member
-	err := r.memberWrite(req, id, target, &version, func(ctx context.Context, tx pgx.Tx, current policy.Member) (bool, error) {
-		if current.Owner {
+	err := r.memberWrite(req, id, target, &version, func(ctx context.Context, tx pgx.Tx, actor, current policy.Member) (bool, error) {
+		if current.Owner || actor.Profile.ID == target {
 			return false, httpx.Forbidden
 		}
-		if current.Flags == flags {
+		currentRole := current.EffectiveRole()
+		nextRole := currentRole
+		nextFlags := current.Flags
+		nextCanModerate := current.CanModerate
+
+		if input.Role != nil {
+			nextRole = requestedRole
+			if hasFlags {
+				nextFlags = providedFlags
+			} else {
+				nextFlags = policy.DefaultFlagsForRole(nextRole)
+			}
+			switch nextRole {
+			case policy.RoleCoOwner:
+				nextFlags = policy.DefaultFlagsForRole(policy.RoleCoOwner)
+				nextCanModerate = true
+			case policy.RoleEditor:
+				if input.CanModerate != nil {
+					nextCanModerate = *input.CanModerate
+				} else if currentRole != policy.RoleEditor {
+					nextCanModerate = false
+				}
+			default:
+				if input.CanModerate != nil && *input.CanModerate {
+					return false, httpx.Invalid("can_moderate")
+				}
+				nextCanModerate = false
+			}
+		} else if input.CanModerate != nil {
+			if hasFlags {
+				nextFlags = providedFlags
+				nextRole = policy.DeriveRole(false, nextFlags)
+			}
+			if nextRole == policy.RoleCoOwner {
+				if !*input.CanModerate {
+					return false, httpx.Invalid("can_moderate")
+				}
+				nextCanModerate = true
+			} else if nextRole == policy.RoleEditor {
+				nextCanModerate = *input.CanModerate
+			} else {
+				if *input.CanModerate {
+					return false, httpx.Invalid("can_moderate")
+				}
+				nextCanModerate = false
+			}
+		} else {
+			// Legacy flags-only PATCH.
+			nextFlags = providedFlags
+			nextRole = policy.DeriveRole(false, nextFlags)
+			if nextRole != policy.RoleEditor {
+				nextCanModerate = false
+			}
+		}
+
+		// Strict rank invariant: actor must outrank both current and target role;
+		// only the primary Owner may promote/demote Co-Owners.
+		if !actor.CanManageRoleChange(currentRole, nextRole) {
+			return false, httpx.Forbidden
+		}
+		if input.CanModerate != nil && nextCanModerate != current.CanModerate && !actor.CanToggleModerate(currentRole) {
+			return false, httpx.Forbidden
+		}
+
+		if current.Role == nextRole && current.CanModerate == nextCanModerate && current.Flags == nextFlags {
 			updated = current
+			if restr, err := policy.LoadRestriction(ctx, tx, id, target); err != nil {
+				return false, err
+			} else {
+				updated.Restrictions = restr
+			}
 			return false, nil
 		}
-		_, err := tx.Exec(ctx, `UPDATE shelf.members SET can_add_books=$3, can_edit_books=$4,
-			can_delete_books=$5, can_invite=$6, can_track_progress=$7, version=version+1
-			WHERE space_id=$1 AND user_id=$2`, id, target, flags.Add, flags.Edit, flags.Trash, flags.Invite, flags.Track)
+		_, err := tx.Exec(ctx, `UPDATE shelf.members
+			SET role=$3, can_moderate=$4, can_add_books=$5, can_edit_books=$6,
+				can_delete_books=$7, can_invite=$8, can_track_progress=$9, version=version+1
+			WHERE space_id=$1 AND user_id=$2`,
+			id, target, string(nextRole), nextCanModerate,
+			nextFlags.Add, nextFlags.Edit, nextFlags.Trash, nextFlags.Invite, nextFlags.Track)
 		if err != nil {
 			return false, err
 		}
-		if !flags.Invite {
+		if !nextFlags.Invite {
 			if err := revokeOutstanding(ctx, tx, id, target); err != nil {
 				return false, err
 			}
 		}
 		updated, err = policy.Require(ctx, tx, id, target, policy.Membership)
+		if err != nil {
+			return false, err
+		}
+		updated.Restrictions, err = policy.LoadRestriction(ctx, tx, id, target)
 		return true, err
 	})
 	if err != nil {
@@ -149,21 +262,17 @@ func (r routes) leave(w http.ResponseWriter, req *http.Request) {
 
 func (r routes) depart(w http.ResponseWriter, req *http.Request, target string, version *int64) {
 	id, _ := httpx.PathUUID(req, "spaceId")
-	err := r.memberWrite(req, id, target, version, func(ctx context.Context, tx pgx.Tx, current policy.Member) (bool, error) {
+	err := r.memberWrite(req, id, target, version, func(ctx context.Context, tx pgx.Tx, actor, current policy.Member) (bool, error) {
 		if current.Owner {
 			return false, &httpx.Error{Status: 409, Code: "last_owner", Message: "Transfer ownership before leaving."}
 		}
-		_, err := tx.Exec(ctx, `UPDATE shelf.members SET left_at=now(), room_slot=NULL, is_owner=false,
-			can_add_books=false, can_edit_books=false, can_delete_books=false,
-			can_invite=false, can_track_progress=false, version=version+1
-			WHERE space_id=$1 AND user_id=$2`, id, target)
-		if err != nil {
+		if actor.Profile.ID != target && !actor.CanManageRoleChange(current.EffectiveRole(), policy.RoleGuest) {
+			return false, httpx.Forbidden
+		}
+		if err := kickMemberTx(ctx, tx, id, target); err != nil {
 			return false, err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM shelf.presence_leases WHERE space_id=$1 AND user_id=$2`, id, target); err != nil {
-			return false, err
-		}
-		return true, revokeOutstanding(ctx, tx, id, target)
+		return true, nil
 	})
 	if err != nil {
 		httpx.WriteError(w, req, policy.Missing(err))
@@ -173,9 +282,10 @@ func (r routes) depart(w http.ResponseWriter, req *http.Request, target string, 
 }
 
 func (r routes) memberWrite(req *http.Request, spaceID uuid.UUID, target string, version *int64,
-	write func(context.Context, pgx.Tx, policy.Member) (bool, error)) error {
+	write func(context.Context, pgx.Tx, policy.Member, policy.Member) (bool, error)) error {
 	return r.database.WithSpaceLock(req.Context(), spaceID, func(ctx context.Context, tx pgx.Tx, _ int64) error {
-		if _, err := policy.RequireRoute(ctx, tx, spaceID, auth.Subject(ctx), req); err != nil {
+		actor, err := policy.RequireRoute(ctx, tx, spaceID, auth.Subject(ctx), req)
+		if err != nil {
 			return err
 		}
 		var current int64
@@ -192,7 +302,7 @@ func (r routes) memberWrite(req *http.Request, spaceID uuid.UUID, target string,
 			return err
 		}
 		member.Owner = owner
-		changed, err := write(ctx, tx, member)
+		changed, err := write(ctx, tx, actor, member)
 		if err != nil {
 			return err
 		}

@@ -17,9 +17,10 @@ type Command = { station?: RoomRadio["station"]; links?: Record<string,VoiceLink
 
 export type PresenceConnectionStatus = "connecting" | "live" | "unavailable";
 
-export interface RoomPresenceValue {
+export type RoomPresenceValue = {
   roster: PresenceEntry[];
   handoffs?: BookHandoff[];
+  myRestrictions?: components["schemas"]["MemberRestrictions"];
   onlineCount: number;
   status: PresenceConnectionStatus;
   voiceLeaseValid?: boolean;
@@ -41,7 +42,9 @@ export interface RoomPresenceValue {
   blockTargetedEmotes?: boolean;
   setBlockTargetedEmotes?: (blocked: boolean) => void;
   retry: () => void;
-}
+};
+
+const MODERATION_ERROR_CODES = new Set(["chat_muted", "voice_muted", "radio_locked"]);
 
 const HEARTBEAT_MS = 15_000;
 const ROSTER_POLL_BASE_MS = 1_650;
@@ -98,6 +101,7 @@ export function useRoomPresence({
   const [hasPose, setHasPose] = useState(false);
   const [roster, setRoster] = useState<PresenceEntry[]>([]);
   const [handoffs, setHandoffs] = useState<BookHandoff[]>([]);
+  const [myRestrictions, setMyRestrictions] = useState<components["schemas"]["MemberRestrictions"] | undefined>();
   const [status, setStatus] = useState<PresenceConnectionStatus>("connecting");
   const [serverTime, setServerTime] = useState<string | null>(null);
   const [manualReading, setManualReading] = useState(false);
@@ -140,6 +144,7 @@ export function useRoomPresence({
   useEffect(() => {
     setRoster([]);
     setHandoffs([]);
+    setMyRestrictions(undefined);
     setStatus("connecting");
     setServerTime(null);
     setManualReading(false);
@@ -312,10 +317,12 @@ export function useRoomPresence({
 
       function terminal(cause: unknown) {
         if (!(cause instanceof ApiError) || ![401, 403, 404].includes(cause.status)) return false;
+        if (cause.status === 403 && MODERATION_ERROR_CODES.has(cause.code)) return false;
         disposed = true;
         stop(false);
         setRoster([]);
         setHandoffs([]);
+        setMyRestrictions(undefined);
         setServerTime(null);
         setStatus("unavailable");
         if (cause.status !== 401) onUnauthorizedRef.current?.();
@@ -325,7 +332,10 @@ export function useRoomPresence({
       function accept(data: PresenceSnapshot, broadcast = false) {
         setRadio(data.radio);
         setRoster(data.members);
-        if (broadcast) setHandoffs(data.handoffs ?? []);
+        if (broadcast) {
+          setHandoffs(data.handoffs ?? []);
+          setMyRestrictions(data.my_restrictions);
+        }
         setServerTime(data.server_time);
         setStatus("live");
         if (broadcast) {
@@ -414,6 +424,38 @@ export function useRoomPresence({
             return true;
           } catch (cause) {
             if (!current() || terminal(cause)) return false;
+            if (cause instanceof ApiError && cause.status === 403 && MODERATION_ERROR_CODES.has(cause.code)) {
+              const details = cause.details as { until?: string | null; forever?: boolean } | undefined;
+              if (cause.code === "chat_muted") {
+                setMyRestrictions((prev) => ({
+                  voice_muted_until: prev?.voice_muted_until ?? null,
+                  voice_muted_forever: prev?.voice_muted_forever ?? false,
+                  chat_muted_until: details?.until ?? null,
+                  chat_muted_forever: Boolean(details?.forever),
+                  whiteboard_locked: prev?.whiteboard_locked ?? false,
+                  radio_locked: prev?.radio_locked ?? false,
+                }));
+              } else if (cause.code === "voice_muted") {
+                setMyRestrictions((prev) => ({
+                  voice_muted_until: details?.until ?? null,
+                  voice_muted_forever: Boolean(details?.forever),
+                  chat_muted_until: prev?.chat_muted_until ?? null,
+                  chat_muted_forever: prev?.chat_muted_forever ?? false,
+                  whiteboard_locked: prev?.whiteboard_locked ?? false,
+                  radio_locked: prev?.radio_locked ?? false,
+                }));
+              } else if (cause.code === "radio_locked") {
+                setMyRestrictions((prev) => ({
+                  voice_muted_until: prev?.voice_muted_until ?? null,
+                  voice_muted_forever: prev?.voice_muted_forever ?? false,
+                  chat_muted_until: prev?.chat_muted_until ?? null,
+                  chat_muted_forever: prev?.chat_muted_forever ?? false,
+                  whiteboard_locked: prev?.whiteboard_locked ?? false,
+                  radio_locked: true,
+                }));
+              }
+              return false;
+            }
             if (cause instanceof ApiError && cause.status === 429) {
               // Chat cooldown (when sending a message) only limits messages;
               // never stall heartbeats, pose updates, or voice signaling.
@@ -536,6 +578,7 @@ export function useRoomPresence({
   return {
     roster,
     handoffs,
+    myRestrictions,
     onlineCount: roster.length,
     status,
     voiceLeaseValid,

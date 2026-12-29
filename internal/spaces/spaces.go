@@ -39,6 +39,11 @@ func Register(mux policy.Registrar, database *db.DB) {
 	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/transfer-ownership", r.transferOwnership)
 	mux.HandleFunc("PATCH /api/v1/spaces/{spaceId}/members/{userId}", r.updateMember)
 	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/members/{userId}", r.removeMember)
+	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/members/{userId}/kick", r.kickMember)
+	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/members/{userId}/ban", r.banMember)
+	mux.HandleFunc("PUT /api/v1/spaces/{spaceId}/members/{userId}/restrictions", r.restrictMember)
+	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/bans", r.listBans)
+	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/bans/{userId}", r.unbanMember)
 	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/leave", r.leave)
 }
 
@@ -74,9 +79,14 @@ func (r routes) list(w http.ResponseWriter, req *http.Request) {
 	rows, err := r.database.Query(ctx, `SELECT s.id, s.name, s.revision::text, `+policy.MemberColumns+`,
 			(SELECT count(*) FROM shelf.members cm WHERE cm.space_id = s.id AND cm.left_at IS NULL),
 			(SELECT count(*) FROM shelf.books b WHERE b.space_id = s.id AND b.active),
-			s.created_at
+			s.created_at,
+			now(), mr.voice_muted_until, COALESCE(mr.voice_muted_forever, false),
+			mr.chat_muted_until, COALESCE(mr.chat_muted_forever, false),
+			COALESCE(mr.whiteboard_locked, false), COALESCE(mr.radio_locked, false),
+			COALESCE(mr.reason, ''), mr.updated_by, mr.updated_at
 		FROM shelf.spaces s JOIN shelf.members m ON m.space_id = s.id
 		JOIN shelf.profiles p ON p.id = m.user_id
+		LEFT JOIN shelf.member_restrictions mr ON mr.space_id = m.space_id AND mr.user_id = m.user_id
 		WHERE m.user_id = $1 AND m.left_at IS NULL
 			AND ($2::timestamptz IS NULL OR (s.created_at, s.id) > ($2, $3))
 		ORDER BY s.created_at, s.id
@@ -91,11 +101,19 @@ func (r routes) list(w http.ResponseWriter, req *http.Request) {
 	}
 	collected, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (spaceRow, error) {
 		var entry spaceRow
+		var serverNow time.Time
+		var restr policy.Restrictions
 		targets := append([]any{&entry.space.ID, &entry.space.Name, &entry.space.Revision}, entry.space.Membership.ScanTargets()...)
-		targets = append(targets, &entry.space.MemberCount, &entry.space.BookCount, &entry.createdAt)
+		targets = append(targets, &entry.space.MemberCount, &entry.space.BookCount, &entry.createdAt,
+			&serverNow, &restr.VoiceMutedUntil, &restr.VoiceMutedForever,
+			&restr.ChatMutedUntil, &restr.ChatMutedForever,
+			&restr.WhiteboardLocked, &restr.RadioLocked,
+			&restr.Reason, &restr.UpdatedBy, &restr.UpdatedAt)
 		err := row.Scan(targets...)
 		entry.space.MaxMembers = MaxSpaceMembers
+		entry.space.Membership.Role = entry.space.Membership.EffectiveRole()
 		entry.space.Membership.JoinedAt = entry.space.Membership.JoinedAt.UTC()
+		entry.space.Membership.Restrictions = restr.ActiveCopy(serverNow)
 		entry.createdAt = entry.createdAt.UTC()
 		return entry, err
 	})
@@ -142,9 +160,9 @@ func (r routes) create(w http.ResponseWriter, req *http.Request) {
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO shelf.members (space_id, user_id, is_owner, can_add_books,
+		if _, err := tx.Exec(ctx, `INSERT INTO shelf.members (space_id, user_id, is_owner, role, can_moderate, can_add_books,
 			can_edit_books, can_delete_books, can_invite, can_track_progress, room_slot)
-			VALUES ($1, $2, true, true, true, true, true, true, 0)`, space.ID, sub); err != nil {
+			VALUES ($1, $2, true, 'owner', true, true, true, true, true, true, 0)`, space.ID, sub); err != nil {
 			return err
 		}
 		space.Membership, err = policy.Require(ctx, tx, space.ID, sub, policy.Membership)
@@ -191,7 +209,8 @@ func (r routes) members(w http.ResponseWriter, req *http.Request) {
 	var members []policy.Member
 	var nextCursor string
 	err = r.database.Snapshot(req.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := policy.RequireRoute(ctx, tx, id, auth.Subject(ctx), req); err != nil {
+		viewer, err := policy.RequireRoute(ctx, tx, id, auth.Subject(ctx), req)
+		if err != nil {
 			return err
 		}
 		limit, after, _, hasCursor, err := httpx.ParsePageQuery(req.URL.RawQuery, defaultMembersLimit, maxMembersLimit, scope)
@@ -215,6 +234,7 @@ func (r routes) members(w http.ResponseWriter, req *http.Request) {
 		members, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (policy.Member, error) {
 			var member policy.Member
 			err := row.Scan(member.ScanTargets()...)
+			member.Role = member.EffectiveRole()
 			member.JoinedAt = member.JoinedAt.UTC()
 			return member, err
 		})
@@ -230,7 +250,7 @@ func (r routes) members(w http.ResponseWriter, req *http.Request) {
 				ID:    last.Profile.ID,
 			})
 		}
-		return nil
+		return policy.AttachRestrictions(ctx, tx, id, members, viewer)
 	})
 	if err != nil {
 		httpx.WriteError(w, req, err)
@@ -243,6 +263,12 @@ func (r routes) members(w http.ResponseWriter, req *http.Request) {
 }
 
 func Load(ctx context.Context, q db.Queryer, id uuid.UUID, member policy.Member) (Space, error) {
+	member.Role = member.EffectiveRole()
+	if restr, err := policy.LoadRestriction(ctx, q, id, member.Profile.ID); err != nil {
+		return Space{}, err
+	} else {
+		member.Restrictions = restr
+	}
 	space := Space{ID: id, Membership: member, MaxMembers: MaxSpaceMembers}
 	err := q.QueryRow(ctx, `SELECT s.name, s.revision::text,
 			(SELECT count(*) FROM shelf.members cm WHERE cm.space_id = s.id AND cm.left_at IS NULL)

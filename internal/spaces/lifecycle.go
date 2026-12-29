@@ -131,7 +131,9 @@ func CompleteTransfer(ctx context.Context, tx pgx.Tx, id uuid.UUID, sub, target 
 	if action != "reader" && action != "leave" || sub == target {
 		return httpx.Forbidden
 	}
-	tag, err := tx.Exec(ctx, `UPDATE shelf.members SET is_owner=false,can_add_books=false,can_edit_books=false,
+	tag, err := tx.Exec(ctx, `UPDATE shelf.members SET is_owner=false,
+        role=CASE WHEN $3 THEN 'member' ELSE 'guest' END,
+        can_moderate=false,can_add_books=false,can_edit_books=false,
         can_delete_books=false,can_invite=false,can_track_progress=$3,
         left_at=CASE WHEN $3 THEN NULL ELSE now() END,
         room_slot=CASE WHEN $3 THEN room_slot ELSE NULL END,version=version+1
@@ -142,7 +144,7 @@ func CompleteTransfer(ctx context.Context, tx pgx.Tx, id uuid.UUID, sub, target 
 	if tag.RowsAffected() != 1 {
 		return httpx.Forbidden
 	}
-	tag, err = tx.Exec(ctx, `UPDATE shelf.members SET is_owner=true,can_add_books=true,can_edit_books=true,
+	tag, err = tx.Exec(ctx, `UPDATE shelf.members SET is_owner=true,role='owner',can_moderate=true,can_add_books=true,can_edit_books=true,
         can_delete_books=true,can_invite=true,can_track_progress=true,version=version+1
         WHERE space_id=$1 AND user_id=$2 AND left_at IS NULL AND version=$3`, id, target, version)
 	if err != nil {

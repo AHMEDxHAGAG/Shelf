@@ -14,6 +14,11 @@ const shelfErrorCodes = {
   query_too_short: true,
   unauthenticated: true,
   forbidden: true,
+  space_banned: true,
+  voice_muted: true,
+  chat_muted: true,
+  radio_locked: true,
+  whiteboard_locked: true,
   not_found: true,
   unavailable: true,
   invite_unavailable: true,
@@ -62,6 +67,10 @@ export class ApiError extends Error {
 
   get requestId() {
     return "request_id" in this.payload ? this.payload.request_id : undefined;
+  }
+
+  get details(): unknown {
+    return "details" in this.payload ? this.payload.details : undefined;
   }
 
   static async fromResponse(response: Response): Promise<ApiError> {

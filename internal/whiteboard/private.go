@@ -94,8 +94,12 @@ func (r routes) privateBoard(w http.ResponseWriter, req *http.Request) {
 		opts = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 	}
 	err = r.database.Transaction(req.Context(), opts, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := policy.RequireRoute(ctx, tx, spaceID, sub, req); err != nil {
+		member, err := policy.RequireRoute(ctx, tx, spaceID, sub, req)
+		if err != nil {
 			return err
+		}
+		if req.Method == http.MethodPatch && member.EffectiveRole() == policy.RoleGuest {
+			return httpx.Forbidden
 		}
 		var active bool
 		if err := tx.QueryRow(ctx, `SELECT active FROM shelf.books WHERE id=$1 AND space_id=$2 AND active`, bookID, spaceID).Scan(&active); err != nil {

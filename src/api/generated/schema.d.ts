@@ -540,6 +540,114 @@ export interface paths {
         patch: operations["updateMember"];
         trace?: never;
     };
+    "/spaces/{spaceId}/members/{userId}/kick": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Opaque profile subject. */
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Kick a member from the space and live room */
+        post: operations["kickMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/members/{userId}/ban": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Opaque profile subject. */
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ban a member from the space */
+        post: operations["banMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/members/{userId}/restrictions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Opaque profile subject. */
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Update real-time moderation restrictions for a member */
+        put: operations["restrictMember"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/bans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        /** List active bans in a space */
+        get: operations["listSpaceBans"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/bans/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Opaque profile subject. */
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Lift a member ban */
+        delete: operations["unbanMember"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spaces/{spaceId}/leave": {
         parameters: {
             query?: never;
@@ -572,7 +680,7 @@ export interface paths {
         };
         /**
          * List invitations
-         * @description Owners can see all invitations. Other inviters can see invitations they created.
+         * @description Owners and co-owners can see all invitations. Other inviters can see invitations they created.
          */
         get: operations["listInvites"];
         put?: never;
@@ -2067,15 +2175,66 @@ export interface components {
             /** @description Maximum allowed current members in the space (36). */
             max_members?: number;
         };
+        /** @enum {string} */
+        SpaceRole: "owner" | "co_owner" | "editor" | "member" | "guest";
+        MemberRestrictions: {
+            /** Format: date-time */
+            voice_muted_until: string | null;
+            voice_muted_forever: boolean;
+            /** Format: date-time */
+            chat_muted_until: string | null;
+            chat_muted_forever: boolean;
+            whiteboard_locked: boolean;
+            radio_locked: boolean;
+            reason?: string;
+            updated_by?: string | null;
+            /** Format: date-time */
+            updated_at?: string | null;
+        };
+        SpaceBan: {
+            user_id: string;
+            display_name: string;
+            /** Format: uri-reference */
+            avatar_url: string | null;
+            banned_by: string | null;
+            banned_by_name: string | null;
+            reason: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string | null;
+        };
+        KickMemberRequest: {
+            reason?: string;
+        };
+        BanMemberRequest: {
+            reason?: string;
+            /** Format: date-time */
+            expires_at?: string | null;
+        };
+        UpdateMemberRestrictionsRequest: {
+            /** Format: date-time */
+            voice_muted_until?: string | null;
+            voice_muted_forever?: boolean;
+            /** Format: date-time */
+            chat_muted_until?: string | null;
+            chat_muted_forever?: boolean;
+            whiteboard_locked?: boolean;
+            radio_locked?: boolean;
+            reason?: string;
+        };
         Member: {
             profile: components["schemas"]["Profile"];
             is_owner: boolean;
+            role?: components["schemas"]["SpaceRole"];
+            can_moderate?: boolean;
             flags: components["schemas"]["Flags"];
             version: components["schemas"]["Version"];
             /** Format: date-time */
             joined_at: string;
             /** @description Stable server-assigned room slot (0..35) mapping to a unique chair and standing anchor, or null for legacy overflow members. */
             room_slot?: number | null;
+            restrictions?: components["schemas"]["MemberRestrictions"];
         };
         /** @enum {string} */
         PresenceState: "browsing" | "reading";
@@ -2174,6 +2333,8 @@ export interface components {
             emote_until?: string;
             /** @description True when this member has opted out of targeted book bonks. */
             no_bonks?: boolean;
+            /** @description True when this member is currently voice-muted by a moderator. */
+            voice_muted?: boolean;
             link?: components["schemas"]["VoiceLink"];
         };
         PresenceSnapshot: {
@@ -2187,6 +2348,7 @@ export interface components {
             };
             /** @description Recipient-only book handoff offers and responses addressed exclusively to the authenticated caller. */
             handoffs?: components["schemas"]["BookHandoff"][];
+            my_restrictions?: components["schemas"]["MemberRestrictions"];
             /** Format: date-time */
             server_time: string;
             lease_ttl_seconds: number;
@@ -2233,6 +2395,7 @@ export interface components {
             reset_revision: string;
             background_color: string;
             can_delete_any: boolean;
+            write_locked?: boolean;
             unchanged?: boolean;
             reset?: boolean;
             elements: components["schemas"]["WhiteboardElementRecord"][];
@@ -2757,7 +2920,7 @@ export interface components {
             editions: components["schemas"]["EditionSummary"][];
         };
         /** @enum {string} */
-        ActivityKind: "book_added" | "book_restored" | "member_joined" | "book_started" | "book_finished" | "chapter_milestone";
+        ActivityKind: "book_added" | "book_restored" | "member_joined" | "book_started" | "book_finished" | "chapter_milestone" | "member_kicked" | "member_banned" | "member_unbanned" | "member_restricted";
         ActivityEvent: {
             /** @description Monotonic event sequence identifier. */
             id: string;
@@ -2824,8 +2987,11 @@ export interface components {
         UpdateMember: {
             version: components["schemas"]["Version"];
             /** @constant */
-            is_owner: false;
-            flags: components["schemas"]["Flags"];
+            is_owner?: false;
+            /** @enum {string} */
+            role?: "co_owner" | "editor" | "member" | "guest";
+            can_moderate?: boolean;
+            flags?: components["schemas"]["Flags"];
         };
         CreateInvite: {
             /** @default 1 */
@@ -3190,8 +3356,44 @@ export interface components {
             message: string;
             request_id: string;
         };
+        SpaceBannedError: {
+            /** @constant */
+            code: "space_banned";
+            message: string;
+            request_id: string;
+        };
+        VoiceMutedError: {
+            /** @constant */
+            code: "voice_muted";
+            message: string;
+            request_id: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+        ChatMutedError: {
+            /** @constant */
+            code: "chat_muted";
+            message: string;
+            request_id: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+        RadioLockedError: {
+            /** @constant */
+            code: "radio_locked";
+            message: string;
+            request_id: string;
+        };
+        WhiteboardLockedError: {
+            /** @constant */
+            code: "whiteboard_locked";
+            message: string;
+            request_id: string;
+        };
         ErrorResponse: {
-            error: components["schemas"]["MalformedError"] | components["schemas"]["QueryTooShortError"] | components["schemas"]["UnauthenticatedError"] | components["schemas"]["ForbiddenError"] | components["schemas"]["UnavailableError"] | components["schemas"]["NotFoundError"] | components["schemas"]["HandleTakenError"] | components["schemas"]["DuplicateCollectionError"] | components["schemas"]["InviteUnavailableError"] | components["schemas"]["SpaceFullError"] | components["schemas"]["DuplicateBookError"] | components["schemas"]["PossibleDuplicateError"] | components["schemas"]["IdentityConflictError"] | components["schemas"]["DeletedMatchError"] | components["schemas"]["RestoreConflictError"] | components["schemas"]["ConfirmationRequiredError"] | components["schemas"]["LastOwnerError"] | components["schemas"]["LastEditionError"] | components["schemas"]["StaleVersionError"] | components["schemas"]["ActiveSessionExistsError"] | components["schemas"]["TooLargeError"] | components["schemas"]["UnsupportedMediaError"] | components["schemas"]["InvalidInputError"] | components["schemas"]["RateLimitedError"] | components["schemas"]["ProviderFailureError"] | components["schemas"]["TemporarilyUnavailableError"] | components["schemas"]["InternalErrorError"];
+            error: components["schemas"]["MalformedError"] | components["schemas"]["QueryTooShortError"] | components["schemas"]["UnauthenticatedError"] | components["schemas"]["ForbiddenError"] | components["schemas"]["SpaceBannedError"] | components["schemas"]["VoiceMutedError"] | components["schemas"]["ChatMutedError"] | components["schemas"]["RadioLockedError"] | components["schemas"]["WhiteboardLockedError"] | components["schemas"]["UnavailableError"] | components["schemas"]["NotFoundError"] | components["schemas"]["HandleTakenError"] | components["schemas"]["DuplicateCollectionError"] | components["schemas"]["InviteUnavailableError"] | components["schemas"]["SpaceFullError"] | components["schemas"]["DuplicateBookError"] | components["schemas"]["PossibleDuplicateError"] | components["schemas"]["IdentityConflictError"] | components["schemas"]["DeletedMatchError"] | components["schemas"]["RestoreConflictError"] | components["schemas"]["ConfirmationRequiredError"] | components["schemas"]["LastOwnerError"] | components["schemas"]["LastEditionError"] | components["schemas"]["StaleVersionError"] | components["schemas"]["ActiveSessionExistsError"] | components["schemas"]["TooLargeError"] | components["schemas"]["UnsupportedMediaError"] | components["schemas"]["InvalidInputError"] | components["schemas"]["RateLimitedError"] | components["schemas"]["ProviderFailureError"] | components["schemas"]["TemporarilyUnavailableError"] | components["schemas"]["InternalErrorError"];
         };
         SocialSignIn: {
             /** @constant */
@@ -4848,6 +5050,7 @@ export interface operations {
             };
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Unavailable"];
             413: components["responses"]["TooLarge"];
             415: components["responses"]["UnsupportedMedia"];
@@ -4981,6 +5184,7 @@ export interface operations {
             };
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Unavailable"];
             413: components["responses"]["TooLarge"];
             415: components["responses"]["UnsupportedMedia"];
@@ -5099,6 +5303,180 @@ export interface operations {
             413: components["responses"]["TooLarge"];
             415: components["responses"]["UnsupportedMedia"];
             422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    kickMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Opaque profile subject. */
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KickMemberRequest"];
+            };
+        };
+        responses: {
+            /** @description The member was removed and disconnected from the live room. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    banMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Opaque profile subject. */
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BanMemberRequest"];
+            };
+        };
+        responses: {
+            /** @description The active ban record. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceBan"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    restrictMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Opaque profile subject. */
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMemberRestrictionsRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated member including active restrictions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Member"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listSpaceBans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active space bans. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceBan"][];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    unbanMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Opaque profile subject. */
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ban was removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
@@ -5298,6 +5676,7 @@ export interface operations {
             };
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["InviteUnavailable"];
             409: components["responses"]["SpaceFull"];
             413: components["responses"]["TooLarge"];

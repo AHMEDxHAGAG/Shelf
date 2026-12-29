@@ -105,6 +105,9 @@ export function WhiteboardModal({
   const [canDeleteAny, setCanDeleteAny] = useState(initialCanDeleteAny);
   const canDeleteAnyRef = useRef(canDeleteAny);
   canDeleteAnyRef.current = canDeleteAny;
+  const [writeLocked, setWriteLocked] = useState(false);
+  const writeLockedRef = useRef(false);
+  writeLockedRef.current = writeLocked;
 
   const [syncStatus, setSyncStatus] = useState<SyncStatus>("loading");
   const [notice, setNotice] = useState<string | null>(null);
@@ -253,6 +256,9 @@ export function WhiteboardModal({
       serverRecordsRef.current = recordMapFromSnapshot(snapshot);
       canDeleteAnyRef.current = snapshot.can_delete_any;
       setCanDeleteAny(snapshot.can_delete_any);
+      const locked = Boolean(snapshot.write_locked);
+      writeLockedRef.current = locked;
+      setWriteLocked(locked);
       persistLocalCache(snapshot);
       onSnapshotRef.current?.(snapshot);
 
@@ -305,7 +311,7 @@ export function WhiteboardModal({
 
   const flushSync = useCallback((): Promise<void> => {
     const run = async () => {
-      if (!mountedRef.current || !hydratedRef.current) return;
+      if (!mountedRef.current || !hydratedRef.current || writeLockedRef.current) return;
       const api = apiRef.current;
       if (!api) return;
 
@@ -450,7 +456,7 @@ export function WhiteboardModal({
 
   const handleChange = useCallback(
     (elements: SceneElements, appState: AppState) => {
-      if (isApplyingRemoteRef.current) return;
+      if (isApplyingRemoteRef.current || writeLockedRef.current) return;
 
       const api = apiRef.current;
       const fullElements = api ? getAllElements(api) : (elements as unknown as readonly Record<string, unknown>[]);
@@ -681,6 +687,10 @@ export function WhiteboardModal({
   };
 
   const handleClear = async () => {
+    if (writeLockedRef.current) {
+      showNotice("Read-only access. You cannot edit this whiteboard right now.");
+      return;
+    }
     if (!canDeleteAnyRef.current) {
       showNotice("Only editors and owners can clear the board.");
       return;
@@ -797,7 +807,7 @@ export function WhiteboardModal({
               <span className="whiteboard-hide-mobile">PNG</span>
             </button>
 
-            {canDeleteAny && (
+            {canDeleteAny && !writeLocked && (
               <button
                 type="button"
                 className="whiteboard-tool-btn"
@@ -831,12 +841,19 @@ export function WhiteboardModal({
               <span>{notice}</span>
             </div>
           )}
+          {writeLocked && !notice && (
+            <div className="whiteboard-notice" role="status" aria-live="polite">
+              <ShieldCheck size={14} aria-hidden="true" />
+              <span>Read-only access. You cannot edit this whiteboard right now.</span>
+            </div>
+          )}
           <Excalidraw
             excalidrawAPI={(api) => {
               apiRef.current = api;
             }}
             initialData={initialData}
             theme="light"
+            viewModeEnabled={writeLocked}
             onChange={handleChange}
             UIOptions={{
               canvasActions: {
@@ -856,9 +873,11 @@ export function WhiteboardModal({
             Excalidraw · Everything typed or drawn shows live for everyone in {spaceName}
           </span>
           <span>
-            {canDeleteAny
-              ? "Editor+ access · You can delete any item or clear the board"
-              : "You can edit or delete your own items · Editors & owners can delete anything"}
+            {writeLocked
+              ? "Read-only view · Editing is locked for your account"
+              : canDeleteAny
+                ? "Editor+ access · You can delete any item or clear the board"
+                : "You can edit or delete your own items · Editors & owners can delete anything"}
           </span>
         </footer>
       </div>
