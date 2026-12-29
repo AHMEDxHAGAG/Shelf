@@ -201,12 +201,12 @@ func (d *driveService) copyToSuccessor(ctx context.Context, src *driveSpace, t *
 			return err
 		}
 	}
-	if err = d.checkFile(ctx, &t.dest, token, file, in.ByteSize, in.SHA256); err != nil {
+	if err = d.checkFile(ctx, &t.dest, token, file, in.ByteSize, in.SHA256, in.OriginalFilename); err != nil {
 		sourceToken, err := d.refresh(ctx, src)
 		if err != nil {
 			return err
 		}
-		if err = d.checkFile(ctx, src, sourceToken, original, in.ByteSize, in.SHA256); err != nil {
+		if err = d.checkFile(ctx, src, sourceToken, original, in.ByteSize, in.SHA256, in.OriginalFilename); err != nil {
 			return err
 		}
 		session, err := d.uploadSession(ctx, &t.dest, token, file, in)
@@ -230,7 +230,7 @@ func (d *driveService) copyToSuccessor(ctx context.Context, src *driveSpace, t *
 			return driveOffline
 		}
 		put.ContentLength = in.ByteSize
-		put.Header.Set("Content-Type", "application/pdf")
+		put.Header.Set("Content-Type", fileType(in.OriginalFilename))
 		upload, err := client.Do(put)
 		if err != nil {
 			return driveOffline

@@ -66,7 +66,7 @@ export function DriveOpen({ spaceId, bookId, pdf, ready }: Props) {
         // A stale modal must not bypass membership or replacement checks.
         const current = await getEditionPdf(spaceId, bookId, edition_id, signal);
         signal.throwIfAborted();
-        if (!current?.drive || current.id !== id || current.sha256 !== sha256 || current.byte_size !== byte_size) {
+        if (!current || Boolean(current.drive)!==Boolean(pdf.drive) || current.id !== id || current.sha256 !== sha256 || current.byte_size !== byte_size) {
           files.delete(key);
           throw new Error("This book changed. Close the reader and reopen it from the shelf.");
         }
@@ -113,7 +113,7 @@ export function DriveOpen({ spaceId, bookId, pdf, ready }: Props) {
       else setError("The download was interrupted. Check your connection and try again.");
     });
     return () => controller.abort();
-  }, [spaceId, bookId, edition_id, id, byte_size, sha256, max_chunk_bytes, ready, attempt]);
+  }, [spaceId, bookId, edition_id, id, byte_size, sha256, max_chunk_bytes, ready, attempt, pdf.drive]);
 
   const percent = Math.floor(100 * loaded / byte_size);
   const mb = (n: number) => (n / 1048576).toFixed(1);
@@ -129,7 +129,7 @@ export function DriveOpen({ spaceId, bookId, pdf, ready }: Props) {
         <p role="status">Opening book…</p>
       ) : (
         <>
-          <p role="status">{loaded === byte_size ? "Checking PDF…" : "Downloading from Google Drive…"}</p>
+          <p role="status">{loaded === byte_size ? "Checking book…" : pdf.drive ? "Downloading from Google Drive…" : "Downloading private book…"}</p>
           <progress className="block h-1.5 w-full accent-[#ebca90]" aria-label="PDF download"
             max={byte_size} value={loaded || undefined} />
           <div className="flex justify-between text-xs tabular-nums text-[#e2d5bf]">

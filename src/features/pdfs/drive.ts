@@ -75,7 +75,7 @@ export async function migrateBook(spaceId: string, status: DriveStorage, signal:
   const bytes = await downloadPrivatePdfBytes({ spaceId, bookId, editionId: pdf.edition_id, pdf, signal });
   const response = await fetch(data.upload.url, {
     method: "PUT",
-    headers: { "Content-Type": "application/pdf" },
+    headers: { "Content-Type": /\.epub$/i.test(pdf.original_filename) ? "application/epub+zip" : "application/pdf" },
     body: bytes.buffer as ArrayBuffer,
     credentials: "omit",
     cache: "no-store",

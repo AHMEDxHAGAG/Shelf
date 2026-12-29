@@ -158,6 +158,7 @@ export function AddBookDialog({
   const [compressingPdf, setCompressingPdf] = useState(false);
   const [attested, setAttested] = useState(false);
   const effectivePdf = compressedPdf ?? pdf;
+  const isEpub = /\.epub$/i.test(pdf?.name ?? "");
   const [pages, setPages] = useState("");
   const [chapterRows, setChapterRows] = useState<ChapterEditorRow[]>(createInitialRows);
   const [tocSource, setTocSource] = useState<EditionDraft["toc_source"]>("manual");
@@ -223,6 +224,22 @@ export function AddBookDialog({
       }
     }
   }, [open, mode]);
+
+  useEffect(() => {
+    if (!open || !pdf || !isEpub) return;
+    const controller = new AbortController();
+    void import("../pdfs/privateEpub").then(m => m.inspectEpub(pdf, controller.signal)).then(meta => {
+      if (controller.signal.aborted) return;
+      setTitle(v => v.trim() ? v : meta.title.slice(0, MAX_TITLE_LENGTH));
+      setAuthor(v => v.trim() ? v : meta.author.slice(0, MAX_AUTHOR_LENGTH));
+      setPages(v => v.trim() ? v : String(meta.pageCount));
+      setChapterRows(rows => rows.some(r => r.title.trim()) || meta.chapters.length > MAX_CHAPTERS
+        ? rows : meta.chapters.map(c => createChapterRow(c.title, undefined, c.start_page, c.end_page)));
+    }).catch(() => {
+      if (!controller.signal.aborted) setError("Couldn’t read this EPUB. Choose an unlocked text-based edition.");
+    });
+    return () => controller.abort();
+  }, [open, pdf, isEpub]);
 
   function clearFieldFeedback() {
     if (error) setError(null);
@@ -378,14 +395,14 @@ export function AddBookDialog({
           setError("Confirm you have permission to share this PDF.");
           return;
         }
-        if (!/\.pdf$/i.test(effectivePdf.name) || effectivePdf.size < 5 || effectivePdf.size > MAX_PDF_BYTES || effectivePdf.name.length > 255) {
-          setError("Choose a PDF up to 50 MiB with a filename under 256 characters.");
+        if (!/\.(pdf|epub)$/i.test(effectivePdf.name) || effectivePdf.size < 5 || effectivePdf.size > MAX_PDF_BYTES || effectivePdf.name.length > 255) {
+          setError("Choose a PDF or EPUB up to 50 MiB with a filename under 256 characters.");
           return;
         }
         const header = await effectivePdf.slice(0, 5).text().catch(() => "");
-        pdfPageCount.current = header === "%PDF-" ? await inspectPdfPageCount(effectivePdf) ?? 0 : 0;
+        pdfPageCount.current = isEpub || header === "%PDF-" ? await inspectPdfPageCount(effectivePdf) ?? 0 : 0;
         if (!pdfPageCount.current) {
-          setError("Couldn’t read this PDF. Choose an unlocked PDF or remove the attachment.");
+          setError(isEpub ? "Couldn’t read this EPUB." : "Couldn’t read this PDF. Choose an unlocked PDF or remove the attachment.");
           return;
         }
       }
@@ -808,7 +825,7 @@ export function AddBookDialog({
 
             {currentUserId && (
               <fieldset disabled={submitting} className="min-w-0 space-y-3 rounded-xl border border-line p-4">
-                <legend className="px-1 text-sm font-medium">Private PDF · optional</legend>
+                <legend className="px-1 text-sm font-medium">Private PDF or EPUB · optional</legend>
                 {pdf ? (
                   <div className="space-y-2.5">
                     <div className="flex items-center gap-3 text-sm">
@@ -827,18 +844,18 @@ export function AddBookDialog({
                           setError(null);
                         }}
                       >
-                        Remove PDF
+                        {isEpub ? "Remove EPUB" : "Remove PDF"}
                       </button>
                     </div>
-                    <PdfCompressionControls
+                    {!isEpub && <PdfCompressionControls
                       file={pdf}
                       disabled={submitting}
                       onEffectiveFileChange={(next) => setCompressedPdf(next === pdf ? null : next)}
                       onBusyChange={setCompressingPdf}
-                    />
+                    />}
                   </div>
                 ) : (
-                  <input type="file" aria-label="Attach PDF" accept=".pdf,application/pdf"
+                  <input type="file" aria-label="Attach PDF or EPUB" accept=".pdf,application/pdf,.epub,application/epub+zip"
                     className="block w-full min-w-0 text-sm file:mr-3 file:min-h-11 file:rounded-lg file:bg-accent file:px-4 file:text-canvas"
                     onChange={event => {
                       setPdf(event.target.files?.[0] ?? null);
@@ -848,7 +865,7 @@ export function AddBookDialog({
                     }} />
                 )}
                 <p className="text-xs text-muted">Up to 50 MiB. Upload starts after the book is added and continues while you browse.</p>
-                {effectivePdf && effectivePdf.size <= MAX_PDF_BYTES ? (
+                {isEpub ? <p className="text-xs text-muted">Book details and chapters fill empty fields. The embedded cover stays in the private reader.</p> : effectivePdf && effectivePdf.size <= MAX_PDF_BYTES ? (
                   <PdfOutlineBanner
                     file={effectivePdf}
                     hasExistingChapters={chapterRows.some((row) => row.title.trim().length > 0)}
@@ -870,7 +887,7 @@ export function AddBookDialog({
                 ) : null}
                 {pdf && <label className="flex items-start gap-3 text-sm">
                   <input type="checkbox" className="mt-1 size-4 shrink-0" checked={attested} onChange={e => setAttested(e.target.checked)} />
-                  I confirm I have the legal right to upload this PDF for private reading with members of this space.
+                  I confirm I have the legal right to upload this {isEpub ? "EPUB" : "PDF"} for private reading with members of this space.
                 </label>}
               </fieldset>
             )}

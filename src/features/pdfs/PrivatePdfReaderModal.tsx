@@ -277,6 +277,26 @@ export default function PrivatePdfReaderModal({
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [webglRetryTick, setWebglRetryTick] = useState(0);
   const [appearance, setAppearance] = useState<FolioBookAppearance>(() => loadSavedAppearance(currentUserId, bookId));
+  const privateEpub = spaceId !== PUBLIC_SPACE && /\.epub$/i.test(pdf.original_filename);
+  const styleKey = `shelf:epub:${currentUserId}:${pdf.id}`;
+  const [epubOptions, setEpubOptions] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(styleKey) ?? "{}");
+      return {
+        margin: saved.margin === 48 ? 48 : 74,
+        size: saved.size === 18 || saved.size === 25 ? Number(saved.size) : 21,
+        sans: saved.sans === true,
+      };
+    } catch { return {margin: 74, size: 21, sans: false}; }
+  });
+  useEffect(() => {
+    if (privateEpub) {
+      try { localStorage.setItem(styleKey, JSON.stringify(epubOptions)); } catch { /* Optional. */ }
+    }
+  }, [privateEpub, styleKey, epubOptions]);
+  const epubStyle = useMemo(() => privateEpub
+    ? {...epubOptions, rtl: appearance.readingDirection === "rtl"} : null,
+  [privateEpub, epubOptions, appearance.readingDirection]);
   const [bookMenuOpen, setBookMenuOpen] = useState(false);
   const [hintVisible, setHintVisible] = useState(true);
   const moreTrigger = useRef<HTMLButtonElement>(null);
@@ -623,7 +643,7 @@ export default function PrivatePdfReaderModal({
   // Drive bytes have already been checked against the saved digest. PDF.js
   // takes ownership of the buffer, so export reads it back from the worker.
   useEffect(() => {
-    if (pdf.drive && !driveBytes) return;
+    if ((pdf.drive || epubStyle) && !driveBytes) return;
     const controller = new AbortController();
     let active = true;
     let loadingTask: ReturnType<typeof pdfjsLib.getDocument> | null = null;
@@ -665,6 +685,30 @@ export default function PrivatePdfReaderModal({
       setLoading(false);
       setError(cause.message || (spaceId === PUBLIC_SPACE ? "The public edition stream was interrupted." : "Your access to this private PDF ended or the stream was interrupted."));
     };
+
+    if (epubStyle && driveBytes) {
+      void import("./privateEpub").then(m =>
+        m.openPrivateEpub(driveBytes, epubStyle, controller.signal)
+      ).then(({doc, destroy}) => {
+        if (!active) { destroy(); return; }
+        docRef.current = doc;
+        setNumPages(doc.numPages);
+        setSceneReady(n => n + 1);
+        setLoading(false);
+      }).catch(() => {
+        if (active) handleFatalAccessFailure(new Error("Couldn’t open this EPUB. Check its format and try again."));
+      });
+      return () => {
+        active = false;
+        controller.abort();
+        void docRef.current?.cleanup();
+        docRef.current = null;
+        flatPages.current.clear();
+        textCacheRef.current.clear();
+        searchControllerRef.current?.abort();
+        outlineControllerRef.current?.abort();
+      };
+    }
 
     if(spaceId === PUBLIC_SPACE){
       let close: (()=>void)|undefined;
@@ -731,7 +775,7 @@ export default function PrivatePdfReaderModal({
       if (loadingTask) void loadingTask.destroy().catch(() => {});
       purgeVisualResources();
     };
-  }, [spaceId, bookId, editionId, pdf.id, pdf.byte_size, pdf.max_chunk_bytes, purgeVisualResources, pdf.drive, driveBytes]);
+  }, [spaceId, bookId, editionId, pdf.id, pdf.byte_size, pdf.max_chunk_bytes, purgeVisualResources, pdf.drive, driveBytes, epubStyle]);
 
   // Replay logical progress only in the open book, with the current chapter
   // rules and an unchanged server starting point. Never replay a confirmation.
@@ -1426,7 +1470,7 @@ export default function PrivatePdfReaderModal({
       tabIndex={-1}
       role="dialog"
       aria-modal="true"
-      aria-label={`${spaceId === PUBLIC_SPACE ? "Public library reader" : "Private PDF reader"}: ${bookTitle}`}
+      aria-label={`${spaceId === PUBLIC_SPACE ? "Public library reader" : privateEpub ? "Private EPUB reader" : "Private PDF reader"}: ${bookTitle}`}
       onKeyDown={handleDialogKeyDown}
       data-library-folio={deskSurface ? "" : undefined}
       className={`fixed inset-0 z-[var(--z-reader)] flex h-dvh w-screen flex-col overflow-hidden transition-[opacity,background-color] duration-300 ease-out motion-reduce:transition-none ${
@@ -1462,8 +1506,8 @@ export default function PrivatePdfReaderModal({
             <Search className="h-4 w-4" aria-hidden="true" />
           </button>
           <button type="button" onClick={toggleView}
-            aria-label={flat ? "Switch to 3D book" : "Switch to 2D PDF"}
-            title={flat ? "Switch to 3D book" : "Switch to lightweight 2D PDF"}
+            aria-label={flat ? "Switch to 3D book" : privateEpub ? "Switch to 2D EPUB" : "Switch to 2D PDF"}
+            title={flat ? "Switch to 3D book" : privateEpub ? "Switch to 2D EPUB" : "Switch to lightweight 2D PDF"}
             className={`min-w-10 rounded-lg border px-2 py-1 text-xs font-semibold ${chrome.btnIdle}`}>
             {flat ? "3D" : "2D"}
           </button>
@@ -1502,9 +1546,9 @@ export default function PrivatePdfReaderModal({
           <button
             type="button"
             onClick={() => togglePanel("outline")}
-            aria-label="PDF outline"
+            aria-label={privateEpub ? "EPUB outline" : "PDF outline"}
             aria-pressed={panel === "outline"}
-            title="PDF outline"
+            title={privateEpub ? "EPUB outline" : "PDF outline"}
             className={`rounded-lg p-1.5 text-xs transition ${
               panel === "outline" ? chrome.btnActive : chrome.btnIdle
             }`}
@@ -1524,7 +1568,7 @@ export default function PrivatePdfReaderModal({
             Bookmarks ({annotations.bookmarks.length})
           </button>
 
-          {spaceId!=="midnight-shelf" && <button
+          {spaceId!=="midnight-shelf" && !privateEpub && <button
             type="button"
             onClick={() => void handleExportAnnotatedPdf()}
             disabled={Boolean(exportStatus) || loading || Boolean(error)}
@@ -1584,6 +1628,29 @@ export default function PrivatePdfReaderModal({
                   aria-label="Book preferences"
                   className="absolute right-3 top-full z-40 mt-2 max-h-[calc(100dvh-6rem)] w-[23rem] space-y-4 overflow-y-auto overscroll-contain rounded-2xl border border-[#ab9575]/40 bg-[#211a14] p-4 text-xs text-[#f5efe6] shadow-2xl max-lg:fixed max-lg:inset-x-3 max-lg:top-16 max-lg:mx-auto max-lg:w-auto max-lg:max-w-[23rem]"
                 >
+                  {privateEpub && (
+                    <fieldset className="space-y-2">
+                      <legend className="text-sm text-[#dccdb6]">EPUB text</legend>
+                      <div className="flex gap-2">
+                        {[18, 21, 25].map((size, index) => <button
+                          type="button" key={size} className={preferencePill}
+                          aria-pressed={epubOptions.size === size}
+                          onClick={() => setEpubOptions(prev => ({ ...prev, size }))}
+                        >{["Small", "Regular", "Large"][index]}</button>)}
+                      </div>
+                      <div className="flex gap-2">
+                        <button type="button" className={preferencePill}
+                          aria-pressed={epubOptions.sans}
+                          onClick={() => setEpubOptions(prev => ({ ...prev, sans: !prev.sans }))}
+                        >Sans serif</button>
+                        <button type="button" className={preferencePill}
+                          aria-pressed={epubOptions.margin === 48}
+                          onClick={() => setEpubOptions(prev => ({ ...prev, margin: prev.margin === 48 ? 74 : 48 }))}
+                        >Narrow margins</button>
+                      </div>
+                      <p className="text-[#dccdb6]">Ink stays on the same page. Text can shift underneath it.</p>
+                    </fieldset>
+                  )}
                   {!flat && (
                     <fieldset className="min-w-0">
                       <legend className="mb-2 w-full text-sm text-[#dccdb6]">
@@ -1888,11 +1955,11 @@ export default function PrivatePdfReaderModal({
 
           {loading && !error && !webglUnavailable ? (
             <div className={`absolute inset-0 flex items-center justify-center text-sm ${chrome.loadingOverlay}`}>
-              {pdf.drive && !driveBytes ? (
-                <Suspense fallback="Preparing Google Drive…">
+              {(pdf.drive || privateEpub) && !driveBytes ? (
+                <Suspense fallback="Preparing book…">
                   <DriveOpen key={pdf.id} spaceId={spaceId} bookId={bookId} pdf={pdf} ready={setDriveBytes} />
                 </Suspense>
-              ) : spaceId === PUBLIC_SPACE ? "Opening public edition…" : pdf.drive ? "Rendering PDF…" : "Streaming private PDF…"}
+              ) : spaceId === PUBLIC_SPACE ? "Opening public edition…" : privateEpub ? "Typesetting EPUB…" : pdf.drive ? "Rendering PDF…" : "Streaming private PDF…"}
             </div>
           ) : null}
 
@@ -1922,7 +1989,7 @@ export default function PrivatePdfReaderModal({
               panel === "search"
                 ? "In-book search"
                 : panel === "outline"
-                  ? "PDF outline"
+                  ? privateEpub ? "EPUB outline" : "PDF outline"
                   : "Personal bookmarks"
             }
             className={`flex w-80 max-w-full flex-col border-l max-sm:absolute max-sm:inset-y-0 max-sm:right-0 max-sm:z-30 p-3 text-xs ${chrome.sidePanel}`}
@@ -1935,7 +2002,7 @@ export default function PrivatePdfReaderModal({
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search text in PDF…"
-                    aria-label="Search text in PDF"
+                    aria-label={privateEpub ? "Search text in EPUB" : "Search text in PDF"}
                     className={`min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 text-xs ${chrome.input}`}
                   />
                   {searching ? (
@@ -2021,7 +2088,7 @@ export default function PrivatePdfReaderModal({
                 ) : null}
 
                 {outlineLoading ? (
-                  <div className={chrome.muted}>Reading PDF outline…</div>
+                  <div className={chrome.muted}>Reading outline…</div>
                 ) : importDrafts ? (
                   <div className="flex flex-1 flex-col gap-2 overflow-hidden">
                     <div className={`rounded-lg border p-2 text-[11px] ${chrome.bannerWarn}`}>

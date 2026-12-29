@@ -333,8 +333,12 @@ func (h *Handler) HandleContent(w http.ResponseWriter, r *http.Request) {
 	if contentLen <= 0 || contentLen > expectedLen {
 		contentLen = expectedLen
 	}
-	w.Header().Set("Content-Type", "application/pdf")
-	w.Header().Set("Content-Disposition", "inline")
+	w.Header().Set("Content-Type", fileType(pdf.OriginalFilename))
+	if fileType(pdf.OriginalFilename) == epubMIME {
+		w.Header().Set("Content-Disposition", "attachment")
+	} else {
+		w.Header().Set("Content-Disposition", "inline")
+	}
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("ETag", etag)
 	w.Header().Set("X-Shelf-Pdf-Id", pdf.ID.String())

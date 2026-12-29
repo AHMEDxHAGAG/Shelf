@@ -4233,7 +4233,7 @@ paths:
       summary: Get private edition PDF metadata
       operationId: getEditionPdf
       x-shelf-permission: M
-      description: Returns metadata for the private PDF attached to an active book edition. Never exposed on public portfolios.
+      description: Returns metadata for the private PDF or EPUB attached to an active book edition. Never exposed on public portfolios.
       responses:
         '200':
           description: Private PDF metadata for this edition.
@@ -4287,7 +4287,7 @@ paths:
       - $ref: '#/components/parameters/EditionId'
     post:
       tags: [pdfs]
-      summary: Create a presigned private PDF upload intent
+      summary: Create a presigned private PDF or EPUB upload intent
       operationId: createEditionPdfUploadIntent
       x-shelf-permission: A|E
       description: Validates legal-rights attestation, file size, filename, SHA-256, and quotas, records a durable attempt, and returns a 5-minute presigned PUT request.
@@ -4333,10 +4333,10 @@ paths:
       - $ref: '#/components/parameters/EditionId'
     post:
       tags: [pdfs]
-      summary: Verify and attach an uploaded private PDF
+      summary: Verify and attach an uploaded private PDF or EPUB
       operationId: completeEditionPdfUpload
       x-shelf-permission: A|E
-      description: Verifies the uploaded object via HEAD metadata and 5-byte %PDF- magic outside any DB transaction, then commits the attachment atomically.
+      description: Checks the uploaded object metadata and PDF header or bounded EPUB archive and spine outside the database transaction, then commits the attachment atomically.
       requestBody:
         required: true
         content:
@@ -4401,15 +4401,23 @@ paths:
             format: uuid
       responses:
         '200':
-          description: Full private PDF bytes (when total size is within the chunk ceiling).
+          description: Full private PDF or EPUB bytes (when total size is within the chunk ceiling).
           content:
+            application/epub+zip:
+              schema:
+                type: string
+                format: binary
             application/pdf:
               schema:
                 type: string
                 format: binary
         '206':
-          description: Bounded partial byte range of the private PDF.
+          description: Bounded partial byte range of the private PDF or EPUB.
           content:
+            application/epub+zip:
+              schema:
+                type: string
+                format: binary
             application/pdf:
               schema:
                 type: string

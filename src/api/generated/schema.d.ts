@@ -1912,7 +1912,7 @@ export interface paths {
         };
         /**
          * Get private edition PDF metadata
-         * @description Returns metadata for the private PDF attached to an active book edition. Never exposed on public portfolios.
+         * @description Returns metadata for the private PDF or EPUB attached to an active book edition. Never exposed on public portfolios.
          */
         get: operations["getEditionPdf"];
         put?: never;
@@ -1944,7 +1944,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Create a presigned private PDF upload intent
+         * Create a presigned private PDF or EPUB upload intent
          * @description Validates legal-rights attestation, file size, filename, SHA-256, and quotas, records a durable attempt, and returns a 5-minute presigned PUT request.
          */
         post: operations["createEditionPdfUploadIntent"];
@@ -1971,8 +1971,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Verify and attach an uploaded private PDF
-         * @description Verifies the uploaded object via HEAD metadata and 5-byte %PDF- magic outside any DB transaction, then commits the attachment atomically.
+         * Verify and attach an uploaded private PDF or EPUB
+         * @description Checks the uploaded object metadata and PDF header or bounded EPUB archive and spine outside the database transaction, then commits the attachment atomically.
          */
         post: operations["completeEditionPdfUpload"];
         delete?: never;
@@ -9291,21 +9291,23 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Full private PDF bytes (when total size is within the chunk ceiling). */
+            /** @description Full private PDF or EPUB bytes (when total size is within the chunk ceiling). */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/epub+zip": string;
                     "application/pdf": string;
                 };
             };
-            /** @description Bounded partial byte range of the private PDF. */
+            /** @description Bounded partial byte range of the private PDF or EPUB. */
             206: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/epub+zip": string;
                     "application/pdf": string;
                 };
             };

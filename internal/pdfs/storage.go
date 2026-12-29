@@ -183,13 +183,13 @@ func (s *Storage) PresignUpload(ctx context.Context, key string, input UploadInp
 	if err := input.Validate(); err != nil {
 		return SignedRequest{}, err
 	}
-	if !validKey(key) {
+	if !validKey(key) || fileType(input.OriginalFilename) != fileType(key) {
 		return SignedRequest{}, ErrInvalidObject
 	}
 	expiresAt := time.Now().UTC().Add(UploadLifetime)
 	result, err := s.presigner.PresignPutObject(ctx, &s3.PutObjectInput{
 		Bucket: aws.String(s.bucket), Key: aws.String(key),
-		ContentType: aws.String("application/pdf"), ContentLength: aws.Int64(input.ByteSize),
+		ContentType: aws.String(fileType(key)), ContentLength: aws.Int64(input.ByteSize),
 		ChecksumSHA256: aws.String(input.checksum()), IfNoneMatch: aws.String("*"),
 		CacheControl: aws.String("private, no-store"),
 	}, func(o *s3.PresignOptions) { o.Expires = UploadLifetime })
@@ -207,7 +207,7 @@ func (s *Storage) VerifyUploaded(ctx context.Context, key string, input UploadIn
 	if err := input.Validate(); err != nil {
 		return "", err
 	}
-	if !validKey(key) {
+	if !validKey(key) || fileType(input.OriginalFilename) != fileType(key) {
 		return "", ErrInvalidObject
 	}
 	head, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{
@@ -217,16 +217,26 @@ func (s *Storage) VerifyUploaded(ctx context.Context, key string, input UploadIn
 		return "", err
 	}
 	if aws.ToInt64(head.ContentLength) != input.ByteSize || aws.ToString(head.ChecksumSHA256) != input.checksum() ||
-		aws.ToString(head.ContentType) != "application/pdf" || aws.ToString(head.ETag) == "" {
+		aws.ToString(head.ContentType) != fileType(key) || aws.ToString(head.ETag) == "" {
 		return "", ErrInvalidObject
 	}
+	prefixRange := aws.String("bytes=0-4")
+	if fileType(key) == epubMIME {
+		prefixRange = nil
+	}
 	object, err := s.client.GetObject(ctx, &s3.GetObjectInput{
-		Bucket: aws.String(s.bucket), Key: aws.String(key), Range: aws.String("bytes=0-4"), IfMatch: head.ETag,
+		Bucket: aws.String(s.bucket), Key: aws.String(key), Range: prefixRange, IfMatch: head.ETag,
 	})
 	if err != nil {
 		return "", err
 	}
 	defer object.Body.Close()
+	if prefixRange == nil {
+		if err := validateEPUB(object.Body, input); err != nil {
+			return "", err
+		}
+		return aws.ToString(head.ETag), nil
+	}
 	prefix, err := io.ReadAll(io.LimitReader(object.Body, 6))
 	if err != nil {
 		return "", err
@@ -244,7 +254,7 @@ func (s *Storage) PresignRead(ctx context.Context, key, etag string) (SignedRequ
 	expiresAt := time.Now().UTC().Add(ReadLifetime)
 	result, err := s.presigner.PresignGetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(s.bucket), Key: aws.String(key), IfMatch: aws.String(etag),
-		ResponseContentType: aws.String("application/pdf"), ResponseContentDisposition: aws.String("inline"),
+		ResponseContentType: aws.String(fileType(key)), ResponseContentDisposition: aws.String("inline"),
 		ResponseCacheControl: aws.String("private, no-store"),
 	}, func(o *s3.PresignOptions) { o.Expires = ReadLifetime })
 	if err != nil {

@@ -90,7 +90,7 @@ it("queues the selected PDF for the new edition only after confirmation and crea
     Object.defineProperty(file, "arrayBuffer", { value: async () => new ArrayBuffer(5) });
     fireEvent.change(screen.getByLabelText(/^title/i), { target: { value: "Dune" } });
     fireEvent.change(screen.getByLabelText(/^author/i), { target: { value: "Frank Herbert" } });
-    fireEvent.change(screen.getByLabelText("Attach PDF"), {target:{files:[file]}});
+    fireEvent.change(screen.getByLabelText("Attach PDF or EPUB"), {target:{files:[file]}});
     const add = screen.getByRole("button", { name: /^add book$/i });
     expect(add).toBeDisabled();
     fireEvent.click(screen.getByLabelText(/legal right/i));

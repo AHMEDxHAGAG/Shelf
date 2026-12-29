@@ -43,8 +43,8 @@ function bytesToHex(bytes: Uint8Array): string {
 
 export async function validatePdfFile(file: File): Promise<ValidatedPdfFile> {
   const name = file.name.trim();
-  if (!name || name.length > 255 || !name.toLowerCase().endsWith(".pdf") || /[/\\]/.test(name)) {
-    throw new Error("Choose a valid .pdf file.");
+  if (!name || name.length > 255 || !/\.(pdf|epub)$/i.test(name) || /[/\\]/.test(name)) {
+    throw new Error("Choose a valid .pdf or .epub file.");
   }
   if (file.size < 5 || file.size > MAX_PDF_BYTES) {
     throw new Error("PDF files must be between 5 bytes and 50 MiB.");
@@ -58,7 +58,10 @@ export async function validatePdfFile(file: File): Promise<ValidatedPdfFile> {
     bytes[3] ?? 0,
     bytes[4] ?? 0,
   );
-  if (header !== "%PDF-") {
+  if (/\.epub$/i.test(name)) {
+    const { parsePrivateEpub } = await import("./privateEpub");
+    pageCounts.set(file, parsePrivateEpub(bytes).pageCount);
+  } else if (header !== "%PDF-") {
     throw new Error("The selected file does not start with a valid %PDF- header.");
   }
   const digest = await crypto.subtle.digest("SHA-256", buffer);
@@ -79,6 +82,16 @@ export async function inspectPdfLocalSummary(
   includeOutline = true,
 ): Promise<{ pageCount: number; outline: PdfOutlineEntry[] } | null> {
   if (signal?.aborted || file.size < 5 || file.size > MAX_PDF_BYTES) return null;
+  if (/\.epub$/i.test(file.name)) {
+    const { inspectEpub } = await import("./privateEpub");
+    try {
+      const {pageCount, chapters} = await inspectEpub(file, signal);
+      pageCounts.set(file, pageCount);
+      return {pageCount, outline: includeOutline ? chapters.map((c,i) => ({
+        id: "epub-"+i, depth: 0, title: c.title, startPage: c.start_page, endPage: c.end_page,
+      })) : []};
+    } catch { return null; }
+  }
   let task: { promise: Promise<import("pdfjs-dist").PDFDocumentProxy>; destroy: () => Promise<void> } | null = null;
   let destruction: Promise<void> | undefined;
   const destroy = () => {
@@ -191,7 +204,7 @@ export async function uploadEditionPdf(params: {
     }
   }
   if (!headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/pdf");
+    headers.set("Content-Type", /\.epub$/i.test(validated.originalFilename) ? "application/epub+zip" : "application/pdf");
   }
 
   params.onStage?.("uploading");
@@ -223,7 +236,7 @@ export async function uploadEditionPdf(params: {
       body: {
         attempt_id: intent.attempt_id,
         ...(params.onlyIfEmpty ? { only_if_empty: true } : {}),
-        page_count: Math.max(1, Math.min(100000, Math.round(params.pageCount))),
+        page_count: /\.epub$/i.test(validated.originalFilename) ? pageCounts.get(params.file)! : Math.max(1, Math.min(100000, Math.round(params.pageCount))),
         printed_page_offset: Math.round(params.printedPageOffset ?? 0),
       },
       signal: params.signal,
