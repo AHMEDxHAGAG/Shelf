@@ -2206,6 +2206,58 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/shelf/labels:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [books]
+      summary: List shared physical shelf labels
+      operationId: listShelfLabels
+      x-shelf-permission: M
+      responses:
+        '200':
+          description: Bay and row labels for this space
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ShelfLabel'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      tags: [books]
+      summary: Set or clear a physical bay or row label
+      operationId: saveShelfLabel
+      x-shelf-permission: E
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/ShelfLabel'
+                - type: object
+                  required: [revision]
+                  properties:
+                    revision: {type: string, pattern: '^[0-9]+$'}
+      responses:
+        '204':
+          description: Shelf label saved or removed
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
   /spaces/{spaceId}/shelf:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
@@ -8505,6 +8557,23 @@ components:
           minLength: 1
           description: Open Library numeric cover ID as a string or a Google volume ID. Supply the provider
             reference from a hit.
+    ShelfLabel:
+      type: object
+      description: A bay or row plaque. A null label follows the collection name. To remove a plaque, set both label and collection_id to null and auto_shelve to false.
+      required: [target, label, collection_id, auto_shelve]
+      properties:
+        target:
+          type: string
+          pattern: '^((rear|upper_r1)_bay_[1-8]|west_bay_[1-4])(_r[0-4])?$'
+        label:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 32
+        collection_id:
+          type: [string, 'null']
+          format: uuid
+        auto_shelve:
+          type: boolean
     Collection:
       type: object
       additionalProperties: false

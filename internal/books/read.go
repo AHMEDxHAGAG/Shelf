@@ -88,6 +88,8 @@ type routes struct{ database *db.DB }
 func Register(mux policy.Registrar, database *db.DB) {
 	r := routes{database}
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/shelf", r.shelf)
+	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/shelf/labels", r.listShelfLabels)
+	mux.HandleFunc("PUT /api/v1/spaces/{spaceId}/shelf/labels", r.saveShelfLabel)
 	mux.HandleFunc("PUT /api/v1/spaces/{spaceId}/shelf", r.arrange)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/export", r.exportCatalog)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/books", r.list)

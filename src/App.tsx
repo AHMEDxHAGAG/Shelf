@@ -1497,6 +1497,7 @@ function SpaceWorkspace({
           space={space}
           currentUserId={profile.id}
           allBooks={snapshot?.books}
+          shelfRevision={snapshot?.revision}
           shelfEditor={snapshot && flags.can_edit_books ? {
             revision: snapshot.revision, refresh: invalidate,
           } : undefined}

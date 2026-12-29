@@ -96,6 +96,8 @@ var routeRules = map[string]routeRule{
 	"POST " + space + "/covers/copy":                                 {"A|E", AddOrEdit},
 	"DELETE " + space + "/covers/{coverId}":                          {"A|E", AddOrEdit},
 	"GET " + space + "/shelf":                                        {"M", Membership},
+	"GET " + space + "/shelf/labels":                                 {"M", Membership},
+	"PUT " + space + "/shelf/labels":                                 {"E", EditBooks},
 	"PUT " + space + "/shelf":                                        {"E", EditBooks},
 	"GET " + space + "/export":                                       {"E | O", OwnerOrEdit},
 	"GET " + space + "/books":                                        {"M", Membership},

@@ -95,6 +95,7 @@ function makeAddressKey(section: number, rowId: string, slotIndex: number): stri
 
 export interface LibraryLayoutOptions {
   subjects?: boolean;
+  assignments?: readonly { bayId: string; rowId?: string; books: ReadonlySet<string> }[];
   faceOutBookIds?: ReadonlySet<string>;
 }
 
@@ -201,6 +202,22 @@ export function buildLibraryCatalogLayout(
     }
     if (cursor < start + slotsPerSection) reserve(card, cursor % slotsPerSection);
     overflowCursor.set(bay, cursor);
+  }
+  // Never override explicit placements. Fill each collection's labelled
+  // rows before its whole bays, in the same canonical order for all readers.
+  for (const exact of [true, false]) {
+    for (const rule of options?.assignments ?? []) {
+      if (Boolean(rule.rowId) !== exact) continue;
+      const slots = bays.get(rule.bayId)?.filter(i =>
+        !taken.has(i) && (!rule.rowId || templates[i]!.row.id === rule.rowId));
+      if (!slots?.length) continue;
+      let next = 0;
+      for (const card of books) {
+        if (assigned.has(card.id) || !rule.books.has(card.id)) continue;
+        reserve(card, slots[next++]!);
+        if (next === slots.length) break;
+      }
+    }
   }
   // Reserve an entire row per subject and leave clearance for a face-out last book.
   const displays=new Set<string>();

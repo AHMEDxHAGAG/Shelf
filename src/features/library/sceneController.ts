@@ -391,7 +391,7 @@ export class LibrarySceneController {
       this.renderer.capabilities.getMaxAnisotropy(),
     );
     this.shelfLabels.setMaxAnisotropy(
-      Math.min(8, this.renderer.capabilities.getMaxAnisotropy()),
+      Math.min(this.graphicsProfile.maxAnisotropy, this.renderer.capabilities.getMaxAnisotropy()),
     );
 
     this.disposeSky = atmosphere(this.scene);
@@ -537,6 +537,7 @@ export class LibrarySceneController {
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.bookRenderer.setGraphicsProfile(profile, maxAniso);
+    this.shelfLabels.setMaxAnisotropy(Math.min(profile.maxAnisotropy, maxAniso));
     this.readerManager?.setLodDistances(profile.readerLodEnterM, profile.readerLodExitM);
     this.applyDrawingBufferSize(this.walkingUntil !== 0);
     this.reportAction();

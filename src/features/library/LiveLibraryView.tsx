@@ -92,6 +92,8 @@ import {
   type PurgeBookResult,
 } from "@/features/trash/BookDeleteDialogs";
 import { Avatar, BookCover, Button, SelectMenu, useToast } from "@/ui";
+import { ShelfJump, ShelfLabelDialog, useShelfLabels } from "./ShelfLabels";
+import { planShelfLabels } from "./shelfPlan";
 import { MoveBookDialog } from "./MoveBookDialog";
 import { RoomJoystick } from "./RoomJoystick";
 import { buildLibraryCatalogLayout } from "./layout";
@@ -180,6 +182,7 @@ export interface LiveLibraryViewProps {
   onClearAllFilters: () => void;
   // Actions & secondary tools
   canAddBooks: boolean;
+  shelfRevision?: string;
   shelfEditor?: { revision: string; refresh: () => void };
   canSeeInvites: boolean;
   canTransferCatalog: boolean;
@@ -623,7 +626,12 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     const editions=openBooks.flatMap(e=>{const id=ids.get(e.id);return id?[{...e,id}]:[]});
     return buildPublicLibraryPlan(editions,manifest);
   },[allBooks,openBooks,manifest]);
-  const autoPlace=!!openPlan&&!allBooks?.some(b=>b.shelf_row_id);
+  const sharedShelf = !isGuest && space.id !== PUBLIC_SPACE;
+  const [editingLabel, setEditingLabel] = useState(false);
+  const sharedLabels = useShelfLabels(sharedShelf ? space.id : undefined, props.shelfRevision ?? props.shelfEditor?.revision);
+  const signage = useMemo(() => planShelfLabels(manifest, sharedLabels.labels, collections),
+    [manifest, sharedLabels.labels, collections]);
+  const autoPlace = !!openPlan && !allBooks?.some(b => b.shelf_bay_id) && !signage.assignments.length;
   const layout = useMemo(() => {
     if (!manifest) return null;
     const arranged=new Map(openPlan?.cards.map(c=>[c.id,c]));
@@ -636,17 +644,23 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       sized,
       manifest,
       undefined,
-      space.id === PUBLIC_SPACE ? { subjects: true } : guest ? { faceOutBookIds: guest.faceOutBookIds } : autoPlace ? {faceOutBookIds:openPlan?.faceOutBookIds}:undefined,
+      space.id === PUBLIC_SPACE ? { subjects: true } : guest ? { faceOutBookIds: guest.faceOutBookIds } : autoPlace ? { faceOutBookIds: openPlan?.faceOutBookIds } : { assignments: signage.assignments },
     );
-  }, [allBooks, guest, manifest, wideCovers,openPlan,autoPlace,space.id]);
+  }, [allBooks, guest, manifest, wideCovers, openPlan, autoPlace, space.id, signage.assignments]);
 
   const shelfLabels = useMemo(() => {
-    if (space.id !== PUBLIC_SPACE || !layout) return guest?.shelfLabels ?? (autoPlace ? openPlan?.shelfLabels : undefined);
+    if (guest && space.id !== PUBLIC_SPACE) return guest.shelfLabels;
+    if (space.id !== PUBLIC_SPACE || !layout) {
+      const existing = autoPlace ? openPlan?.shelfLabels ?? [] : [];
+      if (!signage.plaques.length) return existing;
+      const occupied = new Set(signage.plaques.map(item => item.rowId));
+      return [...signage.plaques, ...existing.filter(item => !occupied.has(item.rowId))];
+    }
     return layout.getSectionPlacements(section).filter(p => p.faceOut).map(p => {
       const subject = p.card.tags?.[0] ?? "Books";
       return { id: p.address.rowId, bayId: p.address.bayId, rowId: p.address.rowId, subject, label: subject, centerFrac: 0.5 };
     });
-  }, [space.id, layout, section, guest, autoPlace, openPlan]);
+  }, [space.id, layout, section, guest, autoPlace, openPlan, signage.plaques]);
 
   // Clamp section if catalog shrank
   useEffect(() => {
@@ -2070,6 +2084,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               <h2 className="truncate font-serif text-base font-semibold text-ink">
                 {activeSheet === "bay" && (
                   (guest && activeBayEntry ? guest.bayTitles.get(activeBayEntry.bay.id) : undefined) ??
+                  (activeBayEntry && signage.names.get(activeBayEntry.bay.id)) ??
                   activeBayEntry?.bay.label ??
                   "Shelf bay"
                 )}
@@ -2115,7 +2130,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               </span>
               {rows.map((item, index) => {
                 const count = rowBooks[index]?.length ?? 0;
-                const rowSubject = guest?.rowSubjects.get(item.id);
+                const rowSubject = guest?.rowSubjects.get(item.id) ?? signage.names.get(item.id);
                 const label = rowSubject
                   ? `${rowSubject}, ${count} ${count === 1 ? "book" : "books"}`
                   : `Row ${index + 1}, ${count} ${count === 1 ? "book" : "books"}`;
@@ -2140,6 +2155,24 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           >
             {activeSheet === "bay" && (
               <>
+                {sharedShelf && activeBayEntry && row && (
+                  <>
+                    {(props.shelfEditor || signage.names.has(row.id)) && (
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-sm text-muted" dir="auto">
+                          {signage.names.get(row.id) ?? activeBayEntry.bay.label}
+                        </span>
+                        {props.shelfEditor && (sharedLabels.failed
+                          ? <Button size="sm" variant="ghost" onClick={sharedLabels.reload}>Retry labels</Button>
+                          : <Button size="sm" variant="ghost" className="ml-auto shrink-0" disabled={!sharedLabels.ready}
+                              onClick={() => setEditingLabel(true)}>
+                              <Pencil size={13} aria-hidden="true" /> Label shelf
+                            </Button>)}
+                      </div>
+                    )}
+                    <ShelfJump jumps={signage.jumps} focus={handleFocusBay} />
+                  </>
+                )}
                 {visibleBooks.length === 0 ? (
                   <div className="py-6 text-center space-y-3">
                     <p className="font-serif text-base text-ink">Row {rowIndex + 1} is empty</p>
@@ -2256,6 +2289,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   </div>
                 ) : (
                   <>
+                <ShelfJump jumps={signage.jumps} focus={handleFocusBay} />
                 <div role="group" aria-label="My reading progress" className="flex flex-wrap gap-1.5">
                   {(
                     [
@@ -2400,6 +2434,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   <ul className="space-y-1.5" aria-label="Matching books">
                     {filteredBooks.map((book) => {
                       const placement = layout?.byBookId.get(book.id);
+                      const category = placement && (signage.names.get(placement.address.rowId) ?? signage.names.get(placement.address.bayId));
                       const bayLabel = placement
                         ? manifest?.bays.find((b) => b.id === placement.address.bayId)?.label
                         : null;
@@ -2421,7 +2456,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                               {book.title}
                             </p>
                             <p dir="auto" className="truncate text-[11px] text-muted">
-                              {book.author || bayLabel || "Shelved"}
+                              {book.author || bayLabel || "Shelved"}{category && ` · ${category}`}
                             </p>
                           </div>
                           <div className="flex shrink-0 items-center gap-1">
@@ -3049,6 +3084,13 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             }}
           />
         </>
+      )}
+      {editingLabel && sharedShelf && activeBayEntry && row && props.shelfEditor && (
+        <ShelfLabelDialog key={space.id} spaceId={space.id} revision={props.shelfEditor.revision}
+          bay={activeBayEntry.bay} rowId={row.id} rowNumber={rowIndex + 1}
+          labels={sharedLabels.labels} collections={collections} saved={sharedLabels.saved}
+          refresh={() => { props.shelfEditor?.refresh(); sharedLabels.reload(); }}
+          close={() => setEditingLabel(false)} />
       )}
       {movingBook && layout && manifest && props.shelfEditor && (
         <MoveBookDialog spaceId={space.id} layout={layout} manifest={manifest} book={movingBook}

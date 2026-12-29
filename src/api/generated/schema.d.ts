@@ -977,6 +977,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/spaces/{spaceId}/shelf/labels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        /** List shared physical shelf labels */
+        get: operations["listShelfLabels"];
+        /** Set or clear a physical bay or row label */
+        put: operations["saveShelfLabel"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spaces/{spaceId}/shelf": {
         parameters: {
             query?: never;
@@ -3418,6 +3439,14 @@ export interface components {
             provider: "ol" | "google";
             /** @description Open Library numeric cover ID as a string or a Google volume ID. Supply the provider reference from a hit. */
             cover_ref: string;
+        };
+        /** @description A bay or row plaque. A null label follows the collection name. To remove a plaque, set both label and collection_id to null and auto_shelve to false. */
+        ShelfLabel: {
+            target: string;
+            label: string | null;
+            /** Format: uuid */
+            collection_id: string | null;
+            auto_shelve: boolean;
         };
         Collection: {
             /** Format: uuid */
@@ -6927,6 +6956,64 @@ export interface operations {
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
             default: components["responses"]["Error"];
+        };
+    };
+    listShelfLabels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bay and row labels for this space */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShelfLabel"][];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+        };
+    };
+    saveShelfLabel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShelfLabel"] & {
+                    revision: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Shelf label saved or removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            422: components["responses"]["InvalidInput"];
         };
     };
     getShelf: {
