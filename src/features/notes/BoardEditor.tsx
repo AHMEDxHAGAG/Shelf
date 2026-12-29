@@ -6,6 +6,7 @@ import "@excalidraw/excalidraw/index.css";
 import "./notes.css";
 import { Highlighter, PenLine, Scan } from "lucide-react";
 import { ApiError, isCurrentSubject } from "@/api/client";
+import { downloads, updateOfflineBoard } from "../pdfs/offline";
 import { draftSlot, lostAccess } from "../pdfs/readerDrafts";
 import {
   BoardConflict,
@@ -102,13 +103,18 @@ export default function BoardEditor({ spaceId, subject, bookId }: BoardProps) {
       capture();
       window.clearTimeout(timer);
       timer = undefined;
-      if (!board || !dirty || conflict || saving || !isCurrentSubject(subject, spaceId)) return;
+      if (!board || !dirty || conflict || saving) return;
+      if (!navigator.onLine || !isCurrentSubject(subject, spaceId)) {
+        report(await slot.durable() ? "On this device" : "Save failed");
+        return;
+      }
       const sent = board;
       saving = true;
       try {
         const saved = await saveBoard(scope, sent);
         capture();
         if (!isCurrentSubject(subject, spaceId) || !board) return;
+        void updateOfflineBoard(scope, saved).catch(() => {});
         if (board === sent) {
           board = saved;
           dirty = false;
@@ -141,7 +147,7 @@ export default function BoardEditor({ spaceId, subject, bookId }: BoardProps) {
           report("Drawing too large");
         else {
           report((await slot.durable()) ? "On this device" : "Save failed");
-          if (!disposed && navigator.onLine !== false) timer ??= window.setTimeout(flush, 60_000);
+          if (!disposed && navigator.onLine) timer ??= window.setTimeout(flush, 60_000);
         }
         return;
       } finally {
@@ -152,8 +158,20 @@ export default function BoardEditor({ spaceId, subject, bookId }: BoardProps) {
 
     async function open() {
       const draft = await slot.read();
-      if (disposed || !isCurrentSubject(subject, spaceId)) return;
+      if (disposed) return;
       try {
+        if (!navigator.onLine) {
+          const saved = (await downloads()).find(book => book.userId === subject &&
+            book.spaceId === spaceId && book.bookId === bookId);
+          if (disposed) return;
+          const local = draft ?? saved?.board;
+          if (!local || !saved) return report("Cannot open notes");
+          show(local);
+          dirty = !!draft;
+          report("On this device");
+          return;
+        }
+        if (!isCurrentSubject(subject, spaceId)) return;
         if (draft) {
           show(draft);
           dirty = true;
@@ -162,6 +180,7 @@ export default function BoardEditor({ spaceId, subject, bookId }: BoardProps) {
         }
         const remote = await fetchBoard(scope, controller.signal);
         if (disposed || !isCurrentSubject(subject, spaceId)) return;
+        void updateOfflineBoard(scope, remote).catch(() => {});
         show(remote);
         report("Saved");
       } catch (error) {
@@ -192,12 +211,14 @@ export default function BoardEditor({ spaceId, subject, bookId }: BoardProps) {
       void flush();
     };
     window.addEventListener("online", sync);
+    window.addEventListener("shelf-reader-reconnected", sync);
     window.addEventListener("pagehide", sync);
     void open();
     return () => {
       disposed = true;
       controller.abort();
       window.removeEventListener("online", sync);
+      window.removeEventListener("shelf-reader-reconnected", sync);
       window.removeEventListener("pagehide", sync);
       window.clearTimeout(localTimer);
       window.clearTimeout(timer);

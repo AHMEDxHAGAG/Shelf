@@ -21,7 +21,7 @@ export function PdfPositions({
   const [fresh, setFresh] = useState<EditionPDF>();
   const inReader = !!onJump;
   useEffect(() => {
-    if (!inReader || !userId) return;
+    if (!inReader || !userId || !navigator.onLine) return;
     const controller = new AbortController();
     void getEditionPdf(spaceId, bookId, pdf.edition_id, controller.signal)
       .then((data) => {
@@ -162,11 +162,13 @@ export function usePdfPosition(
     };
     const timer = window.setInterval(flush, 15000);
     window.addEventListener("online", flush);
+    window.addEventListener("shelf-reader-reconnected", flush);
     window.addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", hidden);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("online", flush);
+      window.removeEventListener("shelf-reader-reconnected", flush);
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", hidden);
       flush();

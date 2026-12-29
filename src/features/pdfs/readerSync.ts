@@ -1,3 +1,4 @@
+import { removeDownloads, updateOffline, updateOfflineBoard } from "./offline";
 import { firstBatch } from "./annotationBatch";
 import { ApiError, isCurrentSubject } from "@/api/client";
 import { putEditionPdfAnnotations, savePdfPosition } from "./api";
@@ -24,7 +25,8 @@ export function watchReaderDrafts(userId: string) {
             if (row.kind !== "board") continue;
             const { BoardConflict, saveBoard } = await import("../notes/boardSync");
             try {
-              await saveBoard(row, change, controller.signal);
+              const saved = await saveBoard(row, change, controller.signal);
+              await updateOfflineBoard(row, saved).catch(() => {});
             } catch (error) {
               if (!(error instanceof BoardConflict)) throw error;
               // Only the reader can choose between conflicting edits. Leave
@@ -38,6 +40,7 @@ export function watchReaderDrafts(userId: string) {
             for (;;) {
               const batch = firstBatch(pending);
               const saved = await putEditionPdfAnnotations(spaceId, bookId, editionId, batch, controller.signal);
+              await updateOffline(row, saved, batch).catch(() => {});
               if (batch === pending) break;
               const pages = { ...pending.pages };
               for (const page of Object.keys(batch.pages)) delete pages[page];
@@ -49,9 +52,11 @@ export function watchReaderDrafts(userId: string) {
             }
           } else if (row.kind === "position") {
             await savePdfPosition(spaceId, bookId, editionId, pdfId, change.page, change.previous);
+            await updateOffline(row, change.page).catch(() => {});
           }
           await acknowledge(row);
         } catch (cause) {
+          if (lostAccess(cause)) void removeDownloads(userId, b => b.spaceId === spaceId && b.pdfId === pdfId).catch(() => {});
           // Stale marks stay available for explicit resolution on reopen.
           if (
             lostAccess(cause) ||

@@ -3,7 +3,7 @@ import { ApiError, fetchPrivatePdfRange, sessionSignal } from "@/api/client";
 import { MAX_PDF_BYTES, getEditionPdf, type EditionPDF } from "./api";
 
 // Only verified files live here. PDF.js can detach its input buffer, so it
-// always receives a separate copy. Never persist private PDFs to disk.
+// always receives a separate copy. Only Save for offline writes a private copy to disk.
 const files = new Map<string, Uint8Array<ArrayBuffer>>();
 const budget = 96 * 1024 * 1024;
 let owner: AbortSignal | undefined;

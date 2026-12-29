@@ -63,7 +63,9 @@ export function OfflineBanner({ className }: { className?: string }) {
         ) : (
           <>
             <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>You&apos;re offline — showing cached books. Changes require a connection.</span>
+            <span>You&apos;re offline. {navigator.serviceWorker?.controller && (
+              <button type="button" className="underline" onClick={() => window.location.reload()}>Open downloaded books</button>
+            )}</span>
           </>
         )}
       </span>

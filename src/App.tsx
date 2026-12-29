@@ -1,6 +1,6 @@
 import { GraphicsProvider } from "./features/library/GraphicsPreferences";
 import { catalog as publicCatalog, guest, publicSpace, PUBLIC_SPACE } from "@/features/publicLibrary/libraryCatalog";
-import { PublicPreview } from "./features/spaces/Discover";
+import { GuestDirectory, PublicPreview } from "./features/spaces/Discover";
 import { Input } from "@/ui/Fields";
 import { StandaloneHeader } from "@/ui/StandaloneHeader";
 import {
@@ -27,6 +27,8 @@ import {
 import { useCollections } from "@/features/collections/useCollections";
 import { clearInviteToken } from "@/features/invites/inviteStorage";
 import { watchReaderDrafts } from "@/features/pdfs/readerSync";
+import { watchOfflineAccess } from "@/features/pdfs/OfflineShelf";
+import { removeDownloads } from "@/features/pdfs/offline";
 import { forgetReaderDrafts } from "@/features/pdfs/readerDrafts";
 import { PdfUploadTray, pdfUploadManager } from "@/features/pdfs";
 import { useActivityUnread } from "@/features/activity/useActivityUnread";
@@ -183,7 +185,10 @@ export default function App() {
   }, [bookDetailCache, cache]);
 
   useEffect(() => {
-    if (status === "authenticated" && profile && !isSigningOut) return watchReaderDrafts(profile.id);
+    if (status !== "authenticated" || !profile || isSigningOut) return;
+    const stopDrafts = watchReaderDrafts(profile.id);
+    const stopDownloads = watchOfflineAccess(profile.id);
+    return () => { stopDrafts(); stopDownloads(); };
   }, [status, profile?.id, sessionGeneration, isSigningOut]);
 
   useEffect(() => onSessionInvalidated(() => {
@@ -346,6 +351,7 @@ export default function App() {
     );
   }
   if ((!profile || status !== "authenticated") && route.spaceId !== PUBLIC_SPACE) {
+    if (/^\/spaces\/?$/.test(location.pathname) && new URLSearchParams(location.search).get("view")==="public") return <GuestDirectory />;
     return (
       <>
         <OfflineBanner />
@@ -520,6 +526,8 @@ function AuthenticatedShelf({
         for (const item of page.data) merged.set(item.id, item);
         cursor = page.response.headers.get("X-Next-Cursor");
       }
+      const activeSpaces = new Set(merged.keys());
+      void removeDownloads(profile.id, book => !activeSpaces.has(book.spaceId)).catch(() => {});
       for (const [id, local] of localSpaces.current) {
         const remote = merged.get(id);
         if (!remote || isRevisionNewer(local.revision, remote.revision)) {
@@ -627,6 +635,7 @@ function AuthenticatedShelf({
   }, []);
 
   function removeSpace(id: string) {
+    void removeDownloads(profile.id, book => book.spaceId === id).catch(() => {});
     localSpaces.current.delete(id);
     unavailableSpaces.current.add(id);
     cache.delete(id);
