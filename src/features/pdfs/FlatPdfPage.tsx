@@ -1,3 +1,4 @@
+import { useGraphics } from "@/features/library/GraphicsPreferences";
 import { finishLabelGesture } from "./labelGesture";
 import { useFlatNavigation } from "./useFlatNavigation";
 import type { FolioPaperMood } from "./FolioBookView";
@@ -12,7 +13,7 @@ import {
   renderStrokesOnCanvas, TOOL_DEFAULTS, type AnnotationTool,
 } from "./annotations";
 import { sampleBookMetrics } from "./folioAnalysis";
-import { computeCappedScale, MAX_CANVAS_PIXELS, renderPageCanvas } from "./pageScale";
+import { computeCappedScale, HIGH_CANVAS_DIM, HIGH_CANVAS_PIXELS, MAX_CANVAS_PIXELS, renderPageCanvas } from "./pageScale";
 
 interface Props extends MarkHandlers {
   doc: PDFDocumentProxy;
@@ -40,6 +41,9 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
   const paper = useRef<HTMLDivElement>(null);
   const ink = useRef<HTMLCanvasElement>(null);
   const gesture = useRef<Gesture | null>(null);
+  const fullQuality = useGraphics().tier === "high";
+  const dim = fullQuality ? HIGH_CANVAS_DIM : undefined;
+  const budget = fullQuality ? HIGH_CANVAS_PIXELS : MAX_CANVAS_PIXELS;
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [failed, setFailed] = useState(false);
   const [raster, setRaster] = useState<HTMLCanvasElement | null>(null);
@@ -88,8 +92,9 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
       const height = Math.max(1, Math.min((size.width - 2 * gutter) / aspect, size.height - 80)) * zoom;
       // Scale the displayed sheet immediately and rasterize once the slider settles.
       sizeSheet(height * aspect, height);
-      const target = height * Math.min(window.devicePixelRatio || 1, 2);
-      const pixels = computeCappedScale(aspect, 1, target);
+      const dpr = window.devicePixelRatio || 1;
+      const target = height * (fullQuality ? dpr : Math.min(dpr, 2));
+      const pixels = computeCappedScale(aspect, 1, target, dim, budget);
       const cached = cache?.get(page);
       if (cached && cache) {
         cache.delete(page);
@@ -104,14 +109,14 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
           return;
         }
       }
-      if (container.firstChild) {
+      if (!fullQuality && container.firstChild) {
         await new Promise<void>(resolve => { timer = window.setTimeout(resolve, 100); });
         if (stopped) return;
       }
       const pdfPage = await doc.getPage(page);
       try {
         if (stopped) return;
-        const render = renderPageCanvas(pdfPage, aspect, target);
+        const render = renderPageCanvas(pdfPage, aspect, target, dim, budget);
         const { canvas } = render;
         canvas.className = "absolute inset-0 h-full w-full";
         task = render.task;
@@ -126,7 +131,7 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
           let total = 0;
           for (const item of cache.values()) total += item.width * item.height;
           for (const [id, item] of cache) {
-            if (id === page || (cache.size <= 3 && total <= MAX_CANVAS_PIXELS)) break;
+            if (id === page || (cache.size <= 3 && total <= budget)) break;
             total -= item.width * item.height;
             cache.delete(id);
             item.width = item.height = 1;
@@ -147,7 +152,7 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
       }
     });
     return () => { stopped = true; window.clearTimeout(timer); task?.cancel(); };
-  }, [doc, cache, page, size.width, size.height, zoom, onError]);
+  }, [fullQuality, dim, budget, doc, cache, page, size.width, size.height, zoom, onError]);
 
   function paintSavedInk() {
     const el = ink.current!;

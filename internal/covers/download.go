@@ -129,7 +129,7 @@ func newCoverDownloader() *http.Client {
 	resolver := &net.Resolver{PreferGo: true, StrictErrors: true}
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	transport := &http.Transport{
-		DialContext:            pinnedDial(resolver.LookupNetIP, dialer.DialContext),
+		DialContext:            PinnedDial(resolver.LookupNetIP, dialer.DialContext),
 		TLSHandshakeTimeout:    5 * time.Second,
 		ResponseHeaderTimeout:  20 * time.Second,
 		IdleConnTimeout:        60 * time.Second,
@@ -200,7 +200,7 @@ var (
 	}
 )
 
-func publicIP(ip netip.Addr) bool {
+func PublicIP(ip netip.Addr) bool {
 	if ip.Zone() != "" || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.Is4In6() || ip.Is6() && !publicV6.Contains(ip) {
 		return false
 	}
@@ -212,7 +212,7 @@ func publicIP(ip netip.Addr) bool {
 	return true
 }
 
-func pinnedDial(
+func PinnedDial(
 	resolve func(context.Context, string, string) ([]netip.Addr, error),
 	dial func(context.Context, string, string) (net.Conn, error),
 ) func(context.Context, string, string) (net.Conn, error) {
@@ -229,7 +229,7 @@ func pinnedDial(
 			return nil, errors.New("provider cover host has no addresses")
 		}
 		for _, ip := range ips {
-			if !publicIP(ip) {
+			if !PublicIP(ip) {
 				return nil, errors.New("non-public provider cover address")
 			}
 		}

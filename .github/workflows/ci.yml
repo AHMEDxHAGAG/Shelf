@@ -49,6 +49,11 @@ jobs:
           go run ./cmd/migrate -dir up
           go run ./cmd/migrate -dir down
           go run ./cmd/migrate -dir up
+          go run ./cmd/migrate -dir down -version 0040_group_study
+          go run ./cmd/migrate -dir down -version 0039_shelf_labels
+          go run ./cmd/migrate -dir down -version 0038_platform_admin_panel
+          go run ./cmd/migrate -dir down -version 0037_public_library
+          go run ./cmd/migrate -dir down -version 0036_book_purge_activity
           go run ./cmd/migrate -dir down -version 0035_community
           go run ./cmd/migrate -dir down -version 0034_single_owner
           go run ./cmd/migrate -dir down -version 0033_private_boards
@@ -85,6 +90,11 @@ jobs:
           go run ./cmd/migrate -dir up -version 0033_private_boards
           go run ./cmd/migrate -dir up -version 0034_single_owner
           go run ./cmd/migrate -dir up -version 0035_community
+          go run ./cmd/migrate -dir up -version 0036_book_purge_activity
+          go run ./cmd/migrate -dir up -version 0037_public_library
+          go run ./cmd/migrate -dir up -version 0038_platform_admin_panel
+          go run ./cmd/migrate -dir up -version 0039_shelf_labels
+          go run ./cmd/migrate -dir up -version 0040_group_study
 
       - name: Create isolated empty databases for Go integration tests
         env:
@@ -99,6 +109,7 @@ jobs:
 
       - name: Run Go tests with race detector
         env:
+          SHELF_LIBRARY_TEST_DATABASE_URL: postgres://postgres:ci_local_password@127.0.0.1:5432/shelf?sslmode=disable
           SHELF_TEST_DATABASE_URL: postgres://postgres:ci_local_password@127.0.0.1:5432/shelf_test_app?sslmode=disable
           SHELF_TEST_COVERS_DATABASE_URL: postgres://postgres:ci_local_password@127.0.0.1:5432/shelf_test_covers?sslmode=disable
           SHELF_TEST_PROVIDERS_DATABASE_URL: postgres://postgres:ci_local_password@127.0.0.1:5432/shelf_test_providers?sslmode=disable
@@ -129,7 +140,7 @@ jobs:
         run: npm run typecheck
 
       - name: Check shared audio, third-person exploration, idle reader and private notes in Chromium
-        run: node --test --test-concurrency=1 tests/room-stream.browser.mjs tests/room-exploration.browser.mjs tests/room-aisles.browser.mjs tests/folio-idle.browser.mjs tests/private-notes.browser.mjs
+        run: node --test --test-concurrency=1 tests/room-stream.browser.mjs tests/room-exploration.browser.mjs tests/room-aisles.browser.mjs tests/folio-idle.browser.mjs tests/private-notes.browser.mjs tests/private-epub.browser.mjs
 
       - name: Check mobile reader header in Chromium
         run: npm run test:reader-mobile

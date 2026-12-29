@@ -3,6 +3,10 @@ import type { PDFPageProxy } from "pdfjs-dist";
 export const MAX_CANVAS_DIM = 2048;
 export const MAX_CANVAS_PIXELS = 4_000_000;
 
+// Keep explicit allocation bounds even on High, including for malformed PDFs.
+export const HIGH_CANVAS_DIM = 4096;
+export const HIGH_CANVAS_PIXELS = 16_000_000;
+
 export function computeCappedScale(
   baseWidth: number,
   baseHeight: number,

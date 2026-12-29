@@ -33,6 +33,15 @@ func TestPublicRoomMembership(t *testing.T) {
 		t.Fatal(directory)
 	}
 	p.expect("GET", "/api/v1/discover/"+s.Community.Slug, "", 200, "")
+	if _, err := p.database.Exec(t.Context(), "UPDATE shelf.platform_settings SET public_spaces_enabled=false"); err != nil {
+		t.Fatal(err)
+	}
+	p.expect("GET", "/api/v1/discover/"+s.Community.Slug, "", 404, "")
+	p.expect("POST", path+"/join", "other", 404, "")
+	p.expect("POST", "/api/v1/spaces", "host", 403, `{"name":"Paused","community":{"public":true,"language":"English","category":"General"}}`)
+	if _, err := p.database.Exec(t.Context(), "UPDATE shelf.platform_settings SET public_spaces_enabled=true"); err != nil {
+		t.Fatal(err)
+	}
 	p.expect("GET", path+"/books", "other", 404, "")
 	p.expect("POST", path+"/join", "other", 200, "")
 	p.expect("POST", path+"/join", "other", 200, "")

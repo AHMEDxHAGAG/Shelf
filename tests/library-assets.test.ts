@@ -7,6 +7,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { buildLibraryCatalogLayout } from "@/features/library/layout";
 import { validateRoomManifest } from "@/features/library/manifest";
 import { bindReach, reachTarget, standYaw } from "@/features/library/readerReach";
+import { LibraryEmoteAnimator } from "@/features/library/emoteAnimator";
 import { LibraryReaderManager } from "@/features/library/readerManager";
 
 const manifest = validateRoomManifest(JSON.parse(readFileSync("public/library/manifest.json", "utf8")));
@@ -228,4 +229,40 @@ it("blends the authored Blender walk cycle on velocity, overrides distant LOD wh
   expect(reader.distant).toBe(true);
 
   manager.dispose();
+});
+
+it("raises the book with both mittens around fixed shoulders and recovers on interruption (#253)", async () => {
+  const { scene: model, animations } = await load("reader");
+  bindReach(model);
+  const mixer = new THREE.AnimationMixer(model);
+  mixer.clipAction(animations[0]!).play();
+  mixer.setTime(0);
+  const root = new THREE.Group();
+  root.add(model);
+  const armsNode = model.getObjectByName("ReaderArms")!;
+  const grip = armsNode.children.find(n => n.userData.name === "Mitten.001")!;
+  const actor = { userId: "reader", root, model, armsNode, grip, headNode: null, state: "browsing" as const, distant: false };
+  const animator = new LibraryEmoteAnimator({});
+  animator.triggerLocal("reader", { id: "1", kind: "bonk", target_user_id: "other" }, actor);
+  const book = grip.getObjectByName("EmoteBonkBook")!;
+  const handOffset = book.position.clone();
+  for (let i = 0; i < 5; i++) {
+    animator.update(0.099, () => actor);
+    armsNode.updateMatrix();
+    for (const x of [-0.101, 0.101]) {
+      const shoulder = new THREE.Vector3(x, 0.951, 0.019);
+      expect(shoulder.clone().applyMatrix4(armsNode.matrix).distanceTo(shoulder)).toBeLessThan(0.0001);
+    }
+  }
+  for (const part of [book, grip, model.getObjectByName("Mitten")!]) {
+    const point = part.getWorldPosition(new THREE.Vector3());
+    expect(point.y).toBeGreaterThan(1.2);
+    expect(point.z).toBeGreaterThan(0);
+  }
+  expect(book.position).toEqual(handOffset);
+  animator.removeReader("other");
+  expect(armsNode.position.length()).toBe(0);
+  expect(armsNode.rotation.x).toBe(0);
+  expect(book.parent).toBeNull();
+  animator.dispose();
 });

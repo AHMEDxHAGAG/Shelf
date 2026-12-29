@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError } from "@/api/client";
+import { api as privateApi, libraryStudyApi, ApiError } from "@/api/client";
 import { computeLiveElapsedSeconds, type StudySession } from "./format";
 
 export interface UseStudyTimerOptions {
@@ -9,6 +9,7 @@ export interface UseStudyTimerOptions {
 }
 
 export function useStudyTimer({ enabled = true, includeHistory = true, spaceId }: UseStudyTimerOptions = {}) {
+  const api = spaceId === "midnight-shelf" ? libraryStudyApi : privateApi;
   const [session, setSession] = useState<StudySession | null>(null);
   const [shareStudyTime, setShareStudyTime] = useState(false);
   const [history, setHistory] = useState<StudySession[]>([]);
@@ -16,6 +17,7 @@ export function useStudyTimer({ enabled = true, includeHistory = true, spaceId }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [sprintOffset, setSprintOffset] = useState(0);
 
   const refresh = useCallback(async () => {
     if (!enabled) return;
@@ -27,7 +29,11 @@ export function useStudyTimer({ enabled = true, includeHistory = true, spaceId }
         includeHistory ? api.GET("/study/sessions", { params: { query: { limit: 100 } } }) : null,
       ]);
       if (activeRes.data) {
-        setSession(activeRes.data.session);
+        const active = activeRes.data.session;
+        setSession(active);
+        if (active?.sprint_id && active.last_resumed_at) {
+          setSprintOffset(Date.parse(active.last_resumed_at) + active.elapsed_seconds * 1000 - Date.now());
+        }
         setShareStudyTime(activeRes.data.share_study_time);
         setNowMs(Date.now());
       }
@@ -39,7 +45,7 @@ export function useStudyTimer({ enabled = true, includeHistory = true, spaceId }
     } finally {
       setLoading(false);
     }
-  }, [enabled, includeHistory]);
+  }, [enabled, includeHistory, api]);
 
   useEffect(() => {
     void refresh();
@@ -54,7 +60,22 @@ export function useStudyTimer({ enabled = true, includeHistory = true, spaceId }
     return () => window.clearInterval(id);
   }, [session]);
 
-  const elapsedSeconds = computeLiveElapsedSeconds(session, nowMs);
+  // Use server elapsed time, including late joins. A clock set incorrectly on
+  // the device must not keep a sprint alive through its break.
+  useEffect(() => {
+    if (!session?.sprint_ends_at || !session.last_resumed_at) return;
+    const duration = Date.parse(session.sprint_ends_at) - Date.parse(session.last_resumed_at);
+    const remaining = Math.max(0, duration - session.elapsed_seconds * 1000);
+    const timeout = window.setTimeout(() => void refresh(), remaining + 50);
+    const sync = () => { if (!document.hidden) void refresh(); };
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      window.clearTimeout(timeout);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [session, refresh]);
+
+  const elapsedSeconds = computeLiveElapsedSeconds(session, nowMs + (session?.sprint_id ? sprintOffset : 0));
 
   const start = useCallback(
     async (label: string, bookId?: string | null) => {

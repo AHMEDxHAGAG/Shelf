@@ -32,7 +32,7 @@ export function captureScene(previous: readonly Item[], scene: readonly Item[]) 
 }
 
 function path({ userId, spaceId, bookId }: Scope) {
-  if (!isCurrentSubject(userId)) throw new Error("Your account changed. Reopen this book.");
+  if (!isCurrentSubject(userId, spaceId)) throw new Error("Your account changed. Reopen this book.");
   return { spaceId, bookId };
 }
 

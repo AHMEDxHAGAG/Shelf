@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { Avatar, Button, EmptyState, ErrorBanner, LoadingState } from "@/ui";
-import { Bell, BookOpen, CheckCircle2, RotateCcw, Sparkles, UserPlus } from "lucide-react";
+import { Bell, BookOpen, CheckCircle2, RotateCcw, Sparkles, Trash2, UserPlus } from "lucide-react";
 import { useActivityUnread, writeSeenId } from "./useActivityUnread";
 
 export { useActivityUnread, writeSeenId };
@@ -27,12 +27,21 @@ function readNumber(payload: Record<string, unknown>, key: string): number | nul
   return typeof val === "number" && Number.isFinite(val) ? val : null;
 }
 
+function readString(payload: Record<string, unknown>, key: string): string | null {
+  const val = payload[key];
+  return typeof val === "string" && val.trim().length > 0 ? val : null;
+}
+
 function eventIcon(kind: ActivityEvent["kind"]) {
   switch (kind) {
     case "book_added":
       return <BookOpen className="h-3.5 w-3.5 text-accent" aria-hidden="true" />;
     case "book_restored":
       return <RotateCcw className="h-3.5 w-3.5 text-accent" aria-hidden="true" />;
+    case "book_trashed":
+      return <Trash2 className="h-3.5 w-3.5 text-muted" aria-hidden="true" />;
+    case "book_purged":
+      return <Trash2 className="h-3.5 w-3.5 text-danger-text" aria-hidden="true" />;
     case "member_joined":
       return <UserPlus className="h-3.5 w-3.5 text-accent" aria-hidden="true" />;
     case "book_started":
@@ -46,9 +55,11 @@ function eventIcon(kind: ActivityEvent["kind"]) {
 
 function eventSummary(item: ActivityEvent, onSelectBook?: (bookId: string) => void) {
   const actor = item.actor_name ?? "A reader";
-  const bookTitle = item.book_title ?? "a book";
+  const payload = item.payload ?? {};
+  const bookTitle = item.book_title ?? readString(payload, "title") ?? "a book";
+  const isDeleted = item.kind === "book_trashed" || item.kind === "book_purged";
   const bookNode =
-    item.book_id && onSelectBook ? (
+    !isDeleted && item.book_id && onSelectBook ? (
       <button
         type="button"
         onClick={() => onSelectBook(item.book_id!)}
@@ -60,10 +71,12 @@ function eventSummary(item: ActivityEvent, onSelectBook?: (bookId: string) => vo
       <span className="font-medium text-ink">{bookTitle}</span>
     );
 
-  const payload = item.payload ?? {};
   const milestone = readNumber(payload, "milestone");
   const done = readNumber(payload, "done");
   const total = readNumber(payload, "total");
+  const editionsCount = readNumber(payload, "editions_count");
+  const pdfsCount = readNumber(payload, "pdfs_count");
+  const affectedReaders = readNumber(payload, "affected_readers");
 
   switch (item.kind) {
     case "book_added":
@@ -78,6 +91,26 @@ function eventSummary(item: ActivityEvent, onSelectBook?: (bookId: string) => vo
           <span className="font-medium text-ink">{actor}</span> restored {bookNode}
         </>
       );
+    case "book_trashed":
+      return (
+        <>
+          <span className="font-medium text-ink">{actor}</span> moved {bookNode} to trash
+        </>
+      );
+    case "book_purged": {
+      const stats: string[] = [];
+      if (editionsCount !== null) stats.push(`${editionsCount} ${editionsCount === 1 ? "edition" : "editions"}`);
+      if (pdfsCount !== null && pdfsCount > 0) stats.push(`${pdfsCount} ${pdfsCount === 1 ? "PDF" : "PDFs"}`);
+      if (affectedReaders !== null && affectedReaders > 0) stats.push(`${affectedReaders} ${affectedReaders === 1 ? "reader" : "readers"}`);
+      return (
+        <>
+          <span className="font-medium text-ink">{actor}</span> permanently deleted {bookNode}
+          {stats.length > 0 ? (
+            <span className="text-muted tabular-nums"> ({stats.join(" · ")})</span>
+          ) : null}
+        </>
+      );
+    }
     case "member_joined":
       return (
         <>
@@ -218,9 +251,12 @@ export function ActivityPanel({ spaceId, onSelectBook, onSeen }: ActivityPanelPr
                 <p className="text-sm leading-snug text-ink/85 wrap-anywhere">
                   {eventSummary(item, onSelectBook)}
                 </p>
-                {item.book_author ? (
-                  <p className="mt-0.5 truncate text-xs text-muted">{item.book_author}</p>
-                ) : null}
+                {(() => {
+                  const author = item.book_author ?? readString(item.payload ?? {}, "author");
+                  return author ? (
+                    <p className="mt-0.5 truncate text-xs text-muted">{author}</p>
+                  ) : null;
+                })()}
               </div>
 
               {relTime ? (

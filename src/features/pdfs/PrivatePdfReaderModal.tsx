@@ -1,3 +1,5 @@
+import { useGraphics } from "@/features/library/GraphicsPreferences";
+import { PUBLIC_SPACE } from "@/router/publicSpace";
 import { PrivateNotesBoard } from "@/features/notes/PrivateNotesBoard";
 import { StudyControls } from "@/features/study/StudyControls";
 import { SelectMenu } from "@/ui/SelectMenu";
@@ -60,7 +62,7 @@ import { InkSize, useInkSizes } from "./InkSize";
 import { usePageMarks } from "./PageMarks";
 import { prepareHighlightPage } from "./textHighlights";
 import { FlatPdfPage } from "./FlatPdfPage";
-import { MAX_CANVAS_DIM, MAX_CANVAS_PIXELS } from "./pageScale";
+import { HIGH_CANVAS_DIM, HIGH_CANVAS_PIXELS, MAX_CANVAS_DIM, MAX_CANVAS_PIXELS } from "./pageScale";
 export { computeCappedScale } from "./pageScale";
 import { sampleBookMetrics } from "./folioAnalysis";
 import { readingSign } from "./readingDirection";
@@ -106,9 +108,25 @@ const DriveOpen = lazy(() => import("./DriveOpen").then(module => ({ default: mo
 const DESK_LIGHTING: FolioLightingPreset = "lamp";
 type SidePanel = "notes" | "none" | "search" | "outline" | "bookmarks";
 
-const APPEARANCE_STORAGE_PREFIX = "shelf.folio.appearance.v2.";
+// View preferences follow the reader across spaces. Binding and direction belong to a book.
+function appearanceKeys(userId: string | null, bookId: string) {
+  return {
+    view: "shelf.folio.view.v1." + JSON.stringify(userId),
+    book: "shelf.folio.appearance.v3." + JSON.stringify([userId, bookId]),
+    legacy: "shelf.folio.appearance.v2." + bookId,
+  };
+}
 
-function loadSavedAppearance(bookId: string): FolioBookAppearance {
+function readAppearance(key: string): Partial<FolioBookAppearance> | undefined {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function loadSavedAppearance(userId: string | null, bookId: string): FolioBookAppearance {
   const fallback: FolioBookAppearance = {
     material: "cloth",
     cloth: pickDefaultCloth(bookId),
@@ -116,35 +134,31 @@ function loadSavedAppearance(bookId: string): FolioBookAppearance {
     tiltDeg: DEFAULT_TILT_DEG,
     readingDirection: "ltr",
   };
-  try {
-    const raw = window.localStorage.getItem(APPEARANCE_STORAGE_PREFIX + bookId);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<FolioBookAppearance>;
-    return {
-      material: parsed.material === "leather" ? "leather" : "cloth",
-      readingDirection: parsed.readingDirection === "rtl" ? "rtl" : "ltr",
-      cloth: typeof parsed.cloth === "string" && /^#[0-9a-fA-F]{6}$/.test(parsed.cloth) ? parsed.cloth : fallback.cloth,
-      paper:
-        parsed.paper === "dark" || parsed.paper === "bright" || parsed.paper === "cream" || parsed.paper === "aged"
-          ? parsed.paper
-          : "wove",
-      tiltDeg:
-        typeof parsed.tiltDeg === "number" && Number.isFinite(parsed.tiltDeg)
-          ? Math.max(0, Math.min(32, parsed.tiltDeg))
-          : DEFAULT_TILT_DEG,
-    };
-  } catch {
-    return fallback;
-  }
+  const keys = appearanceKeys(userId, bookId);
+  const book = readAppearance(keys.book) ?? readAppearance(keys.legacy) ?? fallback;
+  const { paper, tiltDeg } = readAppearance(keys.view) ?? book;
+  return {
+    material: book.material === "leather" ? "leather" : "cloth",
+    readingDirection: book.readingDirection === "rtl" ? "rtl" : "ltr",
+    cloth: typeof book.cloth === "string" && /^#[0-9a-fA-F]{6}$/.test(book.cloth) ? book.cloth : fallback.cloth,
+    paper: FOLIO_PAPER_OPTIONS.find(option => option.id === paper)?.id ?? fallback.paper,
+    tiltDeg: typeof tiltDeg === "number" && Number.isFinite(tiltDeg)
+      ? Math.max(0, Math.min(32, tiltDeg)) : fallback.tiltDeg,
+  };
 }
 
-function saveAppearance(bookId: string, next: FolioBookAppearance): void {
+function saveAppearance(userId: string | null, bookId: string, next: FolioBookAppearance): void {
+  const keys = appearanceKeys(userId, bookId);
+  const { paper, tiltDeg, ...book } = next;
   try {
-    window.localStorage.setItem(APPEARANCE_STORAGE_PREFIX + bookId, JSON.stringify(next));
+    window.localStorage.setItem(keys.view, JSON.stringify({ paper, tiltDeg }));
+    window.localStorage.setItem(keys.book, JSON.stringify(book));
   } catch {
     // Ignore storage quota or privacy-mode errors.
   }
 }
+
+const preferencePill = "min-h-11 flex-auto whitespace-nowrap rounded-full border border-[#aa997d]/55 px-2.5 text-[13px] font-medium text-[#f5efe6] transition-colors hover:border-[#e6d4b2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9ddbc1] aria-pressed:border-transparent aria-pressed:bg-[#80c5a3] aria-pressed:text-[#10271b] lg:min-h-9";
 
 const FOLIO_PAPER_OPTIONS: ReadonlyArray<{ id: FolioPaperMood; label: string }> = [
   { id: "wove", label: "Book wove" },
@@ -262,7 +276,27 @@ export default function PrivatePdfReaderModal({
   });
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [webglRetryTick, setWebglRetryTick] = useState(0);
-  const [appearance, setAppearance] = useState<FolioBookAppearance>(() => loadSavedAppearance(bookId));
+  const [appearance, setAppearance] = useState<FolioBookAppearance>(() => loadSavedAppearance(currentUserId, bookId));
+  const privateEpub = spaceId !== PUBLIC_SPACE && /\.epub$/i.test(pdf.original_filename);
+  const styleKey = `shelf:epub:${currentUserId}:${pdf.id}`;
+  const [epubOptions, setEpubOptions] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(styleKey) ?? "{}");
+      return {
+        margin: saved.margin === 48 ? 48 : 74,
+        size: saved.size === 18 || saved.size === 25 ? Number(saved.size) : 21,
+        sans: saved.sans === true,
+      };
+    } catch { return {margin: 74, size: 21, sans: false}; }
+  });
+  useEffect(() => {
+    if (privateEpub) {
+      try { localStorage.setItem(styleKey, JSON.stringify(epubOptions)); } catch { /* Optional. */ }
+    }
+  }, [privateEpub, styleKey, epubOptions]);
+  const epubStyle = useMemo(() => privateEpub
+    ? {...epubOptions, rtl: appearance.readingDirection === "rtl"} : null,
+  [privateEpub, epubOptions, appearance.readingDirection]);
   const [bookMenuOpen, setBookMenuOpen] = useState(false);
   const [hintVisible, setHintVisible] = useState(true);
   const moreTrigger = useRef<HTMLButtonElement>(null);
@@ -344,6 +378,7 @@ export default function PrivatePdfReaderModal({
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const docRef = useRef<PDFDocumentProxy | null>(null);
+  const fullQuality = useGraphics().tier === "high";
   const mount3DRef = useRef<HTMLDivElement | null>(null);
   const folioViewRef = useRef<FolioBookView | null>(null);
   const pageRef = useRef(page);
@@ -608,7 +643,7 @@ export default function PrivatePdfReaderModal({
   // Drive bytes have already been checked against the saved digest. PDF.js
   // takes ownership of the buffer, so export reads it back from the worker.
   useEffect(() => {
-    if (pdf.drive && !driveBytes) return;
+    if ((pdf.drive || epubStyle) && !driveBytes) return;
     const controller = new AbortController();
     let active = true;
     let loadingTask: ReturnType<typeof pdfjsLib.getDocument> | null = null;
@@ -648,8 +683,44 @@ export default function PrivatePdfReaderModal({
       setPendingBackwardSync(null);
       setClosePrompt(false);
       setLoading(false);
-      setError(cause.message || "Your access to this private PDF ended or the stream was interrupted.");
+      setError(cause.message || (spaceId === PUBLIC_SPACE ? "The public edition stream was interrupted." : "Your access to this private PDF ended or the stream was interrupted."));
     };
+
+    if (epubStyle && driveBytes) {
+      void import("./privateEpub").then(m =>
+        m.openPrivateEpub(driveBytes, epubStyle, controller.signal)
+      ).then(({doc, destroy}) => {
+        if (!active) { destroy(); return; }
+        docRef.current = doc;
+        setNumPages(doc.numPages);
+        setSceneReady(n => n + 1);
+        setLoading(false);
+      }).catch(() => {
+        if (active) handleFatalAccessFailure(new Error("Couldn’t open this EPUB. Check its format and try again."));
+      });
+      return () => {
+        active = false;
+        controller.abort();
+        void docRef.current?.cleanup();
+        docRef.current = null;
+        flatPages.current.clear();
+        textCacheRef.current.clear();
+        searchControllerRef.current?.abort();
+        outlineControllerRef.current?.abort();
+      };
+    }
+
+    if(spaceId === PUBLIC_SPACE){
+      let close: (()=>void)|undefined;
+      void import("../publicLibrary/stream").then(m=>m.openPublicDocument(bookId,controller.signal)).then(({doc,destroy})=>{
+        if(!active){destroy();return}
+        close=destroy;
+        docRef.current=doc;
+        setNumPages(doc.numPages);
+        setLoading(false);
+      }).catch(error=>{if(active)handleFatalAccessFailure(error)});
+      return ()=>{active=false;controller.abort();close?.();docRef.current=null;purgeVisualResources()};
+    }
 
     const scheduler = createBoundedRangeScheduler({
       byteSize: pdf.byte_size,
@@ -690,7 +761,7 @@ export default function PrivatePdfReaderModal({
       .catch((cause: unknown) => {
         if (!active || controller.signal.aborted) return;
         handleFatalAccessFailure(
-          cause instanceof Error ? cause : new Error("Could not open this private PDF."),
+          cause instanceof Error ? cause : new Error(spaceId === PUBLIC_SPACE ? "Could not open this public edition." : "Could not open this private PDF."),
         );
       });
 
@@ -704,7 +775,7 @@ export default function PrivatePdfReaderModal({
       if (loadingTask) void loadingTask.destroy().catch(() => {});
       purgeVisualResources();
     };
-  }, [spaceId, bookId, editionId, pdf.id, pdf.byte_size, pdf.max_chunk_bytes, purgeVisualResources, pdf.drive, driveBytes]);
+  }, [spaceId, bookId, editionId, pdf.id, pdf.byte_size, pdf.max_chunk_bytes, purgeVisualResources, pdf.drive, driveBytes, epubStyle]);
 
   // Replay logical progress only in the open book, with the current chapter
   // rules and an unchanged server starting point. Never replay a confirmation.
@@ -967,8 +1038,9 @@ export default function PrivatePdfReaderModal({
       lighting: DESK_LIGHTING,
       appearance: appearanceRef.current,
       zoom: zoomRef.current,
-      maxCanvasDim: MAX_CANVAS_DIM,
-      maxCanvasPixels: MAX_CANVAS_PIXELS,
+      fullQuality,
+      maxCanvasDim: fullQuality ? HIGH_CANVAS_DIM : MAX_CANVAS_DIM,
+      maxCanvasPixels: fullQuality ? HIGH_CANVAS_PIXELS : MAX_CANVAS_PIXELS,
       onPageChange: (nextPage) => {
         folioSyncedPageRef.current = zoomRef.current > 1.01 ? null : nextPage;
         hasNavigatedRef.current = true;
@@ -998,7 +1070,7 @@ export default function PrivatePdfReaderModal({
       folioViewRef.current = null;
       view.dispose();
     };
-  }, [flat, inkHandlers, marks.handlers, deskSurface, entranceRevealed, error, webglUnavailable, webglRetryTick, bookId, bookTitle]);
+  }, [fullQuality, flat, inkHandlers, marks.handlers, deskSurface, entranceRevealed, error, webglUnavailable, webglRetryTick, bookId, bookTitle]);
 
   // Attach Shelf's authenticated Range PDFDocumentProxy once loaded, sampling median aspect across interior pages.
   useEffect(() => {
@@ -1027,8 +1099,11 @@ export default function PrivatePdfReaderModal({
   // Sync appearance, bookmarks, zoom, page jumps, and personal annotations into Folio 3D view.
   useEffect(() => {
     folioViewRef.current?.setAppearance(appearance);
-    saveAppearance(bookId, appearance);
-  }, [appearance, bookId, sceneReady]);
+  }, [appearance, sceneReady]);
+
+  useEffect(() => {
+    saveAppearance(currentUserId, bookId, appearance);
+  }, [appearance, bookId, currentUserId]);
 
   useEffect(() => {
     folioViewRef.current?.setBookmarks(annotations.bookmarks);
@@ -1373,7 +1448,6 @@ export default function PrivatePdfReaderModal({
     popoverChipActive: "bg-amber-200/20 font-medium text-amber-100 ring-1 ring-amber-200/40",
     swatchRingOffset: "ring-white ring-offset-2 ring-offset-[#251f15]",
     swatchRingIdle: "ring-1 ring-white/25 hover:scale-110",
-    slider: "accent-amber-200",
     hint: "border border-[rgba(245,228,192,0.15)] bg-[#211b12]/68 text-[#f2e9dc]/82 backdrop-blur-md",
     loadingOverlay: "bg-[#241e14]/82 text-[#eee4d2]/82",
     sidePanel: "border-[rgba(245,228,192,0.15)] bg-[#231d14]/92 text-[#f5efe6] backdrop-blur-xl",
@@ -1396,14 +1470,14 @@ export default function PrivatePdfReaderModal({
       tabIndex={-1}
       role="dialog"
       aria-modal="true"
-      aria-label={`Private PDF reader: ${bookTitle}`}
+      aria-label={`${spaceId === PUBLIC_SPACE ? "Public library reader" : privateEpub ? "Private EPUB reader" : "Private PDF reader"}: ${bookTitle}`}
       onKeyDown={handleDialogKeyDown}
       data-library-folio={deskSurface ? "" : undefined}
       className={`fixed inset-0 z-[var(--z-reader)] flex h-dvh w-screen flex-col overflow-hidden transition-[opacity,background-color] duration-300 ease-out motion-reduce:transition-none ${
         entranceRevealed ? "opacity-100" : "opacity-0 pointer-events-none"
       } ${chrome.shell}`}
     >
-      <header className={`relative flex min-h-12 shrink-0 flex-nowrap items-center justify-between gap-2 border-b px-2 py-1.5 sm:px-4 max-lg:[&_button]:min-h-10 max-lg:[&_button]:min-w-10 ${chrome.bar}`}>
+      <header className={`relative z-30 flex min-h-12 shrink-0 flex-nowrap items-center justify-between gap-2 border-b px-2 py-1.5 sm:px-4 max-lg:[&_button]:min-h-10 max-lg:[&_button]:min-w-10 ${chrome.bar}`}>
         <div className="min-w-0 flex-1">
           <ShelfPicker bookId={bookId} onPick={requestClose} disabled={closingFlush}>
             <span className="block min-w-0">
@@ -1412,7 +1486,7 @@ export default function PrivatePdfReaderModal({
               </span>
               <span className={`block truncate text-[11px] ${chrome.muted}`} title={pdf.original_filename}>
                 {desk ? "Switch book" : pdf.original_filename}
-                <span className="hidden sm:inline"> · {activeChapter?.title ?? "Private to this space"}</span>
+                <span className="hidden sm:inline"> · {activeChapter?.title ?? (spaceId==="midnight-shelf"?"Public library":"Private to this space")}</span>
               </span>
             </span>
           </ShelfPicker>
@@ -1432,8 +1506,8 @@ export default function PrivatePdfReaderModal({
             <Search className="h-4 w-4" aria-hidden="true" />
           </button>
           <button type="button" onClick={toggleView}
-            aria-label={flat ? "Switch to 3D book" : "Switch to 2D PDF"}
-            title={flat ? "Switch to 3D book" : "Switch to lightweight 2D PDF"}
+            aria-label={flat ? "Switch to 3D book" : privateEpub ? "Switch to 2D EPUB" : "Switch to 2D PDF"}
+            title={flat ? "Switch to 3D book" : privateEpub ? "Switch to 2D EPUB" : "Switch to lightweight 2D PDF"}
             className={`min-w-10 rounded-lg border px-2 py-1 text-xs font-semibold ${chrome.btnIdle}`}>
             {flat ? "3D" : "2D"}
           </button>
@@ -1472,9 +1546,9 @@ export default function PrivatePdfReaderModal({
           <button
             type="button"
             onClick={() => togglePanel("outline")}
-            aria-label="PDF outline"
+            aria-label={privateEpub ? "EPUB outline" : "PDF outline"}
             aria-pressed={panel === "outline"}
-            title="PDF outline"
+            title={privateEpub ? "EPUB outline" : "PDF outline"}
             className={`rounded-lg p-1.5 text-xs transition ${
               panel === "outline" ? chrome.btnActive : chrome.btnIdle
             }`}
@@ -1494,7 +1568,7 @@ export default function PrivatePdfReaderModal({
             Bookmarks ({annotations.bookmarks.length})
           </button>
 
-          <button
+          {spaceId!=="midnight-shelf" && !privateEpub && <button
             type="button"
             onClick={() => void handleExportAnnotatedPdf()}
             disabled={Boolean(exportStatus) || loading || Boolean(error)}
@@ -1504,7 +1578,7 @@ export default function PrivatePdfReaderModal({
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="hidden xl:inline">{exportStatus ? "Exporting…" : "Export"}</span>
-          </button>
+          </button>}
 
           <span className={`mx-0.5 h-4 w-px ${chrome.divider}`} aria-hidden="true" />
 
@@ -1531,6 +1605,8 @@ export default function PrivatePdfReaderModal({
             type="button"
             onClick={() => { setMoreOpen(false); setBookMenuOpen((open) => !open); }}
             aria-label="Book settings"
+            aria-haspopup="dialog"
+            aria-controls={bookMenuOpen ? "folio-preferences" : undefined}
             ref={bookMenuTriggerRef}
             aria-expanded={bookMenuOpen}
             title={flat ? "Paper and reading direction" : "Book binding, paper & view angle"}
@@ -1545,13 +1621,88 @@ export default function PrivatePdfReaderModal({
           {bookMenuOpen ? (
                 <div
                   role="dialog"
+                  id="folio-preferences"
                   ref={bookMenuRef}
                   tabIndex={-1}
                   aria-modal="true"
                   aria-label="Book preferences"
-                  className={`absolute right-0 top-full z-40 mt-2 max-h-[65dvh] w-64 space-y-3 overflow-y-auto max-lg:fixed max-lg:inset-x-3 max-lg:top-16 max-lg:w-auto rounded-xl border p-3 text-xs backdrop-blur-md ${chrome.popover}`}
+                  className="absolute right-3 top-full z-40 mt-2 max-h-[calc(100dvh-6rem)] w-[23rem] space-y-4 overflow-y-auto overscroll-contain rounded-2xl border border-[#ab9575]/40 bg-[#211a14] p-4 text-xs text-[#f5efe6] shadow-2xl max-lg:fixed max-lg:inset-x-3 max-lg:top-16 max-lg:mx-auto max-lg:w-auto max-lg:max-w-[23rem]"
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  {privateEpub && (
+                    <fieldset className="space-y-2">
+                      <legend className="text-sm text-[#dccdb6]">EPUB text</legend>
+                      <div className="flex gap-2">
+                        {[18, 21, 25].map((size, index) => <button
+                          type="button" key={size} className={preferencePill}
+                          aria-pressed={epubOptions.size === size}
+                          onClick={() => setEpubOptions(prev => ({ ...prev, size }))}
+                        >{["Small", "Regular", "Large"][index]}</button>)}
+                      </div>
+                      <div className="flex gap-2">
+                        <button type="button" className={preferencePill}
+                          aria-pressed={epubOptions.sans}
+                          onClick={() => setEpubOptions(prev => ({ ...prev, sans: !prev.sans }))}
+                        >Sans serif</button>
+                        <button type="button" className={preferencePill}
+                          aria-pressed={epubOptions.margin === 48}
+                          onClick={() => setEpubOptions(prev => ({ ...prev, margin: prev.margin === 48 ? 74 : 48 }))}
+                        >Narrow margins</button>
+                      </div>
+                      <p className="text-[#dccdb6]">Ink stays on the same page. Text can shift underneath it.</p>
+                    </fieldset>
+                  )}
+                  {!flat && (
+                    <fieldset className="min-w-0">
+                      <legend className="mb-2 w-full text-sm text-[#dccdb6]">
+                        Angle
+                        <span aria-hidden="true" className="float-right tabular-nums">{Math.round(appearance.tiltDeg)}&deg;</span>
+                      </legend>
+                      <div className="flex flex-wrap gap-2">
+                        {FOLIO_VIEW_ANGLES.map(({ label, tiltDeg }) => (
+                          <button
+                            key={label}
+                            type="button"
+                            className={preferencePill}
+                            onClick={() => setAppearance(prev => ({ ...prev, tiltDeg }))}
+                            aria-pressed={appearance.tiltDeg === tiltDeg}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={32}
+                        step={1}
+                        aria-label="3D book viewing angle"
+                        aria-valuetext={Math.round(appearance.tiltDeg) + " degrees"}
+                        value={Math.round(appearance.tiltDeg)}
+                        onChange={event => {
+                          const tiltDeg = event.currentTarget.valueAsNumber;
+                          setAppearance(prev => ({ ...prev, tiltDeg }));
+                        }}
+                        className="mt-2 block h-6 w-full cursor-pointer accent-[#80c5a3]"
+                      />
+                    </fieldset>
+                  )}
+                  <fieldset className="min-w-0">
+                    <legend className="mb-2 text-sm text-[#dccdb6]">Paper</legend>
+                    <div className="flex flex-wrap gap-2">
+                      {FOLIO_PAPER_OPTIONS.map(({ id, label }) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={`${preferencePill} basis-1/4 max-[360px]:px-1 max-[360px]:text-xs`}
+                          onClick={() => setAppearance(prev => ({ ...prev, paper: id }))}
+                          aria-pressed={appearance.paper === id}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </fieldset>
+                  <div className="flex items-center justify-between gap-2 border-t border-white/15 pt-3">
                     <span>Reading direction</span>
                     <SelectMenu size="sm" align="right" aria-label="Reading direction"
                       value={appearance.readingDirection}
@@ -1560,110 +1711,48 @@ export default function PrivatePdfReaderModal({
                         ...prev, readingDirection: value === "rtl" ? "rtl" : "ltr",
                       }))} />
                   </div>
-                  {!flat && <>
-                  <div className="space-y-1.5">
-                    <div className={`flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.12em] ${chrome.popoverLabel}`}>
-                      <span>View angle</span>
-                      <span className="tabular-nums opacity-85">
-                        {Math.round(appearance.tiltDeg)}&deg;
-                      </span>
+                  {!flat && (
+                    <div className="space-y-1.5">
+                      <div className={`text-[10px] font-semibold uppercase tracking-[0.12em] ${chrome.popoverLabel}`}>
+                        Binding
+                      </div>
+                      <div className="flex gap-1">
+                        {(["cloth", "leather"] as FolioBindingMaterial[]).map((mat) => (
+                          <button
+                            key={mat}
+                            type="button"
+                            onClick={() => setAppearance((prev) => ({ ...prev, material: mat }))}
+                            aria-pressed={appearance.material === mat}
+                            className={`flex-1 rounded-md px-2 py-1 capitalize transition ${
+                              appearance.material === mat
+                                ? chrome.popoverChipActive
+                                : chrome.popoverChipIdle
+                            }`}
+                          >
+                            {mat}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="grid grid-cols-4 justify-items-center gap-2 pt-1 lg:flex lg:flex-wrap">
+                        {FOLIO_CLOTH_SWATCHES.map((swatch) => (
+                          <button
+                            key={swatch.hex}
+                            type="button"
+                            title={swatch.label}
+                            aria-label={`Binding color ${swatch.label}`}
+                            aria-pressed={appearance.cloth.toLowerCase() === swatch.hex.toLowerCase()}
+                            onClick={() => setAppearance((prev) => ({ ...prev, cloth: swatch.hex }))}
+                            style={{ backgroundColor: swatch.hex }}
+                            className={`h-5 w-5 rounded-full transition ${
+                              appearance.cloth.toLowerCase() === swatch.hex.toLowerCase()
+                                ? `ring-2 ${chrome.swatchRingOffset}`
+                                : chrome.swatchRingIdle
+                            }`}
+                          />
+                        ))}
+                      </div>
                     </div>
-                    <div className="flex gap-1">
-                      {FOLIO_VIEW_ANGLES.map((opt) => (
-                        <button
-                          key={opt.label}
-                          type="button"
-                          onClick={() => setAppearance((prev) => ({ ...prev, tiltDeg: opt.tiltDeg }))}
-                          aria-pressed={Math.abs(appearance.tiltDeg - opt.tiltDeg) <= 2}
-                          className={`flex-1 rounded-md px-2 py-1 transition ${
-                            Math.abs(appearance.tiltDeg - opt.tiltDeg) <= 2
-                              ? chrome.popoverChipActive
-                              : chrome.popoverChipIdle
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={32}
-                      step={1}
-                      aria-label="3D book viewing angle"
-                      value={Math.round(appearance.tiltDeg)}
-                      onChange={(e) =>
-                        setAppearance((prev) => ({
-                          ...prev,
-                          tiltDeg: Number(e.target.value),
-                        }))
-                      }
-                      className={`w-full ${chrome.slider}`}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <div className={`text-[10px] font-semibold uppercase tracking-[0.12em] ${chrome.popoverLabel}`}>
-                      Binding
-                    </div>
-                    <div className="flex gap-1">
-                      {(["cloth", "leather"] as FolioBindingMaterial[]).map((mat) => (
-                        <button
-                          key={mat}
-                          type="button"
-                          onClick={() => setAppearance((prev) => ({ ...prev, material: mat }))}
-                          aria-pressed={appearance.material === mat}
-                          className={`flex-1 rounded-md px-2 py-1 capitalize transition ${
-                            appearance.material === mat
-                              ? chrome.popoverChipActive
-                              : chrome.popoverChipIdle
-                          }`}
-                        >
-                          {mat}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {FOLIO_CLOTH_SWATCHES.map((swatch) => (
-                        <button
-                          key={swatch.hex}
-                          type="button"
-                          title={swatch.label}
-                          aria-label={`Binding color ${swatch.label}`}
-                          aria-pressed={appearance.cloth.toLowerCase() === swatch.hex.toLowerCase()}
-                          onClick={() => setAppearance((prev) => ({ ...prev, cloth: swatch.hex }))}
-                          style={{ backgroundColor: swatch.hex }}
-                          className={`h-5 w-5 rounded-full transition ${
-                            appearance.cloth.toLowerCase() === swatch.hex.toLowerCase()
-                              ? `ring-2 ${chrome.swatchRingOffset}`
-                              : chrome.swatchRingIdle
-                          }`}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                  </>}
-                  <div className="space-y-1.5">
-                    <div className={`text-[10px] font-semibold uppercase tracking-[0.12em] ${chrome.popoverLabel}`}>
-                      Paper feel
-                    </div>
-                    <div className="grid grid-cols-2 gap-1">
-                      {FOLIO_PAPER_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => setAppearance((prev) => ({ ...prev, paper: opt.id }))}
-                          aria-pressed={appearance.paper === opt.id}
-                          className={`rounded-md px-2 py-1 text-left transition ${
-                            appearance.paper === opt.id
-                              ? chrome.popoverChipActive
-                              : chrome.popoverChipIdle
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                  )}
                 </div>
           ) : null}
           <ReaderAudio />
@@ -1866,11 +1955,11 @@ export default function PrivatePdfReaderModal({
 
           {loading && !error && !webglUnavailable ? (
             <div className={`absolute inset-0 flex items-center justify-center text-sm ${chrome.loadingOverlay}`}>
-              {pdf.drive && !driveBytes ? (
-                <Suspense fallback="Preparing Google Drive…">
+              {(pdf.drive || privateEpub) && !driveBytes ? (
+                <Suspense fallback="Preparing book…">
                   <DriveOpen key={pdf.id} spaceId={spaceId} bookId={bookId} pdf={pdf} ready={setDriveBytes} />
                 </Suspense>
-              ) : pdf.drive ? "Rendering PDF…" : "Streaming private PDF…"}
+              ) : spaceId === PUBLIC_SPACE ? "Opening public edition…" : privateEpub ? "Typesetting EPUB…" : pdf.drive ? "Rendering PDF…" : "Streaming private PDF…"}
             </div>
           ) : null}
 
@@ -1900,7 +1989,7 @@ export default function PrivatePdfReaderModal({
               panel === "search"
                 ? "In-book search"
                 : panel === "outline"
-                  ? "PDF outline"
+                  ? privateEpub ? "EPUB outline" : "PDF outline"
                   : "Personal bookmarks"
             }
             className={`flex w-80 max-w-full flex-col border-l max-sm:absolute max-sm:inset-y-0 max-sm:right-0 max-sm:z-30 p-3 text-xs ${chrome.sidePanel}`}
@@ -1913,7 +2002,7 @@ export default function PrivatePdfReaderModal({
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search text in PDF…"
-                    aria-label="Search text in PDF"
+                    aria-label={privateEpub ? "Search text in EPUB" : "Search text in PDF"}
                     className={`min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 text-xs ${chrome.input}`}
                   />
                   {searching ? (
@@ -1999,7 +2088,7 @@ export default function PrivatePdfReaderModal({
                 ) : null}
 
                 {outlineLoading ? (
-                  <div className={chrome.muted}>Reading PDF outline…</div>
+                  <div className={chrome.muted}>Reading outline…</div>
                 ) : importDrafts ? (
                   <div className="flex flex-1 flex-col gap-2 overflow-hidden">
                     <div className={`rounded-lg border p-2 text-[11px] ${chrome.bannerWarn}`}>

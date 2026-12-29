@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { EMOTE_BY_KIND, EMOTE_DURATION_MS, EmoteDeduplicator, type EmoteEvent, type EmoteKind } from "./emotes";
+import { pitchReaderArms } from "./readerReach";
 import type { PresenceEntry } from "./useRoomPresence";
 
 export interface EmoteRig {
@@ -22,6 +23,7 @@ interface StarParticle {
 }
 
 interface ActiveEmoteState {
+  rig: EmoteRig;
   id: string;
   kind: EmoteKind;
   userId: string;
@@ -305,8 +307,8 @@ export class LibraryEmoteAnimator {
     let bonkProp: THREE.Group | undefined;
     if (emote.kind === "bonk" && !this.reducedMotion) {
       bonkProp = createPlayfulBookProp();
-      bonkProp.position.set(0.06, 0.04, 0.08);
-      bonkProp.rotation.set(0.2, 0.35, -0.2);
+      bonkProp.position.set(0.055, -0.10, 0.045);
+      bonkProp.rotation.set(-0.3, 0.15, -0.2);
       if (rig.grip) rig.grip.add(bonkProp);
       else rig.model.add(bonkProp);
     }
@@ -314,6 +316,7 @@ export class LibraryEmoteAnimator {
     const badge = this.createBadge(emote);
 
     this.active.set(userId, {
+      rig,
       id: emote.id,
       kind: emote.kind,
       userId,
@@ -441,7 +444,7 @@ export class LibraryEmoteAnimator {
       disposeObjectTree(existing.bonkProp);
     }
     existing.badge?.remove();
-    this.resetRigTransforms(rig);
+    this.resetRigTransforms(rig ?? existing.rig);
     this.active.delete(userId);
   }
 
@@ -515,22 +518,21 @@ export class LibraryEmoteAnimator {
           let armPitch = 0;
           let torsoLean = 0;
           if (u < 0.32) {
-            armPitch = -1.75 * windup;
+            armPitch = -2.15 * THREE.MathUtils.smoothstep(windup, 0, 1);
             torsoLean = -0.12 * windup;
           } else if (u < 0.56) {
             const s = swing * swing;
-            armPitch = THREE.MathUtils.lerp(-1.75, -0.42, s);
-            torsoLean = THREE.MathUtils.lerp(-0.12, 0.26, s);
+            armPitch = THREE.MathUtils.lerp(-2.15, -1.3, s);
+            torsoLean = THREE.MathUtils.lerp(-0.12, 0.1, s);
           } else {
             const r = THREE.MathUtils.smoothstep(recover, 0, 1);
-            armPitch = THREE.MathUtils.lerp(-0.42, 0, r);
-            torsoLean = THREE.MathUtils.lerp(0.26, 0, r);
+            armPitch = THREE.MathUtils.lerp(-1.3, 0, r);
+            torsoLean = THREE.MathUtils.lerp(0.1, 0, r);
           }
 
           rig.model.rotation.x = torsoLean;
-          if (rig.armsNode) rig.armsNode.rotation.x = armPitch;
+          if (rig.armsNode) pitchReaderArms(rig.armsNode, armPitch);
           if (state.bonkProp) {
-            state.bonkProp.rotation.x = armPitch * 0.55 + 0.35;
             state.bonkProp.scale.setScalar(0.85 + 0.25 * Math.sin(u * Math.PI));
           }
 

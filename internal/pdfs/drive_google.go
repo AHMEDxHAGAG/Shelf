@@ -198,19 +198,19 @@ func (d *driveService) start(ctx context.Context, s *driveSpace, attempt uuid.UU
 }
 
 func (d *driveService) uploadSession(ctx context.Context, s *driveSpace, token, id string, in UploadInput) (SignedRequest, error) {
-	body, _ := json.Marshal(map[string]any{"id": id, "name": in.OriginalFilename, "parents": []string{s.Folder}, "mimeType": "application/pdf"})
+	body, _ := json.Marshal(map[string]any{"id": id, "name": in.OriginalFilename, "parents": []string{s.Folder}, "mimeType": fileType(in.OriginalFilename)})
 	req, _ := http.NewRequestWithContext(ctx, "POST", googleUpload, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json; charset=UTF-8")
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Origin", d.origin)
-	req.Header.Set("X-Upload-Content-Type", "application/pdf")
+	req.Header.Set("X-Upload-Content-Type", fileType(in.OriginalFilename))
 	req.Header.Set("X-Upload-Content-Length", strconv.FormatInt(in.ByteSize, 10))
 	raw, err := d.send(req, nil)
 	u, parseErr := url.Parse(raw)
 	if err != nil || parseErr != nil || u.Scheme != "https" || u.Host != "www.googleapis.com" || u.User != nil || u.Path != "/upload/drive/v3/files" || u.Query().Get("upload_id") == "" {
 		return SignedRequest{}, driveOffline
 	}
-	return SignedRequest{URL: raw, RequiredHeaders: http.Header{"Content-Type": {"application/pdf"}}, ExpiresAt: time.Now().UTC().Add(UploadLifetime)}, nil
+	return SignedRequest{URL: raw, RequiredHeaders: http.Header{"Content-Type": {fileType(in.OriginalFilename)}}, ExpiresAt: time.Now().UTC().Add(UploadLifetime)}, nil
 }
 
 func (d *driveService) verify(ctx context.Context, s *driveSpace, id string, in UploadInput) (string, error) {
@@ -218,17 +218,28 @@ func (d *driveService) verify(ctx context.Context, s *driveSpace, id string, in 
 	if err != nil {
 		return "", err
 	}
-	if err := d.checkFile(ctx, s, token, id, in.ByteSize, in.SHA256); err != nil {
+	if err := d.checkFile(ctx, s, token, id, in.ByteSize, in.SHA256, in.OriginalFilename); err != nil {
 		return "", err
 	}
 	req, _ := http.NewRequestWithContext(ctx, "GET", googleFiles+id+"?alt=media", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Range", "bytes=0-4")
+	if fileType(in.OriginalFilename) != epubMIME {
+		req.Header.Set("Range", "bytes=0-4")
+	}
 	res, err := d.client.Do(req)
 	if err != nil {
 		return "", driveOffline
 	}
 	defer res.Body.Close()
+	if fileType(in.OriginalFilename) == epubMIME {
+		if res.StatusCode != http.StatusOK {
+			return "", driveOffline
+		}
+		if err := validateEPUB(res.Body, in); err != nil {
+			return "", err
+		}
+		return "drive:" + id, nil
+	}
 	if res.StatusCode != 206 {
 		return "", driveOffline
 	}
@@ -239,7 +250,7 @@ func (d *driveService) verify(ctx context.Context, s *driveSpace, id string, in 
 	return "drive:" + id, nil
 }
 
-func (d *driveService) checkFile(ctx context.Context, s *driveSpace, token, id string, size int64, sha string) error {
+func (d *driveService) checkFile(ctx context.Context, s *driveSpace, token, id string, size int64, sha, name string) error {
 	var f struct {
 		ID, Size, SHA256Checksum, MimeType string
 		Trashed, OwnedByMe                 bool
@@ -249,7 +260,7 @@ func (d *driveService) checkFile(ctx context.Context, s *driveSpace, token, id s
 	if err != nil {
 		return driveOffline
 	}
-	if f.ID != id || !f.OwnedByMe || f.Trashed || len(f.Parents) != 1 || f.Parents[0] != s.Folder || f.MimeType != "application/pdf" || f.Size != fmt.Sprint(size) || f.SHA256Checksum != sha {
+	if f.ID != id || !f.OwnedByMe || f.Trashed || len(f.Parents) != 1 || f.Parents[0] != s.Folder || f.MimeType != fileType(name) || f.Size != fmt.Sprint(size) || f.SHA256Checksum != sha {
 		return ErrInvalidObject
 	}
 	return nil
@@ -296,7 +307,7 @@ func (d *driveService) readRange(ctx context.Context, spaceID uuid.UUID, pdf sto
 	}
 	// Validate the owner, folder, size, MIME type and digest before serving
 	// bytes, including on retry. The browser also verifies the assembled PDF.
-	if err := d.checkFile(ctx, s, token, id, pdf.ByteSize, pdf.SHA256); err != nil {
+	if err := d.checkFile(ctx, s, token, id, pdf.ByteSize, pdf.SHA256, pdf.OriginalFilename); err != nil {
 		if errors.Is(err, ErrInvalidObject) {
 			return nil, 0, driveChanged
 		}

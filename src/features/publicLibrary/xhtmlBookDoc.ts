@@ -1,5 +1,7 @@
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
-import type { PublicEdition } from "./publicCatalog";
+import type { PublicEdition } from "./schema";
+
+type TypesetEdition = Pick<PublicEdition, "subject" | "title" | "author" | "publisher" | "license" | "chapters" | "pages">;
 
 // Classic octavo book proportions (aspect = 0.68) matching Folio's hardcover geometry.
 export const VIRTUAL_PAGE_WIDTH = 612;
@@ -17,6 +19,13 @@ const FONT_SERIF = 'Georgia, "Newsreader", "Times New Roman", serif';
 const FONT_SANS =
   '"Plus Jakarta Sans", Inter, -apple-system, BlinkMacSystemFont, sans-serif';
 
+export interface EpubStyle {
+  size: number;
+  margin: number;
+  sans: boolean;
+  rtl: boolean;
+}
+
 interface TypesetLine {
   text: string;
   y: number;
@@ -27,6 +36,9 @@ interface TypesetLine {
 interface TypesetPage {
   kind: "frontispiece" | "body";
   lines: TypesetLine[];
+  passage?: string;
+  heading?: string;
+  size?: number;
 }
 
 function measureTextWidth(
@@ -143,7 +155,7 @@ function paginateChapterText(
 
 function paintFrontispiece(
   ctx: CanvasRenderingContext2D,
-  edition: PublicEdition,
+  edition: TypesetEdition,
   chapterLabel: string,
   coverImage: HTMLImageElement | null,
 ) {
@@ -162,7 +174,7 @@ function paintFrontispiece(
   ctx.font = `700 13px ${FONT_SANS}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(edition.displaySubject.toUpperCase(), cx, 106);
+  ctx.fillText(edition.subject.toUpperCase(), cx, 106);
 
   // Book title.
   ctx.fillStyle = "#1b1511";
@@ -231,7 +243,9 @@ function paintFrontispiece(
   // Attribution footer.
   ctx.fillStyle = "#68594b";
   ctx.font = `500 12px ${FONT_SANS}`;
-  ctx.fillText(`${edition.publisher}`, cx, VIRTUAL_PAGE_HEIGHT - 122);
+  if (edition.publisher) {
+    ctx.fillText(edition.publisher, cx, VIRTUAL_PAGE_HEIGHT - 122);
+  }
   ctx.font = `400 11px ${FONT_SANS}`;
   const licenseLines = wrapParagraph(
     ctx,
@@ -245,12 +259,54 @@ function paintFrontispiece(
   });
 }
 
+// Reflow a single anchored passage lazily. A dense passage may need slightly
+// smaller lettering to fit, without moving following pages or private marks.
+function layoutPassage(page: TypesetPage, style: EpubStyle) {
+  if (page.passage === undefined || page.size) return;
+  const ctx = document.createElement("canvas").getContext("2d");
+  const width = VIRTUAL_PAGE_WIDTH - 2 * style.margin;
+  for (let size = style.size; size >= 10; size--) {
+    const lines: TypesetLine[] = [];
+    let y = MARGIN_TOP;
+    if (page.heading) {
+      lines.push({ text: page.heading, kind: "heading", y, indent: 0 });
+      y += 48;
+    }
+    if (ctx) ctx.font = `400 ${size}px ${style.sans ? FONT_SANS : FONT_SERIF}`;
+    for (const paragraph of page.passage.split(/\n+/)) {
+      for (const line of wrapParagraph(ctx, paragraph, width, size, 0)) {
+        // Split long URLs and scripts that do not use spaces.
+        let run = "";
+        for (const c of line) {
+          if (run && measureTextWidth(ctx, run + c, size) > width) {
+            lines.push({ text: run, kind: "body", y, indent: 0 });
+            y += size * 1.48;
+            run = "";
+          }
+          run += c;
+        }
+        if (run) {
+          lines.push({ text: run, kind: "body", y, indent: 0 });
+          y += size * 1.48;
+        }
+      }
+      y += 10;
+    }
+    if (y <= VIRTUAL_PAGE_HEIGHT - MARGIN_BOTTOM || size === 10) {
+      page.lines = lines;
+      page.size = size;
+      return;
+    }
+  }
+}
+
 function paintBodyPage(
   ctx: CanvasRenderingContext2D,
-  edition: PublicEdition,
+  edition: TypesetEdition,
   chapterLabel: string,
   pageNumber: number,
   pageData: TypesetPage,
+  style?: EpubStyle,
 ) {
   // Crisp running header (title on verso / even, chapter on recto / odd).
   ctx.fillStyle = "#7b6c5c";
@@ -270,7 +326,9 @@ function paintBodyPage(
   ctx.stroke();
 
   // Body lines.
-  ctx.textAlign = "left";
+  const margin = style?.margin ?? MARGIN_X;
+  ctx.direction = style?.rtl ? "rtl" : "ltr";
+  ctx.textAlign = style?.rtl ? "right" : "left";
   ctx.textBaseline = "top";
   for (const line of pageData.lines) {
     if (line.kind === "heading") {
@@ -278,9 +336,10 @@ function paintBodyPage(
       ctx.font = `700 28px ${FONT_SERIF}`;
     } else {
       ctx.fillStyle = "#1f1915";
-      ctx.font = `400 ${BODY_FONT_SIZE}px ${FONT_SERIF}`;
+      ctx.font = `400 ${pageData.size ?? BODY_FONT_SIZE}px ${style?.sans ? FONT_SANS : FONT_SERIF}`;
     }
-    ctx.fillText(line.text, MARGIN_X + line.indent, line.y);
+    const x = margin + line.indent;
+    ctx.fillText(line.text, style?.rtl ? VIRTUAL_PAGE_WIDTH - x : x, line.y, VIRTUAL_PAGE_WIDTH - 2 * margin);
   }
 
   // Page folio number at the bottom.
@@ -300,23 +359,83 @@ function paintBodyPage(
  * virtual book document so Shelf's real 3D FolioBookView renders and turns its pages natively.
  */
 export function createXhtmlBookDocument(
-  edition: PublicEdition,
-  chapterLabel: string,
-  plainText: string,
+  edition: TypesetEdition,
+  sections: { title: string; text: string; passages?: string[] }[],
   coverImage: HTMLImageElement | null = null,
+  style?: EpubStyle,
 ): PDFDocumentProxy {
-  const pages = paginateChapterText(plainText, chapterLabel);
+  const pages: TypesetPage[] = [{ kind: "frontispiece", lines: [] }];
+  const labels = [edition.title];
+  edition.chapters = sections.map(({ title, text, passages }) => {
+    const page = pages.length + 1;
+    const body: TypesetPage[] = style && passages
+      ? passages.map((passage, i) => ({kind:"body", lines:[], passage, heading:i===0 ? title : undefined}))
+      : paginateChapterText(text, title).slice(1);
+    for (const item of body) {
+      pages.push(item);
+      labels.push(title);
+    }
+    return { title, page };
+  });
+  edition.pages = pages.length;
   const numPages = pages.length;
 
   const doc = {
     numPages,
+    async cleanup() {},
+    async getOutline() {
+      return edition.chapters.flatMap((c) =>
+        typeof c.page === "number" && c.page >= 1
+          ? [{ title: c.title, dest: [c.page - 1] }]
+          : [],
+      );
+    },
     async getPage(pageNumber: number): Promise<PDFPageProxy> {
       const idx = Math.max(0, Math.min(numPages - 1, pageNumber - 1));
       const pageData = pages[idx]!;
+      const chapterLabel = labels[idx]!;
+      if(style) layoutPassage(pageData,style);
       const page = {
+        async getTextContent() {
+          const ctx = document.createElement("canvas").getContext("2d");
+          return {
+            styles: {
+              serif: { ascent: 0.8, descent: -0.2, fontFamily: style?.sans ? FONT_SANS : FONT_SERIF },
+            },
+            items: pageData.lines.map((line) => {
+              const size = line.kind === "heading" ? 28 : pageData.size ?? BODY_FONT_SIZE;
+              if (ctx)
+                ctx.font =
+                  (line.kind === "heading" ? "700 " : "400 ") +
+                  size +
+                  "px " +
+                  (style?.sans && line.kind !== "heading" ? FONT_SANS : FONT_SERIF);
+              const margin = style?.margin ?? MARGIN_X;
+              const width = Math.min(VIRTUAL_PAGE_WIDTH - 2*margin, measureTextWidth(ctx, line.text, size));
+              return {
+                str: line.text,
+                dir: style?.rtl ? "rtl" : "ltr",
+                fontName: "serif",
+                hasEOL: true,
+                height: size,
+                width,
+                transform: [
+                  size,
+                  0,
+                  0,
+                  size,
+                  style?.rtl ? VIRTUAL_PAGE_WIDTH - margin - width : margin + line.indent,
+                  VIRTUAL_PAGE_HEIGHT - line.y,
+                ],
+              };
+            }),
+          };
+        },
         pageNumber,
         getViewport({ scale }: { scale: number }) {
           return {
+            transform: [scale, 0, 0, -scale, 0, VIRTUAL_PAGE_HEIGHT * scale],
+            userUnit: 1,
             width: VIRTUAL_PAGE_WIDTH * scale,
             height: VIRTUAL_PAGE_HEIGHT * scale,
             scale,
@@ -354,7 +473,7 @@ export function createXhtmlBookDocument(
             if (pageData.kind === "frontispiece") {
               paintFrontispiece(ctx, edition, chapterLabel, coverImage);
             } else {
-              paintBodyPage(ctx, edition, chapterLabel, pageNumber, pageData);
+              paintBodyPage(ctx, edition, chapterLabel, pageNumber, pageData, style);
             }
             ctx.restore();
           }

@@ -1,4 +1,4 @@
-# Private PDF reader implementation
+# Private PDF and EPUB readers
 
 For creator-owned Google Drive storage, see [Google Drive setup and migration](GOOGLE-DRIVE.md). The range proxy handles both Drive and legacy PDFs. The object store instructions below apply to legacy PDFs.
 
@@ -9,6 +9,12 @@ logical meaning. PDF page numbers, text orientation, and stored ink coordinates
 are unchanged, including for vertical CJK PDFs with right-to-left page order.
 
 Tracks [Shelf issue #54](https://github.com/AHMEDxHAGAG/Shelf/issues/54).
+
+## Private EPUB editions
+
+Attach an unlocked, text-based EPUB up to 50 MiB when adding a book or editing an edition. Shelf reads the package metadata and navigation or NCX outline. Existing chapter lists stay intact. The reader displays an embedded JPEG or PNG cover privately. It extracts text from the spine and ignores embedded media, scripts, remote resources and publisher styles.
+
+In **Book settings**, choose type size, typeface, margins and reading direction. Both Folio and flat mode use the same numbered passages so changing typography preserves progress and bookmarks. Freehand ink is tied to page coordinates and can shift relative to words when typography changes. The authenticated attachment API checks the archive and file digest before committing it. EPUB uses the existing private storage and range endpoints.
 
 ## Handwriting and private notes
 
@@ -96,6 +102,6 @@ git -C folio diff --stat "$base"..HEAD -- js assets desktop/releases
 git check-ignore -v folio/
 ```
 
-Review upstream modules individually. Preserve Shelf's RTL coordinate reflection, warm desk lamp, private ink, live room canvas lifecycle and authenticated PDF.js range transport. The open reader uses Folio's page materials and turn physics. Shelf handles page loading, GPU texture lifetimes and visible crops through 600% zoom. PDF.js can paint in a renderer worker on supported browsers. Desktop distribution, the standalone library, closed shelf artwork and reflowable EPUB/text books have separate implementations upstream and are outside this PDF port.
+Review upstream modules individually. Preserve Shelf's RTL coordinate reflection, warm desk lamp, private ink, live room canvas lifecycle and authenticated PDF.js range transport. The open reader uses Folio's page materials and turn physics. Shelf handles page loading, GPU texture lifetimes and visible crops through 600% zoom. PDF.js can paint in a renderer worker on supported browsers. Shelf handles EPUB text in its own document adapter.
 
 Run `npm run check:api`, `npm run typecheck`, `npm test`, `go test ./internal/pdfs`, `npm run build`, `npm run test:reader-contrast`, `npm run test:reader-mobile` and `node --test tests/folio-idle.browser.mjs`. Set `CHROME_BIN` if Chromium is installed outside the usual paths.

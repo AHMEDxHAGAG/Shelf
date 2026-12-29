@@ -818,8 +818,8 @@ export function WhiteboardModal({
               onClick={handleClose}
               aria-label="Close whiteboard"
             >
-              <X size={15} aria-hidden="true" />
-              <span>Done</span>
+              <X size={20} aria-hidden="true" />
+              <span className="whiteboard-hide-mobile">Done</span>
             </button>
           </div>
         </header>

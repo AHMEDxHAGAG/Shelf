@@ -1,3 +1,4 @@
+import { PUBLIC_SPACE_HREF } from "@/router/publicSpace";
 import {
   createContext,
   useCallback,
@@ -102,7 +103,7 @@ function getErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
-const ALLOWED_CALLBACK_PATHS = new Set(["/", "/login", "/join", "/spaces", "/profile"]);
+const ALLOWED_CALLBACK_PATHS = new Set(["/", "/login", "/join", "/spaces", "/profile", "/admin"]);
 
 function normalizeCallbackPath(pathname: string): string | null {
   if (!pathname.startsWith("/") || pathname.startsWith("//")) return null;
@@ -609,7 +610,9 @@ export function SignInScreen({ callbackURL, className }: SignInScreenProps) {
               <span aria-live="polite">{isSigningIn ? "Redirecting to Google…" : isSigningOut ? "Signing out…" : "Enter with Google"}</span>
             </Button>
             <p id="login-google-hint" className="login-google-hint">
-              Free to join. No setup.
+              <a className="inline-flex min-h-10 items-center text-sm font-medium underline underline-offset-4" href={PUBLIC_SPACE_HREF}>
+                Visit the public library as a guest
+              </a>
             </p>
           </div>
         </main>

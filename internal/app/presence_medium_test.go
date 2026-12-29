@@ -152,6 +152,22 @@ func TestLegacySlotReassignmentAllDeparturePaths(t *testing.T) {
 
 func TestSlotRepairMigrationPreservesSlotsAndFillsAllHoles(t *testing.T) {
 	database := integrationDBThrough(t, "0018_live_library_presence")
+	adminUp, err := migrations.Migrations.ReadFile("migrations/0038_platform_admin_panel.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminDown, err := migrations.Migrations.ReadFile("migrations/0038_platform_admin_panel.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(adminUp)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := database.Exec(context.Background(), string(adminDown)); err != nil {
+			t.Error(err)
+		}
+	})
 	p := phase4{t: t, database: database, handler: newHandler(database, nil, verifyFunc(func(_ context.Context, token string) (string, error) { return token, nil }))}
 	p.profiles("owner", "a", "b", "c")
 	// Seed the historical schema without depending on later application columns.

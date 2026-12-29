@@ -38,6 +38,7 @@
     }
   ],
   "rewrites": [
+    { "source": "/library", "destination": "/library.html" },
     {
       "source": "/api/((?!index(?:/)?$).*)",
       "destination": "/api/index",

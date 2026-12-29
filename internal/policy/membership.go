@@ -20,11 +20,13 @@ type Flags struct {
 }
 
 type Profile struct {
-	ID              string  `json:"id"`
-	DisplayName     string  `json:"display_name"`
-	AvatarURL       *string `json:"avatar_url"`
-	Handle          *string `json:"handle,omitempty"`
-	PortfolioPublic *bool   `json:"portfolio_public,omitempty"`
+	ID                string  `json:"id"`
+	DisplayName       string  `json:"display_name"`
+	AvatarURL         *string `json:"avatar_url"`
+	Handle            *string `json:"handle,omitempty"`
+	PortfolioPublic   *bool   `json:"portfolio_public,omitempty"`
+	IsPlatformAdmin   *bool   `json:"is_platform_admin,omitempty"`
+	MaintenanceBanner *string `json:"maintenance_banner,omitempty"`
 }
 
 type Permissions struct {
@@ -73,7 +75,14 @@ const (
 	AddOrEdit
 	InviteOrManage
 	OwnerOrEdit
+	EditOrDelete
+	PlatformAdminCap
 )
+
+// CanDeleteBooks reports whether the member has Editor+ deletion access.
+func (m Member) CanDeleteBooks() bool {
+	return m.Owner || m.Flags.Edit || m.Flags.Trash
+}
 
 func Require(ctx context.Context, q db.Queryer, spaceID uuid.UUID, sub string, capability Capability) (Member, error) {
 	if sub == "" {
@@ -108,6 +117,8 @@ func Require(ctx context.Context, q db.Queryer, spaceID uuid.UUID, sub string, c
 		allowed = member.Flags.Invite || member.Owner
 	case OwnerOrEdit:
 		allowed = member.Owner || member.Flags.Edit
+	case EditOrDelete:
+		allowed = member.CanDeleteBooks()
 	}
 	if !allowed {
 		return Member{}, httpx.Forbidden

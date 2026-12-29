@@ -85,7 +85,7 @@ func (r routes) list(w http.ResponseWriter, req *http.Request) {
 			s.created_at, s.community
 		FROM shelf.spaces s JOIN shelf.members m ON m.space_id = s.id
 		JOIN shelf.profiles p ON p.id = m.user_id
-		WHERE m.user_id = $1 AND m.left_at IS NULL
+		WHERE m.user_id = $1 AND m.left_at IS NULL AND s.archived_at IS NULL
 			AND ($2::timestamptz IS NULL OR (s.created_at, s.id) > ($2, $3))
 		ORDER BY s.created_at, s.id
 		LIMIT $4`, sub, afterAt, afterID, limit+1)
@@ -152,6 +152,11 @@ func (r routes) create(w http.ResponseWriter, req *http.Request) {
 	err := r.database.Transaction(req.Context(), pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(ctx context.Context, tx pgx.Tx) error {
 		if err := auth.RequireProfile(ctx, tx, sub); err != nil {
 			return err
+		}
+		if space.Community != nil {
+			if err := requirePublishing(ctx, tx); err != nil {
+				return err
+			}
 		}
 		err := tx.QueryRow(ctx, `INSERT INTO shelf.spaces (name, owner_witness,id,community) VALUES ($1, $2,$3,$4)
 			RETURNING id, revision::text`, space.Name, sub, space.ID, jsonParam(space.Community)).Scan(&space.ID, &space.Revision)

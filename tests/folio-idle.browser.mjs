@@ -14,6 +14,14 @@ test("Folio stops drawing under the settled desk lamp and wakes for a page turn"
     assert.equal(result.idleDraws, 0);
     assert.ok(result.resumed);
     assert.equal(result.turns.length, 1);
+    assert.ok(result.minimum < result.rest);
+    const high = browserResult(await renderBrowser({
+      url: server.url + "/tests/fixtures/folio-idle.html?high", width: 500, height: 340, maxPolls: 650,
+    }));
+    assert.equal(high.error, undefined);
+    assert.equal(high.turns.length, 1);
+    assert.ok(high.resumed && high.sleeping);
+    assert.equal(high.minimum, high.rest);
   } finally { await server.stop(); }
 });
 

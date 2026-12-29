@@ -102,13 +102,13 @@ export default function BoardEditor({ spaceId, subject, bookId }: BoardProps) {
       capture();
       window.clearTimeout(timer);
       timer = undefined;
-      if (!board || !dirty || conflict || saving || !isCurrentSubject(subject)) return;
+      if (!board || !dirty || conflict || saving || !isCurrentSubject(subject, spaceId)) return;
       const sent = board;
       saving = true;
       try {
         const saved = await saveBoard(scope, sent);
         capture();
-        if (!isCurrentSubject(subject) || !board) return;
+        if (!isCurrentSubject(subject, spaceId) || !board) return;
         if (board === sent) {
           board = saved;
           dirty = false;
@@ -152,7 +152,7 @@ export default function BoardEditor({ spaceId, subject, bookId }: BoardProps) {
 
     async function open() {
       const draft = await slot.read();
-      if (disposed || !isCurrentSubject(subject)) return;
+      if (disposed || !isCurrentSubject(subject, spaceId)) return;
       try {
         if (draft) {
           show(draft);
@@ -161,7 +161,7 @@ export default function BoardEditor({ spaceId, subject, bookId }: BoardProps) {
           return;
         }
         const remote = await fetchBoard(scope, controller.signal);
-        if (disposed || !isCurrentSubject(subject)) return;
+        if (disposed || !isCurrentSubject(subject, spaceId)) return;
         show(remote);
         report("Saved");
       } catch (error) {

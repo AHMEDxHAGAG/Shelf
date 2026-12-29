@@ -104,7 +104,7 @@ describe("AddBookDialog local PDF compression", () => {
 
       fireEvent.change(screen.getByLabelText(/^title/i), { target: { value: "Atlas" } });
       fireEvent.change(screen.getByLabelText(/^author/i), { target: { value: "Mercator" } });
-      fireEvent.change(screen.getByLabelText("Attach PDF"), { target: { files: [oversized] } });
+      fireEvent.change(screen.getByLabelText("Attach PDF or EPUB"), { target: { files: [oversized] } });
       fireEvent.click(screen.getByLabelText(/legal right/i));
 
       // Over 50 MiB -> blocked until compressed or replaced.

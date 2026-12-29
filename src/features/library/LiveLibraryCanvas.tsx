@@ -1,3 +1,5 @@
+import { PUBLIC_SPACE } from "@/router/publicSpace";
+import type { GraphicsTier } from "./graphicsSettings";
 import type { ActionKey } from "./actionKey";
 import { useEffect, useImperativeHandle, useRef, forwardRef } from "react";
 import type { components } from "@/api/generated/schema";
@@ -29,7 +31,6 @@ export interface LiveLibraryCanvasHandle {
   focusReader: (userId: string) => boolean;
   setFocusedBook: (bookId: string | null) => void;
   setCameraPerspective: (perspective: CameraPerspective, immediate?: boolean) => void;
-  setHighGraphics: (enabled: boolean) => void;
   adjustThirdPersonZoom: (delta: number) => void;
   standUp: () => boolean;
   getHeldBookRect: () => ReturnType<LibrarySceneController["getHeldBookRect"]>;
@@ -68,7 +69,7 @@ export interface LiveLibraryCanvasProps {
   paused: boolean;
   reducedMotion: boolean;
   cameraPerspective: CameraPerspective;
-  highGraphics: boolean;
+  graphicsTier: GraphicsTier;
   debugVisible: boolean;
   bottomInsetPx: number;
   rightInsetPx: number;
@@ -110,7 +111,6 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
         focusReader: (userId) => controllerRef.current?.focusReader(userId) ?? false,
         setFocusedBook: (bookId) => controllerRef.current?.setFocusedBook(bookId),
         setCameraPerspective: (perspective, immediate) => controllerRef.current?.setCameraPerspective?.(perspective, immediate),
-        setHighGraphics: (enabled) => controllerRef.current?.setHighGraphics?.(enabled),
         adjustThirdPersonZoom: (delta) => controllerRef.current?.adjustThirdPersonZoom?.(delta),
         standUp: () => controllerRef.current?.standUp() ?? false,
         getHeldBookRect: () => controllerRef.current?.getHeldBookRect() ?? null,
@@ -129,6 +129,7 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
       try {
         controller = new LibrarySceneController(container, props.manifest, {
           guestMode: props.guestMode,
+          solo: props.spaceId === PUBLIC_SPACE,
           initialWalkSpawn: props.initialWalkSpawn,
           onRadio: () => callbacksRef.current.onRadio?.(),
           onWhiteboard: () => callbacksRef.current.onWhiteboard?.(),
@@ -150,7 +151,7 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
           onContextLost: (perm) => callbacksRef.current.onContextLost(perm),
         }, {
           perspective: callbacksRef.current.cameraPerspective,
-          highGraphics: callbacksRef.current.highGraphics,
+          graphicsTier: callbacksRef.current.graphicsTier,
         });
       } catch (err) {
         console.error("Could not initialize the 3D library", err);
@@ -220,8 +221,8 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
     }, [props.cameraPerspective, props.manifest]);
 
     useEffect(() => {
-      controllerRef.current?.setHighGraphics?.(props.highGraphics);
-    }, [props.highGraphics, props.manifest]);
+      controllerRef.current?.setGraphicsTier?.(props.graphicsTier);
+    }, [props.graphicsTier, props.manifest]);
 
     useEffect(() => {
       controllerRef.current?.setDebugVisible(props.debugVisible);

@@ -5,6 +5,7 @@ package pdfs
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"path"
 	"strings"
 	"unicode"
 
@@ -30,7 +31,7 @@ func (u UploadInput) Validate() error {
 	}
 	if !httpx.ValidText(u.OriginalFilename, 255) || strings.ContainsAny(u.OriginalFilename, `/\`) ||
 		strings.IndexFunc(u.OriginalFilename, unicode.IsControl) >= 0 ||
-		!strings.HasSuffix(strings.ToLower(u.OriginalFilename), ".pdf") {
+		(!strings.HasSuffix(strings.ToLower(u.OriginalFilename), ".pdf") && fileType(u.OriginalFilename) != epubMIME) {
 		return httpx.Invalid("original_filename")
 	}
 	digest, err := hex.DecodeString(u.SHA256)
@@ -52,13 +53,13 @@ func ObjectKey(spaceID, attemptID uuid.UUID) string {
 
 func validKey(key string) bool {
 	parts := strings.Split(key, "/")
-	if len(parts) != 3 || parts[0] != "pdfs" || !strings.HasSuffix(parts[2], ".pdf") {
+	if len(parts) != 3 || parts[0] != "pdfs" || (path.Ext(parts[2]) != ".pdf" && path.Ext(parts[2]) != ".epub") {
 		return false
 	}
 	spaceID, ok := httpx.ParseUUID(parts[1])
 	if !ok || spaceID == uuid.Nil {
 		return false
 	}
-	attemptID, ok := httpx.ParseUUID(strings.TrimSuffix(parts[2], ".pdf"))
+	attemptID, ok := httpx.ParseUUID(strings.TrimSuffix(parts[2], path.Ext(parts[2])))
 	return ok && attemptID != uuid.Nil
 }

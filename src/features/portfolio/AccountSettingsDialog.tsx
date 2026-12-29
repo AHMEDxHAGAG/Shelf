@@ -1,3 +1,4 @@
+import { GraphicsSettings } from "../library/GraphicsPreferences";
 import { Dialog } from "@/ui/Dialog";
 import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from "react";
 import { AlertTriangle, CheckCircle2, ExternalLink, LogOut, ShieldCheck, Trash2 } from "lucide-react";
@@ -169,6 +170,7 @@ export function AccountSettingsDialog({
     <Dialog className="[&_button]:min-h-11 [&_button]:min-w-11" open={open} onClose={onClose} returnFocusRef={returnFocusRef} dismissible={!busy}
       title="Account settings" description="Review your connected Google account, active session, and account controls.">
         <div className="space-y-6">
+        <GraphicsSettings />
         <section
           aria-label="Connected account and session"
           className="space-y-4 rounded-xl border border-line bg-canvas/55 p-4"

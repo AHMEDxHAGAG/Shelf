@@ -5,6 +5,7 @@ import { Button } from "@/ui";
 import { derivePreset } from "../members/presets";
 import { extractTokenFromHash } from "../invites/inviteStorage";
 import { buildSpaceHref } from "@/router/useShelfRoute";
+import { PUBLIC_SPACE } from "@/router/publicSpace";
 import { CatalogStudy } from "../study/CatalogStudy";
 import { Discover } from "./Discover";
 import "./catalog.css";
@@ -93,10 +94,10 @@ export function SpaceCatalog({
   const [discover, change] = useState(
     () =>
       new URLSearchParams(location.search).get("view") === "public" ||
-      (spaces.length > 0 && spaces.every((s) => s.community?.public)),
+      (spaces.length > 0 && spaces.every((s) => s.id === PUBLIC_SPACE || s.community?.public)),
   );
   const [query, setQuery] = useState("");
-  const mine = spaces.filter((s) => Boolean(s.community?.public) === discover);
+  const mine = spaces.filter((s) => (s.id === PUBLIC_SPACE || Boolean(s.community?.public)) === discover);
   const filtered = mine.filter((space) =>
     space.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
@@ -139,7 +140,7 @@ export function SpaceCatalog({
         <CatalogStudy key={user} spaces={mine} recent={recent} />
       )}
       {discover && mine.length > 0 && (
-        <h2 className="mb-4 font-serif text-3xl">Joined spaces</h2>
+        <h2 className="mb-4 font-serif text-3xl">Your public spaces</h2>
       )}
       {mine.length > 6 && (
         <input
@@ -209,7 +210,7 @@ export function SpaceCatalog({
                   </div>
                   <div className="p-5">
                     <div className="flex items-center gap-2 text-xs font-medium text-muted">
-                      {derivePreset(m.is_owner, m.flags)}
+                      {id === PUBLIC_SPACE ? "Public library" : derivePreset(m.is_owner, m.flags)}
                       {id === recent && <span>· Last visited</span>}
                       <ArrowUpRight className="ml-auto" size={19} aria-hidden />
                     </div>

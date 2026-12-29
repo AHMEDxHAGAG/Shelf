@@ -29,6 +29,8 @@ export function StudyControls(props: StudyControlsProps) {
   const [open, setOpen] = useState(false);
   if (!study) return null;
   const { timer, reached } = study;
+  const sprint = study.group.clock;
+  const showClock = sprint && (!timer.session || timer.session.sprint_id === study.group.room?.sprint?.id);
   const { session, elapsedSeconds, busy, loading } = timer;
   const running = session?.status === "running";
   const label = !session ? "Start study timer" : running ? "Pause study timer" : "Resume study timer";
@@ -48,7 +50,7 @@ export function StudyControls(props: StudyControlsProps) {
       data-study-controls=""
       className="inline-flex shrink-0 items-center rounded-full border border-current/15 text-xs"
     >
-      <button
+      {!session?.sprint_id && <button
         type="button"
         aria-label={label}
         title={label}
@@ -57,7 +59,7 @@ export function StudyControls(props: StudyControlsProps) {
         onClick={() => void toggle()}
       >
         {running ? <Pause size={14} /> : <Play size={14} />}
-      </button>
+      </button>}
       <button
         type="button"
         aria-label="Study timer, goals and leaderboard"
@@ -68,14 +70,18 @@ export function StudyControls(props: StudyControlsProps) {
         onClick={() => setOpen(true)}
       >
         {reached && <Check size={14} className="text-emerald-400" aria-label="Focus target reached" />}
-        {session ? (
+        {showClock ? (
+          <span role="timer" aria-live="off" className="ps-2 tabular-nums whitespace-nowrap">
+            {sprint.phase} {formatClock(sprint.seconds).slice(3)}
+          </span>
+        ) : session ? (
           <span role="timer" aria-live="off" className="tabular-nums">
             {elapsedSeconds < 3600 ? clock.slice(3) : clock}
           </span>
         ) : (
           <>
             <Timer size={15} />
-            <span className="hidden lg:inline">Study</span>
+            <span className="hidden min-[1280px]:inline">Study</span>
           </>
         )}
       </button>

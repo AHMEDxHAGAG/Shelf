@@ -1,3 +1,4 @@
+import { useGraphics } from "@/features/library/GraphicsPreferences";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import {
@@ -20,7 +21,7 @@ import {
   type FolioBookView,
   type FolioPaperMood,
 } from "@/features/pdfs/FolioBookView";
-import { MAX_CANVAS_DIM, MAX_CANVAS_PIXELS } from "@/features/pdfs/pageScale";
+import { HIGH_CANVAS_DIM, HIGH_CANVAS_PIXELS, MAX_CANVAS_DIM, MAX_CANVAS_PIXELS } from "@/features/pdfs/pageScale";
 import { BookCover, Button } from "@/ui";
 import type { PublicEdition } from "./publicCatalog";
 import { VIRTUAL_PAGE_ASPECT, createXhtmlBookDocument } from "./xhtmlBookDoc";
@@ -134,6 +135,7 @@ export function PublicBookReader({
   }));
 
   const stageRef = useRef<HTMLDivElement>(null);
+  const fullQuality = useGraphics().tier === "high";
   const folioRef = useRef<FolioBookView | null>(null);
   const activeDocRef = useRef<{
     doc: PDFDocumentProxy;
@@ -189,8 +191,9 @@ export function PublicBookReader({
       lighting: "lamp",
       appearance,
       zoom: 1,
-      maxCanvasDim: MAX_CANVAS_DIM,
-      maxCanvasPixels: MAX_CANVAS_PIXELS,
+      fullQuality,
+      maxCanvasDim: fullQuality ? HIGH_CANVAS_DIM : MAX_CANVAS_DIM,
+      maxCanvasPixels: fullQuality ? HIGH_CANVAS_PIXELS : MAX_CANVAS_PIXELS,
       onPageChange: (nextPage) => setPageNumber(nextPage),
       onZoomChange: (nextZoom) => setZoom(nextZoom),
       onTiltChange: (tiltDeg) =>
@@ -218,7 +221,7 @@ export function PublicBookReader({
       if (folioRef.current === view) folioRef.current = null;
       view.dispose();
     };
-  }, [edition.id, edition.title, webglUnavailable]);
+  }, [fullQuality, edition.id, edition.title, webglUnavailable]);
 
   // Sync local appearance toggles (tilt & paper mood) into FolioBookView.
   useEffect(() => {
@@ -348,9 +351,8 @@ export function PublicBookReader({
         setPlainText(extracted);
         const chapterHeading = formatChapterHeading(chapterName);
         const virtualDoc = createXhtmlBookDocument(
-          edition,
-          chapterHeading,
-          extracted,
+          { ...edition, subject: edition.displaySubject, chapters: [] },
+          [{ title: chapterHeading, text: extracted }],
           coverImageRef.current,
         );
         activeDocRef.current?.destroy();
@@ -384,7 +386,7 @@ export function PublicBookReader({
       cancelled = true;
       controller.abort();
     };
-  }, [chapterIndex, edition, retryTick, webglUnavailable]);
+  }, [fullQuality, chapterIndex, edition, retryTick, webglUnavailable]);
 
   useEffect(() => {
     const doc = activeDocRef.current?.doc;
@@ -402,7 +404,7 @@ export function PublicBookReader({
         if (!current) return;
         const vp = page.getViewport({ scale: 1 });
         const viewport = page.getViewport({
-          scale: 1600 / Math.max(vp.width, vp.height),
+          scale: (fullQuality ? HIGH_CANVAS_DIM : 1600) / Math.max(vp.width, vp.height),
         });
         const canvas = document.createElement("canvas");
         canvas.width = Math.ceil(viewport.width);
@@ -417,7 +419,7 @@ export function PublicBookReader({
     return () => {
       current = false;
     };
-  }, [edition, pageNumber, status, webglUnavailable]);
+  }, [fullQuality, edition, pageNumber, status, webglUnavailable]);
 
   const handleTurnPrev = useCallback(() => {
     if (folioRef.current) {

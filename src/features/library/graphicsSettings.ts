@@ -1,4 +1,4 @@
-export type GraphicsTier = "standard" | "high";
+export type GraphicsTier = "low" | "medium" | "high";
 
 export const HIGH_GRAPHICS_STORAGE_KEY = "shelf.highGraphics";
 
@@ -12,7 +12,6 @@ export interface GraphicsHardwareHints {
 }
 
 export interface GraphicsProfile {
-  highGraphics: boolean;
   tier: GraphicsTier;
   movingPixelBudget: number;
   restingPixelBudget: number;
@@ -57,12 +56,7 @@ export function detectHardwareHints(rendererString?: string | null): GraphicsHar
   };
 }
 
-/**
- * Performant default for lower-end hardware: defaults High Graphics OFF on
- * mobile, touch-primary, reduced-motion, software WebGL, low-memory (<= 4 GB),
- * or <= 6-core devices; enables High Graphics by default only on higher-end
- * multi-core desktop hardware.
- */
+// Suggest Medium only on capable desktops. High is always an explicit choice.
 export function detectDefaultHighGraphics(hints: GraphicsHardwareHints = detectHardwareHints()): boolean {
   if (hints.reducedMotion) return false;
   if (hints.coarsePointer) return false;
@@ -74,30 +68,31 @@ export function detectDefaultHighGraphics(hints: GraphicsHardwareHints = detectH
   return true;
 }
 
-export function loadSavedHighGraphics(hints?: GraphicsHardwareHints): boolean {
+export function suggestedTier(hints?: GraphicsHardwareHints): GraphicsTier {
   try {
-    const raw = localStorage.getItem(HIGH_GRAPHICS_STORAGE_KEY);
-    if (raw === "on" || raw === "true") return true;
-    if (raw === "off" || raw === "false") return false;
-  } catch {
-    // Storage unavailable (private mode or tests) — fall through to hardware default.
-  }
-  return detectDefaultHighGraphics(hints);
+    const old = localStorage.getItem(HIGH_GRAPHICS_STORAGE_KEY);
+    if (old === "on" || old === "true") return "medium";
+    if (old === "off" || old === "false") return "low";
+  } catch { /* Use hardware hints if storage is blocked. */ }
+  return detectDefaultHighGraphics(hints) ? "medium" : "low";
 }
 
-export function saveHighGraphics(enabled: boolean): void {
-  try {
-    localStorage.setItem(HIGH_GRAPHICS_STORAGE_KEY, enabled ? "on" : "off");
-  } catch {
-    // Session-only preference when storage is blocked.
-  }
-}
-
-export function getGraphicsProfile(highGraphics: boolean): GraphicsProfile {
-  if (highGraphics) {
+export function getGraphicsProfile(tier: GraphicsTier): GraphicsProfile {
+  if (tier === "high") {
     return {
-      highGraphics: true,
-      tier: "high",
+      ...getGraphicsProfile("medium"), tier,
+      movingPixelBudget: 5_000_000, restingPixelBudget: 8_300_000,
+      maxDprMovingDesktop: 2.5, maxDprRestingDesktop: 2.5,
+      maxDprMovingMobile: 2, maxDprRestingMobile: 2,
+      shadowMapSize: 4096, maxAnisotropy: 16, dynamicPointLights: 6,
+      hemiIntensity: .62, fillIntensity: .36,
+      nearbySpineBays: 6, nearbySpineRange: 6,
+      readerLodEnterM: 6, readerLodExitM: 5.5,
+    };
+  }
+  if (tier === "medium") {
+    return {
+      tier,
       movingPixelBudget: 1_000_000,
       restingPixelBudget: 2_100_000,
       maxDprMovingDesktop: 2.0,
@@ -120,8 +115,7 @@ export function getGraphicsProfile(highGraphics: boolean): GraphicsProfile {
     };
   }
   return {
-    highGraphics: false,
-    tier: "standard",
+    tier,
     movingPixelBudget: 520_000,
     restingPixelBudget: 1_150_000,
     maxDprMovingDesktop: 1.15,
@@ -149,13 +143,15 @@ export function computeRoomPixelRatio(
   height: number,
   dpr: number,
   moving: boolean,
-  highGraphics = true,
+  tier: GraphicsTier = "medium",
   deviceMemory?: number,
 ): number {
-  const profile = getGraphicsProfile(highGraphics);
+  const profile = getGraphicsProfile(tier);
   const mobile = width < 768;
   let effectiveDpr = dpr || 1;
-  if (moving && typeof deviceMemory === "number" && deviceMemory <= 4) {
+  // Supersample stair rails, book spines and brass edges on 1x displays.
+  if (tier === "high") effectiveDpr = Math.max(1.5, effectiveDpr);
+  if (tier !== "high" && moving && typeof deviceMemory === "number" && deviceMemory <= 4) {
     effectiveDpr = Math.min(effectiveDpr, 1);
   }
   const dprCap = moving

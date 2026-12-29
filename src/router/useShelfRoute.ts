@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { PUBLIC_SPACE, PUBLIC_SPACE_HREF } from "./publicSpace";
 
 const panelNames = [
   "add", "bulk-pdfs", "members", "invites", "trash", "rename", "delete-space", "transfer",
@@ -15,6 +16,8 @@ export function parseRoutePanel(value: string | null): RoutePanel | null {
 export interface ShelfRoute {
   join: boolean;
   profile: boolean;
+  admin: boolean;
+  adminTab: string | null;
   notFound: boolean;
   portfolioHandle: string | null;
   spaceId: string | null;
@@ -28,25 +31,31 @@ function readRoute(): ShelfRoute {
   const isRoot = pathname === "/";
   const isLogin = /^\/login\/?$/.test(pathname);
   const isSpacesRoot = /^\/spaces\/?$/.test(pathname);
+  const isLibrary = pathname === PUBLIC_SPACE_HREF || pathname === PUBLIC_SPACE_HREF + "/";
   const join = /^\/join\/?$/.test(pathname);
   const profile = /^\/profile\/?$/.test(pathname);
+  const admin = /^\/admin\/?$/.test(pathname);
   const spacePath = /^\/spaces\/([A-Za-z0-9_-]+)(?:\/books\/([A-Za-z0-9_-]+))?\/?$/.exec(pathname);
   const portfolioPath = /^\/u\/([A-Za-z0-9_-]+)\/?$/.exec(pathname);
   const known =
     isRoot ||
     isLogin ||
     isSpacesRoot ||
+    isLibrary ||
     join ||
     profile ||
+    admin ||
     Boolean(spacePath) ||
     Boolean(portfolioPath);
   const bookId = spacePath?.[2] ?? query.get("book");
   return {
     join,
     profile,
+    admin,
+    adminTab: admin ? query.get("tab") : null,
     notFound: !known,
     portfolioHandle: portfolioPath?.[1]?.toLowerCase() ?? null,
-    spaceId: spacePath?.[1] ?? (isRoot || isSpacesRoot ? query.get("space") : null),
+    spaceId: isLibrary ? PUBLIC_SPACE : spacePath?.[1] ?? (isRoot || isSpacesRoot ? query.get("space") : null),
     bookId,
     panel: bookId ? null : parseRoutePanel(query.get("panel")),
   };
@@ -57,7 +66,8 @@ export function buildSpaceHref(
   bookId?: string | null,
   panel?: RoutePanel | null,
 ): string {
-  const path = spaceId ? `/spaces/${encodeURIComponent(spaceId)}` : "/";
+  const path = spaceId === PUBLIC_SPACE ? PUBLIC_SPACE_HREF
+    : spaceId ? `/spaces/${encodeURIComponent(spaceId)}` : "/";
   const params = new URLSearchParams();
   if (bookId) {
     params.set("book", bookId);
@@ -117,5 +127,10 @@ export function useShelfRoute() {
     pushHref(`/u/${encodeURIComponent(handle.toLowerCase())}`, replace);
   }, [pushHref]);
 
-  return { route, navigate, navigateToPanel, navigateToProfile, navigateToPortfolio };
+  const navigateToAdmin = useCallback((tab?: string | null, replace = false) => {
+    const href = tab && tab !== "overview" ? `/admin?tab=${encodeURIComponent(tab)}` : "/admin";
+    pushHref(href, replace);
+  }, [pushHref]);
+
+  return { route, navigate, navigateToPanel, navigateToProfile, navigateToPortfolio, navigateToAdmin };
 }

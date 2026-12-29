@@ -172,6 +172,9 @@ func (s *pgStore) livePDF(ctx context.Context, spaceID, bookID, editionID uuid.U
 func (s *pgStore) AdmitUpload(ctx context.Context, spaceID, bookID, editionID uuid.UUID, sub string, input UploadInput) (uploadAttempt, error) {
 	attemptID := uuid.New()
 	key := ObjectKey(spaceID, attemptID)
+	if fileType(input.OriginalFilename) == epubMIME {
+		key = strings.TrimSuffix(key, ".pdf") + ".epub"
+	}
 	var a uploadAttempt
 	err := s.database.Transaction(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_catalog.pg_advisory_xact_lock(7368656, 3)"); err != nil {

@@ -54,6 +54,8 @@ tags:
     description: Read space activity feed events.
   - name: collections
     description: Organize books into named collections within a space.
+  - name: admin
+    description: Platform super-admin analytics, user directory, space/content moderation, storage ops, settings, and immutable audit log.
 x-shelf-permissions:
   public: Anonymous access is permitted.
   U: Authenticated bearer subject.
@@ -64,6 +66,7 @@ x-shelf-permissions:
   D: Active member with can_delete_books.
   I: Active member with can_invite.
   T: Active member with can_track_progress.
+  S: Unsuspended platform super-admin in shelf.platform_admins.
   session: Valid first-party Neon Auth session cookie.
 paths:
   /me:
@@ -625,6 +628,46 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+  /feedback:
+    post:
+      tags: [feedback]
+      summary: Submit feedback or a feature suggestion
+      description: Creates an issue in the configured Linear team for an authenticated reader.
+      operationId: submitFeedback
+      x-shelf-permission: U
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FeedbackRequest'
+      responses:
+        '201':
+          description: Feedback submitted to Linear.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeedbackResponse'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /me/portfolio:
     get:
       tags: [portfolio]
@@ -756,6 +799,124 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
+  /public/library/stream/{bookId}:
+    get:
+      tags: [spaces]
+      operationId: streamPublicLibraryBook
+      summary: Stream an allowlisted public library edition
+      description: Read-only byte-range streaming proxy restricted strictly to editions pinned in the embedded verified public catalog. Never accepts arbitrary URLs.
+      x-shelf-permission: public
+      security: []
+      parameters:
+        - name: bookId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z0-9][a-z0-9-]{0,120}$'
+        - name: Range
+          in: header
+          required: false
+          schema:
+            type: string
+        - name: If-Range
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Full edition stream.
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            application/epub+zip:
+              schema:
+                type: string
+                format: binary
+            application/xhtml+xml:
+              schema:
+                type: string
+        '206':
+          description: Partial byte range of the edition stream.
+          headers:
+            Content-Range:
+              schema:
+                type: string
+            Accept-Ranges:
+              schema:
+                type: string
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            application/epub+zip:
+              schema:
+                type: string
+                format: binary
+            application/xhtml+xml:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '416':
+          description: Requested byte range is not satisfiable.
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '502':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /public/library/cover/{bookId}:
+    get:
+      tags: [spaces]
+      operationId: getPublicLibraryCover
+      summary: Fetch an allowlisted public library cover image
+      description: Read-only raster image proxy restricted strictly to cover images pinned in the embedded verified public catalog. Rejects SVG, HTML, and arbitrary URLs.
+      x-shelf-permission: public
+      security: []
+      parameters:
+        - name: bookId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z0-9][a-z0-9-]{0,120}$'
+      responses:
+        '200':
+          description: Verified raster cover image.
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+            image/gif:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '502':
+          $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
   /discover:
@@ -1102,7 +1263,7 @@ paths:
       summary: List space activity events
       operationId: listActivity
       x-shelf-permission: M
-      description: Returns newest-first cursor-paginated activity events for active members, excluding events tied to soft-deleted books.
+      description: Returns newest-first cursor-paginated activity events for active members. Events tied to soft-deleted books are hidden except book_trashed (visible to editors, deleters, and owners), while durable book_purged events remain visible with book_id set to null.
       parameters:
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/Limit'
@@ -1130,6 +1291,215 @@ paths:
         '503':
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/study-room:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [study]
+      summary: Read the room clock and upcoming book club sessions
+      operationId: getStudyRoom
+      x-shelf-permission: M
+      responses:
+        '200':
+          description: Only the caller's participation and aggregate RSVP counts are visible.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudyRoom'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        'default':
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/study-room/sprint:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    post:
+      tags: [study]
+      summary: Start a room sprint in minutes or join a running sprint by ID
+      operationId: joinRoomSprint
+      x-shelf-permission: M
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomSprintRequest'
+      responses:
+        '204':
+          description: Change saved.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        'default':
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/study-room/sessions:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    post:
+      tags: [study]
+      summary: Schedule a book club session
+      operationId: scheduleClub
+      x-shelf-permission: E | O
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookClubInput'
+      responses:
+        '204':
+          description: Change saved.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        'default':
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/study-room/sessions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      tags: [study]
+      summary: Update a book club session or recurring series
+      operationId: updateClub
+      x-shelf-permission: E | O
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookClubInput'
+      responses:
+        '204':
+          description: Change saved.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        'default':
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [study]
+      summary: Cancel a book club session or recurring series
+      operationId: cancelClub
+      x-shelf-permission: E | O
+      responses:
+        '204':
+          description: Change saved.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        'default':
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/study-room/sessions/{id}/rsvp:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      tags: [study]
+      summary: Set your RSVP for a book club session or series
+      operationId: rsvpClub
+      x-shelf-permission: M
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClubRSVP'
+      responses:
+        '204':
+          description: Change saved.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        'default':
           $ref: '#/components/responses/Error'
   /spaces/{spaceId}/study-leaderboard:
     parameters:
@@ -2045,6 +2415,58 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/shelf/labels:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [books]
+      summary: List shared physical shelf labels
+      operationId: listShelfLabels
+      x-shelf-permission: M
+      responses:
+        '200':
+          description: Bay and row labels for this space
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ShelfLabel'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      tags: [books]
+      summary: Set or clear a physical bay or row label
+      operationId: saveShelfLabel
+      x-shelf-permission: E
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/ShelfLabel'
+                - type: object
+                  required: [revision]
+                  properties:
+                    revision: {type: string, pattern: '^[0-9]+$'}
+      responses:
+        '204':
+          description: Shelf label saved or removed
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
   /spaces/{spaceId}/shelf:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
@@ -2422,8 +2844,8 @@ paths:
       tags: [trash]
       summary: Move a book to trash
       operationId: deleteBook
-      x-shelf-permission: D
-      description: If other readers have tracking history, use the aggregate confirmation and its digest.
+      x-shelf-permission: E | D | O
+      description: Allowed for editors, deleters, and space owners. Records a book_trashed activity event. If other readers have tracking history, use the aggregate confirmation and its digest.
       requestBody:
         required: true
         content:
@@ -2457,6 +2879,63 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/purge:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+    post:
+      tags: [trash]
+      summary: Permanently delete a book globally
+      operationId: purgeBook
+      x-shelf-permission: E | D | O
+      description: >-
+        Allowed for editors, deleters, and space owners. Permanently deletes an
+        active or trashed book across the entire space. Calling without a
+        matching confirm_digest returns 409 confirmation_required containing
+        affected_readers, editions_count, pdfs_count, and a deterministic
+        confirmation digest bound to the space, book, version, actor, and
+        impact counts. Calling with the matching confirm_digest purges the book
+        and dependent records atomically, queues PDF/Drive cleanup, retires
+        unreferenced covers, clears active presence references, preserves study
+        sessions with book_id set to null, and records a durable book_purged
+        activity event with book_id set to null.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PurgeBook'
+      responses:
+        '200':
+          description: The book was permanently deleted across the space.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurgeBookResult'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/DeleteBookConflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /spaces/{spaceId}/trash:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
@@ -2464,7 +2943,7 @@ paths:
       tags: [trash]
       summary: List deleted books
       operationId: listTrash
-      x-shelf-permission: D
+      x-shelf-permission: E | D | O
       parameters:
         - $ref: '#/components/parameters/BookQuery'
         - $ref: '#/components/parameters/Cursor'
@@ -2498,7 +2977,7 @@ paths:
       tags: [trash]
       summary: Empty trash
       operationId: emptyTrash
-      x-shelf-permission: D
+      x-shelf-permission: E | D | O
       description: Permanently deletes all trashed books in the space regardless of any search filter, guarded by the reviewed space revision.
       parameters:
         - $ref: '#/components/parameters/SpaceRevision'
@@ -2533,7 +3012,7 @@ paths:
       tags: [trash]
       summary: Permanently delete a trashed book
       operationId: permanentlyDeleteBook
-      x-shelf-permission: D
+      x-shelf-permission: E | D | O
       description: Permanently deletes a single soft-deleted book, its editions, chapters, progress, and queued PDF attachments, and marks newly unreferenced covers for cleanup.
       parameters:
         - $ref: '#/components/parameters/BookVersion'
@@ -2568,7 +3047,7 @@ paths:
       tags: [trash]
       summary: Restore a deleted book
       operationId: restoreBook
-      x-shelf-permission: D
+      x-shelf-permission: E | D | O
       requestBody:
         required: true
         content:
@@ -3754,7 +4233,7 @@ paths:
       summary: Get private edition PDF metadata
       operationId: getEditionPdf
       x-shelf-permission: M
-      description: Returns metadata for the private PDF attached to an active book edition. Never exposed on public portfolios.
+      description: Returns metadata for the private PDF or EPUB attached to an active book edition. Never exposed on public portfolios.
       responses:
         '200':
           description: Private PDF metadata for this edition.
@@ -3808,7 +4287,7 @@ paths:
       - $ref: '#/components/parameters/EditionId'
     post:
       tags: [pdfs]
-      summary: Create a presigned private PDF upload intent
+      summary: Create a presigned private PDF or EPUB upload intent
       operationId: createEditionPdfUploadIntent
       x-shelf-permission: A|E
       description: Validates legal-rights attestation, file size, filename, SHA-256, and quotas, records a durable attempt, and returns a 5-minute presigned PUT request.
@@ -3854,10 +4333,10 @@ paths:
       - $ref: '#/components/parameters/EditionId'
     post:
       tags: [pdfs]
-      summary: Verify and attach an uploaded private PDF
+      summary: Verify and attach an uploaded private PDF or EPUB
       operationId: completeEditionPdfUpload
       x-shelf-permission: A|E
-      description: Verifies the uploaded object via HEAD metadata and 5-byte %PDF- magic outside any DB transaction, then commits the attachment atomically.
+      description: Checks the uploaded object metadata and PDF header or bounded EPUB archive and spine outside the database transaction, then commits the attachment atomically.
       requestBody:
         required: true
         content:
@@ -3922,15 +4401,23 @@ paths:
             format: uuid
       responses:
         '200':
-          description: Full private PDF bytes (when total size is within the chunk ceiling).
+          description: Full private PDF or EPUB bytes (when total size is within the chunk ceiling).
           content:
+            application/epub+zip:
+              schema:
+                type: string
+                format: binary
             application/pdf:
               schema:
                 type: string
                 format: binary
         '206':
-          description: Bounded partial byte range of the private PDF.
+          description: Bounded partial byte range of the private PDF or EPUB.
           content:
+            application/epub+zip:
+              schema:
+                type: string
+                format: binary
             application/pdf:
               schema:
                 type: string
@@ -4531,6 +5018,770 @@ paths:
               example:
                 status: unavailable
       security: []
+  /admin/stats:
+    get:
+      tags: [admin]
+      summary: Get platform statistics and daily analytics
+      operationId: getAdminStats
+      x-shelf-permission: S
+      parameters:
+        - name: range
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [7d, 30d, 90d]
+            default: 30d
+      responses:
+        '200':
+          description: Platform KPIs and daily time-series.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminStatsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/users:
+    get:
+      tags: [admin]
+      summary: Search and list platform users
+      operationId: listAdminUsers
+      x-shelf-permission: S
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 200
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, active, suspended, platform_admin]
+            default: all
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Paginated platform user summaries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/users/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    get:
+      tags: [admin]
+      summary: Inspect a platform user (audited sensitive read)
+      operationId: getAdminUser
+      x-shelf-permission: S
+      responses:
+        '200':
+          description: Detailed user profile, spaces, activity, uploads, and active sessions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserDetailResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/users/{userId}/revoke-sessions:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    post:
+      tags: [admin]
+      summary: Force sign-out a user by revoking tokens and live leases
+      operationId: adminRevokeUserSessions
+      x-shelf-permission: S
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason:
+                  type: string
+                  maxLength: 1000
+      responses:
+        '200':
+          description: Revocation timestamp and cleared lease count.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRevokeSessionsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/users/{userId}/suspend:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    post:
+      tags: [admin]
+      summary: Suspend a user account and evict live room sessions
+      operationId: adminSuspendUser
+      x-shelf-permission: S
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 1000
+      responses:
+        '200':
+          description: Updated suspended user summary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserSummary'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          description: Cannot suspend self or the last remaining super-admin.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/users/{userId}/unsuspend:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    post:
+      tags: [admin]
+      summary: Restore a suspended user account
+      operationId: adminUnsuspendUser
+      x-shelf-permission: S
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason:
+                  type: string
+                  maxLength: 1000
+      responses:
+        '200':
+          description: Updated restored user summary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserSummary'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/users/{userId}/platform-admin:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    put:
+      tags: [admin]
+      summary: Grant or revoke platform super-admin privileges
+      operationId: adminSetPlatformAdmin
+      x-shelf-permission: S
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+                note:
+                  type: string
+                  maxLength: 500
+                reason:
+                  type: string
+                  maxLength: 1000
+      responses:
+        '200':
+          description: Updated user summary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserSummary'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          description: Cannot revoke the last super-admin or promote a suspended user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/spaces:
+    get:
+      tags: [admin]
+      summary: List and search all spaces on the platform
+      operationId: listAdminSpaces
+      x-shelf-permission: S
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 200
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, active, archived]
+            default: all
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Paginated list of spaces.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSpaceListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/spaces/{spaceId}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [admin]
+      summary: Inspect a space with members and books
+      operationId: getAdminSpace
+      x-shelf-permission: S
+      responses:
+        '200':
+          description: Space detail view.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSpaceDetailResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      tags: [admin]
+      summary: Rename, archive/restore, manage members, or transfer ownership of a space
+      operationId: updateAdminSpace
+      x-shelf-permission: S
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminUpdateSpaceRequest'
+      responses:
+        '200':
+          description: Updated space detail view.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSpaceDetailResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          description: Ownership conflict or Drive-backed transfer requires custodian consent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [admin]
+      summary: Permanently delete a space with confirmation guard
+      operationId: deleteAdminSpace
+      x-shelf-permission: S
+      parameters:
+        - name: confirm
+          in: query
+          required: false
+          description: Must equal the exact space UUID to execute deletion.
+          schema:
+            type: string
+        - name: reason
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 1000
+      responses:
+        '204':
+          description: Space deleted and cleanup records preserved.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          description: Confirmation required before permanently deleting space.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/books:
+    get:
+      tags: [admin]
+      summary: Search books globally across all spaces
+      operationId: listAdminBooks
+      x-shelf-permission: S
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 200
+        - name: space_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, live, trashed]
+            default: all
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Paginated cross-space book list.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminBookListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/books/{bookId}:
+    parameters:
+      - $ref: '#/components/parameters/BookId'
+    delete:
+      tags: [admin]
+      summary: Audited global force-purge of a live or trashed book
+      operationId: adminDeleteBook
+      x-shelf-permission: S
+      parameters:
+        - name: space_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: confirm
+          in: query
+          required: false
+          description: Must equal the exact book UUID to execute purge.
+          schema:
+            type: string
+        - name: reason
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 1000
+      responses:
+        '204':
+          description: Book permanently purged and cleanup triggers queued.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          description: Confirmation required before permanently purging book.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/storage/orphans:
+    get:
+      tags: [admin]
+      summary: Inspect orphaned PDFs, cover upload attempts, retiring covers, and expired leases
+      operationId: getAdminStorageOrphans
+      x-shelf-permission: S
+      responses:
+        '200':
+          description: Bounded storage orphan report.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminStorageOrphansResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/storage/cleanup:
+    post:
+      tags: [admin]
+      summary: Trigger a bounded cleanup sweep for orphaned storage and expired leases
+      operationId: runAdminStorageCleanup
+      x-shelf-permission: S
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                scope:
+                  type: string
+                  enum: [all, pdfs, covers, leases]
+                  default: all
+                dry_run:
+                  type: boolean
+                  default: true
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                  default: 25
+                reason:
+                  type: string
+                  maxLength: 1000
+      responses:
+        '200':
+          description: Bounded cleanup sweep results.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminStorageCleanupResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/toc/summary:
+    get:
+      tags: [admin]
+      summary: Get platform-wide and per-space Table of Contents coverage
+      operationId: getAdminTocSummary
+      x-shelf-permission: S
+      responses:
+        '200':
+          description: ToC coverage summary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTocSummaryResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/audit-log:
+    get:
+      tags: [admin]
+      summary: Query the immutable platform admin audit log
+      operationId: listAdminAuditLog
+      x-shelf-permission: S
+      parameters:
+        - name: actor_id
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 256
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 100
+        - name: target_type
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 64
+        - name: target_id
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 256
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 200
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Paginated immutable audit log entries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAuditLogResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
+  /admin/settings:
+    get:
+      tags: [admin]
+      summary: Get global platform feature switches and maintenance banner
+      operationId: getAdminSettings
+      x-shelf-permission: S
+      responses:
+        '200':
+          description: Current platform settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlatformSettings'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      tags: [admin]
+      summary: Update global platform feature switches and maintenance banner
+      operationId: updateAdminSettings
+      x-shelf-permission: S
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                signups_enabled:
+                  type: boolean
+                invites_enabled:
+                  type: boolean
+                public_spaces_enabled:
+                  type: boolean
+                maintenance_banner:
+                  type: string
+                  maxLength: 500
+                reason:
+                  type: string
+                  maxLength: 1000
+      responses:
+        '200':
+          description: Updated platform settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPlatformSettings'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        default:
+          $ref: '#/components/responses/Error'
 components:
   securitySchemes:
     bearerAuth:
@@ -5324,6 +6575,13 @@ components:
         portfolio_public:
           type: boolean
           description: Whether the member's reading portfolio is publicly accessible.
+        is_platform_admin:
+          type: boolean
+          description: Server-computed platform super-admin flag, returned only on /me and /me/sync.
+        maintenance_banner:
+          type: string
+          maxLength: 500
+          description: Optional active platform maintenance notice, returned only on /me and /me/sync.
     PortfolioSpace:
       type: object
       additionalProperties: false
@@ -7303,6 +8561,8 @@ components:
       enum:
         - book_added
         - book_restored
+        - book_trashed
+        - book_purged
         - member_joined
         - book_started
         - book_finished
@@ -7514,6 +8774,23 @@ components:
           minLength: 1
           description: Open Library numeric cover ID as a string or a Google volume ID. Supply the provider
             reference from a hit.
+    ShelfLabel:
+      type: object
+      description: A bay or row plaque. A null label follows the collection name. To remove a plaque, set both label and collection_id to null and auto_shelve to false.
+      required: [target, label, collection_id, auto_shelve]
+      properties:
+        target:
+          type: string
+          pattern: '^((rear|upper_r1)_bay_[1-8]|west_bay_[1-4])(_r[0-4])?$'
+        label:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 32
+        collection_id:
+          type: [string, 'null']
+          format: uuid
+        auto_shelve:
+          type: boolean
     Collection:
       type: object
       additionalProperties: false
@@ -7606,6 +8883,51 @@ components:
           type: string
           minLength: 1
           description: Opaque server-issued confirmation digest.
+    PurgeBook:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version:
+          $ref: '#/components/schemas/Version'
+        confirm_digest:
+          type: string
+          minLength: 1
+          description: Opaque server-issued confirmation digest returned by the unconfirmed 409 impact preview.
+    PurgeBookResult:
+      type: object
+      additionalProperties: false
+      required:
+        - deleted_book_id
+        - title
+        - author
+        - affected_readers
+        - editions_count
+        - pdfs_count
+        - was_trashed
+      properties:
+        deleted_book_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+        author:
+          type: string
+          minLength: 1
+          maxLength: 300
+        affected_readers:
+          type: integer
+          minimum: 0
+        editions_count:
+          type: integer
+          minimum: 0
+        pdfs_count:
+          type: integer
+          minimum: 0
+        was_trashed:
+          type: boolean
     RestoreBook:
       type: object
       additionalProperties: false
@@ -8113,7 +9435,16 @@ components:
           properties:
             affected_count:
               type: integer
-              minimum: 1
+              minimum: 0
+            affected_readers:
+              type: integer
+              minimum: 0
+            editions_count:
+              type: integer
+              minimum: 0
+            pdfs_count:
+              type: integer
+              minimum: 0
             digest:
               type: string
               minLength: 1
@@ -8355,6 +9686,10 @@ components:
             - $ref: '#/components/schemas/ProviderFailureError'
             - $ref: '#/components/schemas/TemporarilyUnavailableError'
             - $ref: '#/components/schemas/InternalErrorError'
+            - $ref: '#/components/schemas/LastAdminError'
+            - $ref: '#/components/schemas/AccountSuspendedError'
+            - $ref: '#/components/schemas/SignupsDisabledError'
+            - $ref: '#/components/schemas/InvitesDisabledError'
     SocialSignIn:
       type: object
       additionalProperties: false
@@ -8674,6 +10009,65 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ImportRowResult'
+    RoomSprintRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        sprint_id: { type: string, format: uuid }
+        minutes: { type: integer, enum: [25, 50] }
+      oneOf:
+        - required: [sprint_id]
+        - required: [minutes]
+    ClubRSVP:
+      type: object
+      additionalProperties: false
+      required: [attending]
+      properties:
+        attending: { type: boolean }
+    BookClubInput:
+      type: object
+      additionalProperties: false
+      required: [book_id, chapter, starts_at, agenda, weekly]
+      properties:
+        book_id: { type: string, format: uuid }
+        chapter: { type: string, minLength: 1, maxLength: 120 }
+        starts_at: { type: string, format: date-time }
+        agenda: { type: string, maxLength: 500 }
+        weekly: { type: boolean }
+    ClubSession:
+      type: object
+      additionalProperties: false
+      required: [id, title, book_id, chapter, starts_at, agenda, weekly, attending, going]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        book_id: { type: string, format: uuid }
+        chapter: { type: string }
+        starts_at: { type: string, format: date-time }
+        agenda: { type: string }
+        weekly: { type: boolean }
+        attending: { type: boolean }
+        going: { type: integer, minimum: 0 }
+    StudyRoom:
+      type: object
+      additionalProperties: false
+      required: [server_time, can_schedule, sprint, sessions]
+      properties:
+        server_time: { type: string, format: date-time }
+        can_schedule: { type: boolean }
+        sprint:
+          type: [object, 'null']
+          additionalProperties: false
+          required: [id, focus_until, break_until, joined]
+          properties:
+            id: { type: string, format: uuid }
+            focus_until: { type: string, format: date-time }
+            break_until: { type: string, format: date-time }
+            joined: { type: boolean }
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ClubSession'
     StudySessionStatus:
       type: string
       enum: [running, paused, completed]
@@ -8693,6 +10087,8 @@ components:
         - created_at
         - updated_at
       properties:
+        sprint_id: { type: string, format: uuid }
+        sprint_ends_at: { type: string, format: date-time }
         id:
           type: string
           format: uuid
@@ -8820,4 +10216,668 @@ components:
         request_id:
           type: string
           minLength: 1
+    FeedbackCategory:
+      type: string
+      enum: [bug, feature, ux]
+    FeedbackDiagnostics:
+      type: object
+      additionalProperties: false
+      properties:
+        viewport:
+          type: string
+          pattern: ^[0-9]{2,5}x[0-9]{2,5}$
+        camera_mode:
+          type: string
+          enum: [first-person, third-person]
+        graphics:
+          type: string
+          enum: [high, standard, low, medium]
+        view:
+          type: string
+          pattern: ^/[A-Za-z0-9/_-]{0,119}$
+    FeedbackRequest:
+      type: object
+      additionalProperties: false
+      required: [category, title, description]
+      properties:
+        category:
+          $ref: '#/components/schemas/FeedbackCategory'
+        title:
+          type: string
+          minLength: 3
+          maxLength: 120
+        description:
+          type: string
+          minLength: 10
+          maxLength: 4000
+        include_diagnostics:
+          type: boolean
+          default: false
+        diagnostics:
+          $ref: '#/components/schemas/FeedbackDiagnostics'
+    FeedbackResponse:
+      type: object
+      additionalProperties: false
+      required: [id, identifier, url, category]
+      properties:
+        id:
+          type: string
+        identifier:
+          type: string
+        url:
+          type: string
+          format: uri
+        category:
+          $ref: '#/components/schemas/FeedbackCategory'
+    LastAdminError:
+      type: object
+      description: At least one active platform super-admin must remain.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: last_admin
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+    AccountSuspendedError:
+      type: object
+      description: This account has been suspended by a platform administrator.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: account_suspended
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+    SignupsDisabledError:
+      type: object
+      description: New account sign-ups are currently paused.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: signups_disabled
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+    InvitesDisabledError:
+      type: object
+      description: Invitations are currently paused by platform administrators.
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          const: invites_disabled
+        message:
+          type: string
+          minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+    AdminStatsSeriesPoint:
+      type: object
+      additionalProperties: false
+      required: [date, new_users, new_spaces, books_added, study_minutes, active_users]
+      properties:
+        date:
+          type: string
+        new_users:
+          type: integer
+          format: int64
+        new_spaces:
+          type: integer
+          format: int64
+        books_added:
+          type: integer
+          format: int64
+        study_minutes:
+          type: integer
+          format: int64
+        active_users:
+          type: integer
+          format: int64
+    AdminStatsResponse:
+      type: object
+      additionalProperties: false
+      required: [range, generated_at, users, spaces, catalog, storage, study, series]
+      properties:
+        range:
+          type: string
+          enum: [7d, 30d, 90d]
+        generated_at:
+          type: string
+          format: date-time
+        users:
+          type: object
+          additionalProperties: false
+          required: [total, active_1d, active_7d, active_30d, suspended, platform_admins, new_in_range]
+          properties:
+            total: { type: integer, format: int64 }
+            active_1d: { type: integer, format: int64 }
+            active_7d: { type: integer, format: int64 }
+            active_30d: { type: integer, format: int64 }
+            suspended: { type: integer, format: int64 }
+            platform_admins: { type: integer, format: int64 }
+            new_in_range: { type: integer, format: int64 }
+        spaces:
+          type: object
+          additionalProperties: false
+          required: [total, archived, active_rooms, online_users]
+          properties:
+            total: { type: integer, format: int64 }
+            archived: { type: integer, format: int64 }
+            active_rooms: { type: integer, format: int64 }
+            online_users: { type: integer, format: int64 }
+        catalog:
+          type: object
+          additionalProperties: false
+          required: [live_books, trashed_books, editions, editions_with_toc, toc_coverage_pct]
+          properties:
+            live_books: { type: integer, format: int64 }
+            trashed_books: { type: integer, format: int64 }
+            editions: { type: integer, format: int64 }
+            editions_with_toc: { type: integer, format: int64 }
+            toc_coverage_pct: { type: number }
+        storage:
+          type: object
+          additionalProperties: false
+          required:
+            - live_pdfs
+            - drive_pdfs
+            - s3_pdfs
+            - total_pdf_bytes
+            - drive_pdf_bytes
+            - s3_pdf_bytes
+            - cleanup_needed_pdfs
+            - expired_pending_pdfs
+            - live_covers
+            - retiring_covers
+            - cover_bytes
+          properties:
+            live_pdfs: { type: integer, format: int64 }
+            drive_pdfs: { type: integer, format: int64 }
+            s3_pdfs: { type: integer, format: int64 }
+            total_pdf_bytes: { type: integer, format: int64 }
+            drive_pdf_bytes: { type: integer, format: int64 }
+            s3_pdf_bytes: { type: integer, format: int64 }
+            cleanup_needed_pdfs: { type: integer, format: int64 }
+            expired_pending_pdfs: { type: integer, format: int64 }
+            live_covers: { type: integer, format: int64 }
+            retiring_covers: { type: integer, format: int64 }
+            cover_bytes: { type: integer, format: int64 }
+        study:
+          type: object
+          additionalProperties: false
+          required: [completed_sessions, total_seconds, hours_in_range]
+          properties:
+            completed_sessions: { type: integer, format: int64 }
+            total_seconds: { type: integer, format: int64 }
+            hours_in_range: { type: number }
+        series:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminStatsSeriesPoint'
+    AdminUserSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - display_name
+        - email
+        - handle
+        - avatar_url
+        - portfolio_public
+        - created_at
+        - last_seen_at
+        - synced_at
+        - suspended_at
+        - suspended_reason
+        - suspended_by
+        - token_revoked_after
+        - is_platform_admin
+        - platform_admin_role
+        - space_count
+        - books_added
+        - storage_bytes
+        - online_now
+      properties:
+        id: { type: string }
+        display_name: { type: string }
+        email: { type: [string, 'null'] }
+        handle: { type: [string, 'null'] }
+        avatar_url: { type: [string, 'null'] }
+        portfolio_public: { type: boolean }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: [string, 'null'], format: date-time }
+        synced_at: { type: string, format: date-time }
+        suspended_at: { type: [string, 'null'], format: date-time }
+        suspended_reason: { type: [string, 'null'] }
+        suspended_by: { type: [string, 'null'] }
+        token_revoked_after: { type: [string, 'null'], format: date-time }
+        is_platform_admin: { type: boolean }
+        platform_admin_role: { type: [string, 'null'] }
+        space_count: { type: integer, format: int64 }
+        books_added: { type: integer, format: int64 }
+        storage_bytes: { type: integer, format: int64 }
+        online_now: { type: boolean }
+    AdminUserListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminUserSummary'
+        next_cursor:
+          type: [string, 'null']
+    AdminUserDetailResponse:
+      type: object
+      additionalProperties: false
+      required: [user, spaces, recent_activity, recent_uploads, active_sessions]
+      properties:
+        user:
+          $ref: '#/components/schemas/AdminUserSummary'
+        spaces:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [space_id, space_name, archived_at, is_owner, flags, joined_at, left_at, room_slot]
+            properties:
+              space_id: { type: string, format: uuid }
+              space_name: { type: string }
+              archived_at: { type: [string, 'null'], format: date-time }
+              is_owner: { type: boolean }
+              flags: { $ref: '#/components/schemas/Flags' }
+              joined_at: { type: string, format: date-time }
+              left_at: { type: [string, 'null'], format: date-time }
+              room_slot: { type: [integer, 'null'] }
+        recent_activity:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, space_id, space_name, book_id, book_title, kind, created_at]
+            properties:
+              id: { type: string }
+              space_id: { type: string, format: uuid }
+              space_name: { type: string }
+              book_id: { type: [string, 'null'], format: uuid }
+              book_title: { type: [string, 'null'] }
+              kind: { type: string }
+              created_at: { type: string, format: date-time }
+        recent_uploads:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, space_id, space_name, book_id, book_title, original_filename, byte_size, backend, created_at]
+            properties:
+              id: { type: string, format: uuid }
+              space_id: { type: string, format: uuid }
+              space_name: { type: string }
+              book_id: { type: string, format: uuid }
+              book_title: { type: string }
+              original_filename: { type: string }
+              byte_size: { type: integer, format: int64 }
+              backend: { type: string, enum: [drive, s3] }
+              created_at: { type: string, format: date-time }
+        active_sessions:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [space_id, space_name, state, updated_at, expires_at]
+            properties:
+              space_id: { type: string, format: uuid }
+              space_name: { type: string }
+              state: { type: string }
+              updated_at: { type: string, format: date-time }
+              expires_at: { type: string, format: date-time }
+    AdminRevokeSessionsResponse:
+      type: object
+      additionalProperties: false
+      required: [user_id, token_revoked_after, leases_cleared]
+      properties:
+        user_id: { type: string }
+        token_revoked_after: { type: string, format: date-time }
+        leases_cleared: { type: integer, format: int64 }
+    AdminSpaceSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - revision
+        - owner_id
+        - owner_name
+        - owner_email
+        - member_count
+        - book_count
+        - live_pdfs
+        - drive_pdf_bytes
+        - s3_pdf_bytes
+        - drive_connected
+        - online_users
+        - last_active_at
+        - created_at
+        - archived_at
+        - archived_by
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        revision: { type: string }
+        owner_id: { type: string }
+        owner_name: { type: string }
+        owner_email: { type: [string, 'null'] }
+        member_count: { type: integer, format: int64 }
+        book_count: { type: integer, format: int64 }
+        live_pdfs: { type: integer, format: int64 }
+        drive_pdf_bytes: { type: integer, format: int64 }
+        s3_pdf_bytes: { type: integer, format: int64 }
+        drive_connected: { type: boolean }
+        online_users: { type: integer, format: int64 }
+        last_active_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        archived_at: { type: [string, 'null'], format: date-time }
+        archived_by: { type: [string, 'null'] }
+    AdminSpaceListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminSpaceSummary'
+        next_cursor:
+          type: [string, 'null']
+    AdminSpaceMemberEntry:
+      type: object
+      additionalProperties: false
+      required: [user_id, display_name, email, avatar_url, is_owner, flags, joined_at, left_at, version, room_slot]
+      properties:
+        user_id: { type: string }
+        display_name: { type: string }
+        email: { type: [string, 'null'] }
+        avatar_url: { type: [string, 'null'] }
+        is_owner: { type: boolean }
+        flags: { $ref: '#/components/schemas/Flags' }
+        joined_at: { type: string, format: date-time }
+        left_at: { type: [string, 'null'], format: date-time }
+        version: { type: string }
+        room_slot: { type: [integer, 'null'] }
+    AdminBookSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - space_id
+        - space_name
+        - title
+        - author
+        - ol_work_id
+        - cover_url
+        - created_by
+        - created_at
+        - deleted_at
+        - edition_count
+        - chapter_count
+        - pdf_count
+        - pdf_bytes
+        - reader_count
+        - version
+      properties:
+        id: { type: string, format: uuid }
+        space_id: { type: string, format: uuid }
+        space_name: { type: string }
+        title: { type: string }
+        author: { type: string }
+        ol_work_id: { type: [string, 'null'] }
+        cover_url: { type: [string, 'null'] }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        deleted_at: { type: [string, 'null'], format: date-time }
+        edition_count: { type: integer, format: int64 }
+        chapter_count: { type: integer, format: int64 }
+        pdf_count: { type: integer, format: int64 }
+        pdf_bytes: { type: integer, format: int64 }
+        reader_count: { type: integer, format: int64 }
+        version: { type: string }
+    AdminBookListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminBookSummary'
+        next_cursor:
+          type: [string, 'null']
+    AdminSpaceDetailResponse:
+      type: object
+      additionalProperties: false
+      required: [space, members, books]
+      properties:
+        space:
+          $ref: '#/components/schemas/AdminSpaceSummary'
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminSpaceMemberEntry'
+        books:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminBookSummary'
+    AdminUpdateSpaceRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        archived:
+          type: boolean
+        transfer_owner_to:
+          type: string
+          minLength: 1
+          maxLength: 256
+        member_updates:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [user_id, action]
+            properties:
+              user_id: { type: string, minLength: 1, maxLength: 256 }
+              action: { type: string, enum: [upsert, remove] }
+              flags: { $ref: '#/components/schemas/Flags' }
+        reason:
+          type: string
+          maxLength: 1000
+    AdminStorageOrphansResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - pdf_attempts_count
+        - cover_attempts_count
+        - retiring_covers_count
+        - expired_leases_count
+        - pdf_storage_configured
+        - cover_storage_configured
+        - pdf_attempts
+        - cover_attempts
+        - retiring_covers
+      properties:
+        pdf_attempts_count: { type: integer, format: int64 }
+        cover_attempts_count: { type: integer, format: int64 }
+        retiring_covers_count: { type: integer, format: int64 }
+        expired_leases_count: { type: integer, format: int64 }
+        pdf_storage_configured: { type: boolean }
+        cover_storage_configured: { type: boolean }
+        pdf_attempts:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, space_id, space_name, storage_key, byte_size, state, expires_at, finished_at]
+            properties:
+              id: { type: string, format: uuid }
+              space_id: { type: string, format: uuid }
+              space_name: { type: [string, 'null'] }
+              storage_key: { type: string }
+              byte_size: { type: integer, format: int64 }
+              state: { type: string }
+              expires_at: { type: string, format: date-time }
+              finished_at: { type: [string, 'null'], format: date-time }
+        cover_attempts:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, space_id, space_name, blob_path, reserved_bytes, state, lease_expires_at, finished_at]
+            properties:
+              id: { type: string, format: uuid }
+              space_id: { type: string, format: uuid }
+              space_name: { type: [string, 'null'] }
+              blob_path: { type: [string, 'null'] }
+              reserved_bytes: { type: integer, format: int64 }
+              state: { type: string }
+              lease_expires_at: { type: string, format: date-time }
+              finished_at: { type: [string, 'null'], format: date-time }
+        retiring_covers:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, space_id, space_name, blob_path, bytes, created_at, retiring_at]
+            properties:
+              id: { type: string, format: uuid }
+              space_id: { type: string, format: uuid }
+              space_name: { type: string }
+              blob_path: { type: string }
+              bytes: { type: integer, format: int64 }
+              created_at: { type: string, format: date-time }
+              retiring_at: { type: [string, 'null'], format: date-time }
+    AdminStorageCleanupResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - scope
+        - dry_run
+        - limit
+        - pdfs_targeted
+        - pdfs_cleaned
+        - pdf_storage_unconfigured
+        - covers_targeted
+        - covers_cleaned
+        - cover_storage_unconfigured
+        - leases_targeted
+        - leases_pruned
+        - errors
+      properties:
+        scope: { type: string, enum: [all, pdfs, covers, leases] }
+        dry_run: { type: boolean }
+        limit: { type: integer }
+        pdfs_targeted: { type: integer }
+        pdfs_cleaned: { type: integer }
+        pdf_storage_unconfigured: { type: boolean }
+        covers_targeted: { type: integer }
+        covers_cleaned: { type: integer }
+        cover_storage_unconfigured: { type: boolean }
+        leases_targeted: { type: integer, format: int64 }
+        leases_pruned: { type: integer, format: int64 }
+        errors:
+          type: array
+          items:
+            type: string
+    AdminTocSummaryResponse:
+      type: object
+      additionalProperties: false
+      required: [total_editions, editions_with_toc, editions_missing_toc, coverage_pct, by_source, spaces]
+      properties:
+        total_editions: { type: integer, format: int64 }
+        editions_with_toc: { type: integer, format: int64 }
+        editions_missing_toc: { type: integer, format: int64 }
+        coverage_pct: { type: number }
+        by_source:
+          type: object
+          additionalProperties: false
+          required: [ol, paste, manual]
+          properties:
+            ol: { type: integer, format: int64 }
+            paste: { type: integer, format: int64 }
+            manual: { type: integer, format: int64 }
+        spaces:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [space_id, space_name, total_editions, editions_with_toc, editions_missing_toc, coverage_pct]
+            properties:
+              space_id: { type: string, format: uuid }
+              space_name: { type: string }
+              total_editions: { type: integer, format: int64 }
+              editions_with_toc: { type: integer, format: int64 }
+              editions_missing_toc: { type: integer, format: int64 }
+              coverage_pct: { type: number }
+    AdminAuditLogEntry:
+      type: object
+      additionalProperties: false
+      required: [id, actor_id, actor_name, actor_email, action, target_type, target_id, reason, metadata, ip_hash, created_at]
+      properties:
+        id: { type: string }
+        actor_id: { type: string }
+        actor_name: { type: string }
+        actor_email: { type: [string, 'null'] }
+        action: { type: string }
+        target_type: { type: string }
+        target_id: { type: [string, 'null'] }
+        reason: { type: string }
+        metadata:
+          type: object
+          additionalProperties: true
+        ip_hash: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+    AdminAuditLogResponse:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminAuditLogEntry'
+        next_cursor:
+          type: [string, 'null']
+    AdminPlatformSettings:
+      type: object
+      additionalProperties: false
+      required: [signups_enabled, invites_enabled, public_spaces_enabled, maintenance_banner, updated_by, updated_at]
+      properties:
+        signups_enabled: { type: boolean }
+        invites_enabled: { type: boolean }
+        public_spaces_enabled: { type: boolean }
+        maintenance_banner: { type: string }
+        updated_by: { type: [string, 'null'] }
+        updated_at: { type: string, format: date-time }
 

@@ -25,6 +25,7 @@
       nodes: document.querySelectorAll(".login-wall *").length,
       rows: document.querySelectorAll(".login-bay").length,
       bottom: Math.ceil(button.getBoundingClientRect().bottom),
+      publicLink: document.querySelector(".login-google-hint a")?.getAttribute("href"),
       width: document.documentElement.scrollWidth,
     });
     document.body.append(result);

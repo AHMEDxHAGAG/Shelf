@@ -15,6 +15,7 @@ import {
   type PageSyncResult,
 } from "./BookDetailDialog";
 import type { Collection } from "@/features/collections";
+import type { PurgeBookResult } from "@/features/trash/BookDeleteDialogs";
 import type { BookDetailCache } from "./bookDetailCache";
 
 type Book = components["schemas"]["Book"];
@@ -48,6 +49,8 @@ interface SelectedBookProps {
   onBookTitleLoaded?: (bookId: string, title: string) => void;
   onClose: (deleted?: boolean) => void;
   onChanged: () => void;
+  onTrashed?: (bookId: string) => void;
+  onPurged?: (result: PurgeBookResult, bookId: string) => void;
   onOpenPortfolio?: (handle: string) => void;
   collections?: Collection[];
   onCollectionsChange?: (next: Collection[]) => void;
@@ -141,6 +144,8 @@ export function SelectedBook({
   onBookTitleLoaded,
   onClose,
   onChanged,
+  onTrashed,
+  onPurged,
   onOpenPortfolio,
   collections,
   onCollectionsChange,
@@ -179,6 +184,18 @@ export function SelectedBook({
   const [writing, setWriting] = useState(false);
   const [editor, setEditor] = useState<"metadata" | "chapters">();
   const [olToc, setOlToc] = useState<OpenLibraryTocEntry[]>();
+  useEffect(()=>{
+    if(spaceId!=="midnight-shelf")return;
+    const update=(event:Event)=>{
+      if((event as CustomEvent).detail!==bookId)return;
+      void Promise.all([import("../publicLibrary/libraryCatalog"),import("../publicLibrary/adapter")]).then(async ([library,adapter])=>{
+        const book=await library.edition(bookId);
+        setDetail(old=>old?.edition?.id===bookId?{...old,edition:{...old.edition,pages:book.pages??null,chapters:adapter.chapters(book)}}:old);
+      });
+    };
+    window.addEventListener("library-pagination",update);
+    return ()=>window.removeEventListener("library-pagination",update);
+  },[spaceId,bookId]);
   const [optimisticChecks, setOptimisticChecks] = useState<Record<string, boolean>>({});
   const [queuedChapterIds, setQueuedChapterIds] = useState<string[]>([]);
   const viewedEdition = useRef<string>(null);
@@ -1021,9 +1038,17 @@ export function SelectedBook({
           showToast("Edition deleted");
           changed();
         }}
-        onDeleted={() => {
-          bookDetailCache?.invalidateBook(spaceId, bookId);
+        onDeleted={(deletedId) => {
+          bookDetailCache?.invalidateBook(spaceId, deletedId);
           showToast("Moved book to trash");
+          onTrashed?.(deletedId);
+          onChanged();
+          onClose(true);
+        }}
+        onPurged={(result, purgedId) => {
+          bookDetailCache?.invalidateBook(spaceId, purgedId);
+          showToast(`Permanently deleted "${result.title}"`);
+          onPurged?.(result, purgedId);
           onChanged();
           onClose(true);
         }}

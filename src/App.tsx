@@ -1,3 +1,5 @@
+import { GraphicsProvider } from "./features/library/GraphicsPreferences";
+import { catalog as publicCatalog, guest, publicSpace, PUBLIC_SPACE } from "@/features/publicLibrary/libraryCatalog";
 import { PublicPreview } from "./features/spaces/Discover";
 import { Input } from "@/ui/Fields";
 import { StandaloneHeader } from "@/ui/StandaloneHeader";
@@ -55,6 +57,7 @@ import {
   SpaceSwitcher,
 } from "@/features/spaces";
 import { StudyScope } from "@/features/study/StudyScope";
+import { canDeleteSpaceBooks } from "@/features/trash/permissions";
 import { useTrashCount } from "@/features/trash/useTrashCount";
 import { createBookSounds, prefersReducedMotion, type BookSounds } from "@/lib/audio";
 import { useShelfPolling, type ShelfCache } from "@/queries/useShelfPolling";
@@ -118,6 +121,9 @@ const LazyCollectionsDialogContent = lazy(() =>
 const LazyJoinSpacePage = lazy(() =>
   import("@/features/invites/JoinSpacePage").then((m) => ({ default: m.JoinSpacePage })),
 );
+const LazyAdminShell = lazy(() =>
+  import("@/features/admin/AdminShell").then((m) => ({ default: m.AdminShell })),
+);
 
 type Space = components["schemas"]["Space"];
 type Profile = components["schemas"]["Profile"];
@@ -164,7 +170,7 @@ export default function App() {
     signOut,
     completeAccountDeletion,
   } = useAuth();
-  const { route, navigate, navigateToPanel, navigateToProfile, navigateToPortfolio } = useShelfRoute();
+  const { route, navigate, navigateToPanel, navigateToProfile, navigateToPortfolio, navigateToAdmin } = useShelfRoute();
   const [joinedSpace, setJoinedSpace] = useState<{ space: Space; generation: number }>();
   const [lastSpaceId, setLastSpaceId] = useState<{ generation: number; id: string }>();
   const [portfolioFromProfile, setPortfolioFromProfile] = useState(false);
@@ -227,7 +233,9 @@ export default function App() {
         )
       : route.join
         ? formatDocumentTitle("Join a Space")
-        : APP_TITLE;
+        : route.admin
+          ? formatDocumentTitle("Platform Admin")
+          : APP_TITLE;
   useDocumentTitle(topLevelTitle);
 
   useEffect(()=>{
@@ -238,7 +246,12 @@ export default function App() {
       if(slug&&/^[a-z0-9-]+$/.test(slug)&&location.pathname==="/")location.replace("/s/"+slug);
     } catch { /* Storage unavailable */ }
   },[status]);
-  if (publicSlug) return <PublicPreview key={publicSlug} slug={publicSlug} onJoined={joined} />;
+  if (publicSlug) {
+    const preview = <PublicPreview key={publicSlug} slug={publicSlug} onJoined={joined} />;
+    return status === "authenticated" && profile
+      ? <GraphicsProvider userId={profile.id}>{preview}</GraphicsProvider>
+      : preview;
+  }
   if (route.notFound) {
     return (
       <ShelfBrandNavigationProvider
@@ -332,7 +345,7 @@ export default function App() {
       </>
     );
   }
-  if (!profile || status !== "authenticated") {
+  if ((!profile || status !== "authenticated") && route.spaceId !== PUBLIC_SPACE) {
     return (
       <>
         <OfflineBanner />
@@ -340,53 +353,94 @@ export default function App() {
       </>
     );
   }
+  if (route.admin && profile) {
+    return (
+      <ShelfBrandNavigationProvider
+        value={{
+          href: buildSpaceHref(activeLastSpaceId),
+          onNavigateHome: () => navigate(activeLastSpaceId),
+        }}
+      >
+        <OfflineBanner />
+        <Suspense fallback={<main className={workspaceLayout}><LoadingState label="Loading admin console..." /></main>}>
+          <LazyAdminShell
+            profile={profile}
+            initialTab={route.adminTab}
+            onTabChange={(tab) => navigateToAdmin(tab, true)}
+            onBack={() => navigate(activeLastSpaceId)}
+            onSignOut={() => {
+              cache.clear();
+              bookDetailCache.clear();
+              pdfUploadManager.abortAll();
+              void forgetReaderDrafts(profile.id);
+              setJoinedSpace(undefined);
+              clearInviteToken();
+              navigate(undefined, undefined, true);
+              return signOut();
+            }}
+          />
+        </Suspense>
+      </ShelfBrandNavigationProvider>
+    );
+  }
   return (
     <>
       <OfflineBanner />
+      {profile?.maintenance_banner ? (
+        <div
+          role="status"
+          className="border-b border-[var(--shelf-warning-border)] bg-[var(--shelf-warning-soft)] px-4 py-2 text-center text-xs font-medium text-[var(--shelf-warning-text)]"
+        >
+          {profile.maintenance_banner}
+        </div>
+      ) : null}
       {uploadTray}
-      <AuthenticatedShelf
-        key={sessionGeneration}
-        profile={profile}
-        accountInfo={accountInfo}
-        cache={cache}
-        bookDetailCache={bookDetailCache}
-        isSigningOut={isSigningOut}
-        lastSpaceId={activeLastSpaceId}
-        onSpaceRemoved={(id) => setLastSpaceId((current) => current?.id === id ? undefined : current)}
-        onSignOut={() => {
-          cache.clear();
-          bookDetailCache.clear();
-          pdfUploadManager.abortAll();
-          void forgetReaderDrafts(profile.id);
-          setJoinedSpace(undefined);
-          clearInviteToken();
-          navigate(undefined, undefined, true);
-          return signOut();
-        }}
-        onAccountDeleted={() => {
-          cache.clear();
-          bookDetailCache.clear();
-          pdfUploadManager.abortAll();
-          void forgetReaderDrafts(profile.id);
-          setJoinedSpace(undefined);
-          clearInviteToken();
-          navigate(undefined, undefined, true);
-          completeAccountDeletion?.();
-        }}
-        joinedSpace={joinedSpace?.generation === sessionGeneration ? joinedSpace.space : undefined}
-        route={route}
-        navigate={navigate}
-        navigateToPanel={navigateToPanel}
-        navigateToProfile={navigateToProfile}
-        onOpenPortfolio={(handle) => {
-          setPortfolioFromProfile(false);
-          navigateToPortfolio(handle);
-        }}
-        onOpenPublicPortfolio={(handle) => {
-          setPortfolioFromProfile(true);
-          navigateToPortfolio(handle);
-        }}
-      />
+      <GraphicsProvider userId={profile?.id}>
+        <AuthenticatedShelf
+          key={sessionGeneration}
+          profile={profile ?? guest}
+          accountInfo={accountInfo}
+          cache={cache}
+          bookDetailCache={bookDetailCache}
+          isSigningOut={isSigningOut}
+          lastSpaceId={activeLastSpaceId}
+          onSpaceRemoved={(id) => setLastSpaceId((current) => current?.id === id ? undefined : current)}
+          onSignOut={() => {
+            cache.clear();
+            bookDetailCache.clear();
+            pdfUploadManager.abortAll();
+            void forgetReaderDrafts((profile ?? guest).id);
+            setJoinedSpace(undefined);
+            clearInviteToken();
+            navigate(undefined, undefined, true);
+            return signOut();
+          }}
+          onAccountDeleted={() => {
+            cache.clear();
+            bookDetailCache.clear();
+            pdfUploadManager.abortAll();
+            void forgetReaderDrafts((profile ?? guest).id);
+            setJoinedSpace(undefined);
+            clearInviteToken();
+            navigate(undefined, undefined, true);
+            completeAccountDeletion?.();
+          }}
+          joinedSpace={joinedSpace?.generation === sessionGeneration ? joinedSpace.space : undefined}
+          route={route}
+          navigate={navigate}
+          navigateToPanel={navigateToPanel}
+          navigateToProfile={navigateToProfile}
+          navigateToAdmin={navigateToAdmin}
+          onOpenPortfolio={(handle) => {
+            setPortfolioFromProfile(false);
+            navigateToPortfolio(handle);
+          }}
+          onOpenPublicPortfolio={(handle) => {
+            setPortfolioFromProfile(true);
+            navigateToPortfolio(handle);
+          }}
+        />
+      </GraphicsProvider>
     </>
   );
 }
@@ -406,6 +460,7 @@ function AuthenticatedShelf({
   navigate,
   navigateToPanel,
   navigateToProfile,
+  navigateToAdmin,
   onOpenPortfolio,
   onOpenPublicPortfolio,
 }: {
@@ -423,6 +478,7 @@ function AuthenticatedShelf({
   navigate: Navigation;
   navigateToPanel: PanelNavigation;
   navigateToProfile: ReturnType<typeof useShelfRoute>["navigateToProfile"];
+  navigateToAdmin: ReturnType<typeof useShelfRoute>["navigateToAdmin"];
   onOpenPortfolio: (handle: string) => void;
   onOpenPublicPortfolio: (handle: string) => void;
 }) {
@@ -448,6 +504,7 @@ function AuthenticatedShelf({
   }, [joinedSpace]);
 
   const refreshSpaces = useCallback(() => {
+    if (profile === guest) { setSpaces([publicSpace(guest)]); return; }
     spacesRequest.current?.abort();
     const controller = new AbortController();
     spacesRequest.current = controller;
@@ -472,14 +529,14 @@ function AuthenticatedShelf({
         }
       }
       for (const id of unavailableSpaces.current) merged.delete(id);
-      setSpaces([...merged.values()]);
+      setSpaces([...merged.values(), publicSpace(profile)]);
       setError(undefined);
     }).catch((cause: unknown) => {
       if (!controller.signal.aborted) {
         setError(cause instanceof ApiError ? cause.message : "Could not load your spaces.");
       }
     });
-  }, []);
+  }, [profile]);
 
   useEffect(() => {
     refreshSpaces();
@@ -526,11 +583,20 @@ function AuthenticatedShelf({
     wasInCatalog.current = inCatalog;
   }, [inCatalog, refreshSpaces]);
 
+  const [publicName, setPublicName] = useState<string>();
+  useEffect(() => {
+    if (route.spaceId !== PUBLIC_SPACE) return;
+    void publicCatalog().then(data => setPublicName(data.name)).catch(() => {});
+  }, [route.spaceId]);
+  const visibleSpaces = useMemo(() => spaces?.map(item =>
+    item.id === PUBLIC_SPACE && publicName ? { ...item, name: publicName + " · Public" } : item
+  ), [spaces, publicName]);
+
   const activeSpaceId = route.spaceId ?? (route.profile ? lastSpaceId : undefined);
   const space = activeSpaceId
-    ? spaces?.find((item) => item.id === activeSpaceId) ?? (route.profile ? spaces?.[0] : undefined)
+    ? visibleSpaces?.find((item) => item.id === activeSpaceId) ?? (route.profile ? spaces?.[0] : undefined)
     : route.profile ? spaces?.[0] : undefined;
-  const showWelcome = !route.profile && spaces?.length === 0 && !error && !route.spaceId;
+  const showWelcome = !route.profile && spaces?.every(item=>item.id===PUBLIC_SPACE) === true && !error && !route.spaceId;
 
   useDocumentTitle(
     route.profile
@@ -572,7 +638,7 @@ function AuthenticatedShelf({
   // After a successful DELETE, land on the next remaining space (replace, so Back does
   // not return to the deleted space) or on "/" where the welcome view shows when none remain.
   function handleSpaceDeleted(id: string) {
-    const next = spaces?.find((item) => item.id !== id);
+    const next = spaces?.find((item) => item.id !== id && item.id !== PUBLIC_SPACE);
     removeSpace(id);
     showToast("Space deleted");
     navigate(next?.id, undefined, true);
@@ -592,7 +658,7 @@ function AuthenticatedShelf({
     >
       <SpaceSwitcher
         toolbarRef={setRoomToolbar}
-        spaces={spaces ?? []}
+        spaces={visibleSpaces ?? []}
         currentSpaceId={space?.id ?? null}
         onSelectSpace={(id) => {
           if (id === space?.id && !route.profile) {
@@ -605,9 +671,10 @@ function AuthenticatedShelf({
           navigate(created.id);
         }}
         profile={profile}
-        onOpenProfile={() => navigateToProfile()}
+        onOpenProfile={profile === guest ? undefined : () => navigateToProfile()}
+        onOpenAdmin={profile.is_platform_admin === true ? () => navigateToAdmin() : undefined}
         profileActive={route.profile}
-        onSignOut={onSignOut}
+        onSignOut={profile === guest ? async () => navigate(undefined) : onSignOut}
         isSigningOut={isSigningOut}
         catalog={inCatalog && !!spaces && !error}
         showWelcome={showWelcome}
@@ -735,7 +802,7 @@ function SpaceWorkspace({
   onSpaceSaved, onRefreshSpaces, onMembershipChanged, onOpenPortfolio, onOpenSpaceSwitcher, onDeleted, onLeft, onUnavailable,
 }: SpaceWorkspaceProps) {
   const { showToast } = useToast();
-  const { snapshot, error, unavailable, invalidate } = useShelfPolling(space.id, cache);
+  const { snapshot, error, unavailable, invalidate, removeBook } = useShelfPolling(space.id, cache);
   const directory = useSpaceMembers(space.id, space.my_membership);
   const membersById = useMemo(() => Object.fromEntries(
     directory.members.map((member) => [
@@ -762,7 +829,8 @@ function SpaceWorkspace({
   const memberList = useMemo(() => Object.values(membersById), [membersById]);
   const membership = membersById[profile.id] ?? space.my_membership;
   const flags = membership.flags;
-  const trashCount = useTrashCount(space.id, flags.can_delete_books);
+  const canDeleteBooks = canDeleteSpaceBooks(membership);
+  const trashCount = useTrashCount(space.id, canDeleteBooks);
   const activityUnread = useActivityUnread(space.id, snapshot?.revision ?? space.revision);
   const { collections, setCollections } = useCollections(space.id, snapshot?.revision ?? space.revision);
   const [collectionFilter, setCollectionFilter] = useState("all");
@@ -791,13 +859,15 @@ function SpaceWorkspace({
   const presence = useRoomPresence({
     spaceId: space.id,
     userId: profile.id,
-    enabled: !lostAccess,
+    enabled: !lostAccess && space.id !== PUBLIC_SPACE,
     onUnauthorizedSpace: () => {
       invalidate();
       void directory.refresh();
     },
   });
-  const hasSlot = space.community || (space.max_members ?? 36) > 36 ? presence.voiceLeaseValid && presence.roster.some(p=>p.user_id===profile.id && p.slot!=null) : membership.room_slot!=null;
+  const hasSlot = space.id !== PUBLIC_SPACE && (space.community || (space.max_members ?? 36) > 36
+    ? presence.voiceLeaseValid && presence.roster.some(p => p.user_id === profile.id && p.slot != null)
+    : membership.room_slot != null);
   const audio = useRoomAudio(presence, profile.id, space.id, !lostAccess && !!hasSlot, !!space.community,membership.permissions);
   const canJoinVoice = presence.status === "live" && !!hasSlot;
   const [findOpenSignal, setFindOpenSignal] = useState(0);
@@ -831,7 +901,7 @@ function SpaceWorkspace({
     routePanel &&
     routePanel !== "add" &&
     (routePanel !== "invites" || canSeeInvites) &&
-    (routePanel !== "trash" || flags.can_delete_books)
+    (routePanel !== "trash" || canDeleteBooks)
       ? routePanel
       : undefined;
   const panel = urlPanel;
@@ -913,7 +983,7 @@ function SpaceWorkspace({
     if (
       ((routePanel === "add" || routePanel === "bulk-pdfs") && !flags.can_add_books) ||
       (routePanel === "invites" && !canSeeInvites) ||
-      (routePanel === "trash" && !flags.can_delete_books) ||
+      (routePanel === "trash" && !canDeleteBooks) ||
       (routePanel === "transfer" && !canTransferCatalog) ||
       ((routePanel === "rename" || routePanel === "delete-space") && !membership.is_owner)
     ) {
@@ -921,10 +991,10 @@ function SpaceWorkspace({
       onSelectPanel(null, false, true);
     }
   }, [
+    canDeleteBooks,
     canSeeInvites,
     canTransferCatalog,
     flags.can_add_books,
-    flags.can_delete_books,
     membership.is_owner,
     onSelectPanel,
     routePanel,
@@ -1019,6 +1089,16 @@ function SpaceWorkspace({
       onSelectPanel(null, false, true);
     }
   }
+
+  const handleBookRemoved = useCallback(
+    (bookId: string) => {
+      removeBook(bookId);
+      bookDetailCache.invalidateBook(space.id, bookId);
+      invalidate();
+      void trashCount.refresh();
+    },
+    [bookDetailCache, invalidate, removeBook, space.id, trashCount.refresh],
+  );
 
   useEffect(() => {
     if (readerFilter === "all" || readerFilter === "active") return;
@@ -1140,11 +1220,13 @@ function SpaceWorkspace({
           canTrackProgress={flags.can_track_progress}
           canAddBooks={flags.can_add_books}
           canEditBooks={flags.can_edit_books}
-          canDeleteBooks={flags.can_delete_books}
+          canDeleteBooks={canDeleteBooks}
           shelfRevision={snapshot?.revision}
           bookDetailCache={bookDetailCache}
           onBookTitleLoaded={(loadedId, title) => setLoadedBookTitle({ bookId: loadedId, title })}
           onClose={closeBook}
+          onTrashed={handleBookRemoved}
+          onPurged={(_result, purgedId) => handleBookRemoved(purgedId)}
           onOpenShelf={
             inLibraryDesk && selectedBookId
               ? () => {
@@ -1207,7 +1289,7 @@ function SpaceWorkspace({
               afterBookMutation(bookId);
             }}
             onTrackExisting={afterBookMutation}
-            onRestoreDeleted={flags.can_delete_books ? (_id, candidate) => {
+            onRestoreDeleted={canDeleteBooks ? (_id, candidate) => {
               setRestoreCandidate(candidate);
               openRoutePanel("trash", true);
             } : undefined}
@@ -1373,7 +1455,7 @@ function SpaceWorkspace({
             currentUserId={profile.id}
             canAddBooks={flags.can_add_books}
             canEditBooks={flags.can_edit_books}
-            canDeleteBooks={flags.can_delete_books}
+            canDeleteBooks={canDeleteBooks}
             canTrackProgress={flags.can_track_progress}
             returnFocusRef={heading}
             onClose={() => closePanel()}
@@ -1381,11 +1463,11 @@ function SpaceWorkspace({
               invalidate();
               void trashCount.refresh();
             }}
-            onOpenTrash={flags.can_delete_books ? () => openRoutePanel("trash", true) : undefined}
+            onOpenTrash={canDeleteBooks ? () => openRoutePanel("trash", true) : undefined}
           />
         </Suspense>
       )}
-      {!selectedBookId && panel === "trash" && flags.can_delete_books && (
+      {!selectedBookId && panel === "trash" && canDeleteBooks && (
         <Dialog open onClose={() => closePanel()} returnFocusRef={heading} title="Deleted books" size="lg">
           <Suspense fallback={<LoadingState compact label="Loading trash..." />}>
             <LazyTrashPanel spaceId={space.id} canDeleteBooks hideHeading candidate={restoreCandidate}
@@ -1415,6 +1497,7 @@ function SpaceWorkspace({
           space={space}
           currentUserId={profile.id}
           allBooks={snapshot?.books}
+          shelfRevision={snapshot?.revision}
           shelfEditor={snapshot && flags.can_edit_books ? {
             revision: snapshot.revision, refresh: invalidate,
           } : undefined}
@@ -1449,8 +1532,10 @@ function SpaceWorkspace({
           canSeeInvites={canSeeInvites}
           canTransferCatalog={canTransferCatalog}
           canExportCatalog={canExportCatalog}
-          canDeleteBooks={flags.can_delete_books}
+          canDeleteBooks={canDeleteBooks}
           isOwner={membership.is_owner}
+          onBookTrashed={handleBookRemoved}
+          onBookPurged={(_result, purgedId) => handleBookRemoved(purgedId)}
           trashCount={trashCount.count ?? 0}
           hasActivityUnread={activityUnread.hasUnread}
           sound={sound}

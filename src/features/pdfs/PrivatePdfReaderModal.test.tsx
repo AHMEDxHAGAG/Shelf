@@ -587,7 +587,6 @@ describe("PrivatePdfReaderModal", () => {
     fireEvent.click(screen.getByRole("combobox", { name: /reading direction/i }));
     fireEvent.click(screen.getByRole("option", { name: "RTL" }));
     await waitFor(() => expect(folioMock.lastAppearance.readingDirection).toBe("rtl"));
-    expect(JSON.parse(localStorage.getItem("shelf.folio.appearance.v2.b1")!).readingDirection).toBe("rtl");
     fireEvent.keyDown(window, { key: "Escape" });
     fireEvent.keyDown(window, { key: "ArrowLeft" });
     expect(screen.getByText(/pages 2–3 of 10/i)).toBeInTheDocument();
@@ -1649,6 +1648,41 @@ describe("PrivatePdfReaderModal", () => {
     expect(screen.queryByText(/match 1 of 1/i)).not.toBeInTheDocument();
   });
 
+  it("shares angle and paper across spaces for one reader and isolates guests and other accounts", async () => {
+    const props = { spaceId: "midnight-shelf", bookId: "b1", editionId: "e1", bookTitle: "Book", pdf: samplePdf, onClose: vi.fn() };
+    const first = render(<PrivatePdfReaderModal {...props} currentUserId="reader1" />);
+    await waitFor(() => expect(folioMock.instances).toBe(1));
+    const button = (name: string) => screen.getByRole("button", { name });
+    fireEvent.click(button("Book settings"));
+    expect(screen.getByRole("group", { name: "Angle" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Paper" })).toBeInTheDocument();
+    fireEvent.click(button("Balanced"));
+    fireEvent.click(button("Warm cream"));
+    fireEvent.click(button("leather"));
+    expect(button("Balanced")).toHaveAttribute("aria-pressed", "true");
+    expect(button("Warm cream")).toHaveAttribute("aria-pressed", "true");
+    expect(folioMock.lastAppearance).toMatchObject({ paper: "cream", tiltDeg: 11, material: "leather" });
+    first.unmount();
+    const second = render(<PrivatePdfReaderModal {...props} spaceId="private" bookId="b2" currentUserId="reader1" />);
+    await waitFor(() => expect(folioMock.instances).toBe(2));
+    expect(folioMock.lastAppearance).toMatchObject({ paper: "cream", tiltDeg: 11, material: "cloth" });
+    second.unmount();
+    for (const user of ["reader2", "library-guest"]) {
+      const count = folioMock.instances;
+      const other = render(<PrivatePdfReaderModal {...props} currentUserId={user} />);
+      await waitFor(() => expect(folioMock.instances).toBe(count + 1));
+      expect(folioMock.lastAppearance).toMatchObject({ paper: "wove", tiltDeg: 0, material: "cloth" });
+      other.unmount();
+    }
+  });
+
+  it("restores an older per-book appearance when the reader has no preferences yet", async () => {
+    localStorage.setItem("shelf.folio.appearance.v2.b1", JSON.stringify({ paper: "aged", tiltDeg: 22, readingDirection: "rtl" }));
+    render(<PrivatePdfReaderModal currentUserId="reader" spaceId="s1" bookId="b1" editionId="e1"
+      bookTitle="Book" pdf={samplePdf} onClose={vi.fn()} />);
+    await waitFor(() => expect(folioMock.lastAppearance).toMatchObject({ paper: "aged", tiltDeg: 22, readingDirection: "rtl" }));
+  });
+
   it("persists settled tilt gestures and restores the same book's angle on reopen", async () => {
     const props = { spaceId: "s1", bookId: "b1", editionId: "e1", bookTitle: "Dune", pdf: samplePdf, onClose: vi.fn() };
     const first = render(<PrivatePdfReaderModal {...props} />);
@@ -1657,7 +1691,6 @@ describe("PrivatePdfReaderModal", () => {
     expect(screen.getByRole("button", { name: /switch to overhead top view/i })).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(screen.getByRole("button", { name: /book settings/i }));
     expect(screen.getByLabelText(/3d book viewing angle/i)).toHaveValue("17");
-    expect(JSON.parse(localStorage.getItem("shelf.folio.appearance.v2.b1")!).tiltDeg).toBe(17);
     first.unmount();
     render(<PrivatePdfReaderModal {...props} />);
     await waitFor(() => expect(folioMock.lastAppearance.tiltDeg).toBe(17));

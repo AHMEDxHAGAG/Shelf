@@ -141,7 +141,8 @@ func (r routes) discover(w http.ResponseWriter, req *http.Request) {
  (SELECT count(distinct l.user_id) FROM shelf.presence_leases l JOIN shelf.members m USING(space_id,user_id)
  WHERE l.space_id=s.id AND l.expires_at>now() AND m.left_at IS NULL AND m.joined_at=l.membership_joined_at) online,
  (SELECT count(*) FROM shelf.books b WHERE b.space_id=s.id AND b.active) books
- FROM shelf.spaces s WHERE community->>'public'='true'
+ FROM shelf.spaces s WHERE community->>'public'='true' AND s.archived_at IS NULL
+ AND (SELECT public_spaces_enabled FROM shelf.platform_settings WHERE id)
  AND ($1='' OR community->>'slug'=$1)
  AND strpos(lower(concat_ws(' ',name,community->>'description',community->>'category')),lower($2))>0
  AND ($3='' OR community->>'language'=$3) AND ($4='' OR community->>'category'=$4))
@@ -183,7 +184,7 @@ func (r routes) join(w http.ResponseWriter, req *http.Request) {
 	err = r.database.WithSpaceLock(req.Context(), id, func(ctx context.Context, tx pgx.Tx, _ int64) error {
 		sub := auth.Subject(ctx)
 		var ok bool
-		if err := tx.QueryRow(ctx, "SELECT coalesce(community->>'public'='true',false) FROM shelf.spaces WHERE id=$1", id).Scan(&ok); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT coalesce(community->>'public'='true',false) AND archived_at IS NULL AND (SELECT public_spaces_enabled FROM shelf.platform_settings WHERE id) FROM shelf.spaces WHERE id=$1", id).Scan(&ok); err != nil {
 			return err
 		}
 		if !ok {
@@ -213,6 +214,17 @@ func (r routes) join(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	httpx.JSON(w, 200, s)
+}
+
+func requirePublishing(ctx context.Context, tx pgx.Tx) error {
+	var enabled bool
+	if err := tx.QueryRow(ctx, "SELECT public_spaces_enabled FROM shelf.platform_settings WHERE id").Scan(&enabled); err != nil {
+		return err
+	}
+	if !enabled {
+		return &httpx.Error{Status: 403, Code: "public_spaces_disabled", Message: "Public spaces are currently paused."}
+	}
+	return nil
 }
 
 func (r routes) configure(w http.ResponseWriter, req *http.Request) {
@@ -249,6 +261,11 @@ func (r routes) configure(w http.ResponseWriter, req *http.Request) {
 		}
 		if !in.Community.prepare(s.Name, id, slug) || (!in.Community.Public && s.Community == nil) {
 			return httpx.Invalid("community")
+		}
+		if in.Community.Public {
+			if err := requirePublishing(ctx, tx); err != nil {
+				return err
+			}
 		}
 		if in.Community.Public && (s.Community == nil || !s.Community.Public) && !in.Confirm {
 			return httpx.Invalid("confirm_public")

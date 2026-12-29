@@ -1,3 +1,4 @@
+import { GraphicsProvider, GraphicsSettings } from "@/features/library/GraphicsPreferences";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -23,8 +24,7 @@ import {
   detectDefaultHighGraphics,
   getGraphicsProfile,
   isSoftwareWebGLRenderer,
-  loadSavedHighGraphics,
-  saveHighGraphics,
+  suggestedTier,
 } from "@/features/library/graphicsSettings";
 import { LibraryBookRenderer } from "@/features/library/bookRenderer";
 import { buildLibraryCatalogLayout } from "@/features/library/layout";
@@ -33,7 +33,7 @@ import { LiveLibraryView as LibraryView, type LiveLibraryViewProps } from "@/fea
 import { useRoomAudio } from "@/features/library/roomAudio";
 
 const setPerspectiveSpy = vi.fn();
-const setHighGraphicsSpy = vi.fn();
+const setGraphicsTierSpy = vi.fn();
 let capturedCallbacks: { onError?: (message: string) => void; onReady?: () => void; onWalk?: () => void } | null = null;
 
 vi.mock("@/features/library/sceneController", () => ({
@@ -48,7 +48,7 @@ vi.mock("@/features/library/sceneController", () => ({
     setReducedMotion() {}
     setFocusedBook() {}
     setCameraPerspective = setPerspectiveSpy;
-    setHighGraphics = setHighGraphicsSpy;
+    setGraphicsTier = setGraphicsTierSpy;
     adjustThirdPersonZoom() {}
     standUp() { return true; }
     updatePresence() {}
@@ -212,20 +212,31 @@ describe("graphicsSettings", () => {
     expect(detectDefaultHighGraphics({ hardwareConcurrency: 8, deviceMemory: 8, viewportWidth: 1440, coarsePointer: false, rendererString: "NVIDIA GeForce RTX" })).toBe(true);
   });
 
-  it("persists user High Graphics preference and scales pixel budgets by tier", () => {
-    expect(loadSavedHighGraphics({ hardwareConcurrency: 4, viewportWidth: 1280 })).toBe(false);
-    saveHighGraphics(true);
-    expect(loadSavedHighGraphics({ hardwareConcurrency: 4, viewportWidth: 1280 })).toBe(true);
-    saveHighGraphics(false);
-    expect(loadSavedHighGraphics({ hardwareConcurrency: 16, deviceMemory: 16, viewportWidth: 1920 })).toBe(false);
+  it("suggests the equivalent legacy quality without silently opting into High", () => {
+    localStorage.setItem(HIGH_GRAPHICS_STORAGE_KEY, "on");
+    expect(suggestedTier()).toBe("medium");
+    localStorage.setItem(HIGH_GRAPHICS_STORAGE_KEY, "off");
+    expect(suggestedTier()).toBe("low");
+    const ratios = (["low", "medium", "high"] as const).map(tier => computeRoomPixelRatio(1920, 1080, 2, true, tier));
+    expect(ratios[0]).toBeLessThan(ratios[1]!);
+    expect(ratios[1]).toBeLessThan(ratios[2]!);
+  });
 
-    const stdDesktopMoving = computeRoomPixelRatio(1280, 720, 2, true, false);
-    const highDesktopMoving = computeRoomPixelRatio(1280, 720, 2, true, true);
-    expect(stdDesktopMoving).toBeLessThan(highDesktopMoving);
-
-    const stdMobileResting = computeRoomPixelRatio(390, 844, 3, false, false);
-    const highMobileResting = computeRoomPixelRatio(390, 844, 3, false, true);
-    expect(stdMobileResting).toBeLessThan(highMobileResting);
+  it("asks once per account on this device and lets settings change the saved choice", () => {
+    const app = (id: string) => <GraphicsProvider userId={id}><GraphicsSettings /></GraphicsProvider>;
+    const first = render(app("first"));
+    fireEvent.click(screen.getByLabelText("High"));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Low"));
+    first.unmount();
+    const second = render(app("first"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByLabelText("Low")).toBeChecked();
+    second.rerender(app("second"));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Account settings");
+    second.unmount();
+    localStorage.removeItem("shelf.graphics.first");
   });
 });
 
@@ -250,9 +261,9 @@ describe("Batched Spine Atlas and Third-Person Avatar Visibility", () => {
     expect(perBookSpineMeshes).toHaveLength(0);
     expect(renderer.spineAtlasMesh.visible).toBe(true);
 
-    renderer.setGraphicsProfile(getGraphicsProfile(true), 8);
+    renderer.setGraphicsProfile(getGraphicsProfile("medium"), 8);
     expect(renderer.spineAtlasMesh.receiveShadow).toBe(true);
-    renderer.setGraphicsProfile(getGraphicsProfile(false), 8);
+    renderer.setGraphicsProfile(getGraphicsProfile("low"), 8);
     expect(renderer.spineAtlasMesh.receiveShadow).toBe(false);
     renderer.dispose();
   });
@@ -261,7 +272,8 @@ describe("Batched Spine Atlas and Third-Person Avatar Visibility", () => {
 describe("LiveLibraryView third-person and High Graphics HUD controls", () => {
   beforeEach(() => {
     setPerspectiveSpy.mockClear();
-    setHighGraphicsSpy.mockClear();
+    localStorage.removeItem("shelf.graphics.guest");
+    setGraphicsTierSpy.mockClear();
     localStorage.removeItem(CAMERA_PERSPECTIVE_STORAGE_KEY);
     localStorage.removeItem(HIGH_GRAPHICS_STORAGE_KEY);
     localStorage.setItem("shelf.guide.v2.u1", "seen");
@@ -387,8 +399,8 @@ describe("LiveLibraryView third-person and High Graphics HUD controls", () => {
     return render(<Harness />);
   }
 
-  it("retries a failed room in standard graphics without overwriting the saved preference", async () => {
-    saveHighGraphics(true);
+  it("retries a failed room in low graphics without overwriting the saved preference", async () => {
+    localStorage.setItem("shelf.graphics.guest", "high");
     renderView();
     const shell = await screen.findByRole("region", { name: "Hagag 3D library" });
     await waitFor(() => expect(shell).toHaveAttribute("data-scene-ready", "true"));
@@ -396,11 +408,11 @@ describe("LiveLibraryView third-person and High Graphics HUD controls", () => {
     act(() => capturedCallbacks?.onError?.("The room stopped rendering."));
     fireEvent.click(await screen.findByRole("button", { name: /Retry library/i }));
     await waitFor(() => expect(shell).toHaveAttribute("data-scene-ready", "true"));
-    expect(shell).toHaveAttribute("data-graphics", "standard");
-    expect(loadSavedHighGraphics()).toBe(true);
+    expect(shell).toHaveAttribute("data-graphics", "low");
+    expect(localStorage.getItem("shelf.graphics.guest")).toBe("high");
   });
 
-  it("toggles camera perspective via button and V key and persists accessible High Graphics switch", async () => {
+  it("toggles camera perspective via button and V key and persists graphics tier", async () => {
     renderView();
     const shell = await screen.findByRole("region", { name: "Hagag 3D library" });
     await waitFor(() => expect(shell).toHaveAttribute("data-scene-ready", "true"));
@@ -422,14 +434,15 @@ describe("LiveLibraryView third-person and High Graphics HUD controls", () => {
     expect(shell).toHaveAttribute("data-perspective", "third-person");
     expect(localStorage.getItem(CAMERA_PERSPECTIVE_STORAGE_KEY)).toBe("third-person");
 
-    // Open More menu and toggle accessible High graphics switch
     fireEvent.click(screen.getByRole("button", { name: "More library tools" }));
-    const highSwitch = await screen.findByRole("switch", { name: /High graphics/i });
-    const initialChecked = highSwitch.getAttribute("aria-checked") === "true";
-    fireEvent.click(highSwitch);
-    expect(highSwitch).toHaveAttribute("aria-checked", String(!initialChecked));
-    expect(localStorage.getItem(HIGH_GRAPHICS_STORAGE_KEY)).toBe(!initialChecked ? "on" : "off");
-    expect(shell).toHaveAttribute("data-graphics", !initialChecked ? "high" : "standard");
-    expect(setHighGraphicsSpy).toHaveBeenLastCalledWith(!initialChecked);
+    for (const label of ["High", "Medium", "Low"]) {
+      const tier = label.toLowerCase();
+      const input = await screen.findByRole("radio", { name: label });
+      fireEvent.click(input);
+      expect(input).toBeChecked();
+      expect(localStorage.getItem("shelf.graphics.guest")).toBe(tier);
+      expect(shell).toHaveAttribute("data-graphics", tier);
+      expect(setGraphicsTierSpy).toHaveBeenLastCalledWith(tier);
+    }
   });
 });

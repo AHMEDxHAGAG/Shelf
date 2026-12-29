@@ -17,6 +17,7 @@ import {
 import type { ActionKey } from "./actionKey";
 
 type GuideProps = {
+  shared: boolean;
   walking: boolean;
   carrying: boolean;
   seated: boolean;
@@ -64,13 +65,15 @@ export function LibraryGuide(props: GuideProps) {
       name: "Read",
       icon: BookOpen,
       title: "Settle in with a book",
-      hint: "Choose Look around to hide the panel. Drag to turn, then choose Show book info or press Esc. In a PDF, drag a corner to turn, pinch to zoom, or use the pen. Your mic stays connected while reading.",
+      hint: "Choose Look around to hide the panel. Drag to turn, then choose Show book info or press Esc. In a PDF, drag a corner to turn, pinch to zoom, or use the pen." + (props.shared ? " Your mic stays connected while reading." : ""),
     },
     {
       name: "Study",
       icon: NotebookPen,
       title: "Study anything",
-      hint: "Put your book back with × and sit empty-handed. Type a status like “Coding” and share it. People shows it until you clear it or stand up. Open More for the study timer.",
+      hint: props.shared
+        ? "Put your book back with × and sit empty-handed. Type a status like “Coding” and share it. People shows it until you clear it or stand up. Open More for the study timer."
+        : "Open Study to set a personal timer. Use Find to choose a book and read it at your seat.",
     },
     {
       name: "Stairs",
@@ -80,6 +83,8 @@ export function LibraryGuide(props: GuideProps) {
       label: seated ? "" : upstairs ? "Walk downstairs" : "Walk upstairs",
       action: props.stairs,
     },
+  ];
+  if (props.shared) steps.push(
     {
       name: "Voice",
       icon: Headphones,
@@ -102,7 +107,7 @@ export function LibraryGuide(props: GuideProps) {
       title: "Meet up and keep studying",
       hint: "People shows friends’ books and study statuses. Use Locate to find someone or Chat to send a room message. Find searches the catalog. More has collections, invites, shortcuts and sound settings.",
     },
-  ];
+  );
   const [index, setIndex] = useState(seated ? (reading ? 3 : 4) : walking ? 1 : 0);
   const [small, setSmall] = useState(false);
   const step = steps[index]!;

@@ -247,6 +247,26 @@ export interface paths {
         patch: operations["updateStudyPrivacy"];
         trace?: never;
     };
+    "/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit feedback or a feature suggestion
+         * @description Creates an issue in the configured Linear team for an authenticated reader.
+         */
+        post: operations["submitFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/portfolio": {
         parameters: {
             query?: never;
@@ -294,6 +314,46 @@ export interface paths {
         };
         /** Get a Shelf profile photo */
         get: operations["getAvatar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/library/stream/{bookId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream an allowlisted public library edition
+         * @description Read-only byte-range streaming proxy restricted strictly to editions pinned in the embedded verified public catalog. Never accepts arbitrary URLs.
+         */
+        get: operations["streamPublicLibraryBook"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/library/cover/{bookId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Fetch an allowlisted public library cover image
+         * @description Read-only raster image proxy restricted strictly to cover images pinned in the embedded verified public catalog. Rejects SVG, HTML, and arbitrary URLs.
+         */
+        get: operations["getPublicLibraryCover"];
         put?: never;
         post?: never;
         delete?: never;
@@ -493,10 +553,113 @@ export interface paths {
         };
         /**
          * List space activity events
-         * @description Returns newest-first cursor-paginated activity events for active members, excluding events tied to soft-deleted books.
+         * @description Returns newest-first cursor-paginated activity events for active members. Events tied to soft-deleted books are hidden except book_trashed (visible to editors, deleters, and owners), while durable book_purged events remain visible with book_id set to null.
          */
         get: operations["listActivity"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/study-room": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        /** Read the room clock and upcoming book club sessions */
+        get: operations["getStudyRoom"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/study-room/sprint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a room sprint in minutes or join a running sprint by ID */
+        post: operations["joinRoomSprint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/study-room/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Schedule a book club session */
+        post: operations["scheduleClub"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/study-room/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Update a book club session or recurring series */
+        put: operations["updateClub"];
+        post?: never;
+        /** Cancel a book club session or recurring series */
+        delete: operations["cancelClub"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/study-room/sessions/{id}/rsvp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Set your RSVP for a book club session or series */
+        put: operations["rsvpClub"];
         post?: never;
         delete?: never;
         options?: never;
@@ -917,6 +1080,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/spaces/{spaceId}/shelf/labels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        /** List shared physical shelf labels */
+        get: operations["listShelfLabels"];
+        /** Set or clear a physical bay or row label */
+        put: operations["saveShelfLabel"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spaces/{spaceId}/shelf": {
         parameters: {
             query?: never;
@@ -1047,9 +1231,34 @@ export interface paths {
         put?: never;
         /**
          * Move a book to trash
-         * @description If other readers have tracking history, use the aggregate confirmation and its digest.
+         * @description Allowed for editors, deleters, and space owners. Records a book_trashed activity event. If other readers have tracking history, use the aggregate confirmation and its digest.
          */
         post: operations["deleteBook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/books/{bookId}/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Permanently delete a book globally
+         * @description Allowed for editors, deleters, and space owners. Permanently deletes an active or trashed book across the entire space. Calling without a matching confirm_digest returns 409 confirmation_required containing affected_readers, editions_count, pdfs_count, and a deterministic confirmation digest bound to the space, book, version, actor, and impact counts. Calling with the matching confirm_digest purges the book and dependent records atomically, queues PDF/Drive cleanup, retires unreferenced covers, clears active presence references, preserves study sessions with book_id set to null, and records a durable book_purged activity event with book_id set to null.
+         */
+        post: operations["purgeBook"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1703,7 +1912,7 @@ export interface paths {
         };
         /**
          * Get private edition PDF metadata
-         * @description Returns metadata for the private PDF attached to an active book edition. Never exposed on public portfolios.
+         * @description Returns metadata for the private PDF or EPUB attached to an active book edition. Never exposed on public portfolios.
          */
         get: operations["getEditionPdf"];
         put?: never;
@@ -1735,7 +1944,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Create a presigned private PDF upload intent
+         * Create a presigned private PDF or EPUB upload intent
          * @description Validates legal-rights attestation, file size, filename, SHA-256, and quotas, records a durable attempt, and returns a 5-minute presigned PUT request.
          */
         post: operations["createEditionPdfUploadIntent"];
@@ -1762,8 +1971,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Verify and attach an uploaded private PDF
-         * @description Verifies the uploaded object via HEAD metadata and 5-byte %PDF- magic outside any DB transaction, then commits the attachment atomically.
+         * Verify and attach an uploaded private PDF or EPUB
+         * @description Checks the uploaded object metadata and PDF header or bounded EPUB archive and spine outside the database transaction, then commits the attachment atomically.
          */
         post: operations["completeEditionPdfUpload"];
         delete?: never;
@@ -2034,6 +2243,302 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get platform statistics and daily analytics */
+        get: operations["getAdminStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search and list platform users */
+        get: operations["listAdminUsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/users/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque profile subject. */
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        /** Inspect a platform user (audited sensitive read) */
+        get: operations["getAdminUser"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/users/{userId}/revoke-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque profile subject. */
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Force sign-out a user by revoking tokens and live leases */
+        post: operations["adminRevokeUserSessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/users/{userId}/suspend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque profile subject. */
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Suspend a user account and evict live room sessions */
+        post: operations["adminSuspendUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/users/{userId}/unsuspend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque profile subject. */
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore a suspended user account */
+        post: operations["adminUnsuspendUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/users/{userId}/platform-admin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque profile subject. */
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Grant or revoke platform super-admin privileges */
+        put: operations["adminSetPlatformAdmin"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/spaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List and search all spaces on the platform */
+        get: operations["listAdminSpaces"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/spaces/{spaceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        /** Inspect a space with members and books */
+        get: operations["getAdminSpace"];
+        put?: never;
+        post?: never;
+        /** Permanently delete a space with confirmation guard */
+        delete: operations["deleteAdminSpace"];
+        options?: never;
+        head?: never;
+        /** Rename, archive/restore, manage members, or transfer ownership of a space */
+        patch: operations["updateAdminSpace"];
+        trace?: never;
+    };
+    "/admin/books": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search books globally across all spaces */
+        get: operations["listAdminBooks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/books/{bookId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Audited global force-purge of a live or trashed book */
+        delete: operations["adminDeleteBook"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/storage/orphans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect orphaned PDFs, cover upload attempts, retiring covers, and expired leases */
+        get: operations["getAdminStorageOrphans"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/storage/cleanup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Trigger a bounded cleanup sweep for orphaned storage and expired leases */
+        post: operations["runAdminStorageCleanup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/toc/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get platform-wide and per-space Table of Contents coverage */
+        get: operations["getAdminTocSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/audit-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Query the immutable platform admin audit log */
+        get: operations["listAdminAuditLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get global platform feature switches and maintenance banner */
+        get: operations["getAdminSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update global platform feature switches and maintenance banner */
+        patch: operations["updateAdminSettings"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2056,6 +2561,10 @@ export interface components {
             handle?: string | null;
             /** @description Whether the member's reading portfolio is publicly accessible. */
             portfolio_public?: boolean;
+            /** @description Server-computed platform super-admin flag, returned only on /me and /me/sync. */
+            is_platform_admin?: boolean;
+            /** @description Optional active platform maintenance notice, returned only on /me and /me/sync. */
+            maintenance_banner?: string;
         };
         PortfolioSpace: {
             /** Format: uuid */
@@ -2946,7 +3455,7 @@ export interface components {
             editions: components["schemas"]["EditionSummary"][];
         };
         /** @enum {string} */
-        ActivityKind: "book_added" | "book_restored" | "member_joined" | "book_started" | "book_finished" | "chapter_milestone";
+        ActivityKind: "book_added" | "book_restored" | "book_trashed" | "book_purged" | "member_joined" | "book_started" | "book_finished" | "chapter_milestone";
         ActivityEvent: {
             /** @description Monotonic event sequence identifier. */
             id: string;
@@ -3034,6 +3543,14 @@ export interface components {
             /** @description Open Library numeric cover ID as a string or a Google volume ID. Supply the provider reference from a hit. */
             cover_ref: string;
         };
+        /** @description A bay or row plaque. A null label follows the collection name. To remove a plaque, set both label and collection_id to null and auto_shelve to false. */
+        ShelfLabel: {
+            target: string;
+            label: string | null;
+            /** Format: uuid */
+            collection_id: string | null;
+            auto_shelve: boolean;
+        };
         Collection: {
             /** Format: uuid */
             id: string;
@@ -3068,6 +3585,21 @@ export interface components {
             version: components["schemas"]["Version"];
             /** @description Opaque server-issued confirmation digest. */
             confirmation?: string;
+        };
+        PurgeBook: {
+            version: components["schemas"]["Version"];
+            /** @description Opaque server-issued confirmation digest returned by the unconfirmed 409 impact preview. */
+            confirm_digest?: string;
+        };
+        PurgeBookResult: {
+            /** Format: uuid */
+            deleted_book_id: string;
+            title: string;
+            author: string;
+            affected_readers: number;
+            editions_count: number;
+            pdfs_count: number;
+            was_trashed: boolean;
         };
         RestoreBook: {
             version: components["schemas"]["Version"];
@@ -3285,6 +3817,9 @@ export interface components {
             request_id: string;
             details: {
                 affected_count: number;
+                affected_readers?: number;
+                editions_count?: number;
+                pdfs_count?: number;
                 /** @description Opaque server-issued confirmation digest. */
                 digest: string;
             };
@@ -3382,7 +3917,7 @@ export interface components {
             request_id: string;
         };
         ErrorResponse: {
-            error: components["schemas"]["MalformedError"] | components["schemas"]["QueryTooShortError"] | components["schemas"]["UnauthenticatedError"] | components["schemas"]["ForbiddenError"] | components["schemas"]["UnavailableError"] | components["schemas"]["NotFoundError"] | components["schemas"]["HandleTakenError"] | components["schemas"]["DuplicateCollectionError"] | components["schemas"]["InviteUnavailableError"] | components["schemas"]["SpaceFullError"] | components["schemas"]["DuplicateBookError"] | components["schemas"]["PossibleDuplicateError"] | components["schemas"]["IdentityConflictError"] | components["schemas"]["DeletedMatchError"] | components["schemas"]["RestoreConflictError"] | components["schemas"]["ConfirmationRequiredError"] | components["schemas"]["LastOwnerError"] | components["schemas"]["LastEditionError"] | components["schemas"]["StaleVersionError"] | components["schemas"]["ActiveSessionExistsError"] | components["schemas"]["TooLargeError"] | components["schemas"]["UnsupportedMediaError"] | components["schemas"]["InvalidInputError"] | components["schemas"]["RateLimitedError"] | components["schemas"]["ProviderFailureError"] | components["schemas"]["TemporarilyUnavailableError"] | components["schemas"]["InternalErrorError"];
+            error: components["schemas"]["MalformedError"] | components["schemas"]["QueryTooShortError"] | components["schemas"]["UnauthenticatedError"] | components["schemas"]["ForbiddenError"] | components["schemas"]["UnavailableError"] | components["schemas"]["NotFoundError"] | components["schemas"]["HandleTakenError"] | components["schemas"]["DuplicateCollectionError"] | components["schemas"]["InviteUnavailableError"] | components["schemas"]["SpaceFullError"] | components["schemas"]["DuplicateBookError"] | components["schemas"]["PossibleDuplicateError"] | components["schemas"]["IdentityConflictError"] | components["schemas"]["DeletedMatchError"] | components["schemas"]["RestoreConflictError"] | components["schemas"]["ConfirmationRequiredError"] | components["schemas"]["LastOwnerError"] | components["schemas"]["LastEditionError"] | components["schemas"]["StaleVersionError"] | components["schemas"]["ActiveSessionExistsError"] | components["schemas"]["TooLargeError"] | components["schemas"]["UnsupportedMediaError"] | components["schemas"]["InvalidInputError"] | components["schemas"]["RateLimitedError"] | components["schemas"]["ProviderFailureError"] | components["schemas"]["TemporarilyUnavailableError"] | components["schemas"]["InternalErrorError"] | components["schemas"]["LastAdminError"] | components["schemas"]["AccountSuspendedError"] | components["schemas"]["SignupsDisabledError"] | components["schemas"]["InvitesDisabledError"];
         };
         SocialSignIn: {
             /** @constant */
@@ -3535,9 +4070,60 @@ export interface components {
             revision: string;
             results: components["schemas"]["ImportRowResult"][];
         };
+        RoomSprintRequest: {
+            /** Format: uuid */
+            sprint_id?: string;
+            /** @enum {integer} */
+            minutes?: 25 | 50;
+        } & (unknown | unknown);
+        ClubRSVP: {
+            attending: boolean;
+        };
+        BookClubInput: {
+            /** Format: uuid */
+            book_id: string;
+            chapter: string;
+            /** Format: date-time */
+            starts_at: string;
+            agenda: string;
+            weekly: boolean;
+        };
+        ClubSession: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            /** Format: uuid */
+            book_id: string;
+            chapter: string;
+            /** Format: date-time */
+            starts_at: string;
+            agenda: string;
+            weekly: boolean;
+            attending: boolean;
+            going: number;
+        };
+        StudyRoom: {
+            /** Format: date-time */
+            server_time: string;
+            can_schedule: boolean;
+            sprint: {
+                /** Format: uuid */
+                id: string;
+                /** Format: date-time */
+                focus_until: string;
+                /** Format: date-time */
+                break_until: string;
+                joined: boolean;
+            } | null;
+            sessions: components["schemas"]["ClubSession"][];
+        };
         /** @enum {string} */
         StudySessionStatus: "running" | "paused" | "completed";
         StudySession: {
+            /** Format: uuid */
+            sprint_id?: string;
+            /** Format: date-time */
+            sprint_ends_at?: string;
             /** Format: uuid */
             id: string;
             user_id: string;
@@ -3598,6 +4184,469 @@ export interface components {
             code: "active_session_exists";
             message: string;
             request_id: string;
+        };
+        /** @enum {string} */
+        FeedbackCategory: "bug" | "feature" | "ux";
+        FeedbackDiagnostics: {
+            viewport?: string;
+            /** @enum {string} */
+            camera_mode?: "first-person" | "third-person";
+            /** @enum {string} */
+            graphics?: "high" | "standard" | "low" | "medium";
+            view?: string;
+        };
+        FeedbackRequest: {
+            category: components["schemas"]["FeedbackCategory"];
+            title: string;
+            description: string;
+            /** @default false */
+            include_diagnostics: boolean;
+            diagnostics?: components["schemas"]["FeedbackDiagnostics"];
+        };
+        FeedbackResponse: {
+            id: string;
+            identifier: string;
+            /** Format: uri */
+            url: string;
+            category: components["schemas"]["FeedbackCategory"];
+        };
+        /** @description At least one active platform super-admin must remain. */
+        LastAdminError: {
+            /** @constant */
+            code: "last_admin";
+            message: string;
+            request_id: string;
+        };
+        /** @description This account has been suspended by a platform administrator. */
+        AccountSuspendedError: {
+            /** @constant */
+            code: "account_suspended";
+            message: string;
+            request_id: string;
+        };
+        /** @description New account sign-ups are currently paused. */
+        SignupsDisabledError: {
+            /** @constant */
+            code: "signups_disabled";
+            message: string;
+            request_id: string;
+        };
+        /** @description Invitations are currently paused by platform administrators. */
+        InvitesDisabledError: {
+            /** @constant */
+            code: "invites_disabled";
+            message: string;
+            request_id: string;
+        };
+        AdminStatsSeriesPoint: {
+            date: string;
+            /** Format: int64 */
+            new_users: number;
+            /** Format: int64 */
+            new_spaces: number;
+            /** Format: int64 */
+            books_added: number;
+            /** Format: int64 */
+            study_minutes: number;
+            /** Format: int64 */
+            active_users: number;
+        };
+        AdminStatsResponse: {
+            /** @enum {string} */
+            range: "7d" | "30d" | "90d";
+            /** Format: date-time */
+            generated_at: string;
+            users: {
+                /** Format: int64 */
+                total: number;
+                /** Format: int64 */
+                active_1d: number;
+                /** Format: int64 */
+                active_7d: number;
+                /** Format: int64 */
+                active_30d: number;
+                /** Format: int64 */
+                suspended: number;
+                /** Format: int64 */
+                platform_admins: number;
+                /** Format: int64 */
+                new_in_range: number;
+            };
+            spaces: {
+                /** Format: int64 */
+                total: number;
+                /** Format: int64 */
+                archived: number;
+                /** Format: int64 */
+                active_rooms: number;
+                /** Format: int64 */
+                online_users: number;
+            };
+            catalog: {
+                /** Format: int64 */
+                live_books: number;
+                /** Format: int64 */
+                trashed_books: number;
+                /** Format: int64 */
+                editions: number;
+                /** Format: int64 */
+                editions_with_toc: number;
+                toc_coverage_pct: number;
+            };
+            storage: {
+                /** Format: int64 */
+                live_pdfs: number;
+                /** Format: int64 */
+                drive_pdfs: number;
+                /** Format: int64 */
+                s3_pdfs: number;
+                /** Format: int64 */
+                total_pdf_bytes: number;
+                /** Format: int64 */
+                drive_pdf_bytes: number;
+                /** Format: int64 */
+                s3_pdf_bytes: number;
+                /** Format: int64 */
+                cleanup_needed_pdfs: number;
+                /** Format: int64 */
+                expired_pending_pdfs: number;
+                /** Format: int64 */
+                live_covers: number;
+                /** Format: int64 */
+                retiring_covers: number;
+                /** Format: int64 */
+                cover_bytes: number;
+            };
+            study: {
+                /** Format: int64 */
+                completed_sessions: number;
+                /** Format: int64 */
+                total_seconds: number;
+                hours_in_range: number;
+            };
+            series: components["schemas"]["AdminStatsSeriesPoint"][];
+        };
+        AdminUserSummary: {
+            id: string;
+            display_name: string;
+            email: string | null;
+            handle: string | null;
+            avatar_url: string | null;
+            portfolio_public: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            last_seen_at: string | null;
+            /** Format: date-time */
+            synced_at: string;
+            /** Format: date-time */
+            suspended_at: string | null;
+            suspended_reason: string | null;
+            suspended_by: string | null;
+            /** Format: date-time */
+            token_revoked_after: string | null;
+            is_platform_admin: boolean;
+            platform_admin_role: string | null;
+            /** Format: int64 */
+            space_count: number;
+            /** Format: int64 */
+            books_added: number;
+            /** Format: int64 */
+            storage_bytes: number;
+            online_now: boolean;
+        };
+        AdminUserListResponse: {
+            items: components["schemas"]["AdminUserSummary"][];
+            next_cursor: string | null;
+        };
+        AdminUserDetailResponse: {
+            user: components["schemas"]["AdminUserSummary"];
+            spaces: {
+                /** Format: uuid */
+                space_id: string;
+                space_name: string;
+                /** Format: date-time */
+                archived_at: string | null;
+                is_owner: boolean;
+                flags: components["schemas"]["Flags"];
+                /** Format: date-time */
+                joined_at: string;
+                /** Format: date-time */
+                left_at: string | null;
+                room_slot: number | null;
+            }[];
+            recent_activity: {
+                id: string;
+                /** Format: uuid */
+                space_id: string;
+                space_name: string;
+                /** Format: uuid */
+                book_id: string | null;
+                book_title: string | null;
+                kind: string;
+                /** Format: date-time */
+                created_at: string;
+            }[];
+            recent_uploads: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                space_id: string;
+                space_name: string;
+                /** Format: uuid */
+                book_id: string;
+                book_title: string;
+                original_filename: string;
+                /** Format: int64 */
+                byte_size: number;
+                /** @enum {string} */
+                backend: "drive" | "s3";
+                /** Format: date-time */
+                created_at: string;
+            }[];
+            active_sessions: {
+                /** Format: uuid */
+                space_id: string;
+                space_name: string;
+                state: string;
+                /** Format: date-time */
+                updated_at: string;
+                /** Format: date-time */
+                expires_at: string;
+            }[];
+        };
+        AdminRevokeSessionsResponse: {
+            user_id: string;
+            /** Format: date-time */
+            token_revoked_after: string;
+            /** Format: int64 */
+            leases_cleared: number;
+        };
+        AdminSpaceSummary: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            revision: string;
+            owner_id: string;
+            owner_name: string;
+            owner_email: string | null;
+            /** Format: int64 */
+            member_count: number;
+            /** Format: int64 */
+            book_count: number;
+            /** Format: int64 */
+            live_pdfs: number;
+            /** Format: int64 */
+            drive_pdf_bytes: number;
+            /** Format: int64 */
+            s3_pdf_bytes: number;
+            drive_connected: boolean;
+            /** Format: int64 */
+            online_users: number;
+            /** Format: date-time */
+            last_active_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            archived_at: string | null;
+            archived_by: string | null;
+        };
+        AdminSpaceListResponse: {
+            items: components["schemas"]["AdminSpaceSummary"][];
+            next_cursor: string | null;
+        };
+        AdminSpaceMemberEntry: {
+            user_id: string;
+            display_name: string;
+            email: string | null;
+            avatar_url: string | null;
+            is_owner: boolean;
+            flags: components["schemas"]["Flags"];
+            /** Format: date-time */
+            joined_at: string;
+            /** Format: date-time */
+            left_at: string | null;
+            version: string;
+            room_slot: number | null;
+        };
+        AdminBookSummary: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            space_id: string;
+            space_name: string;
+            title: string;
+            author: string;
+            ol_work_id: string | null;
+            cover_url: string | null;
+            created_by: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            deleted_at: string | null;
+            /** Format: int64 */
+            edition_count: number;
+            /** Format: int64 */
+            chapter_count: number;
+            /** Format: int64 */
+            pdf_count: number;
+            /** Format: int64 */
+            pdf_bytes: number;
+            /** Format: int64 */
+            reader_count: number;
+            version: string;
+        };
+        AdminBookListResponse: {
+            items: components["schemas"]["AdminBookSummary"][];
+            next_cursor: string | null;
+        };
+        AdminSpaceDetailResponse: {
+            space: components["schemas"]["AdminSpaceSummary"];
+            members: components["schemas"]["AdminSpaceMemberEntry"][];
+            books: components["schemas"]["AdminBookSummary"][];
+        };
+        AdminUpdateSpaceRequest: {
+            name?: string;
+            archived?: boolean;
+            transfer_owner_to?: string;
+            member_updates?: {
+                user_id: string;
+                /** @enum {string} */
+                action: "upsert" | "remove";
+                flags?: components["schemas"]["Flags"];
+            }[];
+            reason?: string;
+        };
+        AdminStorageOrphansResponse: {
+            /** Format: int64 */
+            pdf_attempts_count: number;
+            /** Format: int64 */
+            cover_attempts_count: number;
+            /** Format: int64 */
+            retiring_covers_count: number;
+            /** Format: int64 */
+            expired_leases_count: number;
+            pdf_storage_configured: boolean;
+            cover_storage_configured: boolean;
+            pdf_attempts: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                space_id: string;
+                space_name: string | null;
+                storage_key: string;
+                /** Format: int64 */
+                byte_size: number;
+                state: string;
+                /** Format: date-time */
+                expires_at: string;
+                /** Format: date-time */
+                finished_at: string | null;
+            }[];
+            cover_attempts: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                space_id: string;
+                space_name: string | null;
+                blob_path: string | null;
+                /** Format: int64 */
+                reserved_bytes: number;
+                state: string;
+                /** Format: date-time */
+                lease_expires_at: string;
+                /** Format: date-time */
+                finished_at: string | null;
+            }[];
+            retiring_covers: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                space_id: string;
+                space_name: string;
+                blob_path: string;
+                /** Format: int64 */
+                bytes: number;
+                /** Format: date-time */
+                created_at: string;
+                /** Format: date-time */
+                retiring_at: string | null;
+            }[];
+        };
+        AdminStorageCleanupResponse: {
+            /** @enum {string} */
+            scope: "all" | "pdfs" | "covers" | "leases";
+            dry_run: boolean;
+            limit: number;
+            pdfs_targeted: number;
+            pdfs_cleaned: number;
+            pdf_storage_unconfigured: boolean;
+            covers_targeted: number;
+            covers_cleaned: number;
+            cover_storage_unconfigured: boolean;
+            /** Format: int64 */
+            leases_targeted: number;
+            /** Format: int64 */
+            leases_pruned: number;
+            errors: string[];
+        };
+        AdminTocSummaryResponse: {
+            /** Format: int64 */
+            total_editions: number;
+            /** Format: int64 */
+            editions_with_toc: number;
+            /** Format: int64 */
+            editions_missing_toc: number;
+            coverage_pct: number;
+            by_source: {
+                /** Format: int64 */
+                ol: number;
+                /** Format: int64 */
+                paste: number;
+                /** Format: int64 */
+                manual: number;
+            };
+            spaces: {
+                /** Format: uuid */
+                space_id: string;
+                space_name: string;
+                /** Format: int64 */
+                total_editions: number;
+                /** Format: int64 */
+                editions_with_toc: number;
+                /** Format: int64 */
+                editions_missing_toc: number;
+                coverage_pct: number;
+            }[];
+        };
+        AdminAuditLogEntry: {
+            id: string;
+            actor_id: string;
+            actor_name: string;
+            actor_email: string | null;
+            action: string;
+            target_type: string;
+            target_id: string | null;
+            reason: string;
+            metadata: {
+                [key: string]: unknown;
+            };
+            ip_hash: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        AdminAuditLogResponse: {
+            items: components["schemas"]["AdminAuditLogEntry"][];
+            next_cursor: string | null;
+        };
+        AdminPlatformSettings: {
+            signups_enabled: boolean;
+            invites_enabled: boolean;
+            public_spaces_enabled: boolean;
+            maintenance_banner: string;
+            updated_by: string | null;
+            /** Format: date-time */
+            updated_at: string;
         };
     };
     responses: {
@@ -4570,6 +5619,40 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    submitFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackRequest"];
+            };
+        };
+        responses: {
+            /** @description Feedback submitted to Linear. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackResponse"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["Error"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
     getMyPortfolio: {
         parameters: {
             query?: never;
@@ -4692,6 +5775,88 @@ export interface operations {
             404: components["responses"]["Unavailable"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    streamPublicLibraryBook: {
+        parameters: {
+            query?: never;
+            header?: {
+                Range?: string;
+                "If-Range"?: string;
+            };
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Full edition stream. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                    "application/epub+zip": string;
+                    "application/xhtml+xml": string;
+                };
+            };
+            /** @description Partial byte range of the edition stream. */
+            206: {
+                headers: {
+                    "Content-Range"?: string;
+                    "Accept-Ranges"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                    "application/epub+zip": string;
+                    "application/xhtml+xml": string;
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Unavailable"];
+            /** @description Requested byte range is not satisfiable. */
+            416: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["RateLimited"];
+            502: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getPublicLibraryCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Verified raster cover image. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                    "image/png": string;
+                    "image/webp": string;
+                    "image/gif": string;
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            502: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
@@ -5108,6 +6273,208 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PageActivityEvent"];
                 };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getStudyRoom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Only the caller's participation and aggregate RSVP counts are visible. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudyRoom"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    joinRoomSprint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomSprintRequest"];
+            };
+        };
+        responses: {
+            /** @description Change saved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    scheduleClub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookClubInput"];
+            };
+        };
+        responses: {
+            /** @description Change saved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateClub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookClubInput"];
+            };
+        };
+        responses: {
+            /** @description Change saved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelClub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Change saved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    rsvpClub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClubRSVP"];
+            };
+        };
+        responses: {
+            /** @description Change saved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];
@@ -5947,6 +7314,64 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listShelfLabels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bay and row labels for this space */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShelfLabel"][];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["Unavailable"];
+        };
+    };
+    saveShelfLabel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShelfLabel"] & {
+                    revision: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Shelf label saved or removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["StaleVersion"];
+            422: components["responses"]["InvalidInput"];
+        };
+    };
     getShelf: {
         parameters: {
             query?: {
@@ -6323,6 +7748,47 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["DeleteBookConflict"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    purgeBook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PurgeBook"];
+            };
+        };
+        responses: {
+            /** @description The book was permanently deleted across the space. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurgeBookResult"];
+                };
             };
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];
@@ -7825,21 +9291,23 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Full private PDF bytes (when total size is within the chunk ceiling). */
+            /** @description Full private PDF or EPUB bytes (when total size is within the chunk ceiling). */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/epub+zip": string;
                     "application/pdf": string;
                 };
             };
-            /** @description Bounded partial byte range of the private PDF. */
+            /** @description Bounded partial byte range of the private PDF or EPUB. */
             206: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/epub+zip": string;
                     "application/pdf": string;
                 };
             };
@@ -8426,6 +9894,662 @@ export interface operations {
                     };
                 };
             };
+        };
+    };
+    getAdminStats: {
+        parameters: {
+            query?: {
+                range?: "7d" | "30d" | "90d";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Platform KPIs and daily time-series. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminStatsResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listAdminUsers: {
+        parameters: {
+            query?: {
+                q?: string;
+                status?: "all" | "active" | "suspended" | "platform_admin";
+                limit?: number;
+                /** @description Cursor returned by the corresponding page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated platform user summaries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUserListResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getAdminUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque profile subject. */
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detailed user profile, spaces, activity, uploads, and active sessions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUserDetailResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    adminRevokeUserSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque profile subject. */
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Revocation timestamp and cleared lease count. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRevokeSessionsResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    adminSuspendUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque profile subject. */
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated suspended user summary. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUserSummary"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            /** @description Cannot suspend self or the last remaining super-admin. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    adminUnsuspendUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque profile subject. */
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated restored user summary. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUserSummary"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    adminSetPlatformAdmin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque profile subject. */
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                    note?: string;
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated user summary. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUserSummary"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            /** @description Cannot revoke the last super-admin or promote a suspended user. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listAdminSpaces: {
+        parameters: {
+            query?: {
+                q?: string;
+                status?: "all" | "active" | "archived";
+                limit?: number;
+                /** @description Cursor returned by the corresponding page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated list of spaces. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSpaceListResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getAdminSpace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Space detail view. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSpaceDetailResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteAdminSpace: {
+        parameters: {
+            query?: {
+                /** @description Must equal the exact space UUID to execute deletion. */
+                confirm?: string;
+                reason?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Space deleted and cleanup records preserved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            /** @description Confirmation required before permanently deleting space. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateAdminSpace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminUpdateSpaceRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated space detail view. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSpaceDetailResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            /** @description Ownership conflict or Drive-backed transfer requires custodian consent. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listAdminBooks: {
+        parameters: {
+            query?: {
+                q?: string;
+                space_id?: string;
+                status?: "all" | "live" | "trashed";
+                limit?: number;
+                /** @description Cursor returned by the corresponding page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated cross-space book list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminBookListResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    adminDeleteBook: {
+        parameters: {
+            query?: {
+                space_id?: string;
+                /** @description Must equal the exact book UUID to execute purge. */
+                confirm?: string;
+                reason?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Book UUID. */
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Book permanently purged and cleanup triggers queued. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            /** @description Confirmation required before permanently purging book. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getAdminStorageOrphans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bounded storage orphan report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminStorageOrphansResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    runAdminStorageCleanup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * @default all
+                     * @enum {string}
+                     */
+                    scope?: "all" | "pdfs" | "covers" | "leases";
+                    /** @default true */
+                    dry_run?: boolean;
+                    /** @default 25 */
+                    limit?: number;
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Bounded cleanup sweep results. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminStorageCleanupResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getAdminTocSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ToC coverage summary. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTocSummaryResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listAdminAuditLog: {
+        parameters: {
+            query?: {
+                actor_id?: string;
+                action?: string;
+                target_type?: string;
+                target_id?: string;
+                q?: string;
+                limit?: number;
+                /** @description Cursor returned by the corresponding page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated immutable audit log entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAuditLogResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getAdminSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current platform settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlatformSettings"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateAdminSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    signups_enabled?: boolean;
+                    invites_enabled?: boolean;
+                    public_spaces_enabled?: boolean;
+                    maintenance_banner?: string;
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated platform settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPlatformSettings"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            default: components["responses"]["Error"];
         };
     };
 }

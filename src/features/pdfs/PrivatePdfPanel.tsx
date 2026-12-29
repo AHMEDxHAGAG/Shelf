@@ -12,6 +12,7 @@ import {
   deleteEditionPdf,
   getEditionPdf,
   savePdfPosition,
+  replaceEditionChapters,
   inspectPdfPageCount,
   type Edition,
   type EditionPDF,
@@ -87,6 +88,9 @@ export function PrivatePdfPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const effectiveFile = compressedFile ?? file;
+  const isEpub = /\.epub$/i.test(file?.name ?? "");
+  const attachedEpub = /\.epub$/i.test(pdf?.original_filename ?? "");
+  const [epubChapters, setEpubChapters] = useState<Array<{title: string; start_page:number; end_page:number}>>([]);
 
   const uploadJob = useEditionPdfUpload(spaceId, bookId, editionId, currentUserId);
   const uploading = uploadJob?.status === "uploading";
@@ -198,11 +202,25 @@ export function PrivatePdfPanel({
     const gen = scopeGenRef.current;
 
     setFile(selected);
+    setEpubChapters([]);
     setCompressedFile(null);
     setCompressing(false);
     setError(null);
     if (!selected) return;
 
+    if (/\.epub$/i.test(selected.name)) {
+      setPageCount("");
+      try {
+        const { inspectEpub } = await import("./privateEpub");
+        const meta = await inspectEpub(selected, controller.signal);
+        if (controller.signal.aborted || scopeGenRef.current !== gen) return;
+        setPageCount(String(meta.pageCount));
+        setEpubChapters(meta.chapters);
+      } catch {
+        if (!controller.signal.aborted) setError("Couldn’t read this EPUB. Choose an unlocked text-based edition.");
+      }
+      return;
+    }
     const detected = await inspectPdfPageCount(selected, controller.signal);
     if (controller.signal.aborted || scopeGenRef.current !== gen) return;
     if (detected !== null) {
@@ -219,6 +237,7 @@ export function PrivatePdfPanel({
     }
 
     setError(null);
+    const gen = scopeGenRef.current;
     void pdfUploadManager.startUpload({
       userId: currentUserId,
       spaceId,
@@ -228,6 +247,20 @@ export function PrivatePdfPanel({
       file: effectiveFile,
       legalAttestation: attested,
       pageCount: Number.parseInt(pageCount, 10) || 1,
+    }).then(async uploaded => {
+      if (!uploaded || scopeGenRef.current !== gen || !isEpub || !canEditBooks ||
+          !edition || edition.chapters.length || !epubChapters.length || epubChapters.length > 1000) return;
+      // Never replace an existing outline automatically. Concurrent changes
+      // require an explicit review in the reader, including on re-upload.
+      try {
+        const updated = await replaceEditionChapters({
+          spaceId, bookId, editionId, version: edition.version, chapters: epubChapters,
+          signal: inspectControllerRef.current?.signal,
+        });
+        if (scopeGenRef.current === gen) onEditionUpdated?.(updated);
+      } catch {
+        if (scopeGenRef.current === gen) setError("EPUB attached. Review and import its chapters in the reader outline.");
+      }
     });
   }
 
@@ -282,7 +315,7 @@ export function PrivatePdfPanel({
   const resumePage = lastPage ?? (initialPage && initialPage > 1 ? initialPage : null);
 
   return (
-    <section className="mt-4" aria-label="Private Space PDF">
+    <section className="mt-4" aria-label={spaceId==="midnight-shelf"?"Public edition":"Private Space PDF"}>
       {pdf ? (
         <div className="space-y-2.5">
           <Button
@@ -291,12 +324,12 @@ export function PrivatePdfPanel({
             onClick={() => setReaderOpen(true)}
           >
             <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{resumePage ? `Continue reading · p. ${resumePage}` : "Read PDF"}</span>
+            <span>{resumePage ? `Continue reading · p. ${resumePage}` : spaceId==="midnight-shelf" ? "Open book" : attachedEpub ? "Read EPUB" : "Read PDF"}</span>
           </Button>
 
-          <p className="text-xs text-muted">Your last PDF page is visible to members of this space.</p>
-          <PdfPositions pdf={pdf} spaceId={spaceId} bookId={bookId} userId={currentUserId} />
-          <div className="space-y-1 px-0.5 text-[11px] leading-snug text-muted">
+          <p className="text-xs text-muted">{spaceId==="midnight-shelf" ? (currentUserId==="library-guest" ? "Your notes and progress stay on this device." : "Your notes and progress are private to you.") : attachedEpub ? "Your last EPUB page is visible to members of this space." : "Your last PDF page is visible to members of this space."}</p>
+          {spaceId!=="midnight-shelf" && <PdfPositions pdf={pdf} spaceId={spaceId} bookId={bookId} userId={currentUserId} />}
+          <div hidden={spaceId==="midnight-shelf"} className="space-y-1 px-0.5 text-[11px] leading-snug text-muted">
             <div className="flex items-center gap-1.5 min-w-0">
               <Lock className="h-3 w-3 shrink-0 text-muted/80" aria-hidden="true" />
               <span className="truncate text-ink/75" title={pdf.original_filename}>
@@ -343,7 +376,7 @@ export function PrivatePdfPanel({
         <div className="flex items-center justify-between gap-2 border-y border-line/60 py-2.5 text-xs">
           <span className="inline-flex min-w-0 items-center gap-1.5 text-muted">
             <Lock className="h-3.5 w-3.5 shrink-0 text-muted/80" aria-hidden="true" />
-            <span className="truncate">Private PDF · members only</span>
+            <span className="truncate">Private PDF or EPUB · members only</span>
           </span>
           <button
             type="button"
@@ -351,7 +384,7 @@ export function PrivatePdfPanel({
             className="inline-flex shrink-0 items-center gap-1 font-semibold text-accent transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           >
             <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Attach PDF</span>
+            <span>Attach PDF or EPUB</span>
           </button>
         </div>
       )}
@@ -360,12 +393,12 @@ export function PrivatePdfPanel({
         <form onSubmit={(e) => void handleUpload(e)} className="mt-3 space-y-2.5 border-t border-line/70 pt-2.5">
           <input
             type="file"
-            aria-label="Choose PDF file"
-            accept="application/pdf,.pdf"
+            aria-label="Choose PDF file or EPUB"
+            accept="application/pdf,.pdf,application/epub+zip,.epub"
             onChange={(e) => void handleFileSelect(e.target.files?.[0] ?? null)}
             className="block w-full text-xs text-ink file:mr-2 file:rounded-lg file:border-0 file:bg-ink/10 file:px-2.5 file:py-1 file:text-xs file:font-medium"
           />
-          {file ? (
+          {file && !isEpub ? (
             <PdfCompressionControls
               file={file}
               disabled={busy || uploading}
@@ -382,11 +415,16 @@ export function PrivatePdfPanel({
               type="number"
               min={1}
               max={100000}
+              readOnly={isEpub}
               value={pageCount}
               onChange={(e) => setPageCount(e.target.value)}
               className="w-24 rounded-lg border border-line bg-surface px-2 py-1 text-xs text-ink"
             />
           </div>
+          {isEpub && !!epubChapters.length && <p className="text-xs text-muted">
+            {epubChapters.length} chapters detected. {canEditBooks && edition && !edition.chapters.length && epubChapters.length <= 1000
+              ? "They’ll be added to the empty edition outline." : "You can view them in the reader outline."}
+          </p>}
           <label htmlFor={attestationId} className="flex items-start gap-2 text-xs text-ink/90">
             <input
               id={attestationId}
@@ -396,7 +434,7 @@ export function PrivatePdfPanel({
               className="mt-0.5"
             />
             <span>
-              I confirm I have the legal right to upload this PDF for private reading with members of this space.
+              I confirm I have the legal right to upload this {isEpub ? "EPUB" : "PDF"} for private reading with members of this space.
             </span>
           </label>
           <div className="flex items-center gap-2">
@@ -407,12 +445,12 @@ export function PrivatePdfPanel({
                 busy ||
                 uploading ||
                 compressing ||
-                !effectiveFile ||
+                !effectiveFile || (isEpub && !pageCount) ||
                 !attested ||
                 effectiveFile.size > MAX_PDF_BYTES
               }
             >
-              {uploading ? "Uploading…" : compressing ? "Compressing…" : "Upload private PDF"}
+              {uploading ? "Uploading…" : compressing ? "Compressing…" : isEpub ? "Upload private EPUB" : "Upload private PDF"}
             </Button>
             {uploading && uploadJob ? (
               <Button

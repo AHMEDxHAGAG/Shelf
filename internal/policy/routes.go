@@ -24,8 +24,10 @@ type routeRule struct {
 // routeRules mirrors x-shelf-permission. Session verification, token validation,
 // and creator checks are performed by their owning handlers.
 var routeRules = map[string]routeRule{
-	"GET /api/v1/discover":                     {"public", NoMembership},
-	"GET /api/v1/discover/{slug}":              {"public", NoMembership},
+	"GET /api/v1/discover":                       {"public", NoMembership},
+	"GET /api/v1/discover/{slug}":                {"public", NoMembership},
+	"GET /api/v1/public/library/stream/{bookId}": {"public", NoMembership},
+	"GET /api/v1/public/library/cover/{bookId}":  {"public", NoMembership},
 	"POST /api/v1/spaces/{spaceId}/join":       {"U", NoMembership},
 	"PATCH /api/v1/spaces/{spaceId}/community": {"O", Manage},
 	"POST /api/v1/spaces/{spaceId}/moderate":   {"O", Manage},
@@ -45,6 +47,7 @@ var routeRules = map[string]routeRule{
 	"GET /api/v1/me":                                                 {"U", NoMembership},
 	"DELETE /api/v1/me":                                              {"U", NoMembership},
 	"POST /api/v1/me/sync":                                           {"U + matching session", NoMembership},
+	"POST /api/v1/feedback":                                          {"U", NoMembership},
 	"GET /api/v1/me/portfolio":                                       {"U", NoMembership},
 	"PATCH /api/v1/me/portfolio":                                     {"U", NoMembership},
 	"GET /api/v1/me/reading-goals":                                   {"U", NoMembership},
@@ -68,6 +71,12 @@ var routeRules = map[string]routeRule{
 	"GET " + space:                                                   {"M", Membership},
 	"GET " + space + "/activity":                                     {"M", Membership},
 	"GET " + space + "/study-leaderboard":                            {"M", Membership},
+	"GET " + space + "/study-room":                                   {"M", Membership},
+	"POST " + space + "/study-room/sprint":                           {"M", Membership},
+	"POST " + space + "/study-room/sessions":                         {"E | O", OwnerOrEdit},
+	"PUT " + space + "/study-room/sessions/{id}":                     {"E | O", OwnerOrEdit},
+	"DELETE " + space + "/study-room/sessions/{id}":                  {"E | O", OwnerOrEdit},
+	"PUT " + space + "/study-room/sessions/{id}/rsvp":                {"M", Membership},
 	"PATCH " + space:                                                 {"O", Manage},
 	"DELETE " + space:                                                {"O", Manage},
 	"POST " + space + "/transfer-ownership":                          {"O", Manage},
@@ -93,6 +102,8 @@ var routeRules = map[string]routeRule{
 	"POST " + space + "/covers/copy":                                 {"A|E", AddOrEdit},
 	"DELETE " + space + "/covers/{coverId}":                          {"A|E", AddOrEdit},
 	"GET " + space + "/shelf":                                        {"M", Membership},
+	"GET " + space + "/shelf/labels":                                 {"M", Membership},
+	"PUT " + space + "/shelf/labels":                                 {"E", EditBooks},
 	"PUT " + space + "/shelf":                                        {"E", EditBooks},
 	"GET " + space + "/export":                                       {"E | O", OwnerOrEdit},
 	"GET " + space + "/books":                                        {"M", Membership},
@@ -100,11 +111,12 @@ var routeRules = map[string]routeRule{
 	"POST " + space + "/books/import":                                {"A", AddBooks},
 	"GET " + book:                                                    {"M", Membership},
 	"PATCH " + book:                                                  {"E", EditBooks},
-	"POST " + book + "/delete":                                       {"D", DeleteBooks},
-	"GET " + space + "/trash":                                        {"D", DeleteBooks},
-	"DELETE " + space + "/trash":                                     {"D", DeleteBooks},
-	"DELETE " + space + "/trash/{bookId}":                            {"D", DeleteBooks},
-	"POST " + book + "/restore":                                      {"D", DeleteBooks},
+	"POST " + book + "/delete":                                       {"E | D | O", EditOrDelete},
+	"POST " + book + "/purge":                                        {"E | D | O", EditOrDelete},
+	"GET " + space + "/trash":                                        {"E | D | O", EditOrDelete},
+	"DELETE " + space + "/trash":                                     {"E | D | O", EditOrDelete},
+	"DELETE " + space + "/trash/{bookId}":                            {"E | D | O", EditOrDelete},
+	"POST " + book + "/restore":                                      {"E | D | O", EditOrDelete},
 	"POST " + book + "/editions":                                     {"A|E", AddOrEdit},
 	"GET " + edition:                                                 {"M", Membership},
 	"PATCH " + edition:                                               {"E", EditBooks},
@@ -148,6 +160,25 @@ var routeRules = map[string]routeRule{
 	"GET /api/auth/get-session":                                      {"public", NoMembership},
 	"GET /api/auth/token":                                            {"session", NoMembership},
 	"POST /api/auth/sign-out":                                        {"session", NoMembership},
+	"GET /api/v1/admin/stats":                                        {"S", PlatformAdminCap},
+	"GET /api/v1/admin/users":                                        {"S", PlatformAdminCap},
+	"GET /api/v1/admin/users/{userId}":                               {"S", PlatformAdminCap},
+	"POST /api/v1/admin/users/{userId}/revoke-sessions":              {"S", PlatformAdminCap},
+	"POST /api/v1/admin/users/{userId}/suspend":                      {"S", PlatformAdminCap},
+	"POST /api/v1/admin/users/{userId}/unsuspend":                    {"S", PlatformAdminCap},
+	"PUT /api/v1/admin/users/{userId}/platform-admin":                {"S", PlatformAdminCap},
+	"GET /api/v1/admin/spaces":                                       {"S", PlatformAdminCap},
+	"GET /api/v1/admin/spaces/{spaceId}":                             {"S", PlatformAdminCap},
+	"PATCH /api/v1/admin/spaces/{spaceId}":                           {"S", PlatformAdminCap},
+	"DELETE /api/v1/admin/spaces/{spaceId}":                          {"S", PlatformAdminCap},
+	"GET /api/v1/admin/books":                                        {"S", PlatformAdminCap},
+	"DELETE /api/v1/admin/books/{bookId}":                            {"S", PlatformAdminCap},
+	"GET /api/v1/admin/storage/orphans":                              {"S", PlatformAdminCap},
+	"POST /api/v1/admin/storage/cleanup":                             {"S", PlatformAdminCap},
+	"GET /api/v1/admin/toc/summary":                                  {"S", PlatformAdminCap},
+	"GET /api/v1/admin/audit-log":                                    {"S", PlatformAdminCap},
+	"GET /api/v1/admin/settings":                                     {"S", PlatformAdminCap},
+	"PATCH /api/v1/admin/settings":                                   {"S", PlatformAdminCap},
 }
 
 func Permission(pattern string) string { return routeRules[pattern].wire }
@@ -197,6 +228,19 @@ func (r Router) HandleFunc(pattern string, handler func(http.ResponseWriter, *ht
 	rule, ok := routeRules[pattern]
 	if !ok {
 		panic("missing permission for " + pattern)
+	}
+	if rule.gate == PlatformAdminCap {
+		r.Mux.HandleFunc(pattern, func(w http.ResponseWriter, req *http.Request) {
+			ctx, cancel := context.WithTimeout(req.Context(), db.Timeout)
+			admin, err := RequirePlatformAdmin(ctx, r.DB, r.Subject(ctx))
+			cancel()
+			if err != nil {
+				httpx.WriteError(w, req, err)
+				return
+			}
+			handler(w, req.WithContext(WithPlatformAdmin(req.Context(), admin)))
+		})
+		return
 	}
 	if rule.gate == NoMembership || rule.gate != AddOrEdit && strings.HasPrefix(pattern, "GET ") {
 		r.Mux.HandleFunc(pattern, handler)

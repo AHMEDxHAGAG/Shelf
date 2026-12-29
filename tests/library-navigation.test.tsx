@@ -161,6 +161,7 @@ function stubAppFetch(booksBySpace: Record<string, Card[]>) {
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem("shelf.graphics.u1", "low");
   window.history.replaceState(null, "", "/");
   mockMatchMedia(false);
   vi.clearAllMocks();

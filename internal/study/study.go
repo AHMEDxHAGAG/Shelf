@@ -31,6 +31,8 @@ var errActiveSessionExists = &httpx.Error{
 }
 
 type Session struct {
+	SprintID           *uuid.UUID `json:"sprint_id,omitempty"`
+	SprintEndsAt       *time.Time `json:"sprint_ends_at,omitempty"`
 	ID                 uuid.UUID  `json:"id"`
 	UserID             string     `json:"user_id"`
 	SpaceID            *uuid.UUID `json:"space_id"`
@@ -75,6 +77,7 @@ type routes struct{ database *db.DB }
 
 func Register(mux policy.Registrar, database *db.DB) {
 	r := routes{database: database}
+	r.registerGroup(mux)
 	mux.HandleFunc("GET /api/v1/study/active", r.active)
 	mux.HandleFunc("GET /api/v1/study/sessions", r.listSessions)
 	mux.HandleFunc("POST /api/v1/study/sessions", r.startSession)
@@ -108,12 +111,12 @@ func (r routes) active(w http.ResponseWriter, req *http.Request) {
 			           THEN accumulated_seconds + GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (NOW() - last_resumed_at))))::bigint
 			         ELSE accumulated_seconds
 			       END AS elapsed_seconds,
-			       last_resumed_at, created_at, updated_at
+			       last_resumed_at, created_at, updated_at, sprint_id, sprint_ends_at
 			FROM shelf.study_sessions
-			WHERE user_id = $1 AND status IN ('running', 'paused')
+			WHERE user_id = $1 AND status IN ('running', 'paused') AND (sprint_ends_at IS NULL OR sprint_ends_at>now())
 			LIMIT 1`, sub).Scan(
 			&s.ID, &s.UserID, &s.SpaceID, &s.BookID, &s.Label, &s.Status,
-			&s.AccumulatedSeconds, &s.ElapsedSeconds, &s.LastResumedAt, &s.CreatedAt, &s.UpdatedAt,
+			&s.AccumulatedSeconds, &s.ElapsedSeconds, &s.LastResumedAt, &s.CreatedAt, &s.UpdatedAt, &s.SprintID, &s.SprintEndsAt,
 		)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -146,11 +149,11 @@ func (r routes) listSessions(w http.ResponseWriter, req *http.Request) {
 	sessions := []Session{}
 	err := r.database.Snapshot(req.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT id, user_id, space_id, book_id, label, status,
+			SELECT id, user_id, space_id, book_id, label, 'completed',
 			       accumulated_seconds, accumulated_seconds AS elapsed_seconds,
-			       last_resumed_at, created_at, updated_at
-			FROM shelf.study_sessions
-			WHERE user_id = $1 AND status = 'completed'
+			       NULL::timestamptz, created_at, updated_at
+			FROM shelf.completed_study
+			WHERE user_id = $1
 			ORDER BY updated_at DESC, created_at DESC
 			LIMIT $2`, sub, limit)
 		if err != nil {
@@ -196,6 +199,9 @@ func (r routes) startSession(w http.ResponseWriter, req *http.Request) {
 	var created Session
 	err := r.database.Transaction(req.Context(), pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
 		if err := auth.RequireProfile(ctx, tx, sub); err != nil {
+			return err
+		}
+		if err := settleSprint(ctx, tx, sub); err != nil {
 			return err
 		}
 		spaceID := body.SpaceID
@@ -256,11 +262,15 @@ func (r routes) pauseSession(w http.ResponseWriter, req *http.Request) {
 	var updated Session
 	err = r.database.Transaction(req.Context(), pgx.TxOptions{}, func(ctx context.Context, tx pgx.Tx) error {
 		var status string
-		if err := tx.QueryRow(ctx, `SELECT status FROM shelf.study_sessions WHERE id = $1 AND user_id = $2 FOR UPDATE`, sessionID, sub).Scan(&status); err != nil {
+		var sprint bool
+		if err := tx.QueryRow(ctx, `SELECT status,sprint_id IS NOT NULL FROM shelf.study_sessions WHERE id = $1 AND user_id = $2 FOR UPDATE`, sessionID, sub).Scan(&status, &sprint); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return httpx.Unavailable
 			}
 			return err
+		}
+		if sprint {
+			return &httpx.Error{Status: http.StatusConflict, Code: "stale_version", Message: "A shared sprint cannot be paused. Finish to leave early."}
 		}
 		if status != "running" {
 			return &httpx.Error{Status: http.StatusConflict, Code: "stale_version", Message: "Study session is not currently running."}
@@ -349,11 +359,11 @@ func (r routes) finishSession(w http.ResponseWriter, req *http.Request) {
 			SET status = 'completed',
 			    accumulated_seconds = CASE
 			      WHEN status = 'running' AND last_resumed_at IS NOT NULL
-			        THEN accumulated_seconds + GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (NOW() - last_resumed_at))))::bigint
+			        THEN accumulated_seconds + GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (least(NOW(), sprint_ends_at) - last_resumed_at))))::bigint
 			      ELSE accumulated_seconds
 			    END,
 			    last_resumed_at = NULL,
-			    updated_at = NOW()
+			    updated_at = least(NOW(), sprint_ends_at)
 			WHERE id = $1 AND user_id = $2
 			RETURNING id, user_id, space_id, book_id, label, status, accumulated_seconds, accumulated_seconds AS elapsed_seconds, last_resumed_at, created_at, updated_at`,
 			sessionID, sub,
@@ -462,10 +472,9 @@ func (r routes) leaderboard(w http.ResponseWriter, req *http.Request) {
 			       COALESCE(SUM(ss.accumulated_seconds), 0)::bigint AS total_seconds
 			FROM shelf.members m
 			JOIN shelf.profiles p ON p.id = m.user_id
-			LEFT JOIN shelf.study_sessions ss
+			LEFT JOIN shelf.completed_study ss
 			  ON ss.user_id = m.user_id
 			 AND ss.space_id = $1
-			 AND ss.status = 'completed'
 			 AND ($2::timestamptz IS NULL OR ss.updated_at >= $2)
 			WHERE m.space_id = $1
 			  AND m.left_at IS NULL

@@ -1,6 +1,6 @@
 import "./setup-jest-dom";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "../src/App";
 import { clearAccessToken } from "../src/api/client";
 import type { components } from "../src/api/generated/schema";
@@ -8,6 +8,7 @@ import { AuthProvider } from "../src/auth";
 
 type Schemas = components["schemas"];
 
+beforeEach(() => { localStorage.setItem("shelf.graphics.owner", "low"); });
 afterEach(() => {
   cleanup();
   clearAccessToken();

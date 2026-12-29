@@ -128,7 +128,7 @@ export function StudyTimerPanel({
               {session.label ? session.label : <span className="font-normal text-muted italic">Untitled study session</span>}
             </p>
             <div className="flex flex-wrap items-center gap-2">
-              {isRunning ? (
+              {session.sprint_id ? null : isRunning ? (
                 <Button
                   size="sm"
                   variant="secondary"

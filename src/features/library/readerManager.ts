@@ -1009,7 +1009,9 @@ export class LibraryReaderManager {
         if (moving || Math.abs(angle) > 0.001 || reader.walkWeight > 0.001 || reader.model.position.y !== 0) {
           let step = 0;
           if (d > 0.0001) {
-            step = Math.min(d, dt * WALK_SPEED_MPS);
+            // The local walk has already integrated speed and collision this frame.
+            // Only network poses need interpolation between samples.
+            step = reader.userId === this.localBrowsingViewer ? d : Math.min(d, dt * WALK_SPEED_MPS);
             if (d > 4 || d <= step || this.reducedMotion) root.position.copy(target);
             else root.position.lerp(target, step / d);
           }

@@ -92,7 +92,7 @@ func TestPinnedDialRejectsNonpublicAddresses(t *testing.T) {
 				t.Error("dialed despite non-public result")
 				return nil, errors.New("unexpected dial")
 			}
-			if _, err := pinnedDial(resolve, dial)(t.Context(), "tcp", "covers.openlibrary.org:443"); err == nil {
+			if _, err := PinnedDial(resolve, dial)(t.Context(), "tcp", "covers.openlibrary.org:443"); err == nil {
 				t.Error("non-public DNS answer was accepted")
 			}
 		})
@@ -116,7 +116,7 @@ func TestPinnedDialUsesValidatedAddress(t *testing.T) {
 		second.Close()
 		return first, nil
 	}
-	conn, err := pinnedDial(resolve, dial)(t.Context(), "tcp", "covers.openlibrary.org:443")
+	conn, err := PinnedDial(resolve, dial)(t.Context(), "tcp", "covers.openlibrary.org:443")
 	if err != nil || !attempted {
 		t.Fatalf("pinned dial attempted=%v, err=%v", attempted, err)
 	}

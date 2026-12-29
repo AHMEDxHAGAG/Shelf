@@ -88,6 +88,8 @@ type routes struct{ database *db.DB }
 func Register(mux policy.Registrar, database *db.DB) {
 	r := routes{database}
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/shelf", r.shelf)
+	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/shelf/labels", r.listShelfLabels)
+	mux.HandleFunc("PUT /api/v1/spaces/{spaceId}/shelf/labels", r.saveShelfLabel)
 	mux.HandleFunc("PUT /api/v1/spaces/{spaceId}/shelf", r.arrange)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/export", r.exportCatalog)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/books", r.list)
@@ -98,6 +100,7 @@ func Register(mux policy.Registrar, database *db.DB) {
 	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/trash/{bookId}", r.permanentlyDelete)
 	mux.HandleFunc("PATCH /api/v1/spaces/{spaceId}/books/{bookId}", r.update)
 	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/books/{bookId}/delete", r.delete)
+	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/books/{bookId}/purge", r.purge)
 	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/books/{bookId}/restore", r.restore)
 	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/books/{bookId}/editions", r.createEdition)
 	mux.HandleFunc("PATCH /api/v1/spaces/{spaceId}/books/{bookId}/editions/{editionId}", r.updateEdition)

@@ -1,4 +1,5 @@
 import "./setup-jest-dom";
+import { LibraryGuide } from "@/features/library/LibraryGuide";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi, afterEach } from "vitest";
@@ -159,5 +160,26 @@ describe("public book reader safe source streaming", () => {
       screen.getByRole("button", { name: /back to 3d library/i }),
     );
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("library tour", () => {
+  it("keeps multiplayer prompts in shared rooms and the personal timer in solo reading", () => {
+    const props = {
+      walking: false, carrying: true, seated: true, reading: true, moved: false,
+      actionKey: "E" as const, hasBooks: true, upstairs: false, hidden: false,
+      close: vi.fn(), walk: vi.fn(), people: vi.fn(), goRadio: vi.fn(), stairs: vi.fn(),
+    };
+    const view = render(<LibraryGuide {...props} shared={false} />);
+    expect(screen.queryByText(/your mic/i)).toBeNull();
+    for (const name of ["Voice", "Radio", "Together"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Study" }));
+    expect(screen.getByText(/personal timer/i)).toBeVisible();
+    view.rerender(<LibraryGuide {...props} reading={false} shared />);
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open People" }));
+    expect(props.people).toHaveBeenCalledOnce();
   });
 });
