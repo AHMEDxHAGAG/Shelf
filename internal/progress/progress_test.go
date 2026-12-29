@@ -760,7 +760,10 @@ func testIntegrationDB(t *testing.T) *db.DB {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := database.Exec(ctx, "DROP TABLE IF EXISTS shelf.community_reports"); err != nil {
+		downCommunity, err := migrations.Migrations.ReadFile("migrations/0035_community.down.sql")
+		if err != nil {
+			t.Error(err)
+		} else if _, err := database.Exec(ctx, string(downCommunity)); err != nil {
 			t.Error(err)
 		}
 		if _, err := database.Exec(ctx, string(presenceDown)); err != nil {

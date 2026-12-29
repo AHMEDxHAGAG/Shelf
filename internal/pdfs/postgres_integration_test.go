@@ -85,6 +85,7 @@ func pdfIntegrationDB(t *testing.T) pdfTestFixture {
 		"0018_live_library_presence",
 		"0029_pdf_positions",
 		"0030_space_drive", "0034_single_owner",
+		"0035_community",
 	}
 	for _, version := range versions {
 		execSQL(version + ".up.sql")
