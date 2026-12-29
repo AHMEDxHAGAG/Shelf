@@ -172,3 +172,9 @@ For the object storage backend, configure private storage using [the PDF setup g
 ## Third-Party Notices
 
 See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) for license texts and attribution for adapted bookshelf references and bundled frontend dependencies.
+
+### Platform administration
+
+After applying `0038_platform_admin_panel`, verify the initial administrators' profile IDs in your database. In a trusted shell with `DATABASE_URL_DIRECT` set, run `go run ./cmd/adminbootstrap -ids '<profile-id>' -dry-run`. Review the IDs before repeating without `-dry-run`. This command also accepts `PLATFORM_ADMIN_BOOTSTRAP_IDS`. Only the CLI uses that variable, so restarting the service cannot restore a revoked grant. Each grant creates an audit record. Keep at least one active super-admin.
+
+Use `/admin` for the audit log, account suspension, space archival and storage cleanup. Archiving hides a space and disconnects readers. Restoring it preserves membership. Pausing public spaces stops discovery, publication and new public joins while existing members retain access to their libraries.

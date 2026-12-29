@@ -9,7 +9,7 @@ import {
 import { SpaceCatalog, JoinLink } from "./SpaceCatalog";
 import { DriveSetup } from "./DriveSetup";
 import { driveEnabled } from "../pdfs/drive";
-import { HardDrive, Check, ChevronDown, LogOut, Plus } from "lucide-react";
+import { HardDrive, Check, ChevronDown, LogOut, Plus, ShieldCheck } from "lucide-react";
 import type { components } from "@/api/generated/schema";
 import { LoginShelfWall } from "@/auth/LoginShelfWall";
 import { Avatar, Button, cx } from "@/ui";
@@ -28,6 +28,7 @@ export interface SpaceSwitcherProps {
   onSpaceCreated?: (space: Space) => void;
   profile: Profile | null;
   onOpenProfile?: () => void;
+  onOpenAdmin?: () => void;
   profileActive?: boolean;
   onSignOut: () => void | Promise<void>;
   isSigningOut?: boolean;
@@ -46,6 +47,7 @@ export function SpaceSwitcher({
   onSpaceCreated,
   profile,
   onOpenProfile,
+  onOpenAdmin,
   profileActive = false,
   onSignOut,
   isSigningOut = false,
@@ -352,6 +354,29 @@ export function SpaceSwitcher({
 
           <div ref={toolbarRef} className="shelf-toolbar" />
           <div className="shelf-account">
+            {profile?.is_platform_admin === true && onOpenAdmin && (
+              <a
+                href="/admin"
+                onClick={(event) => {
+                  if (
+                    event.button === 0 &&
+                    !event.metaKey &&
+                    !event.ctrlKey &&
+                    !event.shiftKey &&
+                    !event.altKey
+                  ) {
+                    event.preventDefault();
+                    onOpenAdmin();
+                  }
+                }}
+                aria-label="Platform admin console"
+                title="Platform admin"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-[0.45rem] px-2.5 text-[0.8125rem] font-medium text-gold-text transition-colors hover:bg-[#fff5e616] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#edc49d]"
+              >
+                <ShieldCheck size={15} aria-hidden="true" />
+                <span className="hidden lg:inline">Admin</span>
+              </a>
+            )}
             {profile &&
               (onOpenProfile ? (
                 <button

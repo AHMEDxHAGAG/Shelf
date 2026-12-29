@@ -20,11 +20,13 @@ type Flags struct {
 }
 
 type Profile struct {
-	ID              string  `json:"id"`
-	DisplayName     string  `json:"display_name"`
-	AvatarURL       *string `json:"avatar_url"`
-	Handle          *string `json:"handle,omitempty"`
-	PortfolioPublic *bool   `json:"portfolio_public,omitempty"`
+	ID                string  `json:"id"`
+	DisplayName       string  `json:"display_name"`
+	AvatarURL         *string `json:"avatar_url"`
+	Handle            *string `json:"handle,omitempty"`
+	PortfolioPublic   *bool   `json:"portfolio_public,omitempty"`
+	IsPlatformAdmin   *bool   `json:"is_platform_admin,omitempty"`
+	MaintenanceBanner *string `json:"maintenance_banner,omitempty"`
 }
 
 type Permissions struct {
@@ -74,6 +76,7 @@ const (
 	InviteOrManage
 	OwnerOrEdit
 	EditOrDelete
+	PlatformAdminCap
 )
 
 // CanDeleteBooks reports whether the member has Editor+ deletion access.

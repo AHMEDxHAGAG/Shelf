@@ -120,6 +120,9 @@ const LazyCollectionsDialogContent = lazy(() =>
 const LazyJoinSpacePage = lazy(() =>
   import("@/features/invites/JoinSpacePage").then((m) => ({ default: m.JoinSpacePage })),
 );
+const LazyAdminShell = lazy(() =>
+  import("@/features/admin/AdminShell").then((m) => ({ default: m.AdminShell })),
+);
 
 type Space = components["schemas"]["Space"];
 type Profile = components["schemas"]["Profile"];
@@ -166,7 +169,7 @@ export default function App() {
     signOut,
     completeAccountDeletion,
   } = useAuth();
-  const { route, navigate, navigateToPanel, navigateToProfile, navigateToPortfolio } = useShelfRoute();
+  const { route, navigate, navigateToPanel, navigateToProfile, navigateToPortfolio, navigateToAdmin } = useShelfRoute();
   const [joinedSpace, setJoinedSpace] = useState<{ space: Space; generation: number }>();
   const [lastSpaceId, setLastSpaceId] = useState<{ generation: number; id: string }>();
   const [portfolioFromProfile, setPortfolioFromProfile] = useState(false);
@@ -229,7 +232,9 @@ export default function App() {
         )
       : route.join
         ? formatDocumentTitle("Join a Space")
-        : APP_TITLE;
+        : route.admin
+          ? formatDocumentTitle("Platform Admin")
+          : APP_TITLE;
   useDocumentTitle(topLevelTitle);
 
   useEffect(()=>{
@@ -347,9 +352,47 @@ export default function App() {
       </>
     );
   }
+  if (route.admin) {
+    return (
+      <ShelfBrandNavigationProvider
+        value={{
+          href: buildSpaceHref(activeLastSpaceId),
+          onNavigateHome: () => navigate(activeLastSpaceId),
+        }}
+      >
+        <OfflineBanner />
+        <Suspense fallback={<main className={workspaceLayout}><LoadingState label="Loading admin console..." /></main>}>
+          <LazyAdminShell
+            profile={profile}
+            initialTab={route.adminTab}
+            onTabChange={(tab) => navigateToAdmin(tab, true)}
+            onBack={() => navigate(activeLastSpaceId)}
+            onSignOut={() => {
+              cache.clear();
+              bookDetailCache.clear();
+              pdfUploadManager.abortAll();
+              void forgetReaderDrafts(profile.id);
+              setJoinedSpace(undefined);
+              clearInviteToken();
+              navigate(undefined, undefined, true);
+              return signOut();
+            }}
+          />
+        </Suspense>
+      </ShelfBrandNavigationProvider>
+    );
+  }
   return (
     <>
       <OfflineBanner />
+      {profile.maintenance_banner ? (
+        <div
+          role="status"
+          className="border-b border-[var(--shelf-warning-border)] bg-[var(--shelf-warning-soft)] px-4 py-2 text-center text-xs font-medium text-[var(--shelf-warning-text)]"
+        >
+          {profile.maintenance_banner}
+        </div>
+      ) : null}
       {uploadTray}
       <GraphicsProvider userId={profile.id}>
         <AuthenticatedShelf
@@ -386,6 +429,7 @@ export default function App() {
           navigate={navigate}
           navigateToPanel={navigateToPanel}
           navigateToProfile={navigateToProfile}
+          navigateToAdmin={navigateToAdmin}
           onOpenPortfolio={(handle) => {
             setPortfolioFromProfile(false);
             navigateToPortfolio(handle);
@@ -415,6 +459,7 @@ function AuthenticatedShelf({
   navigate,
   navigateToPanel,
   navigateToProfile,
+  navigateToAdmin,
   onOpenPortfolio,
   onOpenPublicPortfolio,
 }: {
@@ -432,6 +477,7 @@ function AuthenticatedShelf({
   navigate: Navigation;
   navigateToPanel: PanelNavigation;
   navigateToProfile: ReturnType<typeof useShelfRoute>["navigateToProfile"];
+  navigateToAdmin: ReturnType<typeof useShelfRoute>["navigateToAdmin"];
   onOpenPortfolio: (handle: string) => void;
   onOpenPublicPortfolio: (handle: string) => void;
 }) {
@@ -615,6 +661,7 @@ function AuthenticatedShelf({
         }}
         profile={profile}
         onOpenProfile={() => navigateToProfile()}
+        onOpenAdmin={profile.is_platform_admin === true ? () => navigateToAdmin() : undefined}
         profileActive={route.profile}
         onSignOut={onSignOut}
         isSigningOut={isSigningOut}

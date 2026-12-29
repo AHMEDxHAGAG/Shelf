@@ -166,6 +166,24 @@ func TestGoogleProfileSyncAfterIdentityMigration(t *testing.T) {
 	if _, err := database.Exec(t.Context(), string(script)); err != nil {
 		t.Fatal(err)
 	}
+	adminScript, err := migrations.Migrations.ReadFile("migrations/0038_platform_admin_panel.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(adminScript)); err != nil {
+		t.Fatal(err)
+	}
+	adminDown, err := migrations.Migrations.ReadFile("migrations/0038_platform_admin_panel.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := database.Exec(ctx, string(adminDown)); err != nil {
+			t.Error(err)
+		}
+	})
 	for range 2 {
 		profile := readJSON[policy.Profile](t, request("POST", "/api/v1/me/sync", "", http.StatusOK))
 		if profile.ID != "google-reader" || profile.DisplayName != "Google Reader" ||

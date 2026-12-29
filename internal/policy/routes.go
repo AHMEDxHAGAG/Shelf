@@ -150,6 +150,25 @@ var routeRules = map[string]routeRule{
 	"GET /api/auth/get-session":                                      {"public", NoMembership},
 	"GET /api/auth/token":                                            {"session", NoMembership},
 	"POST /api/auth/sign-out":                                        {"session", NoMembership},
+	"GET /api/v1/admin/stats":                                        {"S", PlatformAdminCap},
+	"GET /api/v1/admin/users":                                        {"S", PlatformAdminCap},
+	"GET /api/v1/admin/users/{userId}":                               {"S", PlatformAdminCap},
+	"POST /api/v1/admin/users/{userId}/revoke-sessions":              {"S", PlatformAdminCap},
+	"POST /api/v1/admin/users/{userId}/suspend":                      {"S", PlatformAdminCap},
+	"POST /api/v1/admin/users/{userId}/unsuspend":                    {"S", PlatformAdminCap},
+	"PUT /api/v1/admin/users/{userId}/platform-admin":                {"S", PlatformAdminCap},
+	"GET /api/v1/admin/spaces":                                       {"S", PlatformAdminCap},
+	"GET /api/v1/admin/spaces/{spaceId}":                             {"S", PlatformAdminCap},
+	"PATCH /api/v1/admin/spaces/{spaceId}":                           {"S", PlatformAdminCap},
+	"DELETE /api/v1/admin/spaces/{spaceId}":                          {"S", PlatformAdminCap},
+	"GET /api/v1/admin/books":                                        {"S", PlatformAdminCap},
+	"DELETE /api/v1/admin/books/{bookId}":                            {"S", PlatformAdminCap},
+	"GET /api/v1/admin/storage/orphans":                              {"S", PlatformAdminCap},
+	"POST /api/v1/admin/storage/cleanup":                             {"S", PlatformAdminCap},
+	"GET /api/v1/admin/toc/summary":                                  {"S", PlatformAdminCap},
+	"GET /api/v1/admin/audit-log":                                    {"S", PlatformAdminCap},
+	"GET /api/v1/admin/settings":                                     {"S", PlatformAdminCap},
+	"PATCH /api/v1/admin/settings":                                   {"S", PlatformAdminCap},
 }
 
 func Permission(pattern string) string { return routeRules[pattern].wire }
@@ -199,6 +218,19 @@ func (r Router) HandleFunc(pattern string, handler func(http.ResponseWriter, *ht
 	rule, ok := routeRules[pattern]
 	if !ok {
 		panic("missing permission for " + pattern)
+	}
+	if rule.gate == PlatformAdminCap {
+		r.Mux.HandleFunc(pattern, func(w http.ResponseWriter, req *http.Request) {
+			ctx, cancel := context.WithTimeout(req.Context(), db.Timeout)
+			admin, err := RequirePlatformAdmin(ctx, r.DB, r.Subject(ctx))
+			cancel()
+			if err != nil {
+				httpx.WriteError(w, req, err)
+				return
+			}
+			handler(w, req.WithContext(WithPlatformAdmin(req.Context(), admin)))
+		})
+		return
 	}
 	if rule.gate == NoMembership || rule.gate != AddOrEdit && strings.HasPrefix(pattern, "GET ") {
 		r.Mux.HandleFunc(pattern, handler)

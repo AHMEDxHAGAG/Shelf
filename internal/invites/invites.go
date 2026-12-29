@@ -243,7 +243,7 @@ func (r routes) preview(w http.ResponseWriter, req *http.Request) {
 	err := r.database.Snapshot(req.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT s.name, i.expires_at
 			FROM shelf.invites i
-			JOIN shelf.spaces s ON s.id = i.space_id
+			JOIN shelf.spaces s ON s.id = i.space_id AND s.archived_at IS NULL
 			WHERE i.token_hash=$1
 				AND i.revoked_at IS NULL
 				AND i.uses<i.max_uses
@@ -293,6 +293,7 @@ func (r routes) accept(w http.ResponseWriter, req *http.Request) {
 		}
 		var valid bool
 		if err := tx.QueryRow(ctx, `SELECT i.token_hash=$3 AND i.revoked_at IS NULL
+			AND EXISTS (SELECT FROM shelf.spaces WHERE id=i.space_id AND archived_at IS NULL)
 			AND i.uses<i.max_uses AND clock_timestamp()<i.expires_at
 			AND EXISTS (SELECT 1 FROM shelf.members m WHERE m.space_id=i.space_id AND m.user_id=i.creator
 				AND m.left_at IS NULL AND m.can_invite)

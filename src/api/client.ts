@@ -38,6 +38,10 @@ const shelfErrorCodes = {
   provider_failure: true,
   temporarily_unavailable: true,
   internal_error: true,
+  last_admin: true,
+  account_suspended: true,
+  signups_disabled: true,
+  invites_disabled: true,
 } satisfies Record<ShelfError["code"], true>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
