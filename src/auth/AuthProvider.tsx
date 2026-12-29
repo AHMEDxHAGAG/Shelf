@@ -1,3 +1,4 @@
+import { PUBLIC_SPACE_HREF } from "@/router/publicSpace";
 import {
   createContext,
   useCallback,
@@ -609,7 +610,9 @@ export function SignInScreen({ callbackURL, className }: SignInScreenProps) {
               <span aria-live="polite">{isSigningIn ? "Redirecting to Google…" : isSigningOut ? "Signing out…" : "Enter with Google"}</span>
             </Button>
             <p id="login-google-hint" className="login-google-hint">
-              <a className="underline underline-offset-4" href="/spaces/midnight-shelf">Visit the public library as a guest</a>
+              <a className="inline-flex min-h-10 items-center text-sm font-medium underline underline-offset-4" href={PUBLIC_SPACE_HREF}>
+                Visit the public library as a guest
+              </a>
             </p>
           </div>
         </main>

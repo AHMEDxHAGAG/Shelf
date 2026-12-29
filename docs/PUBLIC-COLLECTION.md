@@ -1,6 +1,6 @@
 # Midnight Shelf
 
-Open `/spaces/midnight-shelf` from sign-in, the welcome page or the space picker. The public space shares the main room, desk, chapter tracker, timer, Folio and private notes components. Select a book, walk to a seat, sit, then choose **Open book**. The public room uses a local avatar. It does not join a private presence channel or voice call.
+Open `/library` from sign-in, the welcome page or the space picker. The **Public** button copies this link. Older `/spaces/midnight-shelf` links still work. The public space shares the main room, desk, chapter tracker, timer, Folio and private notes components. Select a book, walk to a seat, sit, then choose **Open book**. The public room uses a local avatar. It does not join a private presence channel or voice call.
 
 ## Provisioning
 
@@ -17,6 +17,8 @@ Each edition has title, author, subject, license, sourceUrl, streamUrl, format, 
 The browser requests publisher content directly. No server-side URL fetcher, storage upload, Drive link or private PDF route is involved. Publishers must permit cross-origin reads. A packaged catalog bootstraps unprovisioned environments. The database catalog takes precedence once provisioned.
 
 ## Personal state
+
+In the reader, open **Book settings** (under **More reader controls** on phones). Angle and paper choices follow the account across both private and public books on this device. Binding and reading direction stay with each book. Flat mode offers paper and reading direction.
 
 Guest data is local to the browser profile, shared by visitors using that profile. Signing in uses separate account data. The library does not silently assign a guest's notes to the next person who signs in. Signed-in records are partitioned by authenticated subject and resource, with conditional versioned writes. Public study sessions are personal to this collection. The private-space study leaderboard is separate.
 

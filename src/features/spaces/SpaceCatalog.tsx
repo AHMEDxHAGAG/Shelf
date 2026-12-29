@@ -5,6 +5,7 @@ import { Button } from "@/ui";
 import { derivePreset } from "../members/presets";
 import { extractTokenFromHash } from "../invites/inviteStorage";
 import { buildSpaceHref } from "@/router/useShelfRoute";
+import { PUBLIC_SPACE } from "@/router/publicSpace";
 import { CatalogStudy } from "../study/CatalogStudy";
 import "./catalog.css";
 
@@ -162,7 +163,7 @@ export function SpaceCatalog({ spaces, user, onSelect, onCreate }: Props) {
                   </div>
                   <div className="p-5">
                     <div className="flex items-center gap-2 text-xs font-medium text-muted">
-                      {derivePreset(m.is_owner, m.flags)}
+                      {id === PUBLIC_SPACE ? "Public library" : derivePreset(m.is_owner, m.flags)}
                       {id === recent && <span>· Last visited</span>}
                       <ArrowUpRight className="ml-auto" size={19} aria-hidden />
                     </div>

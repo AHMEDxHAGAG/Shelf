@@ -520,7 +520,7 @@ function AuthenticatedShelf({
     void publicCatalog().then(data => setPublicName(data.name)).catch(() => {});
   }, [route.spaceId]);
   const visibleSpaces = useMemo(() => spaces?.map(item =>
-    item.id === PUBLIC_SPACE && publicName ? { ...item, name: publicName + " ? Public" } : item
+    item.id === PUBLIC_SPACE && publicName ? { ...item, name: publicName + " · Public" } : item
   ), [spaces, publicName]);
 
   const activeSpaceId = route.spaceId ?? (route.profile ? lastSpaceId : undefined);

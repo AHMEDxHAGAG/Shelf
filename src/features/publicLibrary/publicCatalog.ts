@@ -1,7 +1,8 @@
 import type { components } from "@/api/generated/schema";
 import { fetchShelf } from "@/api/client";
 
-export const PUBLIC_SPACE = "midnight-shelf";
+import { PUBLIC_SPACE } from "@/router/publicSpace";
+export { PUBLIC_SPACE };
 export const guest = {
   id: "library-guest",
   display_name: "Guest",

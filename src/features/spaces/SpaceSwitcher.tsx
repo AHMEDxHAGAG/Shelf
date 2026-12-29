@@ -1,3 +1,4 @@
+import { PUBLIC_SPACE_HREF } from "@/router/publicSpace";
 import {CurateLibrary} from "../publicLibrary/CurateLibrary";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { SpaceCatalog, JoinLink } from "./SpaceCatalog";
@@ -345,7 +346,12 @@ export function SpaceSwitcher({
               <p className="mt-4 max-w-sm text-base leading-relaxed text-muted">
                 Give your first space a name to start collecting books and reading together.
               </p>
-              {catalog && <div className="mt-4"><JoinLink /><button type="button" className="mt-4 text-sm underline underline-offset-4" onClick={()=>onSelectSpace("midnight-shelf")}>Visit the public library</button></div>}
+              {catalog && <div className="mt-4">
+                <JoinLink />
+                <a className="mt-4 inline-flex min-h-10 items-center text-sm underline underline-offset-4" href={PUBLIC_SPACE_HREF}>
+                  Visit the public library
+                </a>
+              </div>}
               {isCreateOpen ? (
                 <div id={formId} className="mt-7">
                   <CreateSpaceDialog

@@ -1,4 +1,5 @@
 import { createPortal } from "react-dom";
+import { PUBLIC_SPACE, PUBLIC_SPACE_HREF } from "@/router/publicSpace";
 import type { RoomAction } from "./roomControls";
 import { savedActionKey, type ActionKey } from "./actionKey";
 import { BookHandoffOverlay } from "./BookHandoffCard";
@@ -14,7 +15,7 @@ import { RoomMic, RoomSoundPanel, RadioDial } from "./AudioControls";
 import { MusicMiniPlayer, MusicPanel } from "./MusicPanel";
 import { usePersonalMusic } from "./usePersonalMusic";
 import { EmptyState, LoadingState } from "@/ui/Feedback";
-import { ScanEye, Eye, Mic, MicOff, Music2, PenTool, Radio, Sparkles, Video } from "lucide-react";
+import { ScanEye, Eye, Link2, Mic, MicOff, Music2, PenTool, Radio, Sparkles, Video } from "lucide-react";
 import {
   loadSavedCameraPerspective,
   saveCameraPerspective,
@@ -1129,7 +1130,25 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       </div>
 
       <div className="library-actions-cluster">
-        {space.id==="midnight-shelf"?<span className="library-plaque library-pill-btn" title="Curated by Mostafa Mahmoud and Ahmed Hagag">Public</span>:<>
+        {space.id === PUBLIC_SPACE ? (
+          <button
+            type="button"
+            className="library-plaque library-pill-btn"
+            aria-label="Copy public library link"
+            title="Copy public library link · Curated by Mostafa Mahmoud and Ahmed Hagag"
+            onClick={async () => {
+              const link = new URL(PUBLIC_SPACE_HREF, window.location.origin).href;
+              try {
+                await navigator.clipboard.writeText(link);
+                showToast("Public library link copied", { tone: "info" });
+              } catch {
+                showToast(link, { tone: "info" });
+              }
+            }}
+          >
+            <Link2 size={16} aria-hidden /> Public
+          </button>
+        ) : <>
         <button
           type="button"
           onClick={() => setActiveSheet((cur) => (cur === "people" ? null : "people"))}

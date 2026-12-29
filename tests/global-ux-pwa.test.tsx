@@ -300,6 +300,16 @@ describe("document.title formatting", () => {
 });
 
 describe("URL panel state and browser Back", () => {
+  it.each(["/library", "/library/", "/spaces/midnight-shelf"])("uses the main space route for %s", (url) => {
+    window.history.replaceState(null, "", url + "?space=private&book=b1&panel=add");
+    const { result } = renderHook(() => useShelfRoute());
+    expect(result.current.route).toMatchObject({ notFound: false, spaceId: "midnight-shelf", bookId: "b1", panel: null });
+    act(() => result.current.navigate("midnight-shelf"));
+    expect(window.location.pathname + window.location.search).toBe("/library");
+    expect(buildSpaceHref("midnight-shelf", "b2")).toBe("/library?book=b2");
+    expect(buildSpaceHref("midnight-shelf", null, "study-timer")).toBe("/library?panel=study-timer");
+  });
+
   it("parses valid panels, ignores invalid ones, and prioritizes book over panel", () => {
     expect(parseRoutePanel("add")).toBe("add");
     expect(parseRoutePanel("members")).toBe("members");

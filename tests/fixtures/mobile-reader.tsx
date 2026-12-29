@@ -80,6 +80,22 @@ try {
   const expected = ["Private notes", "PDF outline", "Personal bookmarks", "Export annotated PDF", "Book settings"];
   const overflow = expected.map((label) => ({ label, visible: Boolean(button(label) && visible(button(label))) }));
   const openHeight = header.getBoundingClientRect().height;
+  button("Book settings").click(); await pause(100);
+  const menu = document.querySelector<HTMLElement>('[aria-label="Book preferences"]')!;
+  const rect = menu.getBoundingClientRect();
+  const pills = [...menu.querySelectorAll<HTMLButtonElement>("fieldset button")];
+  const preferencesFit = rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight &&
+    menu.scrollWidth === menu.clientWidth && pills.length === 8 && pills.every(pill => {
+      const box = pill.getBoundingClientRect();
+      return box.width >= 44 && box.height >= 44 && box.bottom <= rect.bottom;
+    });
+  const balanced = pills.find(pill => pill.textContent === "Balanced")!;
+  const dark = pills.find(pill => pill.textContent === "Dark paper")!;
+  balanced.click(); dark.click(); await pause(60);
+  const selected = [balanced, dark].every(pill => pill.getAttribute("aria-pressed") === "true");
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); await pause(60);
+  const focusReturned = document.activeElement === button("More reader controls");
+  button("More reader controls").click(); await pause(60);
   button("Private notes").click();
   for (let i = 0; i < 80 && !button("Close private notes"); i++) await pause(50);
   const board = document.querySelector('[role="dialog"][aria-label="Private notes"]')!.getBoundingClientRect();
@@ -89,5 +105,5 @@ try {
   button("Switch book").click(); await pause(60);
   document.querySelector<HTMLButtonElement>(".desk-results button:not(:disabled)")!.click();
   for (let i=0; i<60 && !document.body.dataset.picked; i++) await pause(50);
-  parent.postMessage({ picked: document.body.dataset.picked, notesFit, studyFits, audioFits, shelfFits, rails, viewport: innerWidth, closedHeight, openHeight, closed, overflow, scrollWidth: document.documentElement.scrollWidth }, location.origin);
+  parent.postMessage({ picked: document.body.dataset.picked, preferencesFit, selected, focusReturned, notesFit, studyFits, audioFits, shelfFits, rails, viewport: innerWidth, closedHeight, openHeight, closed, overflow, scrollWidth: document.documentElement.scrollWidth }, location.origin);
 } catch (error) { parent.postMessage({ error: String(error) }, location.origin); }

@@ -15,6 +15,8 @@ test("reader mobile header stays one row with accessible overflow at 320-480px",
       assert.equal(result.error, undefined);
       assert.equal(result.viewport, width);
       assert.equal(result.picked, "next");
+      assert.ok(result.preferencesFit, `Angle and paper controls must fit at ${width}px`);
+      assert.ok(result.selected && result.focusReturned, "reader settings must toggle and restore focus");
       assert.ok(result.audioFits && result.shelfFits && result.studyFits && result.notesFit, "desk controls must fit the mobile viewport");
       assert.ok(result.rails, "vertical zoom and page controls must be visible on opposite sides");
       assert.ok(result.closedHeight <= 60, `header at ${width}px is ${result.closedHeight}px tall`);
@@ -149,6 +151,7 @@ test("sign-in action fits short screens and only visible shelves mount", { timeo
       const result = browserResult(doc);
       assert.ok(width > 960 || result.nodes < 80, "keep unshown decorative rows out of the mobile DOM");
       assert.equal(result.width, width);
+      assert.equal(result.publicLink, "/library");
       assert.ok(result.bottom <= height, `Sign-in button ends at ${result.bottom}px in ${height}px viewport`);
       assert.equal(result.rows, width <= 960 ? 1 : 3);
     }
