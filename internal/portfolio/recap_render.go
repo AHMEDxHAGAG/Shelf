@@ -84,8 +84,30 @@ func (p plate) spine(x, y, w, h, index int, title string) {
 	}
 	b.fill(h-55, w/2-4, 8, 8, 0xe3bc7a)
 	size := min(32, max(18, h/14))
-	b.label(title, bold, size, 32, w/2+size/3+2, h-101, 0x29242a)
-	b.label(title, bold, size, 32, w/2+size/3, h-101, 0xffe9b9)
+	// Split longer titles at the closest word boundary to the midpoint.
+	lines := []string{title}
+	words := strings.Fields(title)
+	if len(words) > 1 && len([]rune(title))*size > (h-101)*17/10 {
+		best, delta, prefix := 1, len(title)+1, -1
+		midpoint := len([]rune(title)) / 2
+		for j := 1; j < len(words); j++ {
+			prefix += len([]rune(words[j-1])) + 1
+			d := prefix - midpoint
+			if d < 0 {
+				d = -d
+			}
+			if d < delta {
+				best, delta = j, d
+			}
+		}
+		lines = []string{strings.Join(words[:best], " "), strings.Join(words[best:], " ")}
+		size = min(size, w/3)
+	}
+	for i, line := range lines {
+		y := w/2 + size/3 + (size+5)*i - (len(lines)-1)*(size+5)/2
+		b.label(line, bold, size, 32, y+2, h-101, 0x29242a)
+		b.label(line, bold, size, 32, y, h-101, 0xffe9b9)
+	}
 	for v := 0; v < w*p.scale; v++ {
 		for u := 0; u < h*p.scale; u++ {
 			p.SetRGBA(x*p.scale+v, y*p.scale-1-u, b.RGBAAt(u, v))

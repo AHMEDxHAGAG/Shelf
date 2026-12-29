@@ -54,6 +54,7 @@ import { resizeCover } from "@/lib/images";
 import { Avatar, BookCover, Button, ErrorBanner, LoadingState, SegmentedControl, cx } from "@/ui";
 import { AccountSettingsDialog } from "./AccountSettingsDialog";
 import { downloadReadingHistoryCsv } from "./readingHistoryCsv";
+import { RecapButton } from "./RecapButton";
 
 type Cover = components["schemas"]["Cover"];
 type Portfolio = components["schemas"]["Portfolio"];
@@ -1503,6 +1504,8 @@ export function PortfolioPage({
                           </>
                         )}
                       </Button>
+
+                      <RecapButton handle={portfolio.handle} shareReading={!!portfolio.show_currently_reading} />
 
                       {onOpenPublicPortfolio ? (
                         <Button

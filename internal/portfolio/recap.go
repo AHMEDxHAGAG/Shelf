@@ -159,6 +159,9 @@ func (r routes) recapPreview(w http.ResponseWriter, req *http.Request) {
 	_ = previewHTML.Execute(w, handle)
 }
 
+// Bound peak memory for concurrent 2400 × 3000 exports.
+var renderSlots = make(chan struct{}, 3)
+
 func (r routes) recapPNG(w http.ResponseWriter, req *http.Request) {
 	q := req.URL.Query()
 	format := q.Get("format")
@@ -181,7 +184,14 @@ func (r routes) recapPNG(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	if req.Method != http.MethodHead {
-		_ = png.Encode(w, card.render(format))
+	if req.Method == http.MethodHead {
+		return
 	}
+	select {
+	case renderSlots <- struct{}{}:
+		defer func() { <-renderSlots }()
+	case <-req.Context().Done():
+		return
+	}
+	_ = png.Encode(w, card.render(format))
 }
