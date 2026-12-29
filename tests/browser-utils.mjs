@@ -89,7 +89,7 @@ export async function renderBrowsers(fixtures) {
       pending.set(id, { resolve, reject, timer }); socket.send(JSON.stringify({ id, method, params, sessionId }));
     });
     const results = [];
-    for (let { url, html, width = 760, height = 500, maxPolls = 150, screenshot } of fixtures) {
+    for (let { url, html, width = 760, height = 500, maxPolls = 150, screenshot, onNavigate } of fixtures) {
       if (html !== undefined) {
         const file = join(directory, "fixture.html");
         writeFileSync(file, html);
@@ -102,6 +102,7 @@ export async function renderBrowsers(fixtures) {
       await send("Network.enable", {}, sessionId);
       await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
       await send("Page.navigate", { url }, sessionId);
+      if (onNavigate) await onNavigate((method, params) => send(method, params, sessionId));
       let finished = false;
       for (let attempt = 0; attempt < maxPolls; attempt += 1) {
         const result = await send("Runtime.evaluate", { expression: "Boolean(document.getElementById('browser-result'))", returnByValue: true, timeout: 5000 }, sessionId);

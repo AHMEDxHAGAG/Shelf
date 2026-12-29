@@ -1,0 +1,29 @@
+name: Check private PDF storage
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/stage'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.25"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - run: go build -o "$RUNNER_TEMP/check" ./cmd/pdfstoragecheck
+      - name: Verify private objects and browser CORS with disposable uploads
+        env:
+          PDF_STORAGE_BUCKET: ${{ secrets.PDF_STORAGE_BUCKET }}
+          PDF_STORAGE_REGION: ${{ secrets.PDF_STORAGE_REGION }}
+          PDF_STORAGE_ENDPOINT: ${{ secrets.PDF_STORAGE_ENDPOINT }}
+          PDF_STORAGE_ACCESS_KEY_ID: ${{ secrets.PDF_STORAGE_ACCESS_KEY_ID }}
+          PDF_STORAGE_SECRET_ACCESS_KEY: ${{ secrets.PDF_STORAGE_SECRET_ACCESS_KEY }}
+          SHELF_CHECK_BROWSER_UPLOAD: "1"
+        run: '"$RUNNER_TEMP/check"'
