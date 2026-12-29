@@ -372,6 +372,7 @@
 
 @media (max-width: 767px) {
   .library-hud-layer {
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto auto;
     gap: 0.5rem;
     padding: max(0.5rem, env(safe-area-inset-top)) max(0.65rem, env(safe-area-inset-right)) max(0.55rem, env(safe-area-inset-bottom)) max(0.65rem, env(safe-area-inset-left));
@@ -1099,6 +1100,10 @@
 @media (max-width: 767px) {
   .library-sheet:is([data-sheet="people"],[data-sheet="more"]) { width: 100%; }
   .library-walk-controls { position: absolute; top: .5rem; left: .5rem; }
+  /* Leave room for the floating walk buttons above a long filter summary. */
+  .library-hud-layer:has(.library-walk-controls:not(.library-desktop-only)) .library-hud-middle {
+    padding-top: 3.75rem;
+  }
   .library-walk-controls .library-touch-tip { display: none; }
 }
 
@@ -1479,6 +1484,9 @@ body:has(.library-guide[data-step="Together"]) [aria-label^="Chat in this librar
   .library-hud-bottom:has(.room-joystick) {
     display: grid;
     grid-template-columns: 7.5rem minmax(0, 1fr);
+  }
+  .library-hud-bottom:has(.room-joystick) .library-hud-bottom-center {
+    grid-column: 1 / -1;
   }
   .library-hud-bottom:has(.room-joystick) .library-hud-bottom-right {
     grid-area: 1 / 2;

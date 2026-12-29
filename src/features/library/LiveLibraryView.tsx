@@ -339,7 +339,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   );
   const [study,setStudy] = useState("");
   const [draftStudy,setDraftStudy] = useState("");
-  const guideKey = "shelf.guide.v2." + currentUserId;
+  const guideKey = (space.id === PUBLIC_SPACE ? "shelf.guide.solo." : "shelf.guide.v2.") + currentUserId;
   const [guide, setGuide] = useState(() => {
     if (isGuest) return false;
     try { return !localStorage.getItem(guideKey); } catch { return true; }
@@ -1522,7 +1522,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       data-graphics={graphicsTier}
     >
       {guide && sceneReady && !roomFailed && (
-        <LibraryGuide moved={moved} walking={walking} carrying={!!heldBook} seated={localSeat !== undefined || !!readingBookId}
+        <LibraryGuide key={guideKey} shared={sharedShelf} moved={moved} walking={walking} carrying={!!heldBook} seated={localSeat !== undefined || !!readingBookId}
           upstairs={upstairs} reading={!!readingBookId}
           hidden={looking || (!browsing && !readingBookId) || presence.pdfReading || audio.dial || (!!activeSheet && activeSheet!=="bay")}
           walk={()=>canvasRef.current?.walkAround(true)} stairs={()=>canvasRef.current?.goToStairs()}
@@ -1778,7 +1778,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           <div
             role="status"
             aria-label="Active catalog filters"
-            className="library-plaque inline-flex max-w-full flex-wrap items-center gap-2 rounded-full px-3 py-1.5 text-xs text-ink"
+            className="library-plaque inline-flex max-w-full items-center gap-2 rounded-full px-3 py-1.5 text-xs text-ink"
           >
             <span className="truncate font-medium">
               {(() => {
@@ -1997,7 +1997,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               action === "Open shelf" ? <Library size={16} className="shrink-0 text-accent" /> : null}
             <div className="min-w-0 flex-1">
               {heldBook && <p className="truncate text-sm font-semibold text-ink" dir="auto">{cardsById.get(heldBook.id)?.title}</p>}
-              <p className="whitespace-nowrap text-xs text-muted" aria-live="polite">
+              <p className="truncate text-xs text-muted" aria-live="polite">
                 {action === "Tune radio" ? "Globe radio" : action === "Use whiteboard" ? "Reading room whiteboard" : action === "Sit on sofa" ? "Sofa available" : action === "Sit" ? "Chair available" : action === "Open shelf" ? "Shelves nearby" :
                   action === "Finish climb" ? "W to continue · S to reverse" :
                   action ? "Face the stairs and walk forward" : nearbyReader ? `${nearbyReader.name} is nearby` : "Choose a chair marker"}
