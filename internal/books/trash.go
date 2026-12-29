@@ -273,36 +273,44 @@ func purgeBooks(ctx context.Context, tx pgx.Tx, spaceID uuid.UUID, bookIDs []uui
 	}
 	ids := db.UUIDArray(targetIDs)
 
-	if _, err := tx.Exec(ctx, `UPDATE shelf.presence_leases
-		SET
-			state = CASE
-				WHEN pose->>'book_id' = ANY($2::text[]) THEN 'browsing'
-				ELSE state
-			END,
-			pose = CASE
-				WHEN pose->>'book_id' = ANY($2::text[]) THEN pose - 'book_id' - 'carrying'
-				ELSE pose
-			END,
-			connections = CASE
-				WHEN EXISTS (
+	var hasPresenceLeases, hasActivityEvents bool
+	if err := tx.QueryRow(ctx, `SELECT to_regclass('shelf.presence_leases') IS NOT NULL,
+		to_regclass('shelf.activity_events') IS NOT NULL`).Scan(&hasPresenceLeases, &hasActivityEvents); err != nil {
+		return nil, err
+	}
+
+	if hasPresenceLeases {
+		if _, err := tx.Exec(ctx, `UPDATE shelf.presence_leases
+			SET
+				state = CASE
+					WHEN pose->>'book_id' = ANY($2::text[]) THEN 'browsing'
+					ELSE state
+				END,
+				pose = CASE
+					WHEN pose->>'book_id' = ANY($2::text[]) THEN pose - 'book_id' - 'carrying'
+					ELSE pose
+				END,
+				connections = CASE
+					WHEN EXISTS (
+						SELECT 1 FROM jsonb_each(COALESCE(connections, '{}'::jsonb)) kv
+						WHERE kv.key LIKE 'handoff:%' AND kv.value->>'book_id' = ANY($2::text[])
+					) THEN COALESCE((
+						SELECT jsonb_object_agg(kv.key, kv.value)
+						FROM jsonb_each(COALESCE(connections, '{}'::jsonb)) kv
+						WHERE NOT (kv.key LIKE 'handoff:%' AND kv.value->>'book_id' = ANY($2::text[]))
+					), '{}'::jsonb)
+					ELSE connections
+				END
+			WHERE space_id = $1
+			  AND (
+				pose->>'book_id' = ANY($2::text[])
+				OR EXISTS (
 					SELECT 1 FROM jsonb_each(COALESCE(connections, '{}'::jsonb)) kv
 					WHERE kv.key LIKE 'handoff:%' AND kv.value->>'book_id' = ANY($2::text[])
-				) THEN COALESCE((
-					SELECT jsonb_object_agg(kv.key, kv.value)
-					FROM jsonb_each(COALESCE(connections, '{}'::jsonb)) kv
-					WHERE NOT (kv.key LIKE 'handoff:%' AND kv.value->>'book_id' = ANY($2::text[]))
-				), '{}'::jsonb)
-				ELSE connections
-			END
-		WHERE space_id = $1
-		  AND (
-			pose->>'book_id' = ANY($2::text[])
-			OR EXISTS (
-				SELECT 1 FROM jsonb_each(COALESCE(connections, '{}'::jsonb)) kv
-				WHERE kv.key LIKE 'handoff:%' AND kv.value->>'book_id' = ANY($2::text[])
-			)
-		  )`, spaceID, targetIDStrings); err != nil {
-		return nil, err
+				)
+			  )`, spaceID, targetIDStrings); err != nil {
+			return nil, err
+		}
 	}
 
 	if _, err := tx.Exec(ctx, `DELETE FROM shelf.chapter_checks
@@ -339,23 +347,25 @@ func purgeBooks(ctx context.Context, tx pgx.Tx, spaceID uuid.UUID, bookIDs []uui
 			return nil, err
 		}
 	}
-	actorID := auth.Subject(ctx)
-	for _, item := range results {
-		if err := activity.Record(ctx, tx, activity.Event{
-			SpaceID: spaceID,
-			ActorID: actorID,
-			BookID:  nil,
-			Kind:    activity.KindBookPurged,
-			Payload: map[string]any{
-				"deleted_book_id":  item.DeletedBookID.String(),
-				"title":            strings.TrimSpace(item.Title),
-				"author":           strings.TrimSpace(item.Author),
-				"editions_count":   item.EditionsCount,
-				"pdfs_count":       item.PDFsCount,
-				"affected_readers": item.AffectedReaders,
-			},
-		}); err != nil {
-			return nil, err
+	if hasActivityEvents {
+		actorID := auth.Subject(ctx)
+		for _, item := range results {
+			if err := activity.Record(ctx, tx, activity.Event{
+				SpaceID: spaceID,
+				ActorID: actorID,
+				BookID:  nil,
+				Kind:    activity.KindBookPurged,
+				Payload: map[string]any{
+					"deleted_book_id":  item.DeletedBookID.String(),
+					"title":            strings.TrimSpace(item.Title),
+					"author":           strings.TrimSpace(item.Author),
+					"editions_count":   item.EditionsCount,
+					"pdfs_count":       item.PDFsCount,
+					"affected_readers": item.AffectedReaders,
+				},
+			}); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return results, nil

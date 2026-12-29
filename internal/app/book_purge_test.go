@@ -40,6 +40,21 @@ func seedDriveEditionPDF(t *testing.T, p phase4, spaceID, bookID, editionID uuid
 		ON CONFLICT (space_id) DO NOTHING`, spaceID, ownerID, "folder-"+spaceID.String()); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		bg := context.Background()
+		if _, err := p.database.Exec(bg, `DELETE FROM shelf.edition_pdfs WHERE space_id=$1 AND storage_etag LIKE 'drive:%'`, spaceID); err != nil {
+			t.Error(err)
+		}
+		if _, err := p.database.Exec(bg, `DELETE FROM shelf.drive_grants WHERE space_id=$1`, spaceID); err != nil {
+			t.Error(err)
+		}
+		if _, err := p.database.Exec(bg, `DELETE FROM shelf.drive_files WHERE space_id=$1`, spaceID); err != nil {
+			t.Error(err)
+		}
+		if _, err := p.database.Exec(bg, `DELETE FROM shelf.drive_spaces WHERE space_id=$1`, spaceID); err != nil {
+			t.Error(err)
+		}
+	})
 	attemptID := uuid.New()
 	key := fmt.Sprintf("pdfs/%s/%s.pdf", spaceID, attemptID)
 	sum := sha256.Sum256([]byte(attemptID.String()))
