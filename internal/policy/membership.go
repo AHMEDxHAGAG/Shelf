@@ -27,7 +27,17 @@ type Profile struct {
 	PortfolioPublic *bool   `json:"portfolio_public,omitempty"`
 }
 
+type Permissions struct {
+	Chat   bool `json:"chat"`
+	Emotes bool `json:"emotes"`
+	Mic    bool `json:"mic"`
+	Camera bool `json:"camera"`
+	Board  bool `json:"board"`
+	Radio  bool `json:"radio"`
+}
 type Member struct {
+	Permissions *Permissions `json:"permissions,omitempty"`
+
 	Profile  Profile   `json:"profile"`
 	Owner    bool      `json:"is_owner"`
 	Flags    Flags     `json:"flags"`
@@ -39,13 +49,14 @@ type Member struct {
 const MemberColumns = `p.id, p.display_name, p.avatar_url,
 	CASE WHEN p.portfolio_public THEN p.handle ELSE NULL END, p.portfolio_public,
 	m.is_owner, m.can_add_books, m.can_edit_books, m.can_delete_books,
-	m.can_invite, m.can_track_progress, m.version::text, m.joined_at, m.room_slot`
+	m.can_invite, m.can_track_progress, m.version::text, m.joined_at, m.room_slot,
+ CASE WHEN NOT m.is_owner THEN COALESCE(m.permissions, (SELECT sc.community->'defaults' FROM shelf.spaces sc WHERE sc.id=m.space_id)) END`
 
 func (m *Member) ScanTargets() []any {
 	return []any{&m.Profile.ID, &m.Profile.DisplayName, &m.Profile.AvatarURL,
 		&m.Profile.Handle, &m.Profile.PortfolioPublic,
 		&m.Owner, &m.Flags.Add, &m.Flags.Edit, &m.Flags.Trash,
-		&m.Flags.Invite, &m.Flags.Track, &m.Version, &m.JoinedAt, &m.RoomSlot}
+		&m.Flags.Invite, &m.Flags.Track, &m.Version, &m.JoinedAt, &m.RoomSlot, &m.Permissions}
 }
 
 type Capability int

@@ -42,7 +42,7 @@ func main() {
 	if err != nil {
 		log.Fatal("reference owner could not be confirmed")
 	}
-	data, err := os.ReadFile("public/classics.json")
+	data, err := os.ReadFile("public/midnight-shelf.json")
 	if err != nil {
 		log.Fatal("cannot read reviewed release catalog")
 	}

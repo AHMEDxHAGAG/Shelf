@@ -3,7 +3,7 @@ import type {
   RoomManifest,
   ShelfRowManifest,
 } from "@/features/library/manifest";
-type ShelfEdgeLabelSpec = { rowId: string; label: string; centerFrac: number };
+import type { ShelfEdgeLabelSpec } from "./publicCatalog";
 
 const LABEL_CANVAS_W = 1024;
 const LABEL_CANVAS_H = 156;

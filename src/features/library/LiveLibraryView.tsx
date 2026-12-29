@@ -1,3 +1,5 @@
+import {useOpenBooks} from "../spaces/CommunityFields";
+import {buildPublicLibraryPlan} from "../publicLibrary/publicCatalog";
 import { createPortal } from "react-dom";
 import { PUBLIC_SPACE, PUBLIC_SPACE_HREF } from "@/router/publicSpace";
 import type { RoomAction } from "./roomControls";
@@ -89,7 +91,7 @@ import { MoveBookDialog } from "./MoveBookDialog";
 import { RoomJoystick } from "./RoomJoystick";
 import { buildLibraryCatalogLayout } from "./layout";
 import type { LiveLibraryCanvasHandle } from "./LiveLibraryCanvas";
-import type { SceneHoverHint } from "./sceneController";
+import type { SceneHoverHint, WalkSpawnPose } from "./sceneController";
 import {
   ROOM_POSTER_URL,
   loadRoomManifest,
@@ -98,6 +100,7 @@ import {
 } from "./manifest";
 import type { RoomPresenceValue } from "./useRoomPresence";
 import { fetchSpaceWhiteboard } from "./whiteboardApi";
+import type { ShelfEdgeLabelSpec, SubjectAnchor } from "@/features/publicLibrary/publicCatalog";
 import "./library.css";
 
 const LazyLiveLibraryCanvas = lazy(() => import("./LiveLibraryCanvas"));
@@ -110,7 +113,22 @@ type Collection = components["schemas"]["Collection"];
 
 export type LibrarySheet = null | "bay" | "find" | "music" | "people" | "more";
 
+export interface PublicLibraryGuestConfig {
+  faceOutBookIds: ReadonlySet<string>;
+  shelfLabels: readonly ShelfEdgeLabelSpec[];
+  subjectAnchors: readonly SubjectAnchor[];
+  bayTitles: ReadonlyMap<string, string>;
+  rowSubjects: ReadonlyMap<string, string>;
+  selectedSubject: string;
+  onSelectSubject: (subject: string) => void;
+  initialWalkSpawn: WalkSpawnPose;
+  onCopyLink: () => void;
+  linkCopied: boolean;
+  onOpenEdition: (bookId: string) => void;
+}
+
 export interface LiveLibraryViewProps {
+  guestMode?: PublicLibraryGuestConfig;
   roomToolbar?: HTMLDivElement | null;
   voiceOnly?: boolean;
   audio: ReturnType<typeof useRoomAudio>;
@@ -279,6 +297,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   } = props;
 
   const { readingBookId, onReadHere, onStandUp, panelResetTick, onRoomUnavailableChange } = props;
+  const guest = props.guestMode;
+  const isGuest = Boolean(guest);
   const [heldBook, setHeldBook] = useState<{ id: string; resume: { bookId: string; chapterId: string | null } | null }>();
   const { audio, canJoinVoice } = props;
   const music = usePersonalMusic(currentUserId);
@@ -292,14 +312,17 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const [whiteboardOpen, setWhiteboardOpen] = useState(false);
   const boardRevisionRef = useRef<string | undefined>(undefined);
   const canDeleteWhiteboardAny = Boolean(
-    isOwner ||
+    !isGuest && (
+      isOwner ||
       membersById[currentUserId]?.flags.can_edit_books ||
-      space.my_membership?.flags.can_edit_books,
+      space.my_membership?.flags.can_edit_books
+    ),
   );
   const [study,setStudy] = useState("");
   const [draftStudy,setDraftStudy] = useState("");
   const guideKey = "shelf.guide.v2." + currentUserId;
   const [guide, setGuide] = useState(() => {
+    if (isGuest) return false;
     try { return !localStorage.getItem(guideKey); } catch { return true; }
   });
   const [footsteps, setFootsteps] = useState(() => {
@@ -339,8 +362,9 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   }, [currentUserId, membersById]);
   const [moved, setMoved] = useState(false);
   const startPosition = useRef<{x: number; z: number} | null>(null);
-  const [walking, setWalking] = useState(false);
-  const mySlot = membersById[currentUserId]?.room_slot ?? space.my_membership?.room_slot ?? null;
+  const [walking, setWalking] = useState(isGuest);
+  const rights=membersById[currentUserId]?.permissions??space.my_membership.permissions;
+  const mySlot = space.community || (space.max_members ?? 36) > 36 ? presence.roster.find(p=>p.user_id===currentUserId)?.slot??null : membersById[currentUserId]?.room_slot ?? space.my_membership?.room_slot ?? null;
   const player = useMemo(() => ({
     id: currentUserId,
     slot: mySlot,
@@ -533,8 +557,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   useEffect(() => {
     setLocalSeat(undefined);
     setHeldBook(undefined);
-    setWalking(false);
-  }, [space.id]);
+    setWalking(isGuest);
+  }, [isGuest, space.id]);
 
   const shelfLauncherRef = useRef<HTMLButtonElement>(null);
   const musicLauncherRef = useRef<HTMLButtonElement>(null);
@@ -582,12 +606,37 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     window.addEventListener("shelf-wide-cover", detect);
     return () => window.removeEventListener("shelf-wide-cover", detect);
   }, []);
+  const {books:openBooks}=useOpenBooks(!!allBooks?.some(b=>b.open_id));
+  const openPlan=useMemo(()=>{
+    if(!manifest||!openBooks.length||!allBooks?.length)return;
+    const ids=new Map(allBooks.filter(b=>b.open_id).map(b=>[b.open_id,b.id]));
+    const editions=openBooks.flatMap(e=>{const id=ids.get(e.id);return id?[{...e,id}]:[]});
+    return buildPublicLibraryPlan(editions,manifest);
+  },[allBooks,openBooks,manifest]);
+  const autoPlace=!!openPlan&&!allBooks?.some(b=>b.shelf_row_id);
   const layout = useMemo(() => {
     if (!manifest) return null;
-    const sized = (allBooks ?? []).map(book => !book.book_size && book.cover && wideCovers.has(book.cover.public_url)
-      ? { ...book, book_size: "landscape" as const } : book);
-    return buildLibraryCatalogLayout(sized, manifest, undefined, { subjects: space.id === "midnight-shelf" });
-  }, [allBooks, manifest, wideCovers,space.id]);
+    const arranged=new Map(openPlan?.cards.map(c=>[c.id,c]));
+    const sized = (allBooks ?? []).map(book=>{
+      const open=arranged.get(book.id);
+      if(open)return {...book,cover:book.cover??open.cover,...(autoPlace?{shelf_row_id:open.shelf_row_id,shelf_bay_id:open.shelf_bay_id,shelf_position:open.shelf_position,shelf_section:0}:{})};
+      return !book.book_size && book.cover && wideCovers.has(book.cover.public_url)
+      ? { ...book, book_size: "landscape" as const } : book;});
+    return buildLibraryCatalogLayout(
+      sized,
+      manifest,
+      undefined,
+      space.id === PUBLIC_SPACE ? { subjects: true } : guest ? { faceOutBookIds: guest.faceOutBookIds } : autoPlace ? {faceOutBookIds:openPlan?.faceOutBookIds}:undefined,
+    );
+  }, [allBooks, guest, manifest, wideCovers,openPlan,autoPlace,space.id]);
+
+  const shelfLabels = useMemo(() => {
+    if (space.id !== PUBLIC_SPACE || !layout) return guest?.shelfLabels ?? (autoPlace ? openPlan?.shelfLabels : undefined);
+    return layout.getSectionPlacements(section).filter(p => p.faceOut).map(p => {
+      const subject = p.card.tags?.[0] ?? "Books";
+      return { id: p.address.rowId, bayId: p.address.bayId, rowId: p.address.rowId, subject, label: subject, centerFrac: 0.5 };
+    });
+  }, [space.id, layout, section, guest, autoPlace, openPlan]);
 
   // Clamp section if catalog shrank
   useEffect(() => {
@@ -734,6 +783,13 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     ) => {
       const card = cardsById.get(bookId);
       if (!card) return;
+      if (guest) {
+        onBookOpenSound();
+        setHoveredBookId(null);
+        setFocusedBookId(bookId);
+        guest.onOpenEdition(bookId);
+        return;
+      }
       onBookOpenSound();
       setFocusedBookId(bookId);
       const roomAvailable = sceneReady && !sceneError && !manifestError;
@@ -767,7 +823,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           : undefined;
       onSelectBook(bookId, origin, false, resumeTarget);
     },
-    [cardsById, layout, manifestError, mySlot, localSeat, onReadHere, onBookOpenSound, onSelectBook, reducedMotion, sceneReady, sceneError],
+    [cardsById, guest, layout, manifestError, mySlot, localSeat, onReadHere, onBookOpenSound, onSelectBook, reducedMotion, sceneReady, sceneError],
   );
 
   const handleWalk = useCallback(() => {
@@ -821,13 +877,17 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     const key = `${space.id}:${retryKey}`;
     if (!sceneReady || !allBooks || !primaryOccupiedBay || openedCanvas.current === key) return;
     openedCanvas.current = key;
+    if (isGuest) {
+      setWalking(true);
+      return;
+    }
     if (!browsing || readingBookId || lastClosedBookId || focusedBayId || activeSheet || walking) return;
     const bayId = primaryOccupiedBay.bay.id;
     setFocusedBayId(bayId);
     setSelectedRowId(rows[0]?.id);
     setActiveSheet("bay");
     canvasRef.current?.focusBay(bayId, rows[0]?.id, true);
-  }, [sceneReady, allBooks, primaryOccupiedBay, space.id, retryKey, browsing, readingBookId,
+  }, [sceneReady, allBooks, primaryOccupiedBay, space.id, retryKey, isGuest, browsing, readingBookId,
     lastClosedBookId, focusedBayId, activeSheet, walking, rows]);
 
   // Move keyboard focus after the next row has mounted, including empty rows.
@@ -922,13 +982,17 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
   const handleStepBay = useCallback(
     (delta: number) => {
-      if (bayOccupancy.length === 0) return;
-      const curIdx = bayOccupancy.findIndex((b) => b.bay.id === (focusedBayId ?? primaryOccupiedBay?.bay.id));
-      const nextIdx = ((curIdx < 0 ? 0 : curIdx) + delta + bayOccupancy.length) % bayOccupancy.length;
-      const target = bayOccupancy[nextIdx];
+      const pool = isGuest
+        ? bayOccupancy.filter((b) => b.bookIds.length > 0)
+        : bayOccupancy;
+      const list = pool.length > 0 ? pool : bayOccupancy;
+      if (list.length === 0) return;
+      const curIdx = list.findIndex((b) => b.bay.id === (focusedBayId ?? primaryOccupiedBay?.bay.id));
+      const nextIdx = ((curIdx < 0 ? 0 : curIdx) + delta + list.length) % list.length;
+      const target = list[nextIdx];
       if (target) handleFocusBay(target.bay.id);
     },
-    [bayOccupancy, focusedBayId, handleFocusBay, primaryOccupiedBay],
+    [bayOccupancy, focusedBayId, handleFocusBay, isGuest, primaryOccupiedBay],
   );
 
   const handleLocateBook = useCallback(
@@ -1009,7 +1073,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
   // Keep the 3D whiteboard synced with shared room edits while the modal is closed.
   useEffect(() => {
-    if (!browsing || readingBookId || !sceneReady || roomFailed || whiteboardOpen) return;
+    if (isGuest || !browsing || readingBookId || !sceneReady || roomFailed || whiteboardOpen) return;
     const controller = new AbortController();
     let timer: number | null = null;
     let cancelled = false;
@@ -1044,7 +1108,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       controller.abort();
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [browsing, readingBookId, roomFailed, sceneReady, space.id, whiteboardOpen]);
+  }, [browsing, isGuest, readingBookId, roomFailed, sceneReady, space.id, whiteboardOpen]);
   const sectionRange = layout?.sectionRange(section);
   const totalBooksCount = allBooks?.length ?? 0;
 
@@ -1090,7 +1154,127 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [browsing, looking, presence.pdfReading, roomFailed, sceneReady, toggleCameraPerspective, whiteboardOpen]);
 
-  const roomTools = (
+  const handleJumpToSubject = useCallback(
+    (subject: string) => {
+      if (!guest) return;
+      guest.onSelectSubject(subject);
+      if (!subject) {
+        setActiveSheet(null);
+        canvasRef.current?.enterWalkView(guest.initialWalkSpawn);
+        return;
+      }
+      const anchor = guest.subjectAnchors.find((item) => item.subject === subject);
+      if (anchor) {
+        handleFocusBay(anchor.bayId, anchor.rowId, true);
+      }
+    },
+    [guest, handleFocusBay],
+  );
+
+  const roomTools = guest ? (
+    <div className="library-hud-top" data-testid="public-library-hud-top">
+      <div className="library-room-tools">
+        <div className="library-plaque library-title-card public-brand-plaque">
+          <h1 ref={headingRef} tabIndex={-1} dir="auto" className="sr-only">
+            {space.name}
+          </h1>
+          <div className="library-title-row">
+            <a
+              href="/"
+              className="public-brand-link"
+              aria-label="Shelf home"
+              title="Back to Shelf"
+            >
+              <img src="/shelf-mark.svg" width={20} height={20} alt="" aria-hidden="true" />
+              <span>Shelf</span>
+            </a>
+            <span className="public-brand-sep" aria-hidden="true">·</span>
+            <span className="public-brand-subtitle">{space.name}</span>
+            <span
+              className="public-guest-badge library-desktop-only"
+              title="Read-only guest mode: no microphone, chat, whiteboard, or shelf edits"
+            >
+              Read-only guest
+            </span>
+            <button
+              type="button"
+              ref={shelfLauncherRef}
+              onClick={() => {
+                if (activeSheet === "bay") return closeActiveSheet();
+                const bay = focusedBayEntry?.bay ?? primaryOccupiedBay?.bay;
+                if (bay) handleFocusBay(bay.id, row?.id);
+                else setActiveSheet("find");
+              }}
+              aria-expanded={activeSheet === "bay"}
+              aria-controls={activeSheet === "bay" ? "library-accessible-catalog" : undefined}
+              aria-label={focusedBayEntry && !walking ? `Inspect ${guest.bayTitles.get(focusedBayEntry.bay.id) ?? focusedBayEntry.bay.label}` : "Browse shelves"}
+              className="library-location-btn public-shelves-trigger text-left font-medium text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              <Library size={14} aria-hidden="true" />
+              <span>Shelves</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="library-plaque public-subject-jump library-desktop-only">
+          <SelectMenu
+            size="sm"
+            aria-label="Jump to subject shelf"
+            value={guest.selectedSubject}
+            onChange={handleJumpToSubject}
+            options={[
+              { value: "", label: `All subjects (${totalBooksCount})` },
+              ...guest.subjectAnchors.map((item) => ({
+                value: item.subject,
+                label: `${item.label} (${item.count})`,
+              })),
+            ]}
+          />
+        </div>
+      </div>
+
+      <div className="library-actions-cluster">
+        <button
+          type="button"
+          aria-label="Find a book"
+          aria-keyshortcuts="/ Control+k Meta+k"
+          aria-pressed={activeSheet === "find"}
+          onClick={(event) => {
+            const trigger = event.currentTarget;
+            const opening = activeSheet !== "find";
+            setActiveSheet(opening ? "find" : null);
+            if (opening) {
+              requestAnimationFrame(() => {
+                const active = document.activeElement;
+                if (active === document.body || active === trigger) {
+                  searchInputRef.current?.focus();
+                }
+              });
+            }
+          }}
+          className="library-plaque library-pill-btn focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          <Search size={14} aria-hidden="true" />
+          <span>{hasFilters && filteredBooks ? `Find (${filteredBooks.length})` : "Find"}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={guest.onCopyLink}
+          className="library-plaque library-pill-btn library-desktop-only focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          <span>{guest.linkCopied ? "Link copied" : "Copy link"}</span>
+        </button>
+
+        <a
+          href={location.pathname}
+          className="library-plaque library-pill-btn public-signin-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          <span>Join space</span>
+        </a>
+      </div>
+    </div>
+  ) : (
     <div
       className="library-hud-top"
       data-voice-only={readingBookId || props.voiceOnly ? "" : undefined}
@@ -1120,7 +1304,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             </button>
           </div>
         </div>
-        {sceneReady && !roomFailed && (
+        {sceneReady && !roomFailed && rights?.emotes!==false && (
           <>
             <EmotePicker key={`emotes:${space.id}`} presence={presence} members={membersById}
               currentUserId={currentUserId} localPose={localPose} announcement={emoteAnnouncement}
@@ -1311,6 +1495,9 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           <LazyLiveLibraryCanvas
             key={`${space.id}:${retryKey}`}
             ref={canvasRef}
+            guestMode={isGuest}
+            shelfLabels={shelfLabels}
+            initialWalkSpawn={guest?.initialWalkSpawn}
             spaceId={space.id}
             manifest={manifest}
             layout={layout}
@@ -1325,8 +1512,9 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             onAction={setAction}
             actionKey={actionKey}
             panelOpen={!!activeSheet || whiteboardOpen}
-            onRadio={() => { audio.unlock(); audio.setDial(v=>!v); }}
+            onRadio={() => { if(isGuest||rights?.radio===false)return; audio.unlock(); audio.setDial(v=>!v); }}
             onWhiteboard={() => {
+              if(isGuest||rights?.board===false)return;
               setActiveSheet(null);
               setHoveredBookId(null);
               setWhiteboardOpen(true);
@@ -1381,6 +1569,10 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             onHoverBook={setHoveredBookId}
             onHoverHint={setHoverHint}
             onSelectBook={(bookId, rect) => {
+              if (guest) {
+                openBookFromRoom(bookId, rect);
+                return;
+              }
               const address = layout.byBookId.get(bookId)?.address;
               if (!address) return;
               if ((walking && localSeat === undefined) || activeSheet !== "bay" || focusedBayId !== address.bayId) {
@@ -1456,7 +1648,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           }}
         />
       )}
-      {seatedWithoutBook && !looking && (
+      {seatedWithoutBook && !looking && !isGuest && (
         <div
           className="library-seated-prompt"
           role="region"
@@ -1580,10 +1772,10 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
         {sceneReady && !roomFailed && !restoring && browsing && walking && mySlot != null &&
           localSeat === undefined && !activeSheet && !whiteboardOpen && !audio.dial &&
           !readingBookId && <RoomJoystick onMove={steer} />}
-        {music.currentTrack && activeSheet !== "music" && !readingBookId && (
+        {!isGuest && music.currentTrack && activeSheet !== "music" && !readingBookId && (
           <MusicMiniPlayer music={music} onExpand={() => setActiveSheet("music")} />
         )}
-        {continueReading && !heldBook && !activeSheet && (
+        {!isGuest && continueReading && !heldBook && !activeSheet && (
           <ContinueReadingCard
             className={walking ? "library-desktop-only" : undefined}
             book={continueReading.book}
@@ -1626,8 +1818,10 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
         {sceneReady && !roomFailed && (
           <div className="library-bottom-left-row">
-            {space.id!=="midnight-shelf" && <RoomChat key={space.id} presence={presence} members={membersById} currentUserId={currentUserId}
-              hidden={Boolean(readingBookId) || player.reading} />}
+            {space.id !== PUBLIC_SPACE && !isGuest && rights?.chat!==false && (
+              <RoomChat key={space.id} presence={presence} members={membersById} currentUserId={currentUserId}
+                hidden={Boolean(readingBookId) || player.reading} />
+            )}
             <div className={`library-plaque library-walk-controls ${!walking || activeSheet ? "library-desktop-only" : ""}`} aria-label="Room controls">
               {!walking && (
                 <button type="button" className="library-pill-btn" onClick={() => canvasRef.current?.walkAround(true)}>
@@ -1650,8 +1844,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                     <kbd aria-hidden="true" className="library-desktop-only rounded border border-line/80 bg-canvas/70 px-1 text-[10px] font-sans text-muted">V</kbd>
                   </button>
                   <button className="library-icon" aria-label={upstairs ? "Walk downstairs" : "Walk upstairs"} title={upstairs ? "Walk downstairs" : "Walk upstairs"} onClick={() => canvasRef.current?.goToStairs()}><ArrowUpDown size={15}/>{upstairs ? "Downstairs" : "Upstairs"}</button>
-                  {!upstairs && localSeat==null && <button className="library-icon" aria-label="Find globe radio" title="Find globe radio" onClick={()=>canvasRef.current?.goRadio()}><Radio size={15}/>Radio</button>}
-                  <button className="library-icon" aria-label="Open whiteboard" title="Open whiteboard" onClick={()=>canvasRef.current?.goWhiteboard()}><PenTool size={15}/>Board</button>
+                  {!isGuest && rights?.radio!==false && !upstairs && localSeat==null && <button className="library-icon" aria-label="Find globe radio" title="Find globe radio" onClick={()=>canvasRef.current?.goRadio()}><Radio size={15}/>Radio</button>}
+                  {!isGuest && rights?.board!==false && <button className="library-icon" aria-label="Open whiteboard" title="Open whiteboard" onClick={()=>canvasRef.current?.goWhiteboard()}><PenTool size={15}/>Board</button>}
                   <span className="library-desktop-only whitespace-nowrap">
                     {cameraPerspective === "third-person"
                       ? "WASD · Drag or swipe with two fingers to look · Wheel to zoom"
@@ -1664,8 +1858,10 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   </span>
                 </div>
               )}
-              <button type="button" className="library-icon" aria-label="Open library guide" title="Library guide" onClick={() => { startPosition.current = null; setMoved(false); setGuide(true); }}><CircleHelp size={16}/>Guide</button>
-              {import.meta.env.DEV && (
+              {!isGuest && (
+                <button type="button" className="library-icon" aria-label="Open library guide" title="Library guide" onClick={() => { startPosition.current = null; setMoved(false); setGuide(true); }}><CircleHelp size={16}/>Guide</button>
+              )}
+              {import.meta.env.DEV && !isGuest && (
                 <button type="button" className="library-pill-btn" aria-pressed={debugVisible}
                   onClick={() => setDebugVisible(value => !value)}>Debug</button>
               )}
@@ -1680,9 +1876,9 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           <p dir="auto" className="truncate font-serif text-sm font-semibold text-ink">
             {hoveredBook.title}
           </p>
-          {hoveredBook.author && (
+          {(hoveredBook.author || (guest && hoveredBook.tags?.[0])) && (
             <p dir="auto" className="truncate text-xs text-muted">
-              {hoveredBook.author}
+              {[hoveredBook.author, guest ? hoveredBook.tags?.[0] : undefined].filter(Boolean).join(" · ")}
             </p>
           )}
         </div>
@@ -1787,14 +1983,20 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           <div className="library-sheet-header">
             <div className="min-w-0">
               <h2 className="truncate font-serif text-base font-semibold text-ink">
-                {activeSheet === "bay" && (activeBayEntry?.bay.label ?? "Shelf bay")}
+                {activeSheet === "bay" && (
+                  (guest && activeBayEntry ? guest.bayTitles.get(activeBayEntry.bay.id) : undefined) ??
+                  activeBayEntry?.bay.label ??
+                  "Shelf bay"
+                )}
                 {activeSheet === "find" && "Find a book"}
                 {activeSheet === "people" && "In the library"}
                 {activeSheet === "more" && "Library tools"}
               </h2>
               {activeSheet === "bay" && activeBayEntry && (
                 <p className="text-xs text-muted tabular-nums">
-                  {activeBayEntry.bookIds.length} {activeBayEntry.bookIds.length === 1 ? "book" : "books"} · capacity {activeBayEntry.capacity}
+                  {guest
+                    ? `${activeBayEntry.bay.label} · ${activeBayEntry.bookIds.length} ${activeBayEntry.bookIds.length === 1 ? "book" : "books"}`
+                    : `${activeBayEntry.bookIds.length} ${activeBayEntry.bookIds.length === 1 ? "book" : "books"} · capacity ${activeBayEntry.capacity}`}
                 </p>
               )}
               {activeSheet === "people" && (
@@ -1823,10 +2025,15 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
           {activeSheet === "bay" && (
             <div className="library-row-picker" role="group" aria-label="Shelf row">
-              <span className="text-xs font-medium text-muted">Row</span>
+              <span className="text-xs font-medium text-muted">
+                {guest && row && guest.rowSubjects.get(row.id) ? guest.rowSubjects.get(row.id) : "Row"}
+              </span>
               {rows.map((item, index) => {
                 const count = rowBooks[index]?.length ?? 0;
-                const label = `Row ${index + 1}, ${count} ${count === 1 ? "book" : "books"}`;
+                const rowSubject = guest?.rowSubjects.get(item.id);
+                const label = rowSubject
+                  ? `${rowSubject}, ${count} ${count === 1 ? "book" : "books"}`
+                  : `Row ${index + 1}, ${count} ${count === 1 ? "book" : "books"}`;
                 return (
                   <button key={item.id} type="button" className="library-icon" data-row={index + 1}
                     aria-label={label} title={label} aria-pressed={item === row}
@@ -1899,7 +2106,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                                 </span>
                               )}
                             </span>
-                            <span className="library-pickup">Pick up</span>
+                            <span className="library-pickup">{isGuest ? "Read" : "Pick up"}</span>
                           </button>
                           {props.shelfEditor && <button type="button" aria-label={`Move ${book.title}`}
                             className="flex shrink-0 items-center gap-1 rounded-lg px-2 py-3 text-xs font-medium text-muted hover:bg-canvas hover:text-ink"
@@ -1921,14 +2128,38 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                     ref={searchInputRef}
                     autoFocus={findOrigin.current !== null}
                     type="search"
-                    aria-label="Search shelf"
-                    placeholder="Search title, author, tag, or series…"
+                    aria-label={isGuest ? "Search by title or author" : "Search shelf"}
+                    placeholder={isGuest ? "Search by title or author…" : "Search title, author, tag, or series…"}
                     value={query}
                     onChange={(e) => onQueryChange(e.target.value)}
                     className="h-full min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-muted/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                   />
                 </label>
 
+                {guest ? (
+                  <div className="space-y-2">
+                    <SelectMenu
+                      aria-label="Filter by subject"
+                      value={guest.selectedSubject}
+                      onChange={guest.onSelectSubject}
+                      options={[
+                        { value: "", label: `All subjects (${totalBooksCount})` },
+                        ...guest.subjectAnchors.map((item) => ({
+                          value: item.subject,
+                          label: `${item.label} (${item.count})`,
+                        })),
+                      ]}
+                    />
+                    <p className="rounded-lg border border-line/70 bg-canvas/60 px-2.5 py-2 text-[11px] leading-relaxed text-muted">
+                      Read-only guest mode · Browse &amp; read free.{" "}
+                      <a href={location.pathname} className="font-medium text-accent underline underline-offset-2">
+                        Sign in
+                      </a>{" "}
+                      to upload your own books &amp; PDFs, save progress or notes, edit shelves, or study with friends.
+                    </p>
+                  </div>
+                ) : (
+                  <>
                 <div role="group" aria-label="My reading progress" className="flex flex-wrap gap-1.5">
                   {(
                     [
@@ -2034,6 +2265,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                     />
                   )}
                 </div>
+                  </>
+                )}
 
                 <div className="flex items-center justify-between gap-2 text-xs text-muted">
                   <p role="status" aria-label="Book result count" aria-live="polite" className="tabular-nums">
@@ -2113,7 +2346,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                               onClick={(event) => openBookFromRoom(book.id, event.currentTarget.querySelector("img")?.getBoundingClientRect())}
                               className="px-2.5 text-xs"
                             >
-                              Open
+                              {isGuest ? "Read" : "Open"}
                             </Button>
                           </div>
                         </li>
@@ -2288,7 +2521,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                       onOpenMembers();
                     }}
                   >
-                    <Users size={13} aria-hidden="true" /> Manage members
+                    <Users size={13} aria-hidden="true" /> {isOwner?"Manage members":"Members & reports"}
                   </Button>
                   {canSeeInvites && (
                     <Button
@@ -2330,11 +2563,11 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   className="min-h-10 w-full justify-start gap-2.5 text-sm"
                   onClick={() => {
                     setActiveSheet(null);
-                    setWhiteboardOpen(true);
+                    if(rights?.board!==false)setWhiteboardOpen(true);
                   }}
                 >
                   <PenTool size={15} className="text-accent" aria-hidden="true" />
-                  <span>Whiteboard (Excalidraw)</span>
+                  <span>{rights?.board===false?"Whiteboard disabled by owner":"Whiteboard (Excalidraw)"}</span>
                 </Button>
                 <Button
                   size="sm"
@@ -2587,6 +2820,43 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       {/* Mobile thumb-accessible bottom dock */}
       {!activeSheet && (
         <nav aria-label="Library actions" className="library-plaque library-mobile-dock">
+          {guest ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveSheet("find")}
+                className="library-mobile-dock-btn"
+              >
+                <Search size={17} aria-hidden="true" />
+                <span>Find</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => walking ? shelfLauncherRef.current?.click() : canvasRef.current?.walkAround(true)}
+                className="library-mobile-dock-btn"
+              >
+                {walking ? <Library size={17} aria-hidden="true" /> : <Footprints size={17} aria-hidden="true" />}
+                <span>{walking ? "Shelves" : "Walk"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => canvasRef.current?.goToStairs()}
+                className="library-mobile-dock-btn"
+              >
+                <ArrowUpDown size={17} aria-hidden="true" />
+                <span>{upstairs ? "Downstairs" : "Upstairs"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={guest.onCopyLink}
+                className="library-mobile-dock-btn"
+              >
+                <BookOpen size={17} aria-hidden="true" />
+                <span>{guest.linkCopied ? "Copied" : "Share"}</span>
+              </button>
+            </>
+          ) : (
+            <>
           <button
             type="button"
             ref={mobileFindRef}
@@ -2640,6 +2910,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             <MoreHorizontal size={17} aria-hidden="true" />
             <span>More</span>
           </button>
+            </>
+          )}
         </nav>
       )}
       </div>

@@ -279,6 +279,7 @@ describe("tab/program switch resilience and speaker-default voice", () => {
     const m2 = makeMember("u2", "Nadia");
     const membersById = { u1: m1, u2: m2 };
     const audio = {
+      rights: undefined,
       voiceId: undefined,
       camera: false, cameraPending: false, cameraError: "", cameraTracks: new Map(), toggleCamera: vi.fn(),
       mic: false,

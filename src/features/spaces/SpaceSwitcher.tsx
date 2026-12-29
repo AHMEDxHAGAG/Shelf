@@ -1,6 +1,13 @@
 import { PUBLIC_SPACE_HREF } from "@/router/publicSpace";
 import {CurateLibrary} from "../publicLibrary/CurateLibrary";
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import { SpaceCatalog, JoinLink } from "./SpaceCatalog";
 import { DriveSetup } from "./DriveSetup";
 import { driveEnabled } from "../pdfs/drive";
@@ -49,12 +56,16 @@ export function SpaceSwitcher({
   openMenuSignal = 0,
   className,
 }: SpaceSwitcherProps) {
+  const [explore, setExplore] = useState(
+    () => new URLSearchParams(location.search).get("view") === "public",
+  );
+  showWelcome = showWelcome && !explore;
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [driveSpace, setDriveSpace] = useState<Space | null>(null);
   const driveOptionRef = useRef<HTMLButtonElement>(null);
   function created(space: Space) {
     onSpaceCreated?.(space);
-    if (driveEnabled) setDriveSpace(space);
+    if (driveEnabled && !space.community?.public) setDriveSpace(space);
   }
   const [menuOpen, setMenuOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -70,12 +81,20 @@ export function SpaceSwitcher({
 
   useEffect(() => {
     if (!currentSpaceId || !profile || profileActive) return;
-    try { localStorage.setItem("shelf.recent." + profile.id, currentSpaceId); } catch { /* Storage disabled */ }
+    try {
+      localStorage.setItem("shelf.recent." + profile.id, currentSpaceId);
+    } catch {
+      /* Storage disabled */
+    }
   }, [currentSpaceId, profile, profileActive]);
-  const currentSpace = spaces.find((space) => space.id === currentSpaceId) ?? spaces[0] ?? null;
+  const currentSpace =
+    spaces.find((space) => space.id === currentSpaceId) ?? spaces[0] ?? null;
 
   const canConnect = driveEnabled && currentSpace?.my_membership.is_owner;
-  const [prevResetState, setPrevResetState] = useState({ showWelcome, profileActive });
+  const [prevResetState, setPrevResetState] = useState({
+    showWelcome,
+    profileActive,
+  });
   if (
     prevResetState.showWelcome !== showWelcome ||
     prevResetState.profileActive !== profileActive
@@ -125,8 +144,10 @@ export function SpaceSwitcher({
 
   function openCreation(event?: MouseEvent<HTMLButtonElement>) {
     setMenuOpen(false);
-    createTrigger.current = event?.currentTarget && event.currentTarget !== createOptionRef.current
-      ? event.currentTarget : menuTriggerRef.current;
+    createTrigger.current =
+      event?.currentTarget && event.currentTarget !== createOptionRef.current
+        ? event.currentTarget
+        : menuTriggerRef.current;
     setIsCreateOpen(true);
   }
 
@@ -135,7 +156,10 @@ export function SpaceSwitcher({
     requestAnimationFrame(() => createTrigger.current?.focus());
   }
 
-  function handleOptionKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+  function handleOptionKeyDown(
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) {
     const canCreate = !showWelcome;
     const total = spaces.length + (canCreate ? 1 : 0) + (canConnect ? 1 : 0);
     if (total === 0) return;
@@ -179,7 +203,13 @@ export function SpaceSwitcher({
 
   return (
     <>
-      {driveSpace && <DriveSetup spaceId={driveSpace.id} name={driveSpace.name} close={() => setDriveSpace(null)} />}
+      {driveSpace && (
+        <DriveSetup
+          spaceId={driveSpace.id}
+          name={driveSpace.name}
+          close={() => setDriveSpace(null)}
+        />
+      )}
       <header
         className={cx(
           "shelf-topbar sticky top-0 z-[var(--z-header)] shrink-0",
@@ -209,14 +239,14 @@ export function SpaceSwitcher({
                   className="shelf-room-trigger"
                   title={currentSpace?.name}
                 >
-                  <span className="truncate" dir="auto">{currentSpace?.name ?? "Spaces"}</span>
+                  <span className="truncate" dir="auto">
+                    {currentSpace?.name ?? "Spaces"}
+                  </span>
                   <ChevronDown size={15} aria-hidden="true" />
                 </button>
 
                 {menuOpen ? (
-                  <div
-                    className="shelf-menu fixed inset-x-3 top-12 z-[var(--z-dropdown)] mt-2 sm:absolute sm:inset-x-auto sm:top-full sm:left-0 sm:w-64 origin-top-left text-ink overflow-hidden rounded-xl border border-line bg-surface shadow-[var(--shelf-shadow-popover)] ring-1 ring-ink/5"
-                  >
+                  <div className="shelf-menu fixed inset-x-3 top-12 z-[var(--z-dropdown)] mt-2 sm:absolute sm:inset-x-auto sm:top-full sm:left-0 sm:w-64 origin-top-left text-ink overflow-hidden rounded-xl border border-line bg-surface shadow-[var(--shelf-shadow-popover)] ring-1 ring-ink/5">
                     <div className="px-3 pt-2.5 pb-1.5">
                       <p className="text-[10px] font-semibold tracking-[0.14em] text-muted uppercase">
                         Reading spaces
@@ -241,7 +271,9 @@ export function SpaceSwitcher({
                               aria-selected={selected}
                               tabIndex={index === activeIndex ? 0 : -1}
                               onClick={() => handleSelect(space.id)}
-                              onKeyDown={(event) => handleOptionKeyDown(event, index)}
+                              onKeyDown={(event) =>
+                                handleOptionKeyDown(event, index)
+                              }
                               className={cx(
                                 "flex w-full items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors reduce-motion focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
                                 selected
@@ -249,7 +281,10 @@ export function SpaceSwitcher({
                                   : "text-ink hover:bg-canvas",
                               )}
                             >
-                              <span className="min-w-0 flex-1 truncate" dir="auto">
+                              <span
+                                className="min-w-0 flex-1 truncate"
+                                dir="auto"
+                              >
                                 {space.name}
                               </span>
                               <span className="flex shrink-0 items-center gap-1.5">
@@ -259,7 +294,11 @@ export function SpaceSwitcher({
                                   </span>
                                 ) : null}
                                 {selected ? (
-                                  <Check className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} aria-hidden="true" />
+                                  <Check
+                                    className="h-3.5 w-3.5 text-accent"
+                                    strokeWidth={1.75}
+                                    aria-hidden="true"
+                                  />
                                 ) : null}
                               </span>
                             </button>
@@ -274,53 +313,99 @@ export function SpaceSwitcher({
                           ref={createOptionRef}
                           type="button"
                           onClick={() => openCreation()}
-                          onKeyDown={(event) => handleOptionKeyDown(event, spaces.length)}
+                          onKeyDown={(event) =>
+                            handleOptionKeyDown(event, spaces.length)
+                          }
                           className="flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-accent transition-colors hover:bg-accent/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
                         >
                           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>Create new space</span>
                         </button>
-                        {canConnect && <button type="button" ref={driveOptionRef}
-                          onKeyDown={event => handleOptionKeyDown(event, spaces.length + 1)}
-                          onClick={() => { setMenuOpen(false); setDriveSpace(currentSpace); }}
-                          className="flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 text-xs font-medium hover:bg-accent/10">
-                          <HardDrive size={14} aria-hidden="true" /> Google Drive storage
-                        </button>}
+                        {canConnect && (
+                          <button
+                            type="button"
+                            ref={driveOptionRef}
+                            onKeyDown={(event) =>
+                              handleOptionKeyDown(event, spaces.length + 1)
+                            }
+                            onClick={() => {
+                              setMenuOpen(false);
+                              setDriveSpace(currentSpace);
+                            }}
+                            className="flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 text-xs font-medium hover:bg-accent/10"
+                          >
+                            <HardDrive size={14} aria-hidden="true" /> Google
+                            Drive storage
+                          </button>
+                        )}
                       </div>
                     ) : null}
                   </div>
                 ) : null}
               </div>
             </div>
-          ) : !showWelcome && (
-            <Button size="sm" onClick={openCreation}><Plus size={16} /> New space</Button>
+          ) : (
+            !showWelcome && (
+              <Button size="sm" onClick={openCreation}>
+                <Plus size={16} /> New space
+              </Button>
+            )
           )}
 
           <div ref={toolbarRef} className="shelf-toolbar" />
           <div className="shelf-account">
             {currentSpaceId==="midnight-shelf" && profile?.id !== "library-guest" && <CurateLibrary/>}
-            {profile && (
-              onOpenProfile ? (
-                <button type="button" className="shelf-profile" onClick={onOpenProfile}
+            {profile &&
+              (onOpenProfile ? (
+                <button
+                  type="button"
+                  className="shelf-profile"
+                  onClick={onOpenProfile}
                   aria-current={profileActive ? "page" : undefined}
-                  aria-label={`Reading portfolio for ${profile.display_name}`}>
-                  <Avatar name={profile.display_name} avatarUrl={profile.avatar_url} size="sm" />
-                  <span className="hidden max-w-36 truncate md:block" dir="auto">{profile.display_name}</span>
+                  aria-label={`Reading portfolio for ${profile.display_name}`}
+                >
+                  <Avatar
+                    name={profile.display_name}
+                    avatarUrl={profile.avatar_url}
+                    size="sm"
+                  />
+                  <span
+                    className="hidden max-w-36 truncate md:block"
+                    dir="auto"
+                  >
+                    {profile.display_name}
+                  </span>
                 </button>
               ) : (
-                <Avatar name={profile.display_name} avatarUrl={profile.avatar_url} size="sm" />
-              )
-            )}
-            <button type="button" className="shelf-signout" title="Sign out"
+                <Avatar
+                  name={profile.display_name}
+                  avatarUrl={profile.avatar_url}
+                  size="sm"
+                />
+              ))}
+            <button
+              type="button"
+              className="shelf-signout"
+              title="Sign out"
               aria-label={profile?.id === "library-guest" ? "Leave public library" : isSigningOut ? "Signing out…" : "Sign out"}
-              onClick={() => void onSignOut()} disabled={isSigningOut}>
+              onClick={() => void onSignOut()}
+              disabled={isSigningOut}
+            >
               <LogOut size={16} aria-hidden="true" />
             </button>
           </div>
         </div>
       </header>
 
-      {catalog && !showWelcome && <SpaceCatalog user={profile?.id} spaces={spaces} onSelect={onSelectSpace} onCreate={openCreation} />}
+      {catalog && !showWelcome && (
+        <SpaceCatalog
+          onJoined={onSpaceCreated}
+          user={profile?.id}
+          spaces={spaces}
+          onSelect={onSelectSpace}
+          onCreate={openCreation}
+        />
+      )}
       {!showWelcome && isCreateOpen ? (
         <div id={formId}>
           <CreateSpaceDialog
@@ -344,14 +429,30 @@ export function SpaceSwitcher({
                 Welcome to Shelf
               </h1>
               <p className="mt-4 max-w-sm text-base leading-relaxed text-muted">
-                Give your first space a name to start collecting books and reading together.
+                Give your first space a name to start collecting books and
+                reading together.
               </p>
-              {catalog && <div className="mt-4">
-                <JoinLink />
-                <a className="mt-4 inline-flex min-h-10 items-center text-sm underline underline-offset-4" href={PUBLIC_SPACE_HREF}>
-                  Visit the public library
-                </a>
-              </div>}
+              {catalog && (
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <JoinLink />
+                  <a className="inline-flex min-h-10 items-center text-sm underline underline-offset-4" href={PUBLIC_SPACE_HREF}>
+                    Visit the public library
+                  </a>
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      history.replaceState(
+                        history.state,
+                        "",
+                        location.pathname + "?view=public",
+                      );
+                      setExplore(true);
+                    }}
+                  >
+                    Explore public spaces
+                  </Button>
+                </div>
+              )}
               {isCreateOpen ? (
                 <div id={formId} className="mt-7">
                   <CreateSpaceDialog
@@ -368,7 +469,10 @@ export function SpaceSwitcher({
                 onClick={openCreation}
                 aria-expanded={isCreateOpen}
                 aria-hidden={isCreateOpen || undefined}
-                className={cx("mt-7 rounded-lg px-5", isCreateOpen && "sr-only")}
+                className={cx(
+                  "mt-7 rounded-lg px-5",
+                  isCreateOpen && "sr-only",
+                )}
                 tabIndex={isCreateOpen ? -1 : undefined}
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />

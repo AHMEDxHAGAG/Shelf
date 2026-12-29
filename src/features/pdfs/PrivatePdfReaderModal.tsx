@@ -1429,7 +1429,7 @@ export default function PrivatePdfReaderModal({
         entranceRevealed ? "opacity-100" : "opacity-0 pointer-events-none"
       } ${chrome.shell}`}
     >
-      <header className={`relative flex min-h-12 shrink-0 flex-nowrap items-center justify-between gap-2 border-b px-2 py-1.5 sm:px-4 max-lg:[&_button]:min-h-10 max-lg:[&_button]:min-w-10 ${chrome.bar}`}>
+      <header className={`relative z-30 flex min-h-12 shrink-0 flex-nowrap items-center justify-between gap-2 border-b px-2 py-1.5 sm:px-4 max-lg:[&_button]:min-h-10 max-lg:[&_button]:min-w-10 ${chrome.bar}`}>
         <div className="min-w-0 flex-1">
           <ShelfPicker bookId={bookId} onPick={requestClose} disabled={closingFlush}>
             <span className="block min-w-0">

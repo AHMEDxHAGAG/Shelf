@@ -95,6 +95,7 @@ function makeAddressKey(section: number, rowId: string, slotIndex: number): stri
 
 export interface LibraryLayoutOptions {
   subjects?: boolean;
+  faceOutBookIds?: ReadonlySet<string>;
 }
 
 /**
@@ -263,7 +264,7 @@ export function buildLibraryCatalogLayout(
       thickness = Math.min(t,maxThick);
     }
 
-    const faceOut = displays.has(card.id);
+    const faceOut = displays.has(card.id) || Boolean(options?.faceOutBookIds?.has(card.id));
 
     // Distance along row from row.start:
     // - Spine-out books sit at slot center = (slotIndex + 0.5) * pitch.

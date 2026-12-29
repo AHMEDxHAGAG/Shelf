@@ -7,6 +7,7 @@ import { extractTokenFromHash } from "../invites/inviteStorage";
 import { buildSpaceHref } from "@/router/useShelfRoute";
 import { PUBLIC_SPACE } from "@/router/publicSpace";
 import { CatalogStudy } from "../study/CatalogStudy";
+import { Discover } from "./Discover";
 import "./catalog.css";
 
 export function JoinLink() {
@@ -70,21 +71,34 @@ export function JoinLink() {
 }
 
 type Props = {
+  onJoined?: (space: components["schemas"]["Space"]) => void;
   spaces: components["schemas"]["Space"][];
   user?: string;
   onSelect(id: string): void;
   onCreate(event: MouseEvent<HTMLButtonElement>): void;
 };
 
-export function SpaceCatalog({ spaces, user, onSelect, onCreate }: Props) {
+export function SpaceCatalog({
+  spaces,
+  user,
+  onSelect,
+  onCreate,
+  onJoined,
+}: Props) {
   let recent: string | null = null;
   try {
     if (user) recent = localStorage.getItem("shelf.recent." + user);
   } catch {
     /* Storage disabled */
   }
+  const [discover, change] = useState(
+    () =>
+      new URLSearchParams(location.search).get("view") === "public" ||
+      (spaces.length > 0 && spaces.every((s) => s.id === PUBLIC_SPACE || s.community?.public)),
+  );
   const [query, setQuery] = useState("");
-  const filtered = spaces.filter((space) =>
+  const mine = spaces.filter((s) => (s.id === PUBLIC_SPACE || Boolean(s.community?.public)) === discover);
+  const filtered = mine.filter((space) =>
     space.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
   return (
@@ -101,8 +115,34 @@ export function SpaceCatalog({ spaces, user, onSelect, onCreate }: Props) {
           </Button>
         </div>
       </div>
-      {user && spaces.length > 0 && <CatalogStudy key={user} spaces={spaces} recent={recent} />}
-      {spaces.length > 6 && (
+      <div className="mb-6 flex w-fit gap-1 rounded-xl border border-line bg-surface p-1">
+        {["Private", "Public"].map((name, i) => (
+          <button
+            key={name}
+            type="button"
+            className="rounded-lg px-6 text-sm font-medium text-muted aria-pressed:bg-accent/15 aria-pressed:text-accent"
+            aria-pressed={discover === !!i}
+            onClick={() => {
+              change(!!i);
+              setQuery("");
+              history.replaceState(
+                history.state,
+                "",
+                location.pathname + (i ? "?view=public" : ""),
+              );
+            }}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      {user && !discover && mine.length > 0 && (
+        <CatalogStudy key={user} spaces={mine} recent={recent} />
+      )}
+      {discover && mine.length > 0 && (
+        <h2 className="mb-4 font-serif text-3xl">Your public spaces</h2>
+      )}
+      {mine.length > 6 && (
         <input
           type="search"
           aria-label="Filter spaces"
@@ -112,7 +152,14 @@ export function SpaceCatalog({ spaces, user, onSelect, onCreate }: Props) {
           className="mb-6 w-full rounded-lg border border-line bg-surface p-3 sm:max-w-sm"
         />
       )}
-      {!filtered.length && <p role="status">No spaces match your search.</p>}
+      {!mine.length && !discover && (
+        <p className="text-muted">
+          Create a private space or join with an invitation.
+        </p>
+      )}
+      {mine.length > 0 && !filtered.length && (
+        <p role="status">No spaces match your search.</p>
+      )}
       <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {filtered.map(
           ({
@@ -194,6 +241,12 @@ export function SpaceCatalog({ spaces, user, onSelect, onCreate }: Props) {
           },
         )}
       </ul>
+      {discover && (
+        <Discover
+          spaces={spaces}
+          onJoined={(s) => (onJoined ? onJoined(s) : onSelect(s.id))}
+        />
+      )}
     </main>
   );
 }

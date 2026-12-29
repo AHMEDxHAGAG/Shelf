@@ -782,6 +782,21 @@ describe("useRoomPresence", () => {
     expect(denied).toHaveBeenCalledTimes(status === 401 ? 0 : 1);
   });
 
+  it.each(["space_full", "room_permission_denied"] as const)("recovers from %s without losing membership", async code => {
+    vi.useFakeTimers();
+    const status = code === "space_full" ? 409 : 403;
+    const error = new ApiError(new Response(null, { status }), { code, message: code, request_id: "test" });
+    vi.spyOn(api, "GET").mockResolvedValue(response);
+    vi.spyOn(api, "PUT").mockRejectedValueOnce(error).mockResolvedValue(response);
+    const { result } = renderHook(() => useRoomPresence({ spaceId: "s", enabled: true }));
+    await advance(1);
+    expect(result.current.roomFull).toBe(code === "space_full");
+    expect(result.current.voiceLeaseValid).toBe(false);
+    await advance(5100);
+    expect(result.current.roomFull).toBe(false);
+    expect(result.current.voiceLeaseValid).toBe(true);
+  });
+
   it("stops heartbeats and polling after membership loss on PUT", async () => {
     vi.useFakeTimers();
     const put = vi.spyOn(api, "PUT").mockResolvedValueOnce(response).mockRejectedValue(failure(403));

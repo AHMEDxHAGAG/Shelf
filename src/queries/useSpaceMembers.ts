@@ -40,11 +40,20 @@ export function useSpaceMembers(spaceId: string, initialMember: Member) {
     const controller = new AbortController();
     current.current = controller;
     try {
-      const { data } = await api.GET("/spaces/{spaceId}/members", {
-        params: { path: { spaceId } },
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
-      });
-      if (!data) throw new Error("Could not load space members.");
+      const data: Member[] = [];
+      const seen = new Set<string>();
+      let cursor: string | undefined;
+      do {
+        const page = await api.GET("/spaces/{spaceId}/members", {
+          params: { path: { spaceId }, ...(cursor ? { query: { cursor } } : {}) },
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+        });
+        if (!page.data) throw new Error("Could not load space members.");
+        data.push(...page.data);
+        cursor = page.response?.headers?.get("X-Next-Cursor") || undefined;
+        if (cursor && seen.has(cursor)) throw new Error("Repeated member page.");
+        if (cursor) seen.add(cursor);
+      } while (cursor);
       if (!controller.signal.aborted) {
         setState({ spaceId, members: data, error: undefined, unavailable: false });
       }

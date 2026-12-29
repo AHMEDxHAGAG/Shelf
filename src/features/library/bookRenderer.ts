@@ -9,6 +9,7 @@ const SWING_HOVER_TARGET = 0.92;
 const SWING_FOCUS_TARGET = 1.0;
 
 const ROW_COVER_HEIGHT = 224;
+const FACE_OUT_COVER_HEIGHT = 512;
 const SWING_YAW_RAD = THREE.MathUtils.degToRad(66);
 const SWING_TILT_X_RAD = THREE.MathUtils.degToRad(3.2);
 const SWING_LIFT_M = 0.016;
@@ -362,7 +363,11 @@ function rowEndsByKey(placements: readonly BookPlacement[]) {
 }
 
 export function getRowEndBookIds(placements: readonly BookPlacement[]) {
-  return new Set([...rowEndsByKey(placements).values()].map(p => p.bookId));
+  const ids = new Set([...rowEndsByKey(placements).values()].map(p => p.bookId));
+  for (const p of placements) {
+    if (p.faceOut) ids.add(p.bookId);
+  }
+  return ids;
 }
 
 type CoverMesh = THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
@@ -692,17 +697,23 @@ export class LibraryBookRenderer {
 
   private computeBookTransform(p: BookPlacement, t: number) {
     const clamped = THREE.MathUtils.clamp(t, 0, 1);
+    const [cx, cy, cz] = p.center;
+    const [nx, ny, nz] = p.frontNormal;
+    if (p.faceOut) {
+      const pull = THREE.MathUtils.smoothstep(clamped, 0, 1);
+      const forward = 0.055 * pull;
+      const px = cx + nx * forward;
+      const py = cy + ny * forward + 0.012 * pull;
+      const pz = cz + nz * forward;
+      // Subtle 4 deg display lean backward on the shelf; stands upright on hover/focus.
+      this.tempEuler.set(0, p.yaw, 0.07 * (1 - pull), "YXZ");
+      this.tempQuat.setFromEuler(this.tempEuler);
+      return { px, py, pz, quat: this.tempQuat };
+    }
     // Keep the board parallel to its neighbours until its rear edge clears
     // the shelf. On return, finish rotating before sliding back into the slot.
     const pullFrac = THREE.MathUtils.smoothstep(clamped, 0, 0.5);
     const swingFrac = THREE.MathUtils.smoothstep(clamped, 0.5, 1);
-    const [cx, cy, cz] = p.center;
-    const [nx, ny, nz] = p.frontNormal;
-    if (p.faceOut) {
-      this.tempEuler.set(0,p.yaw,0,"YXZ");
-      this.tempQuat.setFromEuler(this.tempEuler);
-      return {px:cx+nx*0.055*clamped,py:cy+0.012*clamped,pz:cz+nz*0.055*clamped,quat:this.tempQuat};
-    }
     const forward = (p.depth * 0.96 + 0.055) * pullFrac;
     const shift = (p.address.slotIndex === 0 ? 0.068 : p.address.slotIndex === 1 ? 0.036 : 0.018) * swingFrac;
     const yaw = SWING_YAW_RAD * swingFrac;
@@ -846,7 +857,7 @@ export class LibraryBookRenderer {
         entry = { key: this.artworkKey(p), mesh };
         this.rowCovers.set(id, entry);
         this.group.add(mesh);
-        this.paintCover(mesh, p, p.faceOut ? 512 : ROW_COVER_HEIGHT, () => this.rowCovers.get(id)?.mesh === mesh);
+        this.paintCover(mesh, p, p.faceOut ? FACE_OUT_COVER_HEIGHT : ROW_COVER_HEIGHT, () => this.rowCovers.get(id)?.mesh === mesh);
       }
       entry.mesh.material.color.set(this.matchingIds && !this.matchingIds.has(id) ? 0x908478 : 0xffffff);
       entry.mesh.visible = this.activeRowCoverFloor === null || (p.center[1] > 2 ? "upper" : "lower") === this.activeRowCoverFloor;
@@ -976,11 +987,11 @@ export class LibraryBookRenderer {
       if (!id) continue;
       for (const p of this.placements) {
         if (desired.size >= cap) break;
-        if (!p.faceOut && p.address.bayId === id) desired.add(p.bookId);
+        if (p.address.bayId === id && !p.faceOut) desired.add(p.bookId);
       }
     }
-    if (this.hoveredBookId && this.indexByBookId.has(this.hoveredBookId)) desired.add(this.hoveredBookId);
-    if (this.focusedBookId && this.indexByBookId.has(this.focusedBookId)) desired.add(this.focusedBookId);
+    if (this.hoveredBookId && this.indexByBookId.has(this.hoveredBookId) && !this.getPlacement(this.hoveredBookId)?.faceOut) desired.add(this.hoveredBookId);
+    if (this.focusedBookId && this.indexByBookId.has(this.focusedBookId) && !this.getPlacement(this.focusedBookId)?.faceOut) desired.add(this.focusedBookId);
 
     // Release slots no longer needed.
     for (const [bookId, entry] of this.spineSlots) {

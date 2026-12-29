@@ -4,11 +4,13 @@ Open `/library` from sign-in, the welcome page or the space picker. The **Public
 
 ## Provisioning
 
-Apply migration 0035 after 0034. On a disposable migrated database, run `SHELF_LIBRARY_TEST_DATABASE_URL=... go test ./cmd/provision-library`. For a reviewed installation, set DATABASE_URL_DIRECT, SHELF_REFERENCE_SPACE (a space owned by Mostafa Mahmoud), and SHELF_AHMED_PROFILE (Ahmed Hagag's verified ID). Run `go run ./cmd/provision-library` to check both IDs and preview the count in a rolled-back transaction. Only an explicit `-apply` commits it. Re-running refuses changed owners or catalog content.
+Apply migration 0036 after 0035_community. On a disposable migrated database, run `SHELF_LIBRARY_TEST_DATABASE_URL=... go test ./cmd/provision-library`. For a reviewed installation, set DATABASE_URL_DIRECT, SHELF_REFERENCE_SPACE (a space owned by Mostafa Mahmoud), and SHELF_AHMED_PROFILE (Ahmed Hagag's verified ID). Run `go run ./cmd/provision-library` to check both IDs and preview the count in a rolled-back transaction. Only an explicit `-apply` commits it. Re-running refuses changed owners or catalog content.
 
 Both principals can use **Curate** to edit an edition, set a subject, add or remove titles, change order or rename the collection. Apply edits before publishing. Publication checks both the session principal and collection version. No email, profile key or private space identifier appears in the public catalog. Owner access does not confer access to anyone else's reading records.
 
 ## Editions
+
+The curated library uses `public/midnight-shelf.json`. Community spaces retain their own `public/classics.json` index.
 
 Run `node scripts/import-library.mjs path/to/reviewed.json --write` with Node 24. Run without arguments to validate the checked-in manifest. Input may be an array or an object containing books or catalog. Review rights, attribution, actual contents, CORS and range support before admission. Structural validation alone cannot verify a license.
 

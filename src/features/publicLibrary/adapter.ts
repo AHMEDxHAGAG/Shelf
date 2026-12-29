@@ -7,7 +7,7 @@ import {
   guest,
   publicSpace,
   type PublicEdition,
-} from "./publicCatalog";
+} from "./libraryCatalog";
 import { computeLiveElapsedSeconds, type StudySession } from "../study/format";
 
 type S = components["schemas"];

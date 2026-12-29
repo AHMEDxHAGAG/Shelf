@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.18.0
+
+- Create public spaces or keep them invite-only. Discover groups, preview open books in 3D and join with a Shelf account.
+- Add open editions to any space. The collection and guest reader build on GoBloxy’s work in #236 and #246.
+- Manage room permissions, review reports and ban members. Existing spaces stay private.
+- Each space supports 500 members and 36 simultaneous room occupants.
+
+Apply migration `0035_community` before deploying the API.
+
 ## 0.17.0
 
 - Explore the room in third person. Press V to switch views or use the camera button. Toggle High graphics to adjust rendering quality.

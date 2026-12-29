@@ -28,7 +28,7 @@ func TestIsolatedPublicLibrary(t *testing.T) {
  VALUES ('fixture-m','Mostafa Mahmoud'),('fixture-a','Ahmed Hagag'),('fixture-g','Visitor')`); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile("../../public/classics.json")
+	data, err := os.ReadFile("../../public/midnight-shelf.json")
 	if err != nil {
 		t.Fatal(err)
 	}

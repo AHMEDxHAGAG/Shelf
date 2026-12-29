@@ -1,11 +1,11 @@
 import "fake-indexeddb/auto";
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
-import { bookId, validateCatalog } from "./publicCatalog";
+import { bookId, validateCatalog } from "./libraryCatalog";
 import { libraryRequest } from "./adapter";
 
 const seed = validateCatalog(
-  JSON.parse(readFileSync("public/classics.json", "utf8")),
+  JSON.parse(readFileSync("public/midnight-shelf.json", "utf8")),
 );
 const id = bookId(seed[0]!);
 const send = (suffix: string, body?: unknown, method = body ? "PUT" : "GET") =>

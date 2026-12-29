@@ -1,5 +1,7 @@
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
-import type { PublicEdition } from "./publicCatalog";
+import type { PublicEdition } from "./schema";
+
+type TypesetEdition = Pick<PublicEdition, "subject" | "title" | "author" | "publisher" | "license" | "chapters" | "pages">;
 
 // Classic octavo book proportions (aspect = 0.68) matching Folio's hardcover geometry.
 export const VIRTUAL_PAGE_WIDTH = 612;
@@ -143,7 +145,7 @@ function paginateChapterText(
 
 function paintFrontispiece(
   ctx: CanvasRenderingContext2D,
-  edition: PublicEdition,
+  edition: TypesetEdition,
   chapterLabel: string,
   coverImage: HTMLImageElement | null,
 ) {
@@ -247,7 +249,7 @@ function paintFrontispiece(
 
 function paintBodyPage(
   ctx: CanvasRenderingContext2D,
-  edition: PublicEdition,
+  edition: TypesetEdition,
   chapterLabel: string,
   pageNumber: number,
   pageData: TypesetPage,
@@ -300,7 +302,7 @@ function paintBodyPage(
  * virtual book document so Shelf's real 3D FolioBookView renders and turns its pages natively.
  */
 export function createXhtmlBookDocument(
-  edition: PublicEdition,
+  edition: TypesetEdition,
   sections: { title: string; text: string }[],
   coverImage: HTMLImageElement | null = null,
 ): PDFDocumentProxy {

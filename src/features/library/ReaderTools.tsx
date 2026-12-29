@@ -148,7 +148,7 @@ function Mixer({ desk }: { desk: ReaderDesk }) {
           {audio.silent ? "Unmute sound" : "Mute sound"}
         </button>
         {audio.voiceId ? <>
-          <button type="button" disabled={audio.pending && !audio.mic} aria-pressed={audio.mic} aria-label={audio.mic ? "Mute microphone" : "Unmute microphone"} onClick={audio.toggleMic}>
+          <button type="button" disabled={audio.rights?.mic===false||(audio.pending && !audio.mic)} aria-pressed={audio.mic} aria-label={audio.mic ? "Mute microphone" : "Unmute microphone"} onClick={audio.toggleMic}>
             {audio.mic ? <Mic size={16} /> : <MicOff size={16} />}
             {audio.pending && !audio.mic ? "Waiting…" : audio.mic ? "Mute mic" : "Unmute mic"}
           </button>
@@ -196,7 +196,7 @@ export function ReaderAudio() {
         onClick={() => { audio.unlock(); setOpen(true); }}>
         {audio.silent ? <VolumeX size={17} /> : <Headphones size={17} />}
       </button>
-      {audio.voiceId && <button type="button" data-live={audio.mic} disabled={audio.pending && !audio.mic}
+      {audio.voiceId && audio.rights?.mic!==false && <button type="button" data-live={audio.mic} disabled={audio.pending && !audio.mic}
         aria-label={audio.mic ? "Mute microphone" : "Unmute microphone"}
         title={audio.mic ? "Mute microphone" : "Unmute microphone"} onClick={audio.toggleMic}>
         {audio.mic ? <Mic size={16} /> : <MicOff size={16} />}

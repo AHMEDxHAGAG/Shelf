@@ -760,6 +760,9 @@ func testIntegrationDB(t *testing.T) *db.DB {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if _, err := database.Exec(ctx, "DROP TABLE IF EXISTS shelf.community_reports"); err != nil {
+			t.Error(err)
+		}
 		if _, err := database.Exec(ctx, string(presenceDown)); err != nil {
 			t.Error(err)
 		}
@@ -810,6 +813,13 @@ func testIntegrationDB(t *testing.T) *db.DB {
 		t.Fatal(err)
 	}
 	if _, err := database.Exec(t.Context(), string(presenceMigration)); err != nil {
+		t.Fatal(err)
+	}
+	community, err := migrations.Migrations.ReadFile("migrations/0035_community.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = database.Exec(t.Context(), string(community)); err != nil {
 		t.Fatal(err)
 	}
 	return database

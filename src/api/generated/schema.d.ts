@@ -302,6 +302,142 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find public spaces */
+        get: operations["discoverSpaces"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/discover/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview a public space */
+        get: operations["previewSpace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Join a public space */
+        post: operations["joinPublicSpace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/community": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Manage discovery and permissions */
+        patch: operations["setCommunity"];
+        trace?: never;
+    };
+    "/spaces/{spaceId}/moderate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Moderate a member */
+        post: operations["moderateMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/moderation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Review bans and member reports */
+        get: operations["getModeration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report a space or member */
+        post: operations["reportCommunity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/open-books": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add open editions */
+        post: operations["addOpenBooks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spaces": {
         parameters: {
             query?: never;
@@ -2054,7 +2190,57 @@ export interface components {
             /** @description Replaces the ordered list of pinned/featured books on the portfolio. */
             pinned_book_ids?: string[];
         };
+        RoomPermissions: {
+            mic: boolean;
+            camera: boolean;
+            chat: boolean;
+            board: boolean;
+            radio: boolean;
+            emotes: boolean;
+        };
+        Community: {
+            public: boolean;
+            slug: string;
+            description: string;
+            language: string;
+            category: string;
+            defaults: components["schemas"]["RoomPermissions"];
+        };
+        PublicSpace: {
+            id: string;
+            name: string;
+            community: components["schemas"]["Community"];
+            members: number;
+            online: number;
+            books: number;
+            open_books: string[];
+        };
+        CommunityUpdate: {
+            community: components["schemas"]["Community"];
+            confirm_public: boolean;
+            revision: string;
+        };
+        Moderate: {
+            target: string;
+            /** @enum {string} */
+            action: "ban" | "unban" | "permissions" | "dismiss";
+            permissions?: components["schemas"]["RoomPermissions"];
+        };
+        ModerationRecord: {
+            target: string;
+            name: string;
+            reason: string;
+            banned: boolean;
+        };
+        ReportCommunity: {
+            target: string;
+            reason: string;
+        };
+        OpenSelection: {
+            open_books: string[];
+        };
         Space: {
+            community?: components["schemas"]["Community"];
             /** Format: uuid */
             id: string;
             name: string;
@@ -2064,17 +2250,18 @@ export interface components {
             book_count?: number;
             /** @description Current active member count, including the owner and offline members. */
             member_count?: number;
-            /** @description Maximum allowed current members in the space (36). */
+            /** @description Membership limit. Spaces support 500 members and 36 simultaneous room occupants. */
             max_members?: number;
         };
         Member: {
+            permissions?: components["schemas"]["RoomPermissions"];
             profile: components["schemas"]["Profile"];
             is_owner: boolean;
             flags: components["schemas"]["Flags"];
             version: components["schemas"]["Version"];
             /** Format: date-time */
             joined_at: string;
-            /** @description Stable server-assigned room slot (0..35) mapping to a unique chair and standing anchor, or null for legacy overflow members. */
+            /** @description Optional preferred anchor. Only the presence lease reserves a live room slot. */
             room_slot?: number | null;
         };
         /** @enum {string} */
@@ -2640,6 +2827,7 @@ export interface components {
             version?: string;
         };
         Card: {
+            open_id?: string;
             /** @enum {string} */
             book_size?: "pocket" | "standard" | "large" | "landscape";
             shelf_section?: number;
@@ -2683,6 +2871,7 @@ export interface components {
             deleted_by: string;
         };
         Book: {
+            open_id?: string;
             /** @enum {string} */
             book_size?: "pocket" | "standard" | "large" | "landscape";
             shelf_section?: number;
@@ -2801,6 +2990,8 @@ export interface components {
             next_cursor: string | null;
         };
         CreateSpace: {
+            community?: components["schemas"]["Community"];
+            open_books?: string[];
             name: string;
         };
         UpdateSpace: {
@@ -2979,8 +3170,8 @@ export interface components {
         };
         /** @description The actor lacks the required permission. */
         ForbiddenError: {
-            /** @constant */
-            code: "forbidden";
+            /** @enum {string} */
+            code: "forbidden" | "room_permission_denied";
             message: string;
             request_id: string;
         };
@@ -3169,7 +3360,7 @@ export interface components {
             message: string;
             request_id: string;
         };
-        /** @description The space already has all 36 current members. */
+        /** @description The space has 500 members or the live room has 36 active occupants. */
         SpaceFullError: {
             /** @constant */
             code: "space_full";
@@ -3717,7 +3908,7 @@ export interface components {
                 };
             };
         };
-        /** @description The space already has all 36 current members. */
+        /** @description The space has 500 members or the live room has 36 active occupants. */
         SpaceFull: {
             headers: {
                 [name: string]: unknown;
@@ -4501,6 +4692,219 @@ export interface operations {
             404: components["responses"]["Unavailable"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    discoverSpaces: {
+        parameters: {
+            query?: {
+                q?: string;
+                sort?: string;
+                category?: string;
+                language?: string;
+                available?: boolean;
+                page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicSpace"][];
+                };
+            };
+            400: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    previewSpace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicSpace"];
+                };
+            };
+            400: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    joinPublicSpace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Space"];
+                };
+            };
+            400: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    setCommunity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommunityUpdate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Space"];
+                };
+            };
+            400: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    moderateMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Moderate"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getModeration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModerationRecord"][];
+                };
+            };
+            400: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    reportCommunity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportCommunity"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    addOpenBooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenSelection"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

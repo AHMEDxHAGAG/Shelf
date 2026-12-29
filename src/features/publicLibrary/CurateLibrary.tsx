@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from "react";
-import { accountRequest, type Catalog, validateCatalog } from "./publicCatalog";
+import { accountRequest, type Catalog, validateCatalog } from "./libraryCatalog";
 
 export function CurateLibrary() {
   const dialog = useRef<HTMLDialogElement>(null);

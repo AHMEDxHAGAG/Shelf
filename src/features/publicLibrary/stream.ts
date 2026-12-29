@@ -1,4 +1,4 @@
-import { edition, type PublicEdition } from "./publicCatalog";
+import { edition, type PublicEdition } from "./libraryCatalog";
 import { createXhtmlBookDocument } from "./xhtmlBookDoc";
 import { openPdfDocument } from "./ranges";
 import { pdfjsLib } from "../pdfs/pdfRuntime";

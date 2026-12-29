@@ -87,7 +87,8 @@ try {
   const preferencesFit = rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight &&
     menu.scrollWidth === menu.clientWidth && pills.length === 8 && pills.every(pill => {
       const box = pill.getBoundingClientRect();
-      return box.width >= 44 && box.height >= 44 && box.bottom <= rect.bottom;
+      const target = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      return box.width >= 44 && box.height >= 44 && box.bottom <= rect.bottom && pill.contains(target);
     });
   const balanced = pills.find(pill => pill.textContent === "Balanced")!;
   const dark = pills.find(pill => pill.textContent === "Dark paper")!;

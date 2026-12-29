@@ -194,7 +194,7 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 		WHERE space_id=$1
 	),
 	active AS (
-		SELECT m.user_id, m.room_slot, l.state, l.pose,
+		SELECT m.user_id, COALESCE(l.live_slot,m.room_slot) room_slot, l.state, l.pose,
 			bool_or(l.state='reading') OVER by_user AS effective_reading,
 			first_value(l.message) OVER bubble AS message,
 			first_value(l.message_at) OVER bubble AS sent,
@@ -437,6 +437,32 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 		if err != nil {
 			return err
 		}
+		if p := member.Permissions; p != nil {
+			if (!p.Chat && (input.Message != nil || (input.Typing != nil && *input.Typing))) || (!p.Emotes && input.Emote != nil) ||
+				(!p.Radio && input.Station != "") || (input.Pose != nil && ((!p.Camera && input.Pose.Camera) || (!p.Mic && input.Pose.Mic))) {
+				return &httpx.Error{Status: http.StatusForbidden, Code: "room_permission_denied", Message: "Your room permissions have changed."}
+			}
+		}
+		var liveSlot *int
+		{
+			// Reserve by user, not tab. All servers use the same transaction lock. Expired
+			// leases need no cleanup before their slots can be reassigned.
+			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,35))", spaceID.String()); err != nil {
+				return err
+			}
+			if err := tx.QueryRow(ctx, `WITH occupied AS (
+ SELECT DISTINCT l.user_id,coalesce(l.live_slot,m.room_slot) AS live_slot
+ FROM shelf.presence_leases l JOIN shelf.members m USING(space_id,user_id)
+ WHERE l.space_id=$1 AND l.expires_at>now() AND m.left_at IS NULL AND m.joined_at=l.membership_joined_at)
+ SELECT coalesce((SELECT live_slot FROM occupied WHERE user_id=$2 LIMIT 1),
+ (SELECT n FROM generate_series(0,35) n WHERE NOT EXISTS(SELECT FROM occupied WHERE live_slot=n)
+ ORDER BY (n=$3::int) DESC,n LIMIT 1))`, spaceID, sub, member.RoomSlot).Scan(&liveSlot); err != nil {
+				return err
+			}
+			if liveSlot == nil {
+				return &httpx.Error{Status: 409, Code: "space_full", Message: "All 36 room places are in use. Your membership is saved."}
+			}
+		}
 		// Serialize sends across tabs and server instances. Release keeps the timestamps
 		// so reopening a tab cannot bypass cooldowns.
 		if input.Message != nil || input.Emote != nil {
@@ -481,12 +507,12 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 
 		// Upsert caller's tab lease with monotonic seq protection against delayed retries.
 		tag, err := tx.Exec(ctx, `INSERT INTO shelf.presence_leases
-				(space_id, user_id, session_id, membership_joined_at, state, seq, updated_at, expires_at, pose, message, message_at, emote, emote_at, block_targeted_emotes, typing_at)
-			VALUES ($1, $2, $3, $4, $5, $6, now(), now() + make_interval(secs => $7), $8, $9, CASE WHEN $9::text IS NOT NULL THEN now() END,
+				(space_id, user_id, session_id, membership_joined_at, state, seq, updated_at, expires_at, live_slot, pose, message, message_at, emote, emote_at, block_targeted_emotes, typing_at)
+			VALUES ($1, $2, $3, $4, $5, $6, now(), now() + make_interval(secs => $7), $14, $8, $9, CASE WHEN $9::text IS NOT NULL THEN now() END,
 				$10::jsonb, CASE WHEN $10::text IS NOT NULL THEN now() END, COALESCE($11::boolean, false),
 				CASE WHEN $13::boolean IS TRUE AND $5='browsing' AND $9::text IS NULL THEN now() END)
 			ON CONFLICT (space_id, user_id, session_id) DO UPDATE
-			SET membership_joined_at = EXCLUDED.membership_joined_at,
+			SET live_slot=EXCLUDED.live_slot,membership_joined_at = EXCLUDED.membership_joined_at,
 				state = EXCLUDED.state, pose = EXCLUDED.pose,
                 connections=CASE
                     WHEN EXCLUDED.pose->>'voice' IS NOT DISTINCT FROM shelf.presence_leases.pose->>'voice'
@@ -515,7 +541,7 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 			WHERE shelf.presence_leases.expires_at > shelf.presence_leases.updated_at
 				AND shelf.presence_leases.membership_joined_at = EXCLUDED.membership_joined_at
 				AND EXCLUDED.seq > shelf.presence_leases.seq`,
-			spaceID, sub, sessionID, member.JoinedAt, input.State, *input.Seq, LeaseTTLSeconds, pose, input.Message, emoteJSON, input.BlockTargetedEmotes, EmoteTTLSeconds, input.Typing)
+			spaceID, sub, sessionID, member.JoinedAt, input.State, *input.Seq, LeaseTTLSeconds, pose, input.Message, emoteJSON, input.BlockTargetedEmotes, EmoteTTLSeconds, input.Typing, liveSlot)
 		if err != nil {
 			return err
 		}

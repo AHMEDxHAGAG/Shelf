@@ -101,14 +101,14 @@ func TestLegacySlotReassignmentAllDeparturePaths(t *testing.T) {
 				authServer.addSession("legacy-session", "legacy01")
 			}
 			users := []string{"owner"}
-			for i := 1; i < spaces.MaxSpaceMembers+3; i++ {
+			for i := 1; i < spaces.RoomCapacity+3; i++ {
 				users = append(users, fmt.Sprintf("legacy%02d", i))
 			}
 			p.profiles(users...)
 			space, path := p.createSpace("owner")
 			for i, user := range users[1:] {
 				var slot any
-				if i < spaces.MaxSpaceMembers-1 {
+				if i < spaces.RoomCapacity-1 {
 					slot = i + 1
 				}
 				if _, err := p.database.Exec(t.Context(), `INSERT INTO shelf.members(space_id,user_id,room_slot,joined_at,can_track_progress) VALUES($1,$2,$3,now()+$4*interval '1 second',true)`, space.ID, user, slot, i); err != nil {
@@ -143,7 +143,7 @@ func TestLegacySlotReassignmentAllDeparturePaths(t *testing.T) {
 			if err := p.database.QueryRow(t.Context(), `SELECT count(*) FILTER(WHERE room_slot IS NULL),count(DISTINCT room_slot) FROM shelf.members WHERE space_id=$1 AND left_at IS NULL`, space.ID).Scan(&unslotted, &unique); err != nil {
 				t.Fatal(err)
 			}
-			if unslotted != 2 || unique != spaces.MaxSpaceMembers {
+			if unslotted != 2 || unique != spaces.RoomCapacity {
 				t.Fatalf("overflow %d, unique %d", unslotted, unique)
 			}
 		})
@@ -154,7 +154,11 @@ func TestSlotRepairMigrationPreservesSlotsAndFillsAllHoles(t *testing.T) {
 	database := integrationDBThrough(t, "0018_live_library_presence")
 	p := phase4{t: t, database: database, handler: newHandler(database, nil, verifyFunc(func(_ context.Context, token string) (string, error) { return token, nil }))}
 	p.profiles("owner", "a", "b", "c")
-	space, _ := p.createSpace("owner")
+	// Seed the historical schema without depending on later application columns.
+	var space spaces.Space
+	if err := database.QueryRow(t.Context(), `WITH s AS(INSERT INTO shelf.spaces(name,owner_witness) VALUES('test','owner') RETURNING id) INSERT INTO shelf.members(space_id,user_id,is_owner,room_slot,can_add_books,can_edit_books,can_delete_books,can_invite,can_track_progress) SELECT id,'owner',true,0,true,true,true,true,true FROM s RETURNING space_id`).Scan(&space.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := database.Exec(t.Context(), `INSERT INTO shelf.members(space_id,user_id,room_slot,joined_at) VALUES($1,'a',7,now()),($1,'b',NULL,now()+interval '1 second'),($1,'c',NULL,now()+interval '2 seconds')`, space.ID); err != nil {
 		t.Fatal(err)
 	}

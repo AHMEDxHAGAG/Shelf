@@ -9,6 +9,7 @@ import { createBookDetailCache } from "@/features/bookDetail";
 import { BookDetailDialog } from "@/features/bookDetail/BookDetailDialog";
 import { SelectedBook } from "@/features/bookDetail/SelectedBook";
 import { ShortcutsDialog, isEditableTarget, useGlobalShortcuts } from "@/features/shortcuts";
+import { SpaceCatalog } from "@/features/spaces/SpaceCatalog";
 import { ShelfBrand, ShelfBrandNavigationProvider } from "@/features/spaces";
 import {
   APP_TITLE,
@@ -300,6 +301,21 @@ describe("document.title formatting", () => {
 });
 
 describe("URL panel state and browser Back", () => {
+  it("lists the library in Public and keeps private spaces on their own tab", () => {
+    window.history.replaceState(null, "", "/spaces");
+    const onSelect = vi.fn();
+    render(<SpaceCatalog spaces={[makeSpace(), makeSpace("midnight-shelf", "Midnight Shelf")]}
+      onSelect={onSelect} onCreate={vi.fn()} />);
+    expect(screen.getByRole("link", { name: /Reading Group/ })).toHaveAttribute("href", "/spaces/s1");
+    expect(screen.queryByRole("link", { name: /Midnight Shelf/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Public" }));
+    const library = screen.getByRole("link", { name: /Midnight Shelf/ });
+    expect(library).toHaveAttribute("href", "/library");
+    expect(screen.queryByRole("link", { name: /Reading Group/ })).toBeNull();
+    fireEvent.click(library);
+    expect(onSelect).toHaveBeenCalledWith("midnight-shelf");
+  });
+
   it.each(["/library", "/library/", "/spaces/midnight-shelf"])("uses the main space route for %s", (url) => {
     window.history.replaceState(null, "", url + "?space=private&book=b1&panel=add");
     const { result } = renderHook(() => useShelfRoute());
