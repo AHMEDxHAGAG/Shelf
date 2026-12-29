@@ -133,7 +133,10 @@ describe("real reader GLB distance detail", () => {
     expect(manager.setView(wide)).toBe(true);
     let distantMeshes = 0; manager.group.traverseVisible((n) => { if (n instanceof THREE.Mesh) distantMeshes++; });
     expect(distantMeshes).toBeLessThanOrEqual(60);
-    expect(distantMeshes).toBeLessThan(fullMeshes / 10);
+    // The batched model also reduces the full-detail baseline to 21 meshes
+    // per person. Cap both counts so either kind of regression fails here.
+    expect(fullMeshes).toBeLessThanOrEqual(20 * 21);
+    expect(distantMeshes).toBeLessThanOrEqual(fullMeshes / 7);
     const materials = new Set<THREE.Material>();
     for (const reader of manager["readers"].values()) {
       const group = reader.distantPose!;

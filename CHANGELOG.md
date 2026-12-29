@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.20.0
+
+- Save private reading copies on a trusted device. Open downloaded books offline, keep page and annotation drafts, then reconnect with the same account to sync. Sign-out and account changes remove local copies. A disconnected device learns of remote revocations only after reconnecting.
+- Export personal reading notes, labels, bookmarks and highlights as Markdown. Public portfolio owners can download high-resolution reading cards and share links with public-only previews.
+- Choose a local lighting preset and mix rain, hearth and page sounds. Batching the reader model reduced measured draw calls from 38 to 20 per avatar.
+- Explore public spaces from a guest room or the space picker. Add open editions to a private shelf without copying files or another reader’s progress.
+- Public spaces now start with quiet participation. After 24 hours and saved reading progress, members can use owner-enabled chat and reactions. Voice and shared tools require individual approval. Owners can pause communication.
+- Improved catalog navigation, keyboard focus and Drive ownership checks. The chapter backfill tool can apply a reviewed selection and detect changed results.
+
+Thanks to GoBloxy for the independent Drive permission fix adapted from #277. The role hierarchy and additional moderation proposal are excluded.
+
+No database migration is required after schema 0040. See [offline reading](docs/PDF-READER.md), [public room policy](docs/PUBLIC-COLLECTION.md) and [avatar benchmark](docs/performance/reader-batching.md).
+
 ## 0.19.0
 
 - Browse 800 open editions in Midnight Shelf at `/library` without signing in. Read PDF, EPUB and XHTML books, or upload a private EPUB to your own space.
