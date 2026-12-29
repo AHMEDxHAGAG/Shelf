@@ -65,6 +65,8 @@ var routeRules = map[string]routeRule{
 	"DELETE /api/v1/study/sessions/{id}":                             {"U", NoMembership},
 	"PATCH /api/v1/study/privacy":                                    {"U", NoMembership},
 	"GET /api/v1/portfolios/{handle}":                                {"public", NoMembership},
+	"GET /api/v1/portfolios/{handle}/recap.png":                      {"public", NoMembership},
+	"GET /api/v1/portfolios/{handle}/preview":                        {"public", NoMembership},
 	"GET /api/v1/avatars/{avatarId}":                                 {"public", NoMembership},
 	"GET /api/v1/spaces":                                             {"U", NoMembership},
 	"POST /api/v1/spaces":                                            {"U", NoMembership},

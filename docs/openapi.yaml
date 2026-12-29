@@ -765,6 +765,53 @@ paths:
         default:
           $ref: '#/components/responses/Error'
       security: []
+  /portfolios/{handle}/recap.png:
+    parameters:
+      - $ref: '#/components/parameters/PortfolioHandle'
+    get:
+      tags: [portfolio]
+      summary: Render a public bookshelf recap
+      operationId: getPortfolioRecap
+      x-shelf-permission: public
+      security: []
+      parameters:
+        - name: format
+          in: query
+          schema: { type: string, enum: [og, landscape, portrait], default: og }
+        - name: row
+          in: query
+          schema: { type: string, enum: [featured, finished, reading], default: featured }
+      responses:
+        '200':
+          description: Public books and opted-in stats only.
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        '304':
+          description: The public card is unchanged.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Error'
+  /portfolios/{handle}/preview:
+    parameters:
+      - $ref: '#/components/parameters/PortfolioHandle'
+    get:
+      tags: [portfolio]
+      summary: Get link preview metadata for a public bookshelf
+      operationId: getPortfolioPreview
+      x-shelf-permission: public
+      security: []
+      responses:
+        '200':
+          description: HTML with Open Graph and X metadata.
+          content:
+            text/html:
+              schema: { type: string }
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Error'
   /avatars/{avatarId}:
     get:
       tags: [portfolio]
