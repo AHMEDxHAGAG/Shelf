@@ -34,14 +34,23 @@ type driveStatus struct {
 
 func (h *Handler) handleDrive(w http.ResponseWriter, r *http.Request) {
 	setPrivatePDFHeaders(w)
-	d := h.drive
-	if d == nil || d.vault == nil {
-		httpx.WriteError(w, r, driveOffline)
-		return
-	}
 	id, err := httpx.PathUUID(r, "spaceId")
 	if err != nil {
 		httpx.WriteError(w, r, err)
+		return
+	}
+	d := h.drive
+	if d == nil || d.vault == nil {
+		if r.Method == "GET" && d != nil && d.db != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), db.Timeout)
+			_, err := policy.Require(ctx, d.db, id, auth.Subject(ctx), policy.Manage)
+			cancel()
+			if err != nil {
+				httpx.WriteError(w, r, policy.Missing(err))
+				return
+			}
+		}
+		httpx.WriteError(w, r, driveOffline)
 		return
 	}
 	var in driveInput
