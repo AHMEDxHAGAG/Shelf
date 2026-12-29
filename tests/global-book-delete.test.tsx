@@ -501,8 +501,11 @@ describe("LiveLibraryView bay and catalog two-tier delete menus", () => {
       },
       { timeout: 10000 },
     );
-    // First click opens the bay for the book; second click picks it up into hands.
+    // First click opens the bay for the book; wait for the bay row, then second click picks it up into hands.
     act(() => latestSceneCallbacks?.onSelectBook?.("b1", null));
+    await waitFor(() => {
+      expect(document.querySelector('[data-bay-book="b1"]')).not.toBeNull();
+    });
     act(() => latestSceneCallbacks?.onSelectBook?.("b1", null));
     expect(await screen.findByRole("region", { name: "Held book" })).toBeInTheDocument();
 
