@@ -1,3 +1,4 @@
+import { PUBLIC_SPACE } from "@/router/publicSpace";
 import { PrivateNotesBoard } from "@/features/notes/PrivateNotesBoard";
 import { StudyControls } from "@/features/study/StudyControls";
 import { SelectMenu } from "@/ui/SelectMenu";
@@ -660,10 +661,10 @@ export default function PrivatePdfReaderModal({
       setPendingBackwardSync(null);
       setClosePrompt(false);
       setLoading(false);
-      setError(cause.message || "Your access to this private PDF ended or the stream was interrupted.");
+      setError(cause.message || (spaceId === PUBLIC_SPACE ? "The public edition stream was interrupted." : "Your access to this private PDF ended or the stream was interrupted."));
     };
 
-    if(spaceId==="midnight-shelf"){
+    if(spaceId === PUBLIC_SPACE){
       let close: (()=>void)|undefined;
       void import("../publicLibrary/stream").then(m=>m.openPublicDocument(bookId,controller.signal)).then(({doc,destroy})=>{
         if(!active){destroy();return}
@@ -714,7 +715,7 @@ export default function PrivatePdfReaderModal({
       .catch((cause: unknown) => {
         if (!active || controller.signal.aborted) return;
         handleFatalAccessFailure(
-          cause instanceof Error ? cause : new Error("Could not open this private PDF."),
+          cause instanceof Error ? cause : new Error(spaceId === PUBLIC_SPACE ? "Could not open this public edition." : "Could not open this private PDF."),
         );
       });
 
@@ -1422,7 +1423,7 @@ export default function PrivatePdfReaderModal({
       tabIndex={-1}
       role="dialog"
       aria-modal="true"
-      aria-label={`Private PDF reader: ${bookTitle}`}
+      aria-label={`${spaceId === PUBLIC_SPACE ? "Public library reader" : "Private PDF reader"}: ${bookTitle}`}
       onKeyDown={handleDialogKeyDown}
       data-library-folio={deskSurface ? "" : undefined}
       className={`fixed inset-0 z-[var(--z-reader)] flex h-dvh w-screen flex-col overflow-hidden transition-[opacity,background-color] duration-300 ease-out motion-reduce:transition-none ${
@@ -1622,7 +1623,7 @@ export default function PrivatePdfReaderModal({
                         <button
                           key={id}
                           type="button"
-                          className={preferencePill}
+                          className={`${preferencePill} basis-1/4 max-[360px]:px-1 max-[360px]:text-xs`}
                           onClick={() => setAppearance(prev => ({ ...prev, paper: id }))}
                           aria-pressed={appearance.paper === id}
                         >
@@ -1662,7 +1663,7 @@ export default function PrivatePdfReaderModal({
                           </button>
                         ))}
                       </div>
-                      <div className="flex flex-wrap gap-1.5 pt-1">
+                      <div className="grid grid-cols-4 justify-items-center gap-2 pt-1 lg:flex lg:flex-wrap">
                         {FOLIO_CLOTH_SWATCHES.map((swatch) => (
                           <button
                             key={swatch.hex}
@@ -1888,7 +1889,7 @@ export default function PrivatePdfReaderModal({
                 <Suspense fallback="Preparing Google Drive…">
                   <DriveOpen key={pdf.id} spaceId={spaceId} bookId={bookId} pdf={pdf} ready={setDriveBytes} />
                 </Suspense>
-              ) : pdf.drive ? "Rendering PDF…" : "Streaming private PDF…"}
+              ) : spaceId === PUBLIC_SPACE ? "Opening public edition…" : pdf.drive ? "Rendering PDF…" : "Streaming private PDF…"}
             </div>
           ) : null}
 
