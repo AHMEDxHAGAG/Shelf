@@ -108,7 +108,13 @@ Use WASD, the arrow keys or a floor click to walk. On touchscreens, drag the joy
 
 Drag or swipe with two fingers on a trackpad to look around. Press V to switch between first and third person. The mouse wheel and pinch gestures zoom in third person. Browsers report both wheel and trackpad input as wheel events. Shelf treats continuous pixel deltas as swipes and typical wheel steps as zoom.
 
-If the renderer stops or the WebGL context fails to recover within eight seconds, choose **Retry library** or **Browse catalog**. Retrying a failed scene uses standard graphics for the current visit and leaves the saved graphics preference intact.
+On your first visit, choose a graphics level for your account on this device. Change it in **Account settings → Graphics** or **More → Graphics** in the room.
+
+- **Low** limits resolution, shadows and lamps to reduce GPU use.
+- **Medium** matches the previous High setting. Both Low and Medium adapt the reader resolution during movement.
+- **High** adds softer shadows, more pools of lamplight and relief on wood and leather. It keeps the reading resolution while turning pages and drawing, within device and canvas limits.
+
+If the renderer stops or the WebGL context fails to recover within eight seconds, choose **Retry library** or **Browse catalog**. Retrying a failed scene uses Low graphics for the current visit and leaves the saved graphics preference intact.
 
 In a focused bay, Left and Right select books. Up and Down move between rows, including empty ones. Enter or Space opens the selected volume. Add volume uses the focused bay and any selected row. Layout version 2 distributes books across rows in eye-level order. Editors can choose **Move** beside a book, then choose its bay, row and position within the current stack section. A full row accepts reordering only. Saving writes the section order in one transaction against the current shelf revision. Other members see the new order on their next shelf refresh.
 

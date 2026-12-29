@@ -122,6 +122,7 @@ const sampleProgress: Progress = {
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem("shelf.graphics.u1", "low");
   document.title = "Shelf";
   window.history.replaceState(null, "", "/");
   Object.defineProperty(window, "matchMedia", {

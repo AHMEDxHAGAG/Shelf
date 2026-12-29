@@ -56,12 +56,13 @@ test("third-person exploration, camera collision, 1st/3rd switching, seating, an
       assert.equal(r.stoodUp.perspective, "third-person", `${label} standing up preserves 3rd person`);
       assert.equal(r.stoodUp.avatarVisibleAgain, true, `${label} avatar visible after standing up`);
 
-      assert.equal(r.graphicsToggle.standard.highGraphics, false, `${label} standard tier`);
-      assert.equal(r.graphicsToggle.standard.shadowMapSize, 1024, `${label} standard shadow size`);
-      assert.equal(r.graphicsToggle.standard.activePointLights, 1, `${label} standard point light budget`);
-      assert.equal(r.graphicsToggle.high.highGraphics, true, `${label} high tier`);
-      assert.equal(r.graphicsToggle.high.shadowMapSize, 2048, `${label} high shadow size`);
-      assert.equal(r.graphicsToggle.high.activePointLights, 4, `${label} high point light budget`);
+      assert.ok(r.running.distance > 0.1, JSON.stringify(r.running));
+      assert.ok(r.running.avatarGap < 0.001 && r.running.cameraGap < 0.001, JSON.stringify(r.running));
+      for (const [tier, shadowMapSize, activePointLights] of [["low",1024,1], ["medium",2048,4], ["high",4096,7]]) {
+        assert.deepEqual(r.graphicsToggle[tier], {
+          graphicsTier: tier, shadowMapSize, activePointLights, relief: tier === "high",
+        }, label + " " + tier);
+      }
     }
   } finally {
     await server.stop();

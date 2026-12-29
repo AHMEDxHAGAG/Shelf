@@ -222,6 +222,7 @@ describe("DeleteSpaceDialog", () => {
 describe("Delete space in Manage (App integration)", () => {
   const token = `header.${btoa(JSON.stringify({ sub: ownerProfile.id, exp: Date.now() / 1000 + 600 })).replace(/=+$/, "")}.signature`;
 
+  beforeEach(() => { localStorage.setItem("shelf.graphics.owner", "low"); });
   afterEach(() => {
     cleanup();
     clearAccessToken();

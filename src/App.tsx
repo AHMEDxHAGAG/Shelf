@@ -1,3 +1,4 @@
+import { GraphicsProvider } from "./features/library/GraphicsPreferences";
 import { PublicPreview } from "./features/spaces/Discover";
 import { Input } from "@/ui/Fields";
 import { StandaloneHeader } from "@/ui/StandaloneHeader";
@@ -238,7 +239,12 @@ export default function App() {
       if(slug&&/^[a-z0-9-]+$/.test(slug)&&location.pathname==="/")location.replace("/s/"+slug);
     } catch { /* Storage unavailable */ }
   },[status]);
-  if (publicSlug) return <PublicPreview key={publicSlug} slug={publicSlug} onJoined={joined} />;
+  if (publicSlug) {
+    const preview = <PublicPreview key={publicSlug} slug={publicSlug} onJoined={joined} />;
+    return status === "authenticated" && profile
+      ? <GraphicsProvider userId={profile.id}>{preview}</GraphicsProvider>
+      : preview;
+  }
   if (route.notFound) {
     return (
       <ShelfBrandNavigationProvider
@@ -344,49 +350,51 @@ export default function App() {
     <>
       <OfflineBanner />
       {uploadTray}
-      <AuthenticatedShelf
-        key={sessionGeneration}
-        profile={profile}
-        accountInfo={accountInfo}
-        cache={cache}
-        bookDetailCache={bookDetailCache}
-        isSigningOut={isSigningOut}
-        lastSpaceId={activeLastSpaceId}
-        onSpaceRemoved={(id) => setLastSpaceId((current) => current?.id === id ? undefined : current)}
-        onSignOut={() => {
-          cache.clear();
-          bookDetailCache.clear();
-          pdfUploadManager.abortAll();
-          void forgetReaderDrafts(profile.id);
-          setJoinedSpace(undefined);
-          clearInviteToken();
-          navigate(undefined, undefined, true);
-          return signOut();
-        }}
-        onAccountDeleted={() => {
-          cache.clear();
-          bookDetailCache.clear();
-          pdfUploadManager.abortAll();
-          void forgetReaderDrafts(profile.id);
-          setJoinedSpace(undefined);
-          clearInviteToken();
-          navigate(undefined, undefined, true);
-          completeAccountDeletion?.();
-        }}
-        joinedSpace={joinedSpace?.generation === sessionGeneration ? joinedSpace.space : undefined}
-        route={route}
-        navigate={navigate}
-        navigateToPanel={navigateToPanel}
-        navigateToProfile={navigateToProfile}
-        onOpenPortfolio={(handle) => {
-          setPortfolioFromProfile(false);
-          navigateToPortfolio(handle);
-        }}
-        onOpenPublicPortfolio={(handle) => {
-          setPortfolioFromProfile(true);
-          navigateToPortfolio(handle);
-        }}
-      />
+      <GraphicsProvider userId={profile.id}>
+        <AuthenticatedShelf
+          key={sessionGeneration}
+          profile={profile}
+          accountInfo={accountInfo}
+          cache={cache}
+          bookDetailCache={bookDetailCache}
+          isSigningOut={isSigningOut}
+          lastSpaceId={activeLastSpaceId}
+          onSpaceRemoved={(id) => setLastSpaceId((current) => current?.id === id ? undefined : current)}
+          onSignOut={() => {
+            cache.clear();
+            bookDetailCache.clear();
+            pdfUploadManager.abortAll();
+            void forgetReaderDrafts(profile.id);
+            setJoinedSpace(undefined);
+            clearInviteToken();
+            navigate(undefined, undefined, true);
+            return signOut();
+          }}
+          onAccountDeleted={() => {
+            cache.clear();
+            bookDetailCache.clear();
+            pdfUploadManager.abortAll();
+            void forgetReaderDrafts(profile.id);
+            setJoinedSpace(undefined);
+            clearInviteToken();
+            navigate(undefined, undefined, true);
+            completeAccountDeletion?.();
+          }}
+          joinedSpace={joinedSpace?.generation === sessionGeneration ? joinedSpace.space : undefined}
+          route={route}
+          navigate={navigate}
+          navigateToPanel={navigateToPanel}
+          navigateToProfile={navigateToProfile}
+          onOpenPortfolio={(handle) => {
+            setPortfolioFromProfile(false);
+            navigateToPortfolio(handle);
+          }}
+          onOpenPublicPortfolio={(handle) => {
+            setPortfolioFromProfile(true);
+            navigateToPortfolio(handle);
+          }}
+        />
+      </GraphicsProvider>
     </>
   );
 }

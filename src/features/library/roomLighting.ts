@@ -44,8 +44,8 @@ interface LampSource {
 // cause a flash.
 export class RoomLamps {
   private readonly sources: LampSource[] = [];
-  private readonly lights = Array.from({ length: 3 }, () => new THREE.PointLight(0xffbc70, 0, 2.3, 1.6));
-  private activeCount = 3;
+  private readonly lights = Array.from({ length: 6 }, () => new THREE.PointLight(0xffbc70, 0, 2.3, 1.6));
+  private activeCount = this.lights.length;
   private includeWindowBounce = false;
   private readonly lastEye = new THREE.Vector3(Infinity, Infinity, Infinity);
   private dirty = true;
@@ -114,7 +114,44 @@ export class RoomLamps {
       light.color.setHex(source.color);
       light.position.copy(source.position);
       light.distance = source.range;
-      light.intensity = source.power * THREE.MathUtils.smoothstep(cutoff - source.distance, 0, 1.15);
+      light.intensity = source.power * (this.activeCount > 3 ? 1.65 : 1) * THREE.MathUtils.smoothstep(cutoff - source.distance, 0, 1.15);
     }
   }
+}
+
+// GLTF clones share the cached materials. Own only the enhanced finishes for
+// this visit, including the floor's baked light hook (not copied by clone()).
+export function enhanceSurfaces(room: THREE.Group, anisotropy: number) {
+  const originals = new Map<THREE.Mesh, THREE.MeshStandardMaterial>();
+  const finishes = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
+  room.traverse(mesh => {
+    if (!(mesh instanceof THREE.Mesh)) return;
+    const base = mesh.material;
+    if (!(base instanceof THREE.MeshStandardMaterial) || !base.map) return;
+    let finish = finishes.get(base);
+    if (!finish) {
+      finish = base.clone();
+      finish.onBeforeCompile = base.onBeforeCompile;
+      finish.map = base.map.clone();
+      finish.map.anisotropy = anisotropy;
+      finish.map.needsUpdate = true;
+      // Follow the original grain and tooling, so the relief stays registered
+      // with the albedo even on the irregular leather panels.
+      if (/plank|walnut|desk_top|leather|oak|lectern_wood/.test(base.name)) {
+        finish.bumpMap = finish.map;
+        finish.bumpScale = /leather/.test(base.name) ? .035 : .018;
+        finish.roughness = THREE.MathUtils.clamp(base.roughness * .85, .38, .72);
+      }
+      finishes.set(base, finish);
+    }
+    originals.set(mesh, base);
+    mesh.material = finish;
+  });
+  return () => {
+    originals.forEach((base, mesh) => { mesh.material = base; });
+    finishes.forEach(material => {
+      material.map?.dispose();
+      material.dispose();
+    });
+  };
 }

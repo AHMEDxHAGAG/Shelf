@@ -1,3 +1,4 @@
+import type { GraphicsTier } from "./graphicsSettings";
 import { radioModel } from "./radioModel";
 import { LibraryWhiteboard } from "./whiteboardModel";
 import type { ActionKey } from "./actionKey";
@@ -5,7 +6,7 @@ import { createRoomEnclosure } from "./roomEnclosure";
 import { CarriedBook } from "./carriedBook";
 import * as THREE from "three";
 import { openDeskAisles, optimizeRoom, roomLoader } from "./roomLoader";
-import { lightFloor, RoomLamps } from "./roomLighting";
+import { enhanceSurfaces, lightFloor, RoomLamps } from "./roomLighting";
 import type { components } from "@/api/generated/schema";
 import { atmosphere, deskBookCamera, interior, readingCamera } from "./atmosphere";
 import {
@@ -81,7 +82,7 @@ export interface SceneMetrics {
   fps: number;
   activeView: string;
   perspective: CameraPerspective;
-  highGraphics: boolean;
+  graphicsTier: GraphicsTier;
   pixelRatio: number;
   bufferWidth: number;
   bufferHeight: number;
@@ -91,7 +92,7 @@ export interface SceneMetrics {
 
 export interface SceneControllerOptions {
   perspective?: CameraPerspective;
-  highGraphics?: boolean;
+  graphicsTier?: GraphicsTier;
 }
 
 interface CameraGoal {
@@ -159,12 +160,12 @@ export function roomPixelRatio(
   height: number,
   dpr: number,
   moving: boolean,
-  highGraphics = true,
+  graphicsTier: GraphicsTier = "medium",
   memory = typeof navigator !== "undefined"
     ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory
     : undefined,
 ) {
-  return computeRoomPixelRatio(width, height, dpr, moving, highGraphics, memory);
+  return computeRoomPixelRatio(width, height, dpr, moving, graphicsTier, memory);
 }
 
 export class LibrarySceneController {
@@ -188,7 +189,7 @@ export class LibrarySceneController {
   private readonly thirdPersonRig = new ThirdPersonCameraRig();
   private lastCameraDistance = 0;
   private lastCameraColliding = false;
-  private highGraphics: boolean;
+  private graphicsTier: GraphicsTier;
   private graphicsProfile: GraphicsProfile;
   private hemiLight!: THREE.HemisphereLight;
   private keyLight!: THREE.DirectionalLight;
@@ -197,6 +198,8 @@ export class LibrarySceneController {
   private roomAction: RoomAction | null = null;
   private standPose?: RoomPose;
 
+  private roomModel?: THREE.Group;
+  private restoreSurfaces?: () => void;
   private readonly roomRoot = new THREE.Group();
   private readonly enclosure = createRoomEnclosure();
   private readonly whiteboard: LibraryWhiteboard;
@@ -359,8 +362,8 @@ export class LibrarySceneController {
     this.manifest = manifest;
     this.callbacks = callbacks;
     this.cameraPerspective = options?.perspective ?? "third-person";
-    this.highGraphics = options?.highGraphics ?? false;
-    this.graphicsProfile = getGraphicsProfile(this.highGraphics);
+    this.graphicsTier = options?.graphicsTier ?? "low";
+    this.graphicsProfile = getGraphicsProfile(this.graphicsTier);
     this.thirdPersonRig.desiredDistance = defaultThirdPersonDistance(container.clientWidth || 1280);
     this.thirdPersonRig.currentDistance = this.thirdPersonRig.desiredDistance;
 
@@ -402,6 +405,7 @@ export class LibrarySceneController {
     carryKey.position.set(-0.4, 1, 2);
     this.carryScene.add(carryKey);
     this.setupLighting();
+    this.applyLightFinish();
     this.lamps = new RoomLamps(this.scene, manifest);
     this.lamps.setProfile(
       this.graphicsProfile.dynamicPointLights,
@@ -484,7 +488,7 @@ export class LibrarySceneController {
     this.fillLight.target.position.set(6.5, 1.6, 0.5);
     this.scene.add(this.fillLight, this.fillLight.target);
 
-    // Warm stained-glass window interior bounce (pooled into RoomLamps in Standard mode)
+    // Warm stained-glass window interior bounce (pooled into RoomLamps on Low)
     const winPos = this.manifest.landmarks.stained_glass_center;
     this.winLight = new THREE.PointLight(0xffcb8c, 5.0, 11.0, 1.6);
     this.winLight.position.set(winPos[0] + 0.9, winPos[1], winPos[2]);
@@ -492,15 +496,32 @@ export class LibrarySceneController {
     this.scene.add(this.winLight);
   }
 
-  getHighGraphics(): boolean {
-    return this.highGraphics;
+  private applyLightFinish() {
+    const high = this.graphicsTier === "high";
+    // AgX rolls off the bright opal fixtures like the Blender reference.
+    // Lower ambient bounce separates the lit tables from the darker stacks.
+    this.renderer.toneMapping = high ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = high ? .92 : .98;
+    this.scene.environmentIntensity = high ? .28 : .65;
+    this.hemiLight.color.setHex(high ? 0xffeddc : 0xffe7ce);
+    this.hemiLight.groundColor.setHex(high ? 0x985a38 : 0xbc8060);
+    this.keyLight.color.setHex(high ? 0xffddb0 : 0xffeace);
+    this.keyLight.intensity = high ? 2.15 : 1.72;
+    this.keyLight.shadow.radius = high ? 4 : 1;
+    this.fillLight.color.setHex(high ? 0xd5e4ff : 0xeee3dd);
+    this.winLight.intensity = high ? 9 : 5;
+    this.restoreSurfaces?.();
+    this.restoreSurfaces = high && this.roomModel
+      ? enhanceSurfaces(this.roomModel, Math.min(this.graphicsProfile.maxAnisotropy, this.renderer.capabilities.getMaxAnisotropy()))
+      : undefined;
   }
 
-  setHighGraphics(enabled: boolean) {
-    if (this.highGraphics === enabled) return;
-    this.highGraphics = enabled;
-    const profile = getGraphicsProfile(enabled);
+  setGraphicsTier(tier: GraphicsTier) {
+    if (this.graphicsTier === tier) return;
+    this.graphicsTier = tier;
+    const profile = getGraphicsProfile(tier);
     this.graphicsProfile = profile;
+    this.applyLightFinish();
 
     this.hemiLight.intensity = profile.hemiIntensity;
     this.fillLight.intensity = profile.fillIntensity;
@@ -598,7 +619,7 @@ export class LibrarySceneController {
     const width = this.container.clientWidth;
     const height = this.container.clientHeight;
     if (width <= 0 || height <= 0) return;
-    const ratio = roomPixelRatio(width, height, window.devicePixelRatio, moving, this.highGraphics);
+    const ratio = roomPixelRatio(width, height, window.devicePixelRatio, moving, this.graphicsTier);
     this.renderer.setDrawingBufferSize(width, height, ratio);
   }
 
@@ -608,6 +629,8 @@ export class LibrarySceneController {
       if (this.disposed) return;
 
       optimizeRoom(room);
+      this.roomModel = room;
+      this.applyLightFinish();
       this.roomRoot.add(room);
       this.renderer.shadowMap.needsUpdate = true;
       this.railMeshes = [];
@@ -1013,7 +1036,7 @@ export class LibrarySceneController {
       fps: Math.round(1000 / Math.max(1, avgMs)),
       activeView: this.activeViewId,
       perspective: this.cameraPerspective,
-      highGraphics: this.highGraphics,
+      graphicsTier: this.graphicsTier,
       pixelRatio: Number(this.renderer.getPixelRatio().toFixed(3)),
       bufferWidth: canvas.width,
       bufferHeight: canvas.height,
@@ -1898,7 +1921,7 @@ export class LibrarySceneController {
           this.container.clientHeight,
           window.devicePixelRatio,
           this.walkingUntil !== 0,
-          this.highGraphics,
+          this.graphicsTier,
         );
         if (this.renderer.getPixelRatio() !== ratio) {
           this.renderer.setPixelRatio(ratio);
@@ -2004,6 +2027,7 @@ export class LibrarySceneController {
     this.hints.dispose();
     this.controls?.dispose();
     this.backdrop?.dispose();
+    this.restoreSurfaces?.();
     this.disposeSky();
     this.renderer.dispose();
     if (dom.parentElement === this.container) {

@@ -163,6 +163,8 @@ describe("AuthProvider and SignInScreen", () => {
   });
 
   it("drops an old tab's 401 mutation and late responses when both accounts share the space", async () => {
+    localStorage.setItem("shelf.graphics.ada", "low");
+    localStorage.setItem("shelf.graphics.grace", "low");
     const ada = { id: "ada", display_name: "Ada", avatar_url: null };
     const grace = { id: "grace", display_name: "Grace", avatar_url: null };
     const tokens = { ada: makeJwt("ada"), grace: makeJwt("grace") };
@@ -510,6 +512,7 @@ describe("AuthProvider and SignInScreen", () => {
 
   it("resets the browser URL to / when signing out from App", async () => {
     const profile = { id: "u1", display_name: "Ada", avatar_url: null };
+    localStorage.setItem("shelf.graphics.u1", "low");
     const jwt = makeJwt("u1");
     window.history.replaceState(null, "", "/spaces/s1?book=b1");
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {

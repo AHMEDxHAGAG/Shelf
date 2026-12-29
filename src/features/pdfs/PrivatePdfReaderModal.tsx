@@ -1,3 +1,4 @@
+import { useGraphics } from "@/features/library/GraphicsPreferences";
 import { PrivateNotesBoard } from "@/features/notes/PrivateNotesBoard";
 import { StudyControls } from "@/features/study/StudyControls";
 import { SelectMenu } from "@/ui/SelectMenu";
@@ -60,7 +61,7 @@ import { InkSize, useInkSizes } from "./InkSize";
 import { usePageMarks } from "./PageMarks";
 import { prepareHighlightPage } from "./textHighlights";
 import { FlatPdfPage } from "./FlatPdfPage";
-import { MAX_CANVAS_DIM, MAX_CANVAS_PIXELS } from "./pageScale";
+import { HIGH_CANVAS_DIM, HIGH_CANVAS_PIXELS, MAX_CANVAS_DIM, MAX_CANVAS_PIXELS } from "./pageScale";
 export { computeCappedScale } from "./pageScale";
 import { sampleBookMetrics } from "./folioAnalysis";
 import { readingSign } from "./readingDirection";
@@ -344,6 +345,7 @@ export default function PrivatePdfReaderModal({
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const docRef = useRef<PDFDocumentProxy | null>(null);
+  const fullQuality = useGraphics().tier === "high";
   const mount3DRef = useRef<HTMLDivElement | null>(null);
   const folioViewRef = useRef<FolioBookView | null>(null);
   const pageRef = useRef(page);
@@ -967,8 +969,9 @@ export default function PrivatePdfReaderModal({
       lighting: DESK_LIGHTING,
       appearance: appearanceRef.current,
       zoom: zoomRef.current,
-      maxCanvasDim: MAX_CANVAS_DIM,
-      maxCanvasPixels: MAX_CANVAS_PIXELS,
+      fullQuality,
+      maxCanvasDim: fullQuality ? HIGH_CANVAS_DIM : MAX_CANVAS_DIM,
+      maxCanvasPixels: fullQuality ? HIGH_CANVAS_PIXELS : MAX_CANVAS_PIXELS,
       onPageChange: (nextPage) => {
         folioSyncedPageRef.current = zoomRef.current > 1.01 ? null : nextPage;
         hasNavigatedRef.current = true;
@@ -998,7 +1001,7 @@ export default function PrivatePdfReaderModal({
       folioViewRef.current = null;
       view.dispose();
     };
-  }, [flat, inkHandlers, marks.handlers, deskSurface, entranceRevealed, error, webglUnavailable, webglRetryTick, bookId, bookTitle]);
+  }, [fullQuality, flat, inkHandlers, marks.handlers, deskSurface, entranceRevealed, error, webglUnavailable, webglRetryTick, bookId, bookTitle]);
 
   // Attach Shelf's authenticated Range PDFDocumentProxy once loaded, sampling median aspect across interior pages.
   useEffect(() => {

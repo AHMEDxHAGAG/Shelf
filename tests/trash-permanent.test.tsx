@@ -198,6 +198,7 @@ afterEach(() => {
   cleanup();
   clearAccessToken();
   localStorage.clear();
+  localStorage.setItem("shelf.graphics.u1", "low");
   window.history.replaceState(null, "", "/");
   vi.unstubAllGlobals();
 });

@@ -4,6 +4,7 @@
 <title>Shelf 3D Library Third-Person &amp; Graphics Verification</title>
 <style>
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #14110e; }
+  #host canvas { width: 100%; height: 100%; display: block; }
   #host { position: fixed; inset: 0; width: 100vw; height: 100vh; }
 </style>
 <div id="host" class="library-canvas-host"></div>
@@ -16,7 +17,7 @@
   const params = new URLSearchParams(location.search);
   const mode = params.get("mode") || "verify"; // "verify" | "shot" | "bench"
   const perspective = params.get("perspective") === "first-person" ? "first-person" : "third-person";
-  const highGraphics = params.get("high") === "1";
+  const graphicsTier = params.get("tier") || (params.get("high") === "1" ? "medium" : "low");
   const view = params.get("view") || "walking"; // "walking" | "shelf" | "seated"
   const bookCount = Number(params.get("books") || 120);
   const memberCount = Number(params.get("members") || 8);
@@ -154,7 +155,7 @@
       onContextLost() {},
       onReady: () => readyResolve(),
       onError: (msg) => { result.errors.push(msg); readyResolve(); },
-    }, { perspective, highGraphics });
+    }, { perspective, graphicsTier });
 
     await readyPromise;
     controller.updateCatalog(layout, 0, null);
@@ -246,6 +247,22 @@
         headVisible: Boolean(localReader?.headNode?.visible),
         carriedHudVisible: controller.carriedBook.visible,
         metrics: inspectScene(controller),
+      };
+
+      const walk = controller.controls;
+      const startZ = walk.pose.z;
+      walk.fast = true;
+      walk.keys.add("KeyW");
+      for (let i = 0; i < 5; i++) {
+        walk.step(controller.activeCamera, 1/30);
+        controller.placeWalkingCamera(1/30, false);
+        controller.readerManager.update(1/30);
+      }
+      walk.stop();
+      result.running = {
+        distance: Math.abs(startZ - walk.pose.z),
+        avatarGap: Math.hypot(localReader.root.position.x - walk.pose.x, localReader.root.position.z - walk.pose.z),
+        cameraGap: Math.hypot(controller.thirdPersonRig.smoothedPivot.x - walk.pose.x, controller.thirdPersonRig.smoothedPivot.z - walk.pose.z),
       };
 
       // Orbit drag in third-person changes camera yaw without rotating standing avatar
@@ -346,29 +363,15 @@
         avatarVisibleAgain: Boolean(localReader?.model?.visible),
       };
 
-      // Graphics tier toggle check (Standard -> High -> Standard)
-      controller.setHighGraphics(false);
-      await renderFrames(controller, 1);
-      const stdStats = inspectScene(controller);
-      controller.setHighGraphics(true);
-      await renderFrames(controller, 1);
-      const highStats = inspectScene(controller);
-      result.graphicsToggle = {
-        standard: {
-          highGraphics: stdStats.highGraphics,
-          shadowMapSize: stdStats.shadowMapSize,
-          activePointLights: stdStats.activePointLights,
-          bufferPixels: stdStats.bufferPixels,
-          drawCalls: stdStats.drawCalls,
-        },
-        high: {
-          highGraphics: highStats.highGraphics,
-          shadowMapSize: highStats.shadowMapSize,
-          activePointLights: highStats.activePointLights,
-          bufferPixels: highStats.bufferPixels,
-          drawCalls: highStats.drawCalls,
-        },
-      };
+      result.graphicsToggle = {};
+      for (const tier of ["medium", "high", "low"]) {
+        controller.setGraphicsTier(tier);
+        await renderFrames(controller, 1);
+        const {graphicsTier, shadowMapSize, activePointLights} = inspectScene(controller);
+        let relief = false;
+        controller.roomModel.traverse(node => { if (node.material?.bumpMap) relief = true; });
+        result.graphicsToggle[tier] = { graphicsTier, shadowMapSize, activePointLights, relief };
+      }
       // Simulate a GPU/render error outside the React error boundary.
       let failures = 0;
       controller.callbacks.onError = () => { failures++; };

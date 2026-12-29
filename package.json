@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:reader-mobile": "node --test tests/reader-mobile.browser.mjs",
+    "test:graphics-choice": "node --test tests/graphics-choice.browser.mjs",
     "gen:api": "openapi-typescript docs/openapi.yaml --output src/api/generated/schema.d.ts",
     "check:api": "npm run gen:api -- --check"
   },

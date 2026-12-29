@@ -16,16 +16,13 @@ import { RoomMic, RoomSoundPanel, RadioDial } from "./AudioControls";
 import { MusicMiniPlayer, MusicPanel } from "./MusicPanel";
 import { usePersonalMusic } from "./usePersonalMusic";
 import { EmptyState, LoadingState } from "@/ui/Feedback";
-import { ScanEye, Eye, Mic, MicOff, Music2, PenTool, Radio, Sparkles, Video } from "lucide-react";
+import { ScanEye, Eye, Mic, MicOff, Music2, PenTool, Radio, Video } from "lucide-react";
 import {
   loadSavedCameraPerspective,
   saveCameraPerspective,
   type CameraPerspective,
 } from "./cameraRig";
-import {
-  loadSavedHighGraphics,
-  saveHighGraphics,
-} from "./graphicsSettings";
+import { GraphicsSelector, useGraphics } from "./GraphicsPreferences";
 import { DeskControls, DeskReadyContext } from "./deskTransition";
 import { hasKeyboardOverlay, isEditableTarget } from "@/features/shortcuts/useGlobalShortcuts";
 import {
@@ -331,18 +328,13 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const [action, setAction] = useState<RoomAction | null>(null);
   const [actionKey, setActionKey] = useState<ActionKey>(savedActionKey);
   const [cameraPerspective, setCameraPerspective] = useState<CameraPerspective>(loadSavedCameraPerspective);
-  const [highGraphics, setHighGraphics] = useState<boolean>(() => loadSavedHighGraphics());
+  const graphics = useGraphics();
+  const [safeMode, setSafeMode] = useState(false);
+  const graphicsTier = safeMode ? "low" : graphics.tier;
   const toggleCameraPerspective = useCallback(() => {
     setCameraPerspective((cur) => {
       const next: CameraPerspective = cur === "third-person" ? "first-person" : "third-person";
       saveCameraPerspective(next);
-      return next;
-    });
-  }, []);
-  const toggleHighGraphics = useCallback(() => {
-    setHighGraphics((cur) => {
-      const next = !cur;
-      saveHighGraphics(next);
       return next;
     });
   }, []);
@@ -1030,7 +1022,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
   const handleRetryLibrary = useCallback(() => {
     // Leave the saved preference intact for future visits.
-    if (sceneError) setHighGraphics(false);
+    if (sceneError) setSafeMode(true);
     setSceneError(null);
     setManifestError(null);
     setRestoring(false);
@@ -1423,7 +1415,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       data-reading={Boolean(readingBookId)}
       data-scene-ready={sceneReady ? "true" : "false"}
       data-perspective={cameraPerspective}
-      data-graphics={highGraphics ? "high" : "standard"}
+      data-graphics={graphicsTier}
     >
       {guide && sceneReady && !roomFailed && (
         <LibraryGuide moved={moved} walking={walking} carrying={!!heldBook} seated={localSeat !== undefined || !!readingBookId}
@@ -1516,7 +1508,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             onDeskReady={setDeskReady}
             reducedMotion={reducedMotion}
             cameraPerspective={cameraPerspective}
-            highGraphics={highGraphics}
+            graphicsTier={graphicsTier}
             debugVisible={debugVisible}
             bottomInsetPx={sheetHeightPx}
             rightInsetPx={sheetWidthPx}
@@ -1716,7 +1708,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                 </p>
                 <p className="mt-0.5 text-xs text-muted">
                   {manifestError ?? sceneError}
-                  {sceneError && highGraphics && " Retrying uses standard graphics for this visit."}
+                  {sceneError && graphicsTier !== "low" && " Retrying uses low graphics for this visit."}
                 </p>
               </div>
             </div>
@@ -1738,7 +1730,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       </div>
 
       {/* Bottom HUD row: left controls, center hover caption, right empty prompt / room chat */}
-      <div className="library-hud-bottom">
+      <div className="library-hud-bottom" style={{ marginRight: sheetWidthPx ? sheetWidthPx + 12 : 0 }}>
       {/* Resume, section navigation and walking controls */}
       <div className="library-hud-bottom-left">
         {sceneReady && !roomFailed && !restoring && browsing && walking && mySlot != null &&
@@ -1790,10 +1782,6 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
         {sceneReady && !roomFailed && (
           <div className="library-bottom-left-row">
-            {!isGuest && rights?.chat!==false && (
-              <RoomChat key={space.id} presence={presence} members={membersById} currentUserId={currentUserId}
-                hidden={Boolean(readingBookId) || player.reading} />
-            )}
             <div className={`library-plaque library-walk-controls ${!walking || activeSheet ? "library-desktop-only" : ""}`} aria-label="Room controls">
               {!walking && (
                 <button type="button" className="library-pill-btn" onClick={() => canvasRef.current?.walkAround(true)}>
@@ -1867,7 +1855,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
         </div>
       ) : null}
 
-      {/* Bottom-right corner: Empty prompt OR Room chat (never overlapping) */}
+      {/* Stack nearby actions above chat, clear of the shelf inspector. */}
       <div className="library-hud-bottom-right">
         {allBooks && allBooks.length === 0 && !activeSheet ? (
           <aside className="library-plaque library-empty-banner space-y-2.5" aria-label="Empty library">
@@ -1884,6 +1872,42 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             )}
           </aside>
         ) : null}
+        {walking && !audio.dial && (heldBook || action) && !activeSheet && !readingBookId && localSeat === undefined && (
+          <section className="library-plaque library-carry-hud" aria-label={heldBook ? "Held book" : "Nearby action"}>
+            {heldBook ? <BookOpen size={18} className="shrink-0 text-accent" /> :
+              action === "Open shelf" ? <Library size={16} /> : null}
+            <div className="min-w-0 flex-1">
+              {heldBook && <p className="truncate text-sm font-semibold text-ink" dir="auto">{cardsById.get(heldBook.id)?.title}</p>}
+              <p className="text-xs text-muted" aria-live="polite">
+                {action === "Tune radio" ? "Globe radio" : action === "Use whiteboard" ? "Reading room whiteboard" : action === "Sit on sofa" ? "Sofa available" : action === "Sit" ? "Chair available" : action === "Open shelf" ? "Shelves nearby" :
+                  action === "Finish climb" ? "W to continue · S to reverse" :
+                  action ? "Face the stairs and walk forward" : nearbyReader ? `${nearbyReader.name} is nearby` : "Choose a chair marker"}
+              </p>
+            </div>
+            {heldBook && nearbyReader && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={handoff.busy}
+                aria-label={`Hand ${cardsById.get(heldBook.id)?.title ?? "book"} to ${nearbyReader.name}`}
+                onClick={() => void handoff.offerBook(nearbyReader.userId)}
+              >
+                Hand to {nearbyReader.name.split(/\s+/)[0]}
+              </Button>
+            )}
+            {heldBook && <button type="button" className="library-pill-btn" aria-label="Put book back" onClick={() => { handoff.cancelIfHolding(heldBook.id); setHeldBook(undefined); }}>
+              <X size={15} aria-hidden="true" />
+            </button>}
+            {action && <Button type="button" size="sm" variant="primary" onClick={() => canvasRef.current?.interact()}>
+              {action} <kbd className="library-desktop-only text-[10px]">{actionKey}</kbd>
+            </Button>}
+          </section>
+        )}
+        {sceneReady && !roomFailed && !isGuest && rights?.chat !== false && (
+          <RoomChat key={space.id} presence={presence} members={membersById} currentUserId={currentUserId}
+            hidden={Boolean(readingBookId) || player.reading || sheetHeightPx > 0 || whiteboardOpen} />
+        )}
       </div>
       </div>
 
@@ -1897,39 +1921,6 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
         onDecline={(offer) => void handoff.declineOffer(offer)}
         onCancelOutgoing={() => void handoff.cancelOutgoing()}
       />
-
-      {walking && !audio.dial && (heldBook || action) && !activeSheet && !readingBookId && localSeat === undefined && (
-        <section className="library-plaque library-carry-hud" aria-label={heldBook ? "Held book" : "Nearby action"}>
-          {heldBook ? <BookOpen size={18} className="shrink-0 text-accent" /> :
-            action === "Open shelf" ? <Library size={16} /> : null}
-          <div className="min-w-0 flex-1">
-            {heldBook && <p className="truncate text-sm font-semibold text-ink" dir="auto">{cardsById.get(heldBook.id)?.title}</p>}
-            <p className="text-xs text-muted" aria-live="polite">
-              {action === "Tune radio" ? "Globe radio" : action === "Use whiteboard" ? "Reading room whiteboard" : action === "Sit on sofa" ? "Sofa available" : action === "Sit" ? "Chair available" : action === "Open shelf" ? "Shelves nearby" :
-                action === "Finish climb" ? "W to continue · S to reverse" :
-                action ? "Face the stairs and walk forward" : nearbyReader ? `${nearbyReader.name} is nearby` : "Choose a chair marker"}
-            </p>
-          </div>
-          {heldBook && nearbyReader && (
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              disabled={handoff.busy}
-              aria-label={`Hand ${cardsById.get(heldBook.id)?.title ?? "book"} to ${nearbyReader.name}`}
-              onClick={() => void handoff.offerBook(nearbyReader.userId)}
-            >
-              Hand to {nearbyReader.name.split(/\s+/)[0]}
-            </Button>
-          )}
-          {heldBook && <button type="button" className="library-pill-btn" aria-label="Put book back" onClick={() => { handoff.cancelIfHolding(heldBook.id); setHeldBook(undefined); }}>
-            <X size={15} aria-hidden="true" />
-          </button>}
-          {action && <Button type="button" size="sm" variant="primary" onClick={() => canvasRef.current?.interact()}>
-            {action} <kbd className="library-desktop-only text-[10px]">{actionKey}</kbd>
-          </Button>}
-        </section>
-      )}
 
       {/* Contextual Side / Bottom Sheet */}
       {activeSheet === "music" && (
@@ -2685,25 +2676,11 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                     {cameraPerspective === "third-person" ? "3rd person" : "1st person"}
                   </span>
                 </Button>
-                <div className="library-graphics-setting">
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={highGraphics}
-                    aria-describedby="library-high-graphics-desc"
-                    onClick={toggleHighGraphics}
-                    className="library-switch-row focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                  >
-                    <Sparkles size={15} className={highGraphics ? "text-accent shrink-0" : "text-muted shrink-0"} aria-hidden="true" />
-                    <span className="min-w-0 flex-1 text-left">High graphics</span>
-                    <span className="library-switch-pill" data-checked={highGraphics ? "true" : "false"} aria-hidden="true">
-                      <span className="library-switch-thumb" />
-                    </span>
-                    <span className="text-xs font-medium text-muted tabular-nums">{highGraphics ? "On" : "Off"}</span>
-                  </button>
-                  <p id="library-high-graphics-desc" className="px-2 pb-1 text-[11px] leading-snug text-muted">
-                    Higher resolution, sharper shadows, and extra lamp lighting. Turn off for smoother motion on lower-end hardware.
-                  </p>
+                <div className="px-2 py-1">
+                  <GraphicsSelector value={graphicsTier} onChange={tier => {
+                    setSafeMode(false);
+                    graphics.choose(tier);
+                  }} />
                 </div>
                 <div className="flex items-center gap-2 px-3 py-1 text-sm">
                   <Keyboard size={16}/> Interact key
@@ -2898,7 +2875,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             showToast(`Moved to ${label}`, { tone: "info" });
           }} />
       )}
-      {whiteboardOpen && (
+      {whiteboardOpen && createPortal(
         <Suspense
           fallback={
             <div className="whiteboard-overlay" role="dialog" aria-modal="true" aria-label="Loading whiteboard">
@@ -2919,7 +2896,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               boardRevisionRef.current = snapshot.revision;
             }}
           />
-        </Suspense>
+        </Suspense>, document.body
       )}
     </section>
   );

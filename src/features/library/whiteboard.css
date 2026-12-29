@@ -27,6 +27,7 @@
 }
 
 .whiteboard-header {
+  flex-shrink: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -275,7 +276,22 @@
     padding: 0.45rem 0.55rem;
   }
 
+  .whiteboard-pressure-chip, .whiteboard-title-group > svg {
+    display: none;
+  }
+
+  .whiteboard-controls {
+    margin-inline-start: auto;
+  }
+
   .whiteboard-hide-mobile {
     display: none;
   }
+}
+
+.whiteboard-tool-btn[aria-label="Close whiteboard"] {
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+  touch-action: manipulation;
 }

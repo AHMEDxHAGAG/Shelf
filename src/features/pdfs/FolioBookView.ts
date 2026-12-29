@@ -97,6 +97,7 @@ export interface FolioBookOptions extends MarkHandlers {
   lighting: FolioLightingPreset;
   appearance?: Partial<FolioBookAppearance>;
   zoom: number;
+  fullQuality?: boolean;
   maxCanvasDim: number;
   maxCanvasPixels: number;
   onPageChange: (page: number) => void;
@@ -325,8 +326,8 @@ export class FolioBookView {
   private visit: object = {};
   private annotations: Record<string, PDFAnnotationStroke[]> = {};
   private inkBase?: { page: number; canvas: HTMLCanvasElement };
-  private readonly constrained = navigator.hardwareConcurrency <= 4 ||
-    ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4;
+  private readonly fullQuality: boolean;
+  private readonly constrained: boolean;
   private readingRatio = 1;
   private motionRatio = 1;
   private motionScale = 1;
@@ -438,6 +439,9 @@ export class FolioBookView {
   declare releaseDrag: (cancel: boolean, vx?: number) => void;
 
   constructor(opts: FolioBookOptions) {
+    this.fullQuality = !!opts.fullQuality;
+    this.constrained = !this.fullQuality && (navigator.hardwareConcurrency <= 4 ||
+      ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4);
     this.container = opts.container;
     this.bookId = opts.bookId;
     this.bookTitle = opts.bookTitle;
@@ -475,7 +479,7 @@ export class FolioBookView {
     this.renderer = renderer;
 
     const maxAniso = Math.min(
-      this.constrained ? 2 : 8,
+      this.fullQuality ? 16 : this.constrained ? 2 : 8,
       typeof renderer.capabilities?.getMaxAnisotropy === "function"
         ? renderer.capabilities.getMaxAnisotropy()
         : 1,
@@ -698,7 +702,13 @@ export class FolioBookView {
     let layer = this.inkLayers.get(page);
     if (!layer) {
       const aspect = this.d.Wp / Math.max(0.1, this.d.Hp);
-      const width = Math.min(this.constrained ? 960 : 1400, this.maxCanvasDim, Math.floor(this.maxCanvasDim * aspect));
+      const maxWidth = this.fullQuality ? this.maxCanvasDim : this.constrained ? 960 : 1400;
+      // maxCanvasPixels is required by the options type, but prototype-based
+      // harnesses may omit it; only apply the pixel budget when it is usable.
+      const pixelWidth = Number.isFinite(this.maxCanvasPixels) && this.maxCanvasPixels > 0
+        ? Math.floor(Math.sqrt(this.maxCanvasPixels * aspect))
+        : Infinity;
+      const width = Math.min(maxWidth, this.maxCanvasDim, Math.floor(this.maxCanvasDim * aspect), pixelWidth);
       const height = Math.max(1, Math.round(width / Math.max(0.25, aspect)));
       const canvas = document.createElement("canvas");
       canvas.width = width;
@@ -707,7 +717,7 @@ export class FolioBookView {
       if (!ctx) return null;
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = Math.min(8, this.app.maxAniso || 4);
+      tex.anisotropy = this.app.maxAniso || 4;
       tex.flipY = true;
       layer = { canvas, ctx, tex, dirty: true };
       this.inkLayers.set(page, layer);
@@ -962,9 +972,11 @@ export class FolioBookView {
       (this.d.Hp / (2 * Math.tan((this.camera.fov * DEG) / 2) * Math.max(10, fit.dist))) *
       this.app.height *
       this.readingRatio;
-    const maxTex = Math.min(this.renderer.capabilities?.maxTextureSize || 2048, ZOOM_MAX_TEX_DIM);
+    const maxTex = Math.min(this.renderer.capabilities?.maxTextureSize || 2048, this.fullQuality ? this.maxCanvasDim : ZOOM_MAX_TEX_DIM);
     this.texMax = maxTex;
-    this.texH = Math.round(clamp(onScreen * 1.45, 960, Math.min(this.maxCanvasDim, maxTex, 1850)));
+    this.texH = Math.round(this.fullQuality
+      ? clamp(onScreen * 2, 2048, maxTex)
+      : clamp(onScreen * 1.45, 960, Math.min(this.maxCanvasDim, maxTex, 1850)));
   }
 
   private dropDetail(page: number) {
@@ -994,7 +1006,7 @@ export class FolioBookView {
     this.renderQueue = this.renderQueue.filter(job => !job.detail);
     const aspect = this.d.Wp / this.d.Hp;
     const want = Math.round(this.texH * Math.max(1, this.zoomLevel * 0.92));
-    const full = computeCappedScale(aspect, 1, want, this.texMax, ZOOM_MAX_TEX_PIXELS) ?? this.texH;
+    const full = computeCappedScale(aspect, 1, want, this.texMax, this.fullQuality ? this.maxCanvasPixels : ZOOM_MAX_TEX_PIXELS) ?? this.texH;
     const crops = new Map<number, { leaf: Leaf; crop: PageCrop }>();
     for (const page of Object.values(pagesAt(this.d.from, this.d.pages, this.s))) {
       if (!page) continue;
@@ -1007,7 +1019,7 @@ export class FolioBookView {
       }
     }
     for (const page of this.details.keys()) if (!crops.has(page)) this.dropDetail(page);
-    const budget = this.constrained ? this.maxCanvasPixels : ZOOM_MAX_TEX_PIXELS;
+    const budget = this.fullQuality || this.constrained ? this.maxCanvasPixels : ZOOM_MAX_TEX_PIXELS;
     for (const [page, { leaf, crop }] of crops) {
       this.renderQueue.push({ page, height: want, priority: 1, visit: this.visit,
         detail: { crop, leaf, goal, maxPixels: Math.floor(budget / crops.size) } });
@@ -1336,8 +1348,10 @@ export class FolioBookView {
     this.camera.updateProjectionMatrix();
     // Keep high-DPI text at normal reading sizes without allocating a
     // second oversized buffer when switching from the room to the desk.
-    const ratio = Math.min(window.devicePixelRatio || 1, 2);
-    this.readingRatio = Math.min(ratio, Math.sqrt((this.constrained ? 2_100_000 : 4_200_000) / (w * h)));
+    const dpr = window.devicePixelRatio || 1;
+    this.readingRatio = this.fullQuality
+      ? Math.min(dpr, Math.sqrt(this.maxCanvasPixels / (w * h)), (this.renderer.capabilities.maxTextureSize || this.maxCanvasDim) / Math.max(w, h))
+      : Math.min(dpr, 2, Math.sqrt((this.constrained ? 2_100_000 : 4_200_000) / (w * h)));
     this.motionRatio = Math.min(this.readingRatio, Math.sqrt((this.constrained ? 640_000 : 1_500_000) / (w * h)));
     this.renderer.setDrawingBufferSize(w, h, this.readingRatio);
     this.measureSoloMode();
@@ -1849,8 +1863,8 @@ export class FolioBookView {
         const events = typeof e.getCoalescedEvents === "function" ? e.getCoalescedEvents() : [];
         const samples = events.length > 0 ? events : [e];
         let added = false;
-        // Bound triangle intersections per event, always including the newest point.
-        const count = Math.min(samples.length, this.constrained ? 2 : 6);
+        // High keeps every coalesced sample. Other tiers always include the newest point.
+        const count = this.fullQuality ? samples.length : Math.min(samples.length, this.constrained ? 2 : 6);
         for (let i = 1; i <= count; i++) {
           const ev = samples[Math.ceil(i * samples.length / count) - 1]!;
           const selecting = this.liveStroke.stroke.tool === "highlighter" && this.marks.onHighlight;
@@ -2430,7 +2444,7 @@ export class FolioBookView {
     if (!moving && !this.lifted) this.sharpenVisibleSpread();
     // Adapt in coarse steps only after sustained pressure. Ignore wake-up
     // latency and hold the reading resolution whenever the camera settles.
-    if (moving && this.wasMoving) {
+    if (!this.fullQuality && moving && this.wasMoving) {
       this.slowFrames = dt > 0.032 ? this.slowFrames + 1 : 0;
       this.fastFrames = dt < 0.019 ? this.fastFrames + 1 : 0;
       if (this.slowFrames >= 4 || this.fastFrames >= 60) {
@@ -2441,7 +2455,7 @@ export class FolioBookView {
       this.slowFrames = this.fastFrames = 0;
     }
     this.wasMoving = moving;
-    const ratio = moving ? this.motionRatio * this.motionScale : this.readingRatio;
+    const ratio = !this.fullQuality && moving ? this.motionRatio * this.motionScale : this.readingRatio;
     if (this.renderer.getPixelRatio() !== ratio) {
       this.renderer.setDrawingBufferSize(this.app.width, this.app.height, ratio);
       this.invalidate(1);

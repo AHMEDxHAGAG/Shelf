@@ -111,6 +111,7 @@ function makePortfolio(overrides: Partial<Portfolio> = {}): Portfolio {
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem("shelf.graphics.u1", "low");
   window.history.replaceState(null, "", "/spaces/s1");
   mockMatchMedia(false);
   vi.clearAllMocks();

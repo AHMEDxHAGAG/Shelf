@@ -4,6 +4,7 @@
 <div id="reader" style="width:240px;height:160px"></div>
 <script type="module">
 import { FolioBookView } from "/src/features/pdfs/FolioBookView.ts";
+const fullQuality = location.search === "?high";
 const result = { turns: [], idleTicks: 0, idleDraws: 0 };
 const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
 const container = document.querySelector("#reader");
@@ -11,7 +12,7 @@ let view;
 try {
   view = new FolioBookView({
     container, bookId:"idle", bookTitle:"Test", pageCount:80, initialPage:3, lighting:"lamp", zoom:1,
-    maxCanvasDim:2048, maxCanvasPixels:4194304, onPageChange:page=>result.turns.push(page),
+    fullQuality, maxCanvasDim:fullQuality ? 4096 : 2048, maxCanvasPixels:fullQuality ? 16000000 : 4194304, onPageChange:page=>result.turns.push(page),
   });
   const {renderer, lighting} = view.app;
   // Advance the desk lamp through its initial fade before sampling a stable spread.
@@ -31,6 +32,14 @@ try {
   for(let i=0;i<12;i++) await frame();
   const {idleTicks, idleDraws} = result;
   result.sleeping = view.rafId === 0;
+  // Simulate pressure on the motion buffer without allocating a 4K viewport.
+  view.motionRatio = view.readingRatio * .5;
+  result.rest = result.minimum = renderer.getPixelRatio();
+  renderer.render = (...args) => {
+    result.minimum = Math.min(result.minimum, renderer.getPixelRatio());
+    result.idleDraws++;
+    return draw(...args);
+  };
   view.turnBy(1);
   for(let i=0;i<180 && !result.turns.length;i++) await frame();
   result.resumed = result.idleDraws > idleDraws;

@@ -273,7 +273,11 @@ export class ThirdPersonCameraRig {
       this.hasPivot = true;
     } else if (stepDt > 0) {
       const followAlpha = 1 - Math.exp(-FOLLOW_PIVOT_RATE * stepDt);
-      this.smoothedPivot.lerp(this.rawPivot, followAlpha);
+      // Lock the horizontal pivot to the avatar. Ease only height changes
+      // (stairs and seat transitions) and the collision arm.
+      this.smoothedPivot.x = this.rawPivot.x;
+      this.smoothedPivot.z = this.rawPivot.z;
+      this.smoothedPivot.y += (this.rawPivot.y - this.smoothedPivot.y) * followAlpha;
     }
 
     const flat = Math.cos(pitch);
