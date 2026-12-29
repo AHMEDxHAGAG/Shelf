@@ -345,7 +345,7 @@ export function SpaceSwitcher({
               <p className="mt-4 max-w-sm text-base leading-relaxed text-muted">
                 Give your first space a name to start collecting books and reading together.
               </p>
-              {catalog && <div className="mt-4"><JoinLink /></div>}
+              {catalog && <div className="mt-4"><JoinLink /><button type="button" className="mt-4 text-sm underline underline-offset-4" onClick={()=>onSelectSpace("midnight-shelf")}>Visit the public library</button></div>}
               {isCreateOpen ? (
                 <div id={formId} className="mt-7">
                   <CreateSpaceDialog

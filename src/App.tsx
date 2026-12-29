@@ -518,7 +518,7 @@ function AuthenticatedShelf({
   const space = activeSpaceId
     ? spaces?.find((item) => item.id === activeSpaceId) ?? (route.profile ? spaces?.[0] : undefined)
     : route.profile ? spaces?.[0] : undefined;
-  const showWelcome = !route.profile && spaces?.length === 0 && !error && !route.spaceId;
+  const showWelcome = !route.profile && spaces?.every(item=>item.id===PUBLIC_SPACE) === true && !error && !route.spaceId;
 
   useDocumentTitle(
     route.profile

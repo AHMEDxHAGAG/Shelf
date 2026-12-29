@@ -1607,8 +1607,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
         {sceneReady && !roomFailed && (
           <div className="library-bottom-left-row">
-            <RoomChat key={space.id} presence={presence} members={membersById} currentUserId={currentUserId}
-              hidden={Boolean(readingBookId) || player.reading} />
+            {space.id!=="midnight-shelf" && <RoomChat key={space.id} presence={presence} members={membersById} currentUserId={currentUserId}
+              hidden={Boolean(readingBookId) || player.reading} />}
             <div className={`library-plaque library-walk-controls ${!walking || activeSheet ? "library-desktop-only" : ""}`} aria-label="Room controls">
               {!walking && (
                 <button type="button" className="library-pill-btn" onClick={() => canvasRef.current?.walkAround(true)}>

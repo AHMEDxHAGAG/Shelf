@@ -53,7 +53,7 @@ func libraryCatalog(database *db.DB) http.HandlerFunc {
 			}
 			name, catalog = input.Name, input.Catalog
 			err = database.QueryRow(ctx, `UPDATE shelf.public_libraries SET catalog=$1,name=$2,version=version+1
- WHERE slug='midnight-shelf' AND $3 IN(owner_a,owner_b) AND version=$4 RETURNING version`, catalog, name, user, input.Version).Scan(&version)
+ WHERE slug='midnight-shelf' AND $3 IN(owner_a,owner_b) AND version=$4 RETURNING version`, string(catalog), name, user, input.Version).Scan(&version)
 			if errors.Is(err, pgx.ErrNoRows) {
 				err = httpx.Stale(version)
 			}
@@ -131,9 +131,9 @@ func libraryReading(database *db.DB) http.HandlerFunc {
 				return
 			}
 			if record.Version == 0 {
-				err = database.QueryRow(ctx, `INSERT INTO shelf.library_reading(user_id,resource,data) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING version`, user, key, record.Data).Scan(&record.Version)
+				err = database.QueryRow(ctx, `INSERT INTO shelf.library_reading(user_id,resource,data) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING version`, user, key, string(record.Data)).Scan(&record.Version)
 			} else {
-				err = database.QueryRow(ctx, `UPDATE shelf.library_reading SET version=version+1,data=$3 WHERE user_id=$1 AND resource=$2 AND version=$4 RETURNING version`, user, key, record.Data, record.Version).Scan(&record.Version)
+				err = database.QueryRow(ctx, `UPDATE shelf.library_reading SET version=version+1,data=$3 WHERE user_id=$1 AND resource=$2 AND version=$4 RETURNING version`, user, key, string(record.Data), record.Version).Scan(&record.Version)
 			}
 			if errors.Is(err, pgx.ErrNoRows) {
 				err = httpx.Stale(record.Version)
