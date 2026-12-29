@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { ArrowUpRight, BookOpen, Users } from "lucide-react";
 import { api, ApiError } from "@/api/client";
 import type { components } from "@/api/generated/schema";
+import { formatDocumentTitle, useDocumentTitle } from "@/router/documentTitle";
 import { useAuth } from "@/auth";
 import { Button, LoadingState } from "@/ui";
 import {
@@ -289,6 +290,7 @@ export function PublicPreview({
     [failed, fail] = useState(false),
     [guest, visit] = useState(false),
     [member, setMember] = useState(false);
+  useDocumentTitle(formatDocumentTitle(p?.name ?? (failed ? "Space unavailable" : "Public space")));
   const { books } = useOpenBooks(!!p?.open_books.length);
   useEffect(() => {
     const ac = new AbortController();

@@ -1,3 +1,4 @@
+import { PublicPreview } from "./features/spaces/Discover";
 import { Input } from "@/ui/Fields";
 import { StandaloneHeader } from "@/ui/StandaloneHeader";
 import {
@@ -153,7 +154,6 @@ function isRevisionNewer(candidate: string, baseline: string): boolean {
 }
 
 const CommunityPanel=lazy(()=>import("./features/spaces/CommunityPanel").then(m=>({default:m.CommunityPanel})));
-import { PublicPreview as Preview } from "./features/spaces/Discover";
 export default function App() {
   const {
     status,
@@ -214,7 +214,10 @@ export default function App() {
 
   const activeLastSpaceId = lastSpaceId?.generation === sessionGeneration ? lastSpaceId.id : undefined;
 
-  const topLevelTitle = route.notFound
+  const publicSlug = /^\/s\/([a-z0-9-]+)\/?$/.exec(location.pathname)?.[1];
+  const topLevelTitle = publicSlug
+    ? formatDocumentTitle("Public space")
+    : route.notFound
     ? formatDocumentTitle("Page Not Found")
     : route.portfolioHandle
       ? formatPortfolioTitle(
@@ -235,8 +238,7 @@ export default function App() {
       if(slug&&/^[a-z0-9-]+$/.test(slug)&&location.pathname==="/")location.replace("/s/"+slug);
     } catch { /* Storage unavailable */ }
   },[status]);
-  const publicSlug=/^\/s\/([a-z0-9-]+)\/?$/.exec(location.pathname)?.[1];
-  if(publicSlug)return <Suspense fallback={<LoadingState label="Opening space…"/>}><Preview slug={publicSlug} onJoined={joined}/></Suspense>;
+  if (publicSlug) return <PublicPreview key={publicSlug} slug={publicSlug} onJoined={joined} />;
   if (route.notFound) {
     return (
       <ShelfBrandNavigationProvider
