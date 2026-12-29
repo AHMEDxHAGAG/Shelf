@@ -1,13 +1,24 @@
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { pdfjsLib } from "../pdfs/pdfRuntime";
 
-// Publishers allow single byte ranges but do not expose Content-Range.
+function assertAllowedPdfSource(source: string) {
+  if (/^\/api\/v1\/public\/library\/stream\/[a-z0-9][a-z0-9-]{0,120}$/.test(source)) {
+    return;
+  }
+  const url = new URL(source);
+  if (url.protocol !== "https:" || url.username || url.password) {
+    throw new Error("Invalid PDF stream URL");
+  }
+}
+
+// Publishers allow single byte ranges but do not always expose Content-Range.
 // Use the verified edition size and reject redirects or full-body fallbacks.
 export async function openPdfDocument(
   source: string,
   size: number,
   signal: AbortSignal,
 ): Promise<{ doc: PDFDocumentProxy; destroy: () => void }> {
+  assertAllowedPdfSource(source);
   const network = new AbortController();
   const chunk = 256 * 1024;
   async function bytes(begin: number, end: number) {
@@ -18,24 +29,29 @@ export async function openPdfDocument(
       headers: { Range: "bytes=" + begin + "-" + (end - 1) },
       signal: AbortSignal.any([network.signal, AbortSignal.timeout(30000)]),
     });
-    if (
-      response.status !== 206 ||
-      Number(response.headers.get("content-length")) !== end - begin
-    ) {
+    if (response.status !== 206) {
+      await response.body?.cancel();
+      throw new Error("Unexpected range response");
+    }
+    const expected = end - begin;
+    const rawLen = response.headers.get("content-length");
+    if (rawLen !== null && Number(rawLen) !== expected) {
       await response.body?.cancel();
       throw new Error("Unexpected range response");
     }
     const data = new Uint8Array(await response.arrayBuffer());
-    if (data.length !== end - begin)
+    if (data.length !== expected) {
       throw new Error("Incomplete document range");
+    }
     return data;
   }
   const cancel = () => network.abort();
   signal.addEventListener("abort", cancel, { once: true });
   signal.throwIfAborted();
   const head = await bytes(0, Math.min(chunk, size));
-  if (new TextDecoder().decode(head.subarray(0, 5)) !== "%PDF-")
+  if (new TextDecoder().decode(head.subarray(0, 5)) !== "%PDF-") {
     throw new Error("Invalid PDF");
+  }
   const range = new pdfjsLib.PDFDataRangeTransport(size, head);
   range.abort = cancel;
   // PDF.js can leave a pending page promise when a custom range fails.

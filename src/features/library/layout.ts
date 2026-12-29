@@ -214,7 +214,8 @@ export function buildLibraryCatalogLayout(
     let offset=0;
     for(const group of groups.values()){
       for(let i=0;i<group.length;){
-        const row=templates[offset%slotsPerSection]!;
+        const rowStart=offset%slotsPerSection;
+        const row=templates[rowStart]!;
         const count=Math.min(group.length-i,Math.max(1,row.slotCountInRow-Math.ceil(0.30/pitch)),12);
         for(let j=0;j<count;j++)reserve(group[i++]!,offset+j);
         displays.add(group[i-1]!.id);

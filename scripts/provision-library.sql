@@ -16,7 +16,7 @@ WITH input AS (
         OR jsonb_typeof(e) <> 'object'
         OR coalesce(e->>'streamUrl','') !~ '^https://'
         OR e->>'format' NOT IN ('pdf','xhtml','epub')
-        OR jsonb_array_length(e->'chapters') < 1
+        OR jsonb_typeof(e->'chapters') <> 'array'
     )
 )
 INSERT INTO shelf.public_libraries AS target (slug,owner_a,owner_b,catalog)

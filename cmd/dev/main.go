@@ -28,7 +28,7 @@ func main() {
 		Handler:           http.HandlerFunc(handler.Handler),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       45 * time.Second,
-		WriteTimeout:      50 * time.Second,
+		WriteTimeout:      120 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 

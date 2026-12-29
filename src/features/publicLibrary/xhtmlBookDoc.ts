@@ -233,7 +233,9 @@ function paintFrontispiece(
   // Attribution footer.
   ctx.fillStyle = "#68594b";
   ctx.font = `500 12px ${FONT_SANS}`;
-  ctx.fillText(`${edition.publisher}`, cx, VIRTUAL_PAGE_HEIGHT - 122);
+  if (edition.publisher) {
+    ctx.fillText(edition.publisher, cx, VIRTUAL_PAGE_HEIGHT - 122);
+  }
   ctx.font = `400 11px ${FONT_SANS}`;
   const licenseLines = wrapParagraph(
     ctx,
@@ -323,10 +325,11 @@ export function createXhtmlBookDocument(
     numPages,
     async cleanup() {},
     async getOutline() {
-      return edition.chapters.map((c) => ({
-        title: c.title,
-        dest: [c.page - 1],
-      }));
+      return edition.chapters.flatMap((c) =>
+        typeof c.page === "number" && c.page >= 1
+          ? [{ title: c.title, dest: [c.page - 1] }]
+          : [],
+      );
     },
     async getPage(pageNumber: number): Promise<PDFPageProxy> {
       const idx = Math.max(0, Math.min(numPages - 1, pageNumber - 1));

@@ -4,6 +4,7 @@ import {
   accountRequest,
   bookId,
   catalog,
+  coverSrc,
   guest,
   publicSpace,
   type PublicEdition,
@@ -61,15 +62,36 @@ async function record<T>(
   return { data, save, version: String(version), next: String(version + 1) };
 }
 export function chapters(b: PublicEdition) {
-  return b.chapters.map((c, i) => ({
-    id: bookId(b) + "-" + i,
-    title: c.title,
-    position: i,
-    start_page: c.page,
-    end_page: b.chapters[i + 1]
-      ? Math.max(c.page, b.chapters[i + 1]!.page - 1)
-      : (b.pages ?? c.page),
-  }));
+  return b.chapters.map((c, i) => {
+    const start =
+      typeof c.page === "number" && Number.isInteger(c.page) && c.page >= 1
+        ? c.page
+        : null;
+    const nextPage =
+      start !== null
+        ? b.chapters
+            .slice(i + 1)
+            .find(
+              (entry) =>
+                typeof entry.page === "number" &&
+                Number.isInteger(entry.page) &&
+                entry.page >= 1,
+            )?.page
+        : undefined;
+    const end =
+      start !== null
+        ? nextPage != null
+          ? Math.max(start, nextPage - 1)
+          : (b.pages ?? start)
+        : null;
+    return {
+      id: bookId(b) + "-" + i,
+      title: c.title,
+      position: i,
+      ...(start !== null ? { start_page: start } : {}),
+      ...(end !== null ? { end_page: end } : {}),
+    };
+  });
 }
 function card(
   b: PublicEdition,
@@ -82,10 +104,10 @@ function card(
     title: b.title,
     author: b.author,
     tags: [b.subject],
-    cover: { id, public_url: b.coverUrl },
+    cover: { id, public_url: coverSrc(b) },
     version,
     readers: progress[id] ? [progress[id]] : [],
-    has_chapters: true,
+    has_chapters: b.chapters.length > 0,
   };
 }
 
@@ -181,7 +203,7 @@ export async function libraryRequest(
     label: b.publisher ?? b.format.toUpperCase(),
     isbn13: b.isbn ?? null,
     ol_edition_id: null,
-    pages: b.pages ?? b.chapters.length,
+    pages: b.pages ?? (b.chapters.length || 1),
     toc_source: "manual",
     total: b.chapters.length,
   };
@@ -306,7 +328,10 @@ export async function libraryRequest(
     if (body.mode === "page") page = body.page ?? undefined;
     const current = list.find((c) => !checked.has(c.id));
     const fraction =
-      current && page
+      current &&
+      page &&
+      current.start_page != null &&
+      current.end_page != null
         ? Math.max(
             0,
             Math.min(
@@ -316,15 +341,29 @@ export async function libraryRequest(
             ),
           )
         : 0;
+    const total = list.length;
+    const percent =
+      total > 0
+        ? Math.floor((100 * (checked.size + fraction)) / total)
+        : body.status === "finished" || body.mode === "finished"
+          ? 100
+          : page
+            ? Math.min(100, Math.floor((100 * page) / Math.max(1, edition.pages)))
+            : 0;
+    const status: S["ReadingStatus"] =
+      body.status ??
+      (body.mode === "finished" || (total > 0 && !current)
+        ? "finished"
+        : "reading");
     const updated: S["Mine"] = {
       user_id: uid,
       edition_id: id,
       version: String(Number(mine?.version ?? 0) + 1),
-      status: body.status ?? (!current ? "finished" : "reading"),
+      status,
       done: checked.size,
-      total: list.length,
+      total,
       checked_chapter_ids: [...checked],
-      percent: Math.floor((100 * (checked.size + fraction)) / list.length),
+      percent,
       current_page: page,
       current_chapter_id: current?.id,
       current_chapter_title: current?.title,

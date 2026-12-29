@@ -32,18 +32,45 @@ export function publicSpace(
   };
 }
 
-import { validateCatalog, type PublicEdition, type Catalog } from "./schema";
-export { validateCatalog, type PublicEdition, type Catalog } from "./schema";
-export function bookId(book: PublicEdition) {
-  // Immutable stream URL identifies the edition across edits and rearrangements.
-  let a = 2166136261,
-    b = 5381;
-  for (const c of book.streamUrl) {
-    a = Math.imul(a ^ c.charCodeAt(0), 16777619);
-    b = Math.imul(b, 33) ^ c.charCodeAt(0);
+import {
+  bookId,
+  validateCatalog,
+  type PublicEdition,
+  type Catalog,
+} from "./schema";
+export {
+  bookId,
+  validateCatalog,
+  type PublicEdition,
+  type Catalog,
+} from "./schema";
+
+/**
+ * Returns the browser-accessible stream URL for an edition:
+ * direct HTTPS publisher URL when CORS-enabled, or the strictly
+ * catalog-allowlisted same-origin proxy for non-CORS hosts.
+ */
+export function streamSrc(book: PublicEdition): string {
+  if (book.corsDirect === false) {
+    return `/api/v1/public/library/stream/${bookId(book)}`;
   }
-  return "open-" + (a >>> 0).toString(36) + "-" + (b >>> 0).toString(36);
+  return book.streamUrl;
 }
+
+/**
+ * Returns a CORS-safe cover image URL suitable for both UI cards and
+ * Three.js WebGL TextureLoader/canvas reads without tainting.
+ */
+export function coverSrc(book: PublicEdition): string {
+  if (book.coverUrl.startsWith("/")) {
+    return book.coverUrl;
+  }
+  if (book.coverCorsDirect === false) {
+    return `/api/v1/public/library/cover/${bookId(book)}`;
+  }
+  return book.coverUrl;
+}
+
 export async function accountRequest(
   path: string,
   signal: AbortSignal,
@@ -73,7 +100,7 @@ export function catalog(): Promise<Catalog> {
       res.ok && res.headers.get("content-type")?.includes("application/json")
         ? await res.json()
         : null;
-    if (!res.ok && res.status !== 404 && !import.meta.env.DEV)
+    if (!res.ok && res.status !== 404 && res.status !== 503 && !import.meta.env.DEV)
       throw Error("Library is temporarily unavailable");
     const result = data ?? {
       name: "Midnight Shelf",

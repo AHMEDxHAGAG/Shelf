@@ -24,8 +24,10 @@ type routeRule struct {
 // routeRules mirrors x-shelf-permission. Session verification, token validation,
 // and creator checks are performed by their owning handlers.
 var routeRules = map[string]routeRule{
-	"GET /api/v1/discover":                     {"public", NoMembership},
-	"GET /api/v1/discover/{slug}":              {"public", NoMembership},
+	"GET /api/v1/discover":                       {"public", NoMembership},
+	"GET /api/v1/discover/{slug}":                {"public", NoMembership},
+	"GET /api/v1/public/library/stream/{bookId}": {"public", NoMembership},
+	"GET /api/v1/public/library/cover/{bookId}":  {"public", NoMembership},
 	"POST /api/v1/spaces/{spaceId}/join":       {"U", NoMembership},
 	"PATCH /api/v1/spaces/{spaceId}/community": {"O", Manage},
 	"POST /api/v1/spaces/{spaceId}/moderate":   {"O", Manage},

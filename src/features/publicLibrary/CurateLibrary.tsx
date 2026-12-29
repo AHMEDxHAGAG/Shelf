@@ -24,24 +24,24 @@ export function CurateLibrary() {
   const { catalog } = record;
   function select(i: number, books = catalog) {
     setIndex(i);
-    setSource(
-      JSON.stringify(
-        books[i] ?? {
-          title: "",
-          author: "",
-          subject: "",
-          license: "",
-          sourceUrl: "",
-          streamUrl: "",
-          coverUrl: "",
-          format: "pdf",
-          pages: 1,
-          chapters: [{ title: "", page: 1 }],
-        },
-        null,
-        2,
-      ),
-    );
+      setSource(
+        JSON.stringify(
+          books[i] ?? {
+            title: "",
+            author: "",
+            subject: "",
+            license: "",
+            sourceUrl: "",
+            streamUrl: "",
+            coverUrl: "",
+            format: "pdf",
+            pages: 1,
+            chapters: [],
+          },
+          null,
+          2,
+        ),
+      );
     setError("");
   }
   function change(action: "remove" | "up" | "down" | "apply") {

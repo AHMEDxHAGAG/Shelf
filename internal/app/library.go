@@ -43,7 +43,7 @@ func libraryCatalog(database *db.DB) http.HandlerFunc {
 				Version int64
 				Catalog json.RawMessage
 			}
-			if err := httpx.DecodeJSONLimit(w, r, &input, 4<<20); err != nil {
+			if err := httpx.DecodeJSONLimit(w, r, &input, 8<<20); err != nil {
 				httpx.WriteError(w, r, err)
 				return
 			}
@@ -66,14 +66,14 @@ func libraryCatalog(database *db.DB) http.HandlerFunc {
 	}
 }
 
-var coverPath = regexp.MustCompile(`^/(sicp-cover|cover-[a-z0-9-]+)\.jpg$`)
+var coverPath = regexp.MustCompile(`^(?:/(?:sicp-cover|cover-[a-z0-9-]+)\.jpg|/api/v1/public/library/cover/[a-z0-9][a-z0-9-]{0,120})$`)
 
 func validLibrary(data []byte) bool {
 	var entries []struct {
 		Title, Author, License, Subject, SourceUrl, StreamUrl, CoverUrl, Format string
 		Chapters                                                                []struct {
 			Title string
-			Page  int
+			Page  *int
 		}
 	}
 	if json.Unmarshal(data, &entries) != nil || len(entries) == 0 {
@@ -81,7 +81,7 @@ func validLibrary(data []byte) bool {
 	}
 	seen := map[string]bool{}
 	for _, e := range entries {
-		if seen[e.StreamUrl] || e.Title == "" || e.Author == "" || e.Subject == "" || e.License == "" || len(e.Chapters) == 0 || (e.Format != "pdf" && e.Format != "xhtml" && e.Format != "epub") {
+		if seen[e.StreamUrl] || e.Title == "" || e.Author == "" || e.Subject == "" || e.License == "" || (e.Format != "pdf" && e.Format != "xhtml" && e.Format != "epub") {
 			return false
 		}
 		seen[e.StreamUrl] = true
@@ -95,7 +95,7 @@ func validLibrary(data []byte) bool {
 			}
 		}
 		for _, c := range e.Chapters {
-			if c.Page < 1 || c.Title == "" {
+			if c.Title == "" || (c.Page != nil && *c.Page < 1) {
 				return false
 			}
 		}
