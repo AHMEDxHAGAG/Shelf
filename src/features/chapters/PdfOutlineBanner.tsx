@@ -22,7 +22,7 @@ export function PdfOutlineBanner({
   const [inspecting, setInspecting] = useState(false);
   const [topLevel, setTopLevel] = useState<PdfOutlineEntry[]>([]);
   const [allEntries, setAllEntries] = useState<PdfOutlineEntry[]>([]);
-  const [applied, setApplied] = useState(false);
+  const [applied, setApplied] = useState(0);
   const [noOutline, setNoOutline] = useState(false);
 
   const onPageCountRef = useRef(onDetectedPageCount);
@@ -31,7 +31,7 @@ export function PdfOutlineBanner({
   useEffect(() => {
     setTopLevel([]);
     setAllEntries([]);
-    setApplied(false);
+    setApplied(0);
     setNoOutline(false);
     if (!file) {
       setInspecting(false);
@@ -55,6 +55,9 @@ export function PdfOutlineBanner({
         const top = selectTopLevelOutlineEntries(summary.outline);
         setAllEntries(summary.outline);
         setTopLevel(top.length > 0 ? top : summary.outline);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setNoOutline(true);
       })
       .finally(() => {
         if (!controller.signal.aborted) {
@@ -84,7 +87,7 @@ export function PdfOutlineBanner({
           <ListTree className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
           <span>
             {applied
-              ? `Loaded ${topLevel.length} chapters from local PDF outline.`
+              ? `Loaded ${applied} chapters from local PDF outline.`
               : `Found ${topLevel.length} ${topLevel.length === 1 ? "chapter" : "chapters"} in local PDF outline.`}
           </span>
         </span>
@@ -96,7 +99,7 @@ export function PdfOutlineBanner({
             disabled={disabled}
             onClick={() => {
               onApplyOutline(topLevel);
-              setApplied(true);
+              setApplied(topLevel.length);
             }}
             className="min-h-8 text-xs"
           >
@@ -110,7 +113,7 @@ export function PdfOutlineBanner({
               disabled={disabled}
               onClick={() => {
                 onApplyOutline(allEntries);
-                setApplied(true);
+                setApplied(allEntries.length);
               }}
               className="min-h-8 text-xs"
             >

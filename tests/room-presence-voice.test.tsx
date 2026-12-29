@@ -62,6 +62,67 @@ describe("tab/program switch resilience and speaker-default voice", () => {
     expect(del).not.toHaveBeenCalled();
   });
 
+  function cameraClient(getUserMedia: ReturnType<typeof vi.fn>) {
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+    vi.stubGlobal("RTCPeerConnection", class {});
+    vi.stubGlobal("AudioContext", class {
+      state = "running";
+      resume = async () => {};
+      close = async () => {};
+    });
+    const presence = {
+      roster: [], onlineCount: 1, status: "live", myState: "browsing", manualReading: false,
+      pdfReading: false, serverTime: null, startManualReading: vi.fn(), stopManualReading: vi.fn(),
+      setPdfReadingActive: vi.fn(), retry: vi.fn(), command: vi.fn(async () => true),
+    } satisfies RoomPresenceValue;
+    return renderHook(({ valid }) => useRoomAudio({ ...presence, voiceLeaseValid: valid },
+      "me", "camera-test"), { initialProps: { valid: true } });
+  }
+
+  it("keeps the camera opt-in, handles denial and restores the portrait when the device ends", async () => {
+    const track = { stop: vi.fn(), readyState: "live", onended: null as (() => void) | null };
+    const getUserMedia = vi.fn().mockRejectedValueOnce(new DOMException("Denied", "NotAllowedError"))
+      .mockResolvedValue({ getVideoTracks: () => [track] });
+    const { result, rerender } = cameraClient(getUserMedia);
+    expect(getUserMedia).not.toHaveBeenCalled();
+    await act(() => result.current.toggleCamera());
+    expect(result.current.camera).toBe(false);
+    expect(result.current.cameraError).toMatch(/access denied/i);
+    await act(() => result.current.toggleCamera());
+    expect(getUserMedia).toHaveBeenCalledWith({ audio: false, video: expect.any(Object) });
+    expect(result.current.cameraTracks.get("me")).toBe(track);
+    expect(result.current.mic).toBe(false);
+    expect(result.current.cameraError).toBe("");
+    act(() => track.onended?.());
+    expect(result.current.cameraTracks.size).toBe(0);
+    expect(track.stop).toHaveBeenCalledOnce();
+    await act(() => result.current.toggleCamera());
+    rerender({ valid: false });
+    expect(result.current.camera).toBe(false);
+    expect(track.stop).toHaveBeenCalledTimes(2);
+  });
+
+  it("discards a camera permission response after cancellation or leaving the room", async () => {
+    let allow!: () => void;
+    const stop = vi.fn();
+    const getUserMedia = vi.fn(() => new Promise(resolve => {
+      allow = () => resolve({ getVideoTracks: () => [{stop}], getTracks: () => [{stop}] });
+    }));
+    const { result, unmount } = cameraClient(getUserMedia);
+    let pending!: Promise<void>;
+    act(() => { pending = result.current.toggleCamera(); });
+    expect(result.current.cameraPending).toBe(true);
+    await act(() => result.current.toggleCamera());
+    await act(async () => { allow(); await pending; });
+    expect(stop).toHaveBeenCalledOnce();
+    expect(result.current.cameraTracks.size).toBe(0);
+    act(() => { pending = result.current.toggleCamera(); });
+    unmount();
+    allow();
+    await pending;
+    expect(stop).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps voice and mic active across visibility changes and brief presence blips, with speakers on by default", async () => {
     const track = { stop: vi.fn(), onended: null };
     const getUserMedia = vi.fn(async () => ({ getAudioTracks: () => [track] }));
@@ -218,7 +279,9 @@ describe("tab/program switch resilience and speaker-default voice", () => {
     const m2 = makeMember("u2", "Nadia");
     const membersById = { u1: m1, u2: m2 };
     const audio = {
+      rights: undefined,
       voiceId: undefined,
+      camera: false, cameraPending: false, cameraError: "", cameraTracks: new Map(), toggleCamera: vi.fn(),
       mic: false,
       connected: 0,
       pending: false,

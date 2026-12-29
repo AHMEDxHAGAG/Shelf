@@ -128,7 +128,20 @@ func providerDatabase(t *testing.T) *db.DB {
 	if _, err := database.Exec(t.Context(), string(up)); err != nil {
 		t.Fatal(err)
 	}
+	up, err = migrations.Migrations.ReadFile("migrations/0035_community.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(t.Context(), string(up)); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
+		downCommunity, err := migrations.Migrations.ReadFile("migrations/0035_community.down.sql")
+		if err != nil {
+			t.Error(err)
+		} else if _, err = database.Exec(context.Background(), string(downCommunity)); err != nil {
+			t.Error(err)
+		}
 		if downPres, err := migrations.Migrations.ReadFile("migrations/0018_live_library_presence.down.sql"); err == nil {
 			_, _ = database.Exec(context.Background(), string(downPres))
 		}

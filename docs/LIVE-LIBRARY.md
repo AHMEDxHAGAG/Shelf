@@ -61,14 +61,13 @@ Validated at runtime by `src/features/library/manifest.ts` (`schema_version: 1`,
 
 ## 3. Member capacity and seats
 
-Each space has **36 current members at most**, including its owner. Member slots and seat IDs span 0–35. Migration `0023_winter_garden` widens the slot constraint and updates the assignment function. Existing assignments remain stable. If a legacy space exceeds capacity, members without slots can still use People and Find.
-- **Concurrency-safe invite acceptance (`internal/invites/invites.go`)**:
-  - Runs inside `WithSpaceLock` (`SELECT ... FOR UPDATE` on `shelf.spaces`).
-  - Counts active members (`left_at IS NULL`); if `>= 36`, returns `409 Conflict` with error code `space_full`, without consuming invite uses, bumping revision, or writing activity events.
-  - Current active members retrying an invite remain idempotent (`200 OK`); former members (`left_at IS NOT NULL`) cannot bypass a full space.
-  - Migration `0019_room_slot_reassignment` fills vacant slots in legacy spaces, then reassigns seats on departure, removal, transfer with departure, or account deletion. Members waiting longest get priority, with user ID breaking ties. Existing seats stay fixed.
-- **Seat ordering (`src/features/library/readerManager.ts`)**:
-  - Explicit choices take priority. The renderer resolves simultaneous claims in member slot order and gives remaining readers a free seat. The membership slot still defines the default stand.
+A space can have **500 members**. Public joins and invitations share the same admission check under the space lock. Joining never reserves a chair. Leaving the room keeps your membership.
+
+The server assigns a live slot from 0 to 35 when a member starts sending presence updates. Concurrent tabs share the same slot. A transaction lock serializes allocation across servers. Released and expired leases free the slot. The legacy member slot is only a preference. A full room returns `409 space_full` and the client retries. Physical seats, including sofa cushions, are chosen separately.
+
+Public previews use a local room with no presence session. The public API returns space metadata, aggregate counts and open edition IDs. Private uploads and live room data still require membership. Switching to private removes discovery and closes public admission without evicting members.
+
+Open editions use an allowlist in `public/classics.json`. Run `node scripts/check-classics.mjs` to check sources and `node scripts/open-catalog.mjs` to regenerate the embedded metadata after changes. Maintain existing source identifiers for saved progress. Books stream from the linked hosts and retain edition-specific licensing information.
 
 ---
 
@@ -105,7 +104,11 @@ Implemented in `internal/presence/presence.go` and `src/features/library/useRoom
 
 ### Exploring and reading
 
-Use WASD, arrows or a floor click to walk. Approach either flight facing the steps and hold W or Up to climb. Release to stop or use S or Down to reverse. The stair button still routes automatically. A normalized stair height lets friends follow the climb. Shelf markers open the indicated bay. A chair marker routes to the chair and seats the player if it is still free. Movement cancels a pending chair selection. The nearby action defaults to E. Change it under More → Interact key.
+Use WASD, the arrow keys or a floor click to walk. On touchscreens, drag the joystick to move relative to the camera. Push farther to walk faster and release to stop. Approach either flight facing the steps and move forward to climb. Release to stop or move backward to reverse. The stair button still routes automatically. A normalized stair height lets friends follow the climb. Shelf markers open the indicated bay. A chair marker routes to the chair and seats the player if it is still free. Movement cancels a pending chair selection. The nearby action defaults to E. Change it under More → Interact key.
+
+Drag or swipe with two fingers on a trackpad to look around. Press V to switch between first and third person. The mouse wheel and pinch gestures zoom in third person. Browsers report both wheel and trackpad input as wheel events. Shelf treats continuous pixel deltas as swipes and typical wheel steps as zoom.
+
+If the renderer stops or the WebGL context fails to recover within eight seconds, choose **Retry library** or **Browse catalog**. Retrying a failed scene uses standard graphics for the current visit and leaves the saved graphics preference intact.
 
 In a focused bay, Left and Right select books. Up and Down move between rows, including empty ones. Enter or Space opens the selected volume. Add volume uses the focused bay and any selected row. Layout version 2 distributes books across rows in eye-level order. Editors can choose **Move** beside a book, then choose its bay, row and position within the current stack section. A full row accepts reordering only. Saving writes the section order in one transaction against the current shelf revision. Other members see the new order on their next shelf refresh.
 
@@ -128,7 +131,7 @@ The GLBs contain embedded images. Three.js uses fetch on blob URLs to decode tho
 
 ## 6. Migration order and rollback
 
-Apply migrations through `0029_pdf_positions` before deploying the new API. Roll back in reverse order. Reverting `0019` removes the reassignment triggers and functions and leaves assigned slots in place.
+Apply migrations through `0035_community` before deploying the new API. Roll back in reverse order. Reverting `0019` removes the reassignment triggers and functions and leaves assigned slots in place.
 
 The original migration files are listed below.
 - Up: `db/migrations/0018_live_library_presence.up.sql`
@@ -148,11 +151,15 @@ Rolling back `0018` preserves all existing spaces, members, books, reading progr
    - all 36 seats and 36 stands pass clearance checks.
 4. Run `npm test && npm run build && go test -race -p 1 ./...` and visually inspect screenshots across Empty, Small (2 books), Full (36 online), and Mobile (`390×844`) views.
 
-### Room audio and book formats
+### Avatar video and room audio
+
+The camera button next to the mic shares live video with room participants. The reader has the same control under **Room audio**. Both camera and microphone start off, and each works independently. Turning the camera off restores the existing portrait. Leaving voice, losing access or closing the page stops capture. Reading and switching tabs keep the camera on.
+
+WebRTC carries video on a separate track alongside voice and radio. The presence API carries only a camera flag and connection descriptions. Video goes directly to peers, so upload bandwidth grows with the audience. For a small face circle, Shelf requests 320 × 320 at 12 frames per second and center-crops the image on each viewer’s device. Self-hosted sites need HTTPS and a permissions policy that allows camera access for the app origin.
 
 Members join voice automatically with their mic muted. Choose Leave voice in People to opt out until selecting Join voice in the header. The choice is saved per member and space on this browser. Microphone capture starts only on unmute, and muting stops the local track. Opening a book or PDF keeps the voice session and microphone state. Switching tabs keeps a call active. Closing the page or losing access stops capture. New sessions always start muted. Individual mute, library mute, and radio volume are saved in the browser for each member and room. Library mute includes the radio. Voice uses direct WebRTC audio with STUN and no TURN relay, so some network configurations can prevent a connection. Peers may learn one another’s network addresses. The presence API delivers session descriptions only to the intended member for 25 seconds. It does not carry or store microphone audio.
 
-When the same member has multiple tabs or devices active, presence still reports `"reading"` if any session is reading, while selecting one stable voice endpoint (active shared radio host, then unmuted mic, then any voice-enabled session, tie-broken deterministically) so heartbeats and secondary reading tabs do not interrupt voice or shared radio. Recipient-scoped links are only served from that selected voice endpoint, voice-active tabs ignore link-stripped `BroadcastChannel` snapshots, and secondary voice tabs stand down cleanly without double playback. Failed negotiations and signaling batches back off with per-peer isolation, brief disconnections are given time to recover, and `NotAllowedError` autoplay blocks keep stations/broadcasts alive and re-arm gesture recovery until audio output is actually running.
+When the same member has multiple tabs or devices active, presence still reports `"reading"` if any session is reading, while selecting one stable voice endpoint (active shared radio host, then unmuted mic, then active camera, then any voice-enabled session, tie-broken deterministically) so heartbeats and secondary reading tabs do not interrupt voice or shared radio. Recipient-scoped links are only served from that selected voice endpoint, voice-active tabs ignore link-stripped `BroadcastChannel` snapshots, and secondary voice tabs stand down cleanly without double playback. Failed negotiations and signaling batches back off with per-peer isolation, brief disconnections are given time to recover, and `NotAllowedError` autoplay blocks keep stations/broadcasts alive and re-arm gesture recovery until audio output is actually running.
 
 The radio is on the globe table in the lounge. Nearby members can change the shared station. Each browser follows the server tuning time and plays the selected program from `public/library/radio`. A direct link plays privately. Choosing a file broadcasts a live loop to the entire space through a separate WebRTC track. The browser keeps the file locally and sends audio to each connected listener, so upload bandwidth grows with the audience. Listening requires a working peer connection and may require a tap to enable browser audio. Leaving voice chat stops microphone capture while the radio continues. Retuning, stopping the loop or leaving the room ends sharing.
 

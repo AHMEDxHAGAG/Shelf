@@ -1,3 +1,4 @@
+import { PublicPreview } from "./features/spaces/Discover";
 import { Input } from "@/ui/Fields";
 import { StandaloneHeader } from "@/ui/StandaloneHeader";
 import {
@@ -152,6 +153,7 @@ function isRevisionNewer(candidate: string, baseline: string): boolean {
   }
 }
 
+const CommunityPanel=lazy(()=>import("./features/spaces/CommunityPanel").then(m=>({default:m.CommunityPanel})));
 export default function App() {
   const {
     status,
@@ -212,7 +214,10 @@ export default function App() {
 
   const activeLastSpaceId = lastSpaceId?.generation === sessionGeneration ? lastSpaceId.id : undefined;
 
-  const topLevelTitle = route.notFound
+  const publicSlug = /^\/s\/([a-z0-9-]+)\/?$/.exec(location.pathname)?.[1];
+  const topLevelTitle = publicSlug
+    ? formatDocumentTitle("Public space")
+    : route.notFound
     ? formatDocumentTitle("Page Not Found")
     : route.portfolioHandle
       ? formatPortfolioTitle(
@@ -225,6 +230,15 @@ export default function App() {
         : APP_TITLE;
   useDocumentTitle(topLevelTitle);
 
+  useEffect(()=>{
+    if(status!=="authenticated")return;
+    try {
+      const slug=sessionStorage.getItem("shelf.pendingPublic");
+      sessionStorage.removeItem("shelf.pendingPublic");
+      if(slug&&/^[a-z0-9-]+$/.test(slug)&&location.pathname==="/")location.replace("/s/"+slug);
+    } catch { /* Storage unavailable */ }
+  },[status]);
+  if (publicSlug) return <PublicPreview key={publicSlug} slug={publicSlug} onJoined={joined} />;
   if (route.notFound) {
     return (
       <ShelfBrandNavigationProvider
@@ -783,8 +797,9 @@ function SpaceWorkspace({
       void directory.refresh();
     },
   });
-  const audio = useRoomAudio(presence, profile.id, space.id, !lostAccess && membership.room_slot != null);
-  const canJoinVoice = presence.status === "live" && membership.room_slot != null;
+  const hasSlot = space.community || (space.max_members ?? 36) > 36 ? presence.voiceLeaseValid && presence.roster.some(p=>p.user_id===profile.id && p.slot!=null) : membership.room_slot!=null;
+  const audio = useRoomAudio(presence, profile.id, space.id, !lostAccess && !!hasSlot, !!space.community,membership.permissions);
+  const canJoinVoice = presence.status === "live" && !!hasSlot;
   const [findOpenSignal, setFindOpenSignal] = useState(0);
   const [shelfTarget, setShelfTarget] = useState<import("@/features/library/layout").ShelfTarget>();
   const [placedBookId, setPlacedBookId] = useState<string>();
@@ -878,6 +893,7 @@ function SpaceWorkspace({
     const changed =
       current.is_owner !== prev.is_owner ||
       current.version !== prev.version ||
+      JSON.stringify(current.permissions) !== JSON.stringify(prev.permissions) ||
       current.profile.display_name !== prev.profile.display_name ||
       current.profile.avatar_url !== prev.profile.avatar_url ||
       current.profile.handle !== prev.profile.handle ||
@@ -1087,6 +1103,10 @@ function SpaceWorkspace({
 
   if (lostAccess) return <main className={workspaceLayout}><ErrorBanner message="This space is unavailable." /></main>;
 
+  if (presence.roomFull) return <main className="mx-auto grid max-w-lg gap-4 px-6 py-16 text-ink">
+    <h1 className="font-serif text-3xl">{space.name} is full right now</h1>
+    <p>All 36 seats are taken. You’re a member and we’ll keep checking for a free spot.</p>
+    <div className="flex gap-3"><Button onClick={presence.retry}>Check again</Button><a className="self-center text-accent" href={space.community?.public ? "/spaces?view=public" : "/spaces"}>Back to spaces</a></div></main>;
   const totalMembersCount = Math.max(memberList.length, space.member_count ?? memberList.length);
   const maxMembers = space.max_members ?? 36;
   const fullPageBookDetail = Boolean(selectedBookId && !inLibraryDesk);
@@ -1279,6 +1299,8 @@ function SpaceWorkspace({
       )}
       {!selectedBookId && panel === "members" && (
         <Dialog open onClose={() => closePanel()} returnFocusRef={heading} title="Space members" size="lg">
+          <Suspense fallback={null}><CommunityPanel space={space} members={memberList} revision={snapshot?.revision??space.revision}
+            save={onSpaceSaved} refresh={()=>{invalidate();void directory.refresh();onRefreshSpaces()}}/></Suspense>
           {directory.error && <ErrorBanner message={directory.error} onRetry={() => void directory.refresh()} />}
           <Suspense fallback={<LoadingState compact label="Loading members..." />}>
             <LazyMembersPanel spaceId={space.id} members={memberList} maxMembers={maxMembers} currentUserId={profile.id}

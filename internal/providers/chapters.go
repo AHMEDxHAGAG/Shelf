@@ -144,8 +144,13 @@ func chapterSuggestCacheKey(q ChapterQuery) string {
 		strings.ToLower(strings.TrimSpace(q.Title)),
 		strings.ToLower(strings.TrimSpace(q.Author)),
 	}
+	// The resolver also consults Library of Congress identifiers. Preserve
+	// lookup order and do not share a cached miss across different editions.
+	for _, lccn := range appendUniqueLCCNs(nil, make(map[string]bool), q.LCCNs...) {
+		parts = append(parts, "lccn:"+lccn)
+	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
-	return "v3:toc:suggest:" + hex.EncodeToString(sum[:16])
+	return "v4:toc:suggest:" + hex.EncodeToString(sum[:16])
 }
 
 func appendUniqueLCCNs(dst []string, seen map[string]bool, raw ...string) []string {

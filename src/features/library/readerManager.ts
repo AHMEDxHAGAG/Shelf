@@ -9,6 +9,7 @@ import { floorY } from "./navigation";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { components } from "@/api/generated/schema";
+import { AvatarVideo } from "./avatarVideo";
 import { MemberFaceTextureCache } from "./avatarTexture";
 import { ReaderPoseCache } from "./readerLod";
 import { isWorldVisible } from "./picking";
@@ -94,6 +95,8 @@ interface ActiveReader {
   faceMaterial: THREE.MeshStandardMaterial | null;
   faceRelease: (() => void) | null;
   faceKey: string | null;
+  portrait?: THREE.Texture;
+  video?: AvatarVideo;
   contactShadow: THREE.Mesh;
   // Acting timing: hold -> occasional accent -> hold (per ACTING.md / LOOK_MOTION.md)
   accentActive: boolean;
@@ -200,6 +203,7 @@ export class LibraryReaderManager {
 
   private readonly manifest: RoomManifest;
   private readonly roomRoot: THREE.Object3D;
+  private cameraTracks: ReadonlyMap<string, MediaStreamTrack> = new Map();
   private readonly faceCache = new MemberFaceTextureCache();
   private readonly poseCache = new ReaderPoseCache();
   private readonly shadowGeo: THREE.PlaneGeometry;
@@ -547,9 +551,26 @@ export class LibraryReaderManager {
     };
 
     this.applyMemberFace(active);
+    this.syncCamera(active);
     this.placeReaderImmediate(active, entry.state, slot);
     this.group.add(root);
     return active;
+  }
+
+  setCameraTracks(tracks: ReadonlyMap<string, MediaStreamTrack>) {
+    this.cameraTracks = tracks;
+    for (const reader of this.readers.values()) this.syncCamera(reader);
+  }
+
+  private syncCamera(reader: ActiveReader) {
+    const material = reader.faceMaterial;
+    const track = this.cameraTracks.get(reader.userId);
+    if (!material || !reader.portrait || reader.video?.track === track) return;
+    material.map = material.emissiveMap = reader.portrait;
+    material.needsUpdate = true;
+    reader.video?.dispose();
+    reader.video = track ? new AvatarVideo(track) : undefined;
+    this.onNeedsRender();
   }
 
   private applyMemberFace(reader: ActiveReader) {
@@ -570,6 +591,8 @@ export class LibraryReaderManager {
     });
     reader.faceRelease = handle.release;
     reader.faceKey = desiredKey;
+    reader.portrait = handle.texture;
+    if (reader.video && reader.faceMaterial.map instanceof THREE.VideoTexture) return;
     reader.faceMaterial.map = handle.texture;
     reader.faceMaterial.emissiveMap = handle.texture;
     reader.faceMaterial.needsUpdate = true;
@@ -922,6 +945,9 @@ export class LibraryReaderManager {
     let dirty = false;
 
     for (const reader of this.readers.values()) {
+      if (reader.video && reader.faceMaterial && reader.portrait &&
+          reader.video.update(reader.faceMaterial, reader.portrait)) dirty = true;
+
       // 1. State transition fade-out -> move -> fade-in
       if (reader.transition) {
         dirty = true;
@@ -1112,6 +1138,7 @@ export class LibraryReaderManager {
     this.emoteAnimator.removeReader(reader.userId, reader);
     this.group.remove(reader.root);
     reader.mixer?.stopAllAction();
+    reader.video?.dispose();
     reader.faceRelease?.();
     reader.carriedBook?.dispose();
     for (const mat of reader.fadeMaterials) {

@@ -39,7 +39,7 @@ func TestSpaceCapacityLimitSlotsAndConcurrentRace(t *testing.T) {
 
 	space, path := p.createSpace("owner")
 	if space.MemberCount != 1 || space.MaxMembers != spaces.MaxSpaceMembers {
-		t.Fatalf("new space capacity = %d/%d, want 1/36", space.MemberCount, space.MaxMembers)
+		t.Fatalf("new space capacity = %d/%d, want 1/500", space.MemberCount, space.MaxMembers)
 	}
 	if space.Membership.RoomSlot == nil || *space.Membership.RoomSlot != 0 {
 		t.Fatalf("owner room_slot = %v, want 0", space.Membership.RoomSlot)
@@ -58,11 +58,16 @@ func TestSpaceCapacityLimitSlotsAndConcurrentRace(t *testing.T) {
 			t.Fatal(err)
 		}
 		if joined.MemberCount != i+1 || joined.MaxMembers != spaces.MaxSpaceMembers {
-			t.Fatalf("after %s join: member_count=%d/%d, want %d/36", u, joined.MemberCount, joined.MaxMembers, i+1)
+			t.Fatalf("after %s join: member_count=%d/%d, want %d/500", u, joined.MemberCount, joined.MaxMembers, i+1)
 		}
 	}
 
-	// Race two independent valid invites for the 36th and final spot!
+	// Fill the rest without reserving any live places, then race for membership 500.
+	if _, err := p.database.Exec(t.Context(), `WITH readers AS (
+ INSERT INTO shelf.profiles(id,display_name) SELECT 'reader-'||i,'Reader' FROM generate_series(36,499) i RETURNING id)
+ INSERT INTO shelf.members(space_id,user_id) SELECT $1,id FROM readers`, space.ID); err != nil {
+		t.Fatal(err)
+	}
 	invA := p.issue(path, "owner", `{"max_uses":1,"hours":72}`)
 	invB := p.issue(path, "owner", `{"max_uses":1,"hours":72}`)
 
@@ -138,30 +143,27 @@ func TestSpaceCapacityLimitSlotsAndConcurrentRace(t *testing.T) {
 		t.Fatalf("member_joined events = %d, want %d", joinEventsAfter, joinEventsBefore+1)
 	}
 
-	// Verify all 36 active members have unique slots 0..35.
-	recMembers := p.expect("GET", path+"/members", "owner", 200, "")
+	// Membership does not assign a live seat.
 	var members []policy.Member
-	if err := json.Unmarshal(recMembers.Body.Bytes(), &members); err != nil {
-		t.Fatal(err)
+	for cursor := ""; ; {
+		rec := p.expect("GET", path+"/members?limit=200"+cursor, "owner", 200, "")
+		var batch []policy.Member
+		if err := json.Unmarshal(rec.Body.Bytes(), &batch); err != nil {
+			t.Fatal(err)
+		}
+		members = append(members, batch...)
+		next := rec.Header().Get("X-Next-Cursor")
+		if next == "" {
+			break
+		}
+		cursor = "&cursor=" + next
 	}
 	if len(members) != spaces.MaxSpaceMembers {
-		t.Fatalf("members len = %d, want 36", len(members))
+		t.Fatalf("members len = %d, want 500", len(members))
 	}
-	seenSlots := make(map[int]bool)
-	var u05Slot int
-	for _, m := range members {
-		if m.RoomSlot == nil || *m.RoomSlot < 0 || *m.RoomSlot >= spaces.MaxSpaceMembers {
-			t.Fatalf("invalid room_slot for %s: %v", m.Profile.ID, m.RoomSlot)
-		}
-		if seenSlots[*m.RoomSlot] {
-			t.Fatalf("duplicate room_slot %d", *m.RoomSlot)
-		}
-		seenSlots[*m.RoomSlot] = true
-		if m.Profile.ID == "u05" {
-			u05Slot = *m.RoomSlot
-		}
+	if rec := p.expect("PUT", path+"/presence/session_test_0012", "reader-499", 200, `{"state":"browsing","seq":1}`); !strings.Contains(rec.Body.String(), `"slot":0`) {
+		t.Fatal(rec.Body)
 	}
-
 	// Valid current member retrying invite while full succeeds idempotently without consuming a use.
 	var multiUsesBefore int
 	if err := p.database.QueryRow(t.Context(), "SELECT uses FROM shelf.invites WHERE id=$1", multi.ID).Scan(&multiUsesBefore); err != nil {
@@ -178,16 +180,16 @@ func TestSpaceCapacityLimitSlotsAndConcurrentRace(t *testing.T) {
 		t.Fatalf("idempotent accept consumed invite use: %d -> %d", multiUsesBefore, multiUsesAfter)
 	}
 
-	// 37th member fails with 409 space_full and does not consume invite use.
+	// 501st member fails with 409 space_full and does not consume invite use.
 	rec37 := reqFromIP(p, "POST", "/api/v1/invites/accept", "u37", "198.51.100.21", `{"token":"`+multi.token()+`"}`)
 	if rec37.Code != 409 || !strings.Contains(rec37.Body.String(), `"code":"space_full"`) {
-		t.Fatalf("expected 409 space_full for 37th member, got %d: %s", rec37.Code, rec37.Body.String())
+		t.Fatalf("expected 409 space_full for 501st member, got %d: %s", rec37.Code, rec37.Body.String())
 	}
 
-	// u05 leaves -> frees exactly one spot (u05Slot).
+	// u05 leaves -> frees exactly one spot.
 	p.expect("POST", path+"/leave", "u05", 204, "")
 
-	// Loser can now join and takes u05's freed slot!
+	// Loser can now join in the freed membership.
 	recJoinFreed := reqFromIP(p, "POST", "/api/v1/invites/accept", loserUser, "198.51.100.22", `{"token":"`+multi.token()+`"}`)
 	if recJoinFreed.Code != 200 {
 		t.Fatalf("refill accept returned %d: %s", recJoinFreed.Code, recJoinFreed.Body)
@@ -197,12 +199,8 @@ func TestSpaceCapacityLimitSlotsAndConcurrentRace(t *testing.T) {
 		t.Fatal(err)
 	}
 	if joinedFreed.MemberCount != spaces.MaxSpaceMembers {
-		t.Fatalf("member_count after refill = %d, want 36", joinedFreed.MemberCount)
+		t.Fatalf("member_count after refill = %d, want 500", joinedFreed.MemberCount)
 	}
-	if joinedFreed.Membership.RoomSlot == nil || *joinedFreed.Membership.RoomSlot != u05Slot {
-		t.Fatalf("refilled member room_slot = %v, want freed slot %d", joinedFreed.Membership.RoomSlot, u05Slot)
-	}
-
 	// Former member u05 cannot bypass capacity when full!
 	recRejoin := reqFromIP(p, "POST", "/api/v1/invites/accept", "u05", "198.51.100.25", `{"token":"`+multi.token()+`"}`)
 	if recRejoin.Code != 409 || !strings.Contains(recRejoin.Body.String(), `"code":"space_full"`) {
@@ -361,7 +359,7 @@ func TestMultiTabVoicePresenceAndRadioContinuity(t *testing.T) {
 		`{"state":"reading","seq":1,"pose":{"x":5.94,"z":2.89,"yaw":1.5,"zone":"desks","seat":0}}`)
 	// Owner Tab 2 joins voice with mic on and sends a private offer to friend.
 	p.expect("PUT", path+"/presence/owner_tab_zzzz002", "owner", 200,
-		`{"state":"browsing","seq":1,"pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002","mic":true},"links":{"friend":{"from":"owner_voice_0002","to":"friend_voice_0001","type":"offer","id":"multi_offer_0001","sdp":"v=0\r\nmulti-tab-offer"}}}`)
+		`{"state":"browsing","seq":1,"pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002","mic":true,"camera":true},"links":{"friend":{"from":"owner_voice_0002","to":"friend_voice_0001","type":"offer","id":"multi_offer_0001","sdp":"v=0\r\nmulti-tab-offer"}}}`)
 
 	checkOwner := func(viewer string) presence.Entry {
 		t.Helper()
@@ -387,7 +385,7 @@ func TestMultiTabVoicePresenceAndRadioContinuity(t *testing.T) {
 	if forFriend.State != "reading" || forFriend.Pose == nil || forFriend.Pose.Seat == nil || *forFriend.Pose.Seat != 0 {
 		t.Fatalf("expected reading state with seat 0, got %+v", forFriend)
 	}
-	if forFriend.Pose.Voice != "owner_voice_0002" || !forFriend.Pose.Mic || forFriend.Link == nil || !strings.Contains(forFriend.Link.SDP, "multi-tab-offer") {
+	if forFriend.Pose.Voice != "owner_voice_0002" || !forFriend.Pose.Mic || !forFriend.Pose.Camera || forFriend.Link == nil || !strings.Contains(forFriend.Link.SDP, "multi-tab-offer") {
 		t.Fatalf("expected Tab 2 voice/mic/link preserved across Tab 1 reading, got %+v", forFriend)
 	}
 	forObserver := checkOwner("observer")
@@ -405,9 +403,16 @@ func TestMultiTabVoicePresenceAndRadioContinuity(t *testing.T) {
 		t.Fatalf("muted tab hijacked active mic endpoint: %+v", got)
 	}
 
+	// Camera alone keeps this tab selected while its microphone is muted.
+	p.expect("PUT", path+"/presence/owner_tab_zzzz002", "owner", 200,
+		`{"state":"browsing","seq":2,"pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002","camera":true}}`)
+	if got := checkOwner("friend"); got.Pose == nil || got.Pose.Voice != "owner_voice_0002" || !got.Pose.Camera || got.Pose.Mic {
+		t.Fatalf("wrong camera endpoint or microphone state: %+v", got)
+	}
+
 	// Hosting local radio on Tab 2 survives muting Tab 2 and unmuting Tab 3.
 	p.expect("PUT", path+"/presence/owner_tab_zzzz002", "owner", 200,
-		`{"state":"browsing","seq":2,"station":"local","pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002"}}`)
+		`{"state":"browsing","seq":3,"station":"local","pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002"}}`)
 	p.expect("PUT", path+"/presence/owner_tab_0000003", "owner", 200,
 		`{"state":"browsing","seq":2,"pose":{"x":4,"z":4,"yaw":0,"zone":"desks","voice":"owner_voice_0003","mic":true}}`)
 	rec := p.expect("GET", path+"/presence", "friend", 200, "")
@@ -415,14 +420,17 @@ func TestMultiTabVoicePresenceAndRadioContinuity(t *testing.T) {
 		t.Fatalf("secondary tab killed active radio host: %s", rec.Body.String())
 	}
 
+	if got := checkOwner("friend"); got.Pose == nil || got.Pose.Camera {
+		t.Fatalf("stale camera flag after stopping capture: %+v", got)
+	}
 	// Once radio stops and neither tab has mic on, heartbeats must not flap the chosen voice endpoint.
 	p.expect("PUT", path+"/presence/owner_tab_zzzz002", "owner", 200,
-		`{"state":"browsing","seq":3,"station":"off","pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002"}}`)
+		`{"state":"browsing","seq":4,"station":"off","pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002"}}`)
 	p.expect("PUT", path+"/presence/owner_tab_0000003", "owner", 200,
 		`{"state":"browsing","seq":3,"pose":{"x":4,"z":4,"yaw":0,"zone":"desks","voice":"owner_voice_0003"}}`)
 	first := checkOwner("friend").Pose.Voice
 	p.expect("PUT", path+"/presence/owner_tab_zzzz002", "owner", 200,
-		`{"state":"browsing","seq":4,"pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002"}}`)
+		`{"state":"browsing","seq":5,"pose":{"x":8,"z":7.1,"yaw":0,"zone":"lounge","voice":"owner_voice_0002"}}`)
 	second := checkOwner("friend").Pose.Voice
 	if first != second {
 		t.Fatalf("idle multi-tab voice flapped from %q to %q", first, second)

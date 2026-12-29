@@ -40,7 +40,7 @@ function StatefulChapterEditor({
   initialRows: ChapterEditorRow[];
   initialSource?: TocSource;
   olEntries?: { title: string; level: number; label?: string }[];
-  onFetchChapters?: () => Promise<{
+  onFetchChapters?: (signal: AbortSignal) => Promise<{
     chapters: readonly { title: string }[];
     source: "ol" | "catalog" | null;
   }>;
@@ -146,6 +146,16 @@ describe("ChapterEditor UX enhancements", () => {
     cleanup();
     vi.restoreAllMocks();
     clearAccessToken();
+  });
+
+  it("aborts an in-flight catalog search when the reader edits a chapter", () => {
+    const fetch = vi.fn((_signal: AbortSignal) => new Promise<never>(() => {}));
+    render(<StatefulChapterEditor initialRows={[createChapterRow("Draft")]} onFetchChapters={fetch} />);
+    fireEvent.click(screen.getByRole("button", { name: /fetch chapters/i }));
+    const signal = fetch.mock.calls[0]![0];
+    expect(signal.aborted).toBe(false);
+    fireEvent.change(screen.getByDisplayValue("Draft"), { target: { value: "My edit" } });
+    expect(signal.aborted).toBe(true);
   });
 
   it("reorders chapters via drag-and-drop and preserves IDs/page ranges with aria-live announcement", () => {

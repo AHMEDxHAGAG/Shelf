@@ -56,7 +56,8 @@ export interface ChapterEditorProps {
   tocSource: TocSource;
   onChange: (rows: ChapterEditorRow[], tocSource: TocSource) => void;
   olEntries?: readonly OpenLibraryTocEntry[];
-  onFetchChapters?: () => Promise<ChapterFetchResult>;
+  onFetchChapters?: (signal: AbortSignal) => Promise<ChapterFetchResult>;
+  lookupKey?: string;
   canFetchChapters?: boolean;
   maxPage?: number | null;
   disabled?: boolean;
@@ -336,6 +337,7 @@ export function ChapterEditor({
   onChange,
   olEntries,
   onFetchChapters,
+  lookupKey,
   canFetchChapters = true,
   maxPage = null,
   disabled = false,
@@ -349,6 +351,17 @@ export function ChapterEditor({
   const [isFetchingChapters, setIsFetchingChapters] = useState(false);
   const [fetchStatus, setFetchStatus] = useState<{ message: string; isWarning: boolean } | null>(null);
   const [pendingReplace, setPendingReplace] = useState<PendingReplaceState | null>(null);
+  // A slow provider must never replace edits made while it was searching,
+  // or apply the previous book's table of contents to a different draft.
+  const lookup = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setIsFetchingChapters(false);
+    setPendingReplace(null);
+    return () => {
+      lookup.current?.abort();
+      lookup.current = null;
+    };
+  }, [lookupKey, rows, maxPage, importMode, disabled]);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
   const [undoSnapshot, setUndoSnapshot] = useState<UndoSnapshot | null>(null);
   const [showInsertAt, setShowInsertAt] = useState(false);
@@ -822,11 +835,14 @@ export function ChapterEditor({
 
   async function handleFetchChapters() {
     if (!onFetchChapters || isFetchingChapters || disabled) return;
+    const controller = new AbortController();
+    lookup.current = controller;
     setIsFetchingChapters(true);
     setFetchStatus(null);
     setPendingReplace(null);
     try {
-      const result = await onFetchChapters();
+      const result = await onFetchChapters(controller.signal);
+      if (controller.signal.aborted) return;
       if (result.chapters.length > 0) {
         const isCatalog = result.source === "catalog";
         const nextSource: TocSource = mapSuggestionToTocSource(result.source);
@@ -852,12 +868,16 @@ export function ChapterEditor({
         });
       }
     } catch {
+      if (controller.signal.aborted) return;
       setFetchStatus({
         message: "Could not fetch chapters right now. Paste a table of contents or add them manually.",
         isWarning: true,
       });
     } finally {
-      setIsFetchingChapters(false);
+      if (lookup.current === controller) {
+        lookup.current = null;
+        setIsFetchingChapters(false);
+      }
     }
   }
 
@@ -1624,10 +1644,12 @@ export function EditChaptersDialog({
           rows={rows}
           tocSource={tocSource}
           olEntries={olEntries}
+          lookupKey={JSON.stringify([spaceId, edition.id, edition.version, bookTitle, bookAuthor, olWorkId])}
           onFetchChapters={
             bookTitle?.trim()
-              ? async () => {
+              ? async (signal) => {
                   const { data } = await api.GET("/spaces/{spaceId}/chapters/suggest", {
+                    signal,
                     params: {
                       path: { spaceId },
                       query: {

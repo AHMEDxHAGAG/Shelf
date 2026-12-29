@@ -4,18 +4,21 @@ import type { components } from "@/api/generated/schema";
 import type { CameraPerspective } from "./cameraRig";
 import type { BookPlacement, LibraryCatalogLayout } from "./layout";
 import type { InteractiveVolume, RoomManifest } from "./manifest";
-import { LibrarySceneController, type SceneHoverHint, type SceneMetrics } from "./sceneController";
+import { LibrarySceneController, type SceneHoverHint, type SceneMetrics, type WalkSpawnPose } from "./sceneController";
 import type { Player, RoomAction } from "./roomControls";
 import type { RoomPose } from "./navigation";
 import type { PresenceEntry } from "./useRoomPresence";
 import type { EmoteEvent } from "./emotes";
+import type { ShelfEdgeLabelSpec } from "@/features/publicLibrary/publicCatalog";
 
 type Member = components["schemas"]["Member"];
 
 export interface LiveLibraryCanvasHandle {
   walkAround: (faceAisle?: boolean) => void;
+  enterWalkView: (spawn: WalkSpawnPose) => void;
   interact: () => boolean;
   stopMoving: () => void;
+  setStick: (x: number, z: number) => void;
   goRadio: () => void;
   goWhiteboard: () => void;
   updateWhiteboardCanvas: (canvas: HTMLCanvasElement | null, backgroundColor?: string) => void;
@@ -35,6 +38,9 @@ export interface LiveLibraryCanvasHandle {
 }
 
 export interface LiveLibraryCanvasProps {
+  guestMode?: boolean;
+  shelfLabels?: readonly ShelfEdgeLabelSpec[];
+  initialWalkSpawn?: WalkSpawnPose;
   spaceId: string;
   manifest: RoomManifest;
   layout: LibraryCatalogLayout;
@@ -43,6 +49,7 @@ export interface LiveLibraryCanvasProps {
   scopeKey: string;
   roster: PresenceEntry[];
   player: Player;
+  cameraTracks: ReadonlyMap<string, MediaStreamTrack>;
   noBonks?: boolean;
   onEmotePlayed?: (actorId: string, emote: EmoteEvent) => void;
   carriedBookId?: string;
@@ -77,15 +84,6 @@ export interface LiveLibraryCanvasProps {
   onContextLost: (permanent: boolean) => void;
 }
 
-function supportsWebGL(): boolean {
-  try {
-    const canvas = document.createElement("canvas");
-    return Boolean(canvas.getContext("webgl2") || canvas.getContext("webgl"));
-  } catch {
-    return false;
-  }
-}
-
 export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibraryCanvasProps>(
   function LiveLibraryCanvas(props, ref) {
     const containerRef = useRef<HTMLDivElement>(null);
@@ -98,6 +96,7 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
       ref,
       () => ({
         walkAround: (faceAisle) => controllerRef.current?.walkAround(faceAisle),
+        enterWalkView: (spawn) => controllerRef.current?.enterWalkView(spawn),
         goRadio: () => controllerRef.current?.goRadio(),
         goWhiteboard: () => controllerRef.current?.goWhiteboard(),
         updateWhiteboardCanvas: (canvas, bg) => controllerRef.current?.updateWhiteboardCanvas(canvas, bg),
@@ -105,6 +104,7 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
         goToStairs: () => controllerRef.current?.goToStairs(),
         interact: () => controllerRef.current?.interact() ?? false,
         stopMoving: () => controllerRef.current?.stopMoving(),
+        setStick: (x, z) => controllerRef.current?.setStick(x, z),
         focusBay: (bayId, rowId, immediate) => controllerRef.current?.focusBay(bayId, rowId, immediate),
         focusBook: (placement) => controllerRef.current?.focusBook(placement),
         focusReader: (userId) => controllerRef.current?.focusReader(userId) ?? false,
@@ -123,14 +123,13 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
     useEffect(() => {
       const container = containerRef.current;
       if (!container) return;
-      if (!supportsWebGL()) {
-        callbacksRef.current.onError("WebGL graphics are unavailable on this device.");
-        return;
-      }
-
+      // Let the renderer request WebGL2 once. A separate capability probe
+      // consumes another context on devices with a small GPU budget.
       let controller: LibrarySceneController;
       try {
         controller = new LibrarySceneController(container, props.manifest, {
+          guestMode: props.guestMode,
+          initialWalkSpawn: props.initialWalkSpawn,
           onRadio: () => callbacksRef.current.onRadio?.(),
           onWhiteboard: () => callbacksRef.current.onWhiteboard?.(),
           onPose: pose => callbacksRef.current.onPose?.(pose),
@@ -154,9 +153,8 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
           highGraphics: callbacksRef.current.highGraphics,
         });
       } catch (err) {
-        callbacksRef.current.onError(
-          err instanceof Error ? err.message : "Could not initialize WebGL library view.",
-        );
+        console.error("Could not initialize the 3D library", err);
+        callbacksRef.current.onError("Could not start the 3D room. Check that WebGL 2 is available.");
         return;
       }
 
@@ -170,8 +168,16 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
     }, [props.manifest]);
 
     useEffect(() => {
+      controllerRef.current?.setCameraTracks?.(props.cameraTracks);
+    }, [props.cameraTracks, props.manifest]);
+
+    useEffect(() => {
       controllerRef.current?.setWhiteboardSpace?.(props.spaceId);
     }, [props.manifest, props.spaceId]);
+
+    useEffect(() => {
+      controllerRef.current?.setShelfLabels?.(props.shelfLabels??[]);
+    }, [props.manifest, props.shelfLabels]);
 
     useEffect(() => {
       controllerRef.current?.updateCatalog(props.layout, props.section, props.matchingBookIds);

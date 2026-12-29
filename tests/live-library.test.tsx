@@ -27,6 +27,7 @@ const focusBookSpy = vi.fn();
 vi.mock("@/features/library/sceneController", () => ({
   LibrarySceneController: class {
     constructor(_host: HTMLElement, _manifest: RoomManifest, private callbacks: { onReady: () => void; onWalk?: () => void; onPose?: (pose: { x: number; z: number; yaw: number; zone: "stacks" | "desks" | "lounge"; seat?: number }) => void }) {
+      if (!document.createElement("canvas").getContext("webgl2")) throw new Error("WebGL unavailable");
       latestSceneCallbacks = callbacks;
       callbacks.onReady();
     }
@@ -779,6 +780,21 @@ describe("useRoomPresence", () => {
     expect(put).toHaveBeenCalledOnce();
     expect(result.current.status).toBe("unavailable");
     expect(denied).toHaveBeenCalledTimes(status === 401 ? 0 : 1);
+  });
+
+  it.each(["space_full", "room_permission_denied"] as const)("recovers from %s without losing membership", async code => {
+    vi.useFakeTimers();
+    const status = code === "space_full" ? 409 : 403;
+    const error = new ApiError(new Response(null, { status }), { code, message: code, request_id: "test" });
+    vi.spyOn(api, "GET").mockResolvedValue(response);
+    vi.spyOn(api, "PUT").mockRejectedValueOnce(error).mockResolvedValue(response);
+    const { result } = renderHook(() => useRoomPresence({ spaceId: "s", enabled: true }));
+    await advance(1);
+    expect(result.current.roomFull).toBe(code === "space_full");
+    expect(result.current.voiceLeaseValid).toBe(false);
+    await advance(5100);
+    expect(result.current.roomFull).toBe(false);
+    expect(result.current.voiceLeaseValid).toBe(true);
   });
 
   it("stops heartbeats and polling after membership loss on PUT", async () => {

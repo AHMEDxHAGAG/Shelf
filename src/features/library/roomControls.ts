@@ -23,6 +23,7 @@ export type RoomAction = "Tune radio" | "Use whiteboard" | "Sit" | "Sit on sofa"
 
 
 interface Actions {
+  guestMode?: boolean;
   radio?: () => void;
   whiteboard?: () => void;
   shelf?: (id: string) => void;
@@ -57,6 +58,7 @@ export class RoomControls {
   private player?: Player;
   private walk?: RoomWalk;
   private keys = new Set<string>();
+  private stick?: Point;
   private blocked = false;
   private bubbles = new Map<string, HTMLDivElement>();
   private typingBubbles = new Map<string, HTMLDivElement>();
@@ -91,6 +93,7 @@ export class RoomControls {
   }
 
   private clear = () => {
+    this.stick = undefined;
     this.fast = false;
     this.keys.clear();
     this.approachingRadio = false;
@@ -145,6 +148,7 @@ export class RoomControls {
       // Repeats from a held movement key must not pop us out of a chair
       // after E, or restart walking after closing chat or switching tabs.
       if (e.repeat) return;
+      this.stick = undefined;
       if (!this.keys.size) {
         if (this.walk.pose.seat !== undefined) this.useSeat();
         this.actions.walkView(true);
@@ -180,8 +184,8 @@ export class RoomControls {
     if (this.flight) return "Finish climb";
     if (!this.walk || this.walk.pose.seat !== undefined) return null;
     if (this.nearStairs !== undefined) return this.walk.upstairs ? "Go downstairs" : "Go upstairs";
-    if (this.walk.pose.zone === "lounge" && distance(this.walk.pose,radioPoint) <= 2.5) return "Tune radio";
-    if (!this.walk.upstairs && Math.hypot(this.walk.pose.x - WHITEBOARD_PLACEMENT.x, this.walk.pose.z - WHITEBOARD_PLACEMENT.z) <= WHITEBOARD_PLACEMENT.interactRange) {
+    if (!this.actions.guestMode && this.walk.pose.zone === "lounge" && distance(this.walk.pose,radioPoint) <= 2.5) return "Tune radio";
+    if (!this.actions.guestMode && !this.walk.upstairs && Math.hypot(this.walk.pose.x - WHITEBOARD_PLACEMENT.x, this.walk.pose.z - WHITEBOARD_PLACEMENT.z) <= WHITEBOARD_PLACEMENT.interactRange) {
       return "Use whiteboard";
     }
     const near = this.walk.nearest(this.busy);
@@ -506,24 +510,41 @@ export class RoomControls {
 
   tap(point: THREE.Vector3) {
     if (!this.walk || this.player?.firstPerson || this.blocked || this.flight) return;
-    this.autoSeat = undefined;
-    if (this.walk.pose.seat !== undefined) this.useSeat();
-    this.keys.clear();
-    this.approachingRadio = false;
-    this.approachingWhiteboard = false;
-    this.stairTarget = undefined;
+    // A tap replaces any pending route, even if every cushion is taken.
+    this.clear();
     if (!this.walk.upstairs && point.y > .2 && point.y < 1 && Math.abs(point.x - 7.55) < 1.19 && Math.abs(point.z - 9.72) < .53) {
       const sofa = this.availableSeats.filter(s => s.kind === "sofa")
         .sort((a,b) => Math.abs(a.position[0] - point.x) - Math.abs(b.position[0] - point.x))[0];
       if (!sofa) return;
+      if (this.walk.pose.seat !== undefined) this.useSeat();
       this.autoSeat = sofa;
       this.walk.walkTo({ x: sofa.position[0], z: sofa.position[2] });
-    } else this.walk.walkTo(point);
+    } else {
+      if (this.walk.pose.seat !== undefined) this.useSeat();
+      this.walk.walkTo(point);
+    }
     this.actions.walkView();
   }
 
+  setStick(x: number, z: number) {
+    if ((!x && !z) || !Number.isFinite(x) || !Number.isFinite(z)) {
+      this.stick = undefined;
+      return;
+    }
+    if (!this.walk || this.blocked || this.player?.firstPerson || this.walk.pose.seat !== undefined ||
+        hasKeyboardOverlay(false) || isEditableTarget(document.activeElement)) {
+      this.stick = undefined;
+      return;
+    }
+    if (!this.stick) {
+      this.clear();
+      this.actions.walkView(true);
+    }
+    this.stick = { x, z };
+  }
+
   get hasMovementInput() {
-    return this.keys.size > 0 || !!this.walk?.moving;
+    return !!this.stick || this.keys.size > 0 || !!this.walk?.moving;
   }
 
   get isAutoPathing() {
@@ -570,10 +591,10 @@ export class RoomControls {
       if (this.nearStairs === target) this.takeStairs(target);
       return;
     }
-    if (!this.keys.size && !this.walk.moving) return;
+    if (!this.hasMovementInput) return;
     const before = this.walk.pose;
     const forward = camera.getWorldDirection(new THREE.Vector3());
-    const input = Number(this.keys.has("KeyW") || this.keys.has("ArrowUp")) -
+    const input = this.stick ? -this.stick.z : Number(this.keys.has("KeyW") || this.keys.has("ArrowUp")) -
       Number(this.keys.has("KeyS") || this.keys.has("ArrowDown"));
     const axis = this.nearStairs;
     // Walk into the landing facing the flight. W follows the treads. S backs
@@ -602,7 +623,7 @@ export class RoomControls {
         this.walk.spawnNear(landing(f.axis, upper), p.yaw, upper);
       } else this.walk.pose = p;
       this.actions.orientView?.(p.yaw, f.ascending ? -.15 : -.47);
-    } else if (!this.walk.advance(this.keys, Math.atan2(-forward.x, -forward.z), dt, this.fast)) return;
+    } else if (!this.walk.advance(this.keys, Math.atan2(-forward.x, -forward.z), dt, this.fast, this.stick)) return;
     const { x, z, zone } = this.walk.pose;
     this.stride += Math.hypot(x - before.x, z - before.z);
     if (this.stride >= .72) {

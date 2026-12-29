@@ -17,11 +17,11 @@ export const movementKeys = new Set([
   "ArrowRight",
 ]);
 
-export function direction(keys: ReadonlySet<string>, yaw: number) {
+export function direction(keys: ReadonlySet<string>, yaw: number, stick?: Point) {
   const held = (a: string, b: string) => Number(keys.has(a) || keys.has(b));
-  const right = held("KeyD", "ArrowRight") - held("KeyA", "ArrowLeft");
-  const back = held("KeyS", "ArrowDown") - held("KeyW", "ArrowUp");
-  const scale = Math.hypot(right, back) || 1;
+  const right = stick?.x ?? held("KeyD", "ArrowRight") - held("KeyA", "ArrowLeft");
+  const back = stick?.z ?? held("KeyS", "ArrowDown") - held("KeyW", "ArrowUp");
+  const scale = Math.max(1, Math.hypot(right, back));
   return {
     x: (right * Math.cos(yaw) + back * Math.sin(yaw)) / scale,
     z: (back * Math.cos(yaw) - right * Math.sin(yaw)) / scale,
@@ -262,15 +262,15 @@ export class RoomWalk {
     if (this.clear(anchor, goal)) this.path.push(goal);
   }
 
-  advance(keys: ReadonlySet<string>, cameraYaw: number, dt: number, fast = false): boolean {
-    if (!keys.size && !this.path.length) return false;
-    if (keys.size) {
+  advance(keys: ReadonlySet<string>, cameraYaw: number, dt: number, fast = false, stick?: Point): boolean {
+    if (!keys.size && !stick && !this.path.length) return false;
+    if (keys.size || stick) {
       this.cancel();
       this.stand();
     }
     const p = this.pose;
     const goal = this.path[0];
-    const dir = direction(keys, cameraYaw);
+    const dir = direction(keys, cameraYaw, stick);
     const len = goal ? distance(p, goal) : 1;
     const step = Math.min(0.1, dt) * (fast && keys.size ? 4.1 : 2.35);
     const delta = goal ? Math.min(1, step / (len || 1)) : step;

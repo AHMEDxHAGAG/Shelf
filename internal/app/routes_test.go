@@ -77,7 +77,7 @@ func TestOpenAPIOperationsReachRuntimeHandlers(t *testing.T) {
 					if response.Code != http.StatusServiceUnavailable || strings.TrimSpace(response.Body.String()) != `{"status":"unavailable"}` {
 						t.Fatalf("ready returned %d %s", response.Code, response.Body)
 					}
-				case path == "/avatars/{avatarId}", path == "/invites/preview":
+				case path == "/avatars/{avatarId}", path == "/invites/preview", strings.HasPrefix(path, "/discover"):
 					_, pattern := publicRoutes(database).Handler(httptest.NewRequest(method, requestPath, nil))
 					if pattern != method+" "+prefix+path {
 						t.Fatalf("unexpected public route %q, want %q", pattern, method+" "+prefix+path)

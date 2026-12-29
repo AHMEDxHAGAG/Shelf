@@ -6,6 +6,8 @@ import {
   MicOff,
   Power,
   Radio,
+  Video,
+  VideoOff,
   Volume2,
   VolumeX,
   X,
@@ -41,6 +43,29 @@ export function MicrophonePicker({ audio }: { audio: Audio }) {
   );
 }
 
+export function RoomCamera({ audio, location = "room" }: {
+  audio: Audio;
+  location?: "room" | "reader" | "mixer";
+}) {
+  if (!audio.voiceId||audio.rights?.camera===false) return null;
+  const label = audio.cameraPending ? "Cancel camera request" : audio.camera ? "Turn camera off" : "Turn camera on";
+  const icon = audio.cameraPending
+    ? <LoaderCircle size={17} className="animate-spin" aria-hidden />
+    : audio.camera ? <Video size={17} aria-hidden /> : <VideoOff size={17} aria-hidden />;
+  return (
+    <button type="button"
+      className={location === "room" ? "library-pill-btn room-mic-button room-camera"
+        : location === "mixer" ? "inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-current/20 px-2 py-2 text-xs"
+        : undefined}
+      aria-label={label} aria-pressed={audio.camera} data-live={audio.camera || audio.cameraPending}
+      title={audio.camera || audio.cameraPending ? label : "Show live video on your avatar to others in this room"}
+      onClick={audio.toggleCamera}>
+      {icon}
+      {location === "mixer" && label}
+    </button>
+  );
+}
+
 export function RoomMic({
   audio,
   canJoin,
@@ -64,11 +89,11 @@ export function RoomMic({
       <button
         type="button"
         className="library-pill-btn room-mic-button"
-        disabled={(audio.pending && !audio.mic) || (!audio.voiceId && !canJoin)}
+        disabled={(!!audio.voiceId&&audio.rights?.mic===false) || (audio.pending && !audio.mic) || (!audio.voiceId && !canJoin)}
         onClick={audio.voiceId ? audio.toggleMic : audio.join}
         aria-label={label}
         data-mic-live={audio.mic}
-        title={audio.voiceId ? label : "Join voice (speakers on, mic off)"}
+        title={audio.voiceId&&audio.rights?.mic===false?"Listening only. The space owner has disabled your microphone.":audio.voiceId ? label : "Join voice (speakers on, mic off)"}
       >
         {(audio.pending && !audio.mic) ? (
           <LoaderCircle size={17} className="animate-spin" aria-hidden="true" />
@@ -83,6 +108,7 @@ export function RoomMic({
           </>
         )}
       </button>
+      <RoomCamera audio={audio} />
       {audio.voiceId && !compact && (
         <button
           type="button"
@@ -95,9 +121,9 @@ export function RoomMic({
           {audio.silent ? <VolumeX size={16} aria-hidden="true" /> : <Volume2 size={16} aria-hidden="true" />}
         </button>
       )}
-      {audio.error && showError && (
+      {(audio.cameraError || audio.error) && showError && (
         <p role="status" className="room-mic-error">
-          {audio.error}
+          {audio.cameraError || audio.error}
         </p>
       )}
     </div>
@@ -128,6 +154,11 @@ export function RoomSoundPanel({ audio, onOpenMusic }: { audio: Audio; onOpenMus
           {audio.error}
         </p>
       )}
+      {audio.voiceId && audio.rights?.camera!==false && <div className="mt-2 flex items-center gap-2 text-xs">
+        <RoomCamera audio={audio} location="mixer" />
+        <span className="text-muted">Video appears on your avatar for others in the room, even while reading.</span>
+      </div>}
+      {audio.cameraError && <p role="status">{audio.cameraError}</p>}
       {audio.voiceId && <MicrophonePicker audio={audio} />}
       <div className="room-sound-playback">
         <div className="flex min-w-0 items-center gap-2">

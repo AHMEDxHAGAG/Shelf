@@ -30,8 +30,10 @@ import type { BookPlacement, LibraryCatalogLayout } from "./layout";
 import type { CameraSpec, InteractiveVolume, RoomManifest, SeatAnchor } from "./manifest";
 import { LibraryReaderManager } from "./readerManager";
 import type { EmoteEvent } from "./emotes";
-import { firstVisibleHit, isWorldVisible, roomOcclusionDistance } from "./picking";
+import { firstVisibleHit, roomOcclusionDistance } from "./picking";
 import type { PresenceEntry } from "./useRoomPresence";
+import type { ShelfEdgeLabelSpec } from "@/features/publicLibrary/publicCatalog";
+import { ShelfEdgeLabelRenderer } from "@/features/publicLibrary/shelfLabels";
 
 type Member = components["schemas"]["Member"];
 
@@ -40,7 +42,17 @@ export interface SceneHoverHint {
   sublabel?: string;
 }
 
+export interface WalkSpawnPose {
+  x: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  upper?: boolean;
+}
+
 export interface SceneCallbacks {
+  guestMode?: boolean;
+  initialWalkSpawn?: WalkSpawnPose;
   onRadio?: () => void;
   onWhiteboard?: () => void;
   onPose?: (pose: RoomPose) => void;
@@ -171,6 +183,8 @@ export class LibrarySceneController {
   private walkYaw = 0;
   private walkPitch = 0;
   private cameraPerspective: CameraPerspective;
+  private cameraInputPending = false;
+  private lastTrackpadAt = -Infinity;
   private readonly thirdPersonRig = new ThirdPersonCameraRig();
   private lastCameraDistance = 0;
   private lastCameraColliding = false;
@@ -190,6 +204,7 @@ export class LibrarySceneController {
   private readonly pickVolumesGroup = new THREE.Group();
   private readonly debugGroup = new THREE.Group();
   private readonly bookRenderer = new LibraryBookRenderer();
+  private readonly shelfLabels = new ShelfEdgeLabelRenderer();
   private controls?: RoomControls;
   private readonly footsteps = createBookSounds();
   private unlockAudio = () => this.footsteps.prepare();
@@ -210,9 +225,41 @@ export class LibrarySceneController {
   }
 
   setWhiteboardSpace(spaceId: string) {
+    if (this.callbacks.guestMode) return;
     if (this.whiteboardSpaceId === spaceId) return;
     this.whiteboardSpaceId = spaceId;
     void this.whiteboard.loadSpaceBoard(spaceId);
+  }
+
+  setShelfLabels(labels: readonly ShelfEdgeLabelSpec[]) {
+    this.shelfLabels.setLabels(this.manifest, labels);
+    this.needsRender = true;
+  }
+
+  enterWalkView(spawn: WalkSpawnPose) {
+    const upper = Boolean(spawn.upper);
+    this.walkYaw = Math.atan2(-Math.sin(spawn.yaw), -Math.cos(spawn.yaw));
+    this.walkPitch = THREE.MathUtils.clamp(spawn.pitch, -1.41, 1.18);
+    this.activeCamera.zoom = 1;
+    this.zoomOffset.set(0, 0);
+    this.activeViewId = "walking";
+    this.focusedBayId = null;
+    this.focusedRowId = undefined;
+    this.cameraGoal = null;
+    this.setRailObscuringHidden(false);
+    this.readerManager?.setFocusedBay(null);
+    this.bookRenderer.setHighlightState({
+      hoveredBookId: this.hoveredBookId,
+      focusedBookId: this.focusedBookId,
+      focusedBayId: null,
+    });
+    this.standPose = { x: spawn.x, z: spawn.z, yaw: spawn.yaw, zone: upper ? "gallery" : "stacks" };
+    this.controls?.spawnAtShelf({ x: spawn.x, z: spawn.z }, spawn.yaw, upper);
+    this.placeWalkingCamera();
+    this.updateCameraProjection();
+    this.reportAction();
+    this.callbacks.onWalk?.();
+    this.needsRender = true;
   }
 
   updateWhiteboardCanvas(canvas: HTMLCanvasElement | null, backgroundColor?: string) {
@@ -233,6 +280,7 @@ export class LibrarySceneController {
   private readonly disposeSky: () => void;
   private readonly fog = new THREE.Fog(0x40291c, 8, 38);
   private readerManager: LibraryReaderManager | null = null;
+  private cameraTracks: ReadonlyMap<string, MediaStreamTrack> = new Map();
   private catalog?: LibraryCatalogLayout;
   private lastBooks: BookPlacement[] = [];
   private visualKey?: string;
@@ -339,6 +387,9 @@ export class LibrarySceneController {
       this.graphicsProfile,
       this.renderer.capabilities.getMaxAnisotropy(),
     );
+    this.shelfLabels.setMaxAnisotropy(
+      Math.min(8, this.renderer.capabilities.getMaxAnisotropy()),
+    );
 
     this.disposeSky = atmosphere(this.scene);
 
@@ -364,15 +415,19 @@ export class LibrarySceneController {
       () => { this.renderer.shadowMap.needsUpdate = true; },
     );
     this.roomRoot.add(this.enclosure, radioModel(), this.whiteboard.group);
-    void this.whiteboard.init(this.whiteboardSpaceId);
+    void this.whiteboard.init(this.callbacks.guestMode ? undefined : this.whiteboardSpaceId);
     this.pickVolumesGroup.name = "LibraryPickVolumes";
     this.debugGroup.name = "LibraryDebugOverlay";
     this.debugGroup.visible = false;
 
-    this.scene.add(this.roomRoot, this.bookRenderer.group, this.pickVolumesGroup, this.debugGroup);
+    this.scene.add(this.roomRoot, this.bookRenderer.group, this.shelfLabels.group, this.pickVolumesGroup, this.debugGroup);
     this.buildPickVolumes();
     this.buildDebugOverlay();
-    if (manifest.bays[0]) this.focusBay(manifest.bays[0].id, undefined, true);
+    if (this.callbacks.initialWalkSpawn) {
+      this.enterWalkView(this.callbacks.initialWalkSpawn);
+    } else if (manifest.bays[0]) {
+      this.focusBay(manifest.bays[0].id, undefined, true);
+    }
 
     this.boundPointerDown = this.handlePointerDown.bind(this);
     this.boundPointerMove = this.handlePointerMove.bind(this);
@@ -477,6 +532,9 @@ export class LibrarySceneController {
     this.walkPitch = clampPitchForPerspective(this.walkPitch, perspective);
     if (this.readerManager) {
       this.readerManager.localCameraPerspective = perspective;
+      if (this.player?.firstPerson && this.player.looking) {
+        this.readerManager.firstPerson = perspective === "first-person" ? this.player.id : null;
+      }
       if (perspective === "first-person") this.readerManager.localAvatarOpacity = 0;
     }
     if (this.activeViewId === "walking" && (!this.player?.firstPerson || this.player.looking)) {
@@ -564,11 +622,15 @@ export class LibrarySceneController {
         roomRoot: this.roomRoot,
         host: this.container,
         onEmotePlayed: (actorId, emote) => this.callbacks.onEmotePlayed?.(actorId, emote),
-        onFurnitureChange: () => { this.renderer.shadowMap.needsUpdate = true; },
+        onFurnitureChange: () => {
+          this.thirdPersonRig.invalidateCollisionCache();
+          this.renderer.shadowMap.needsUpdate = true;
+        },
         onNeedsRender: () => {
           this.needsRender = true;
         },
       });
+      this.readerManager.setCameraTracks(this.cameraTracks);
       this.readerManager.setReducedMotion(this.reducedMotion);
       this.readerManager.localCameraPerspective = this.cameraPerspective;
       this.readerManager.setLodDistances(this.graphicsProfile.readerLodEnterM, this.graphicsProfile.readerLodExitM);
@@ -577,6 +639,7 @@ export class LibrarySceneController {
       if (this.disposed) return;
 
       this.controls = new RoomControls(this.container, this.manifest, this.readerManager, {
+        guestMode: this.callbacks.guestMode,
         publish: pose => {
           if (pose.seat !== undefined && pose.seat !== this.standPose?.seat && !this.player?.firstPerson) {
             this.walkYaw = Math.atan2(-Math.sin(pose.yaw), -Math.cos(pose.yaw));
@@ -643,12 +706,20 @@ export class LibrarySceneController {
           this.transitionToCamera(this.wasPdfReading ? deskBookCamera(seat, this.activeCamera.aspect) : readingCamera(seat));
         },
       });
-      if (this.focusedBayId) this.spawnAtShelf();
-      this.controls.pause(this.paused);
+      if (this.callbacks.initialWalkSpawn) {
+        this.enterWalkView(this.callbacks.initialWalkSpawn);
+      } else if (this.focusedBayId) {
+        this.spawnAtShelf();
+      }
+      this.controls.pause(this.paused || this.contextLost);
       this.readerManager.catalog = this.catalog?.byBookId;
       this.readerManager.setBooks(this.lastBooks);
       if (this.lastPresence) {
         this.syncReaders();
+      }
+      if (this.callbacks.initialWalkSpawn) {
+        // Re-apply spawn after initial sync so the room opens facing the stocked shelves.
+        this.enterWalkView(this.callbacks.initialWalkSpawn);
       }
 
       this.needsRender = true;
@@ -746,7 +817,7 @@ export class LibrarySceneController {
 
   setPaused(paused: boolean) {
     this.paused = paused;
-    this.controls?.pause(paused);
+    this.controls?.pause(paused || this.contextLost);
     if (paused && this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -809,12 +880,16 @@ export class LibrarySceneController {
     this.needsRender = true;
     if (changedLook && player?.firstPerson && this.activeSeat && !player.pdfReading) {
       if (player.looking) {
+        this.activeViewId = "walking";
         this.cameraGoal = null;
         const direction = this.activeCamera.getWorldDirection(new THREE.Vector3());
         this.walkYaw = Math.atan2(-direction.x,-direction.z);
         this.walkPitch = clampPitchForPerspective(Math.asin(direction.y), this.cameraPerspective);
         this.placeWalkingCamera(0, true);
-      } else this.transitionToCamera(readingCamera(this.activeSeat), .35);
+      } else {
+        this.activeViewId = "reading";
+        this.transitionToCamera(readingCamera(this.activeSeat), .35);
+      }
     }
     if ((pickedUp || leavingDesk) && !player?.firstPerson && this.controls?.pose?.seat === undefined) {
       this.walkAround(Boolean(pickedUp));
@@ -833,10 +908,11 @@ export class LibrarySceneController {
     }
     this.readerManager.setEmotePreferences(player?.id ?? null, Boolean(this.lastPresence.noBonks));
     this.readerManager.syncPresence({ ...this.lastPresence, roster, serverTime: player?.serverTime ?? null });
-    this.readerManager.firstPerson = player?.firstPerson ? player.id : null;
+    this.readerManager.firstPerson = player?.firstPerson && !(player.looking && this.cameraPerspective === "third-person")
+      ? player.id : null;
     this.readerManager.localBrowsingViewer = player?.id ?? null;
     this.reportAction();
-    if (this.activeViewId === "walking" && !player?.firstPerson) this.placeWalkingCamera();
+    if (this.activeViewId === "walking" && !player?.firstPerson && !this.cameraGoal) this.placeWalkingCamera();
     const nextPdfReading = Boolean(player?.pdfReading);
     if (this.wasPdfReading !== nextPdfReading) {
       if (!nextPdfReading) {
@@ -865,6 +941,11 @@ export class LibrarySceneController {
 
   interact() { return this.controls?.interact() ?? false; }
   stopMoving() { this.controls?.stop(); }
+  setCameraTracks(tracks: ReadonlyMap<string, MediaStreamTrack>) {
+    this.cameraTracks = tracks;
+    this.readerManager?.setCameraTracks(tracks);
+  }
+  setStick(x: number, z: number) { this.controls?.setStick(x, z); }
 
   private reportAction() {
     const action = this.controls?.action ?? null;
@@ -1165,6 +1246,9 @@ export class LibrarySceneController {
     this.currentFov = g.endFov;
     this.activeCamera.lookAt(this.currentTarget);
     this.cameraGoal = null;
+    // A short movement can end before the perspective transition does.
+    // Settle on the current pose instead of the transition's stale endpoint.
+    if (this.activeViewId === "walking") this.cameraInputPending = true;
     this.updateCameraProjection();
     this.needsRender = true;
   }
@@ -1233,19 +1317,47 @@ export class LibrarySceneController {
     this.pinchOrigin = this.pinchCenter(a!, b!).add(this.zoomOffset);
   }
 
+  private rotateView(dx: number, dy: number) {
+    const now = performance.now();
+    this.cameraGoal = null;
+    this.lastMotion = now;
+    const thirdPerson = this.cameraPerspective === "third-person";
+    this.walkYaw -= dx * (thirdPerson ? 0.0045 : 0.004);
+    this.walkPitch = clampPitchForPerspective(this.walkPitch - dy * .004, this.cameraPerspective);
+    if (thirdPerson) this.thirdPersonRig.markManualOrbit(now);
+    // Input may arrive much faster than the display. Resolve collisions once per frame.
+    this.cameraInputPending = true;
+    this.needsRender = true;
+  }
+
   private handleWheel(e: WheelEvent) {
-    if (this.activeViewId !== "walking" || this.cameraPerspective !== "third-person") return;
-    if (this.player?.firstPerson && !this.player.looking) return;
-    if (this.focusedBayId || !Number.isFinite(e.deltaY) || e.deltaY === 0) return;
-    e.preventDefault();
-    const step = Math.sign(e.deltaY) * Math.min(0.45, Math.max(0.14, Math.abs(e.deltaY) * 0.0022));
-    this.thirdPersonRig.adjustDistance(step);
-    this.lastMotion = performance.now();
-    this.placeWalkingCamera(0, false);
+    if (this.paused || this.contextLost || this.activeViewId !== "walking" || this.focusedBayId ||
+        this.controls?.climbing || this.climbStarted || (this.player?.firstPerson && !this.player.looking) ||
+        e.defaultPrevented || e.metaKey || e.altKey) return;
+    const { deltaMode, deltaX: dx, deltaY: dy } = e;
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || (!dx && !dy)) return;
+
+    // WheelEvent has no device type. Preserve line/page wheels and common
+    // pixel detents, but keep an ongoing smooth gesture on the same axes.
+    const now = performance.now();
+    const detent = dx === 0 && (dy % 100 === 0 || dy % 120 === 0);
+    const swipe = deltaMode === 0 && !e.ctrlKey && (!detent || now - this.lastTrackpadAt < 160);
+    if (swipe) {
+      e.preventDefault();
+      this.lastTrackpadAt = now;
+      this.rotateView(dx, dy);
+    } else if (dy && this.cameraPerspective === "third-person") {
+      e.preventDefault();
+      const pixels = deltaMode === 0 ? dy : dy * 36;
+      this.thirdPersonRig.adjustDistance(THREE.MathUtils.clamp(pixels * (e.ctrlKey ? .012 : .0022), -.45, .45));
+      this.lastMotion = now;
+      this.cameraInputPending = true;
+      this.needsRender = true;
+    }
   }
 
   private handlePointerDown(e: PointerEvent) {
-    if (e.button !== 0 || (this.player?.firstPerson && !this.player.looking)) return;
+    if (this.paused || this.contextLost || e.button !== 0 || (this.player?.firstPerson && !this.player.looking)) return;
     if (e.pointerType === "touch") {
       this.fingers.set(e.pointerId, new THREE.Vector2(e.clientX, e.clientY));
       if (this.fingers.size >= 2) {
@@ -1270,7 +1382,7 @@ export class LibrarySceneController {
   }
 
   private handlePointerMove(e: PointerEvent) {
-    if (this.player?.firstPerson && !this.player.looking) return;
+    if (this.paused || this.contextLost || (this.player?.firstPerson && !this.player.looking)) return;
     const finger = this.fingers.get(e.pointerId);
     if (finger) {
       finger.set(e.clientX, e.clientY);
@@ -1280,7 +1392,8 @@ export class LibrarySceneController {
         if (!this.focusedBayId && this.activeViewId === "walking" && this.cameraPerspective === "third-person") {
           this.thirdPersonRig.setDistance(this.pinchOrbitDistance / Math.max(0.25, ratio));
           this.lastMotion = performance.now();
-          this.placeWalkingCamera(0, false);
+          this.cameraInputPending = true;
+          this.needsRender = true;
           return;
         }
         // Change the lens only. Moving the eye can push it through shelves.
@@ -1313,18 +1426,7 @@ export class LibrarySceneController {
         const dy = e.clientY - this.pointerLastPos.y;
         this.walkAround();
         if (this.controls?.climbing) return;
-        const now = performance.now();
-        this.lastMotion = now;
-        const isThirdPerson = this.cameraPerspective === "third-person";
-        this.walkYaw -= dx * (isThirdPerson ? 0.0045 : 0.004);
-        this.walkPitch = clampPitchForPerspective(this.walkPitch - dy * 0.004, this.cameraPerspective);
-        if (isThirdPerson) {
-          this.thirdPersonRig.markManualOrbit(now);
-        }
-        this.placeWalkingCamera(0, false);
-        if (!isThirdPerson) {
-          this.controls?.turn(Math.atan2(-Math.sin(this.walkYaw), -Math.cos(this.walkYaw)));
-        }
+        this.rotateView(dx, dy);
         this.pointerLastPos = { x: e.clientX, y: e.clientY };
       }
       return;
@@ -1363,6 +1465,29 @@ export class LibrarySceneController {
     this.setPointerNdcFromEvent(e);
     this.raycaster.setFromCamera(this.pointerNdc, this.activeCamera);
 
+    // In public guest mode, let visitors hover individual books directly while walking.
+    if (this.callbacks.guestMode) {
+      const bookHit = this.pickVisibleBook();
+      const hitBookId = bookHit?.instanceId !== undefined
+        ? this.bookRenderer.getBookIdFromInstance(bookHit.instanceId)
+        : null;
+      if (hitBookId !== this.hoveredBookId) {
+        this.hoveredBookId = hitBookId;
+        this.bookRenderer.setHighlightState({
+          hoveredBookId: this.hoveredBookId,
+          focusedBookId: this.focusedBookId,
+          focusedBayId: this.focusedBayId,
+        });
+        this.callbacks.onHoverBook(hitBookId);
+        this.needsRender = true;
+      }
+      if (hitBookId) {
+        this.renderer.domElement.style.cursor = "pointer";
+        this.emitHoverHint(null);
+        return;
+      }
+    }
+
     // Overview / preset hover picking for avatars, interactive furniture, and bays
     // Only check line of sight if the ray would actually hit a control.
     let obstruction: number | undefined;
@@ -1390,15 +1515,17 @@ export class LibrarySceneController {
       }
     }
 
-    this.whiteboard.group.updateWorldMatrix(true, true);
-    const wbHover = firstVisibleHit(this.raycaster.intersectObject(this.whiteboard.group, true));
-    if (wbHover && wbHover.distance <= limit() + .012) {
-      this.renderer.domElement.style.cursor = "pointer";
-      this.emitHoverHint({
-        label: "Whiteboard",
-        sublabel: "Open Excalidraw · tablet pressure supported",
-      });
-      return;
+    if (!this.callbacks.guestMode) {
+      this.whiteboard.group.updateWorldMatrix(true, true);
+      const wbHover = firstVisibleHit(this.raycaster.intersectObject(this.whiteboard.group, true));
+      if (wbHover && wbHover.distance <= limit() + .012) {
+        this.renderer.domElement.style.cursor = "pointer";
+        this.emitHoverHint({
+          label: "Whiteboard",
+          sublabel: "Open Excalidraw · tablet pressure supported",
+        });
+        return;
+      }
     }
 
     this.pickVolumesGroup.updateWorldMatrix(true, true);
@@ -1475,7 +1602,7 @@ export class LibrarySceneController {
       // Ignore.
     }
     this.activePointerId = null;
-    if (!this.pointerMoved && !this.player?.firstPerson) {
+    if (!this.paused && !this.contextLost && !this.pointerMoved && !this.player?.firstPerson) {
       this.handleTap(e);
     }
   }
@@ -1496,19 +1623,11 @@ export class LibrarySceneController {
     if (!book) return null;
     const roomDistance = roomOcclusionDistance(this.raycaster, this.roomRoot);
     if (book.distance > roomDistance + .002) return null;
-    this.readerManager?.group.updateWorldMatrix(true, true);
     const excludeSelf = this.cameraPerspective === "third-person" && !this.player?.firstPerson
       ? this.player?.id ?? null
       : null;
-    const readerHit = this.readerManager
-      ? this.raycaster
-          .intersectObject(this.readerManager.group, true)
-          .find((hit) => {
-            if (hit.distance > roomDistance + 0.002 || !isWorldVisible(hit.object)) return false;
-            const uid = this.readerManager?.getUserIdFromHit(hit.object);
-            return Boolean(uid && uid !== excludeSelf);
-          }) ?? null
-      : null;
+    const candidate = this.readerManager?.pick(this.raycaster, excludeSelf);
+    const readerHit = candidate && candidate.distance <= roomDistance + .002 ? candidate : null;
     return readerHit && readerHit.distance + .002 < book.distance ? null : book;
   }
 
@@ -1516,25 +1635,40 @@ export class LibrarySceneController {
     this.setPointerNdcFromEvent(e);
     this.raycaster.setFromCamera(this.pointerNdc, this.activeCamera);
 
+    // In public guest mode, let visitors hover individual books directly while walking.
+    if (this.callbacks.guestMode) {
+      const bookHit = this.pickVisibleBook();
+      const hitBookId = bookHit?.instanceId !== undefined
+        ? this.bookRenderer.getBookIdFromInstance(bookHit.instanceId)
+        : null;
+      if (hitBookId !== this.hoveredBookId) {
+        this.hoveredBookId = hitBookId;
+        this.bookRenderer.setHighlightState({
+          hoveredBookId: this.hoveredBookId,
+          focusedBookId: this.focusedBookId,
+          focusedBayId: this.focusedBayId,
+        });
+        this.callbacks.onHoverBook(hitBookId);
+        this.needsRender = true;
+      }
+      if (hitBookId) {
+        this.renderer.domElement.style.cursor = "pointer";
+        this.emitHoverHint(null);
+        return;
+      }
+    }
+
     // Compare visible books and readers together, behind the nearest rendered room surface.
     const roomDistance = roomOcclusionDistance(this.raycaster, this.roomRoot);
     this.bookRenderer.group.updateWorldMatrix(true, true);
-    this.readerManager?.group.updateWorldMatrix(true, true);
     const bookHit = firstVisibleHit(
       this.raycaster.intersectObject(this.bookRenderer.pickTarget, false), roomDistance,
     );
     const excludeSelf = this.cameraPerspective === "third-person" && !this.player?.firstPerson
       ? this.player?.id ?? null
       : null;
-    const readerHit = this.readerManager
-      ? this.raycaster
-          .intersectObject(this.readerManager.group, true)
-          .find((hit) => {
-            if (hit.distance > roomDistance + 0.002 || !isWorldVisible(hit.object)) return false;
-            const uid = this.readerManager?.getUserIdFromHit(hit.object);
-            return Boolean(uid && uid !== excludeSelf);
-          }) ?? null
-      : null;
+    const candidate = this.readerManager?.pick(this.raycaster, excludeSelf);
+    const readerHit = candidate && candidate.distance <= roomDistance + .002 ? candidate : null;
     if (readerHit && (!bookHit || readerHit.distance < bookHit.distance)) {
       const uid = this.readerManager?.getUserIdFromHit(readerHit.object);
       if (uid) {
@@ -1551,14 +1685,16 @@ export class LibrarySceneController {
     }
 
     // 3. Check whiteboard, bays & interactive room landmarks (globe, lecterns, lit desks)
-    this.whiteboard.group.updateWorldMatrix(true, true);
-    const wbHit = firstVisibleHit(
-      this.raycaster.intersectObject(this.whiteboard.group, true),
-      roomDistance + 0.01,
-    );
-    if (wbHit) {
-      this.callbacks.onWhiteboard?.();
-      return;
+    if (!this.callbacks.guestMode) {
+      this.whiteboard.group.updateWorldMatrix(true, true);
+      const wbHit = firstVisibleHit(
+        this.raycaster.intersectObject(this.whiteboard.group, true),
+        roomDistance + 0.01,
+      );
+      if (wbHit) {
+        this.callbacks.onWhiteboard?.();
+        return;
+      }
     }
 
     this.pickVolumesGroup.updateWorldMatrix(true, true);
@@ -1599,14 +1735,30 @@ export class LibrarySceneController {
     }
   }
 
+  private contextLost = false;
+  private restoreTimer?: number;
+
   private handleContextLost(event: Event) {
     event.preventDefault();
+    this.contextLost = true;
+    this.controls?.pause(true);
+    this.activePointerId = null;
+    this.fingers.clear();
     this.contextLossCount += 1;
     const permanent = this.contextLossCount >= MAX_CONTEXT_LOSSES;
     this.callbacks.onContextLost(permanent);
+    window.clearTimeout(this.restoreTimer);
+    if (!permanent) {
+      this.restoreTimer = window.setTimeout(() => {
+        if (!this.disposed && this.contextLost) this.callbacks.onContextLost(true);
+      }, 8000);
+    }
   }
 
   private handleContextRestored() {
+    window.clearTimeout(this.restoreTimer);
+    this.contextLost = false;
+    this.controls?.pause(this.paused);
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     this.needsRender = true;
@@ -1647,9 +1799,20 @@ export class LibrarySceneController {
     let animated = true;
     const tick = (now: number) => {
       if (this.disposed) return;
-      this.rafId = requestAnimationFrame(tick);
-
-      if (this.paused || this.renderer.domElement.parentNode !== this.container || document.visibilityState === "hidden") {
+      try {
+        renderFrame(now);
+      } catch (error) {
+        // Animation callbacks run outside React's error boundaries. Stop once
+        // and hand control to the existing retry / catalog fallback.
+        console.error("Library frame failed", error);
+        this.setPaused(true);
+        this.callbacks.onError("The 3D room stopped rendering. Retry or browse the catalog.");
+        return;
+      }
+      if (!this.paused && !this.disposed) this.rafId = requestAnimationFrame(tick);
+    };
+    const renderFrame = (now: number) => {
+      if (this.contextLost || this.paused || this.renderer.domElement.parentNode !== this.container || document.visibilityState === "hidden") {
         this.lastFrameTs = now;
         return;
       }
@@ -1680,13 +1843,18 @@ export class LibrarySceneController {
         if (rawT >= 1) this.finishCameraGoal();
       }
 
+      const input = this.cameraInputPending && this.activeViewId === "walking";
+      this.cameraInputPending = false;
+      if (input && this.cameraPerspective === "first-person" && !this.player?.firstPerson) {
+        this.controls?.turn(Math.atan2(-Math.sin(this.walkYaw), -Math.cos(this.walkYaw)));
+      }
       const moved = this.activeViewId === "walking" && !this.climbStarted && this.controls?.step(this.activeCamera, dt);
       const activePose = this.controls?.pose ?? this.standPose;
       if (this.activeViewId === "walking" && !this.cameraGoal && !this.climbStarted) {
         if (moved && this.cameraPerspective === "third-person" && activePose && this.controls?.isAutoPathing) {
           this.walkYaw = this.thirdPersonRig.steerYawBehind(this.walkYaw, activePose.yaw, dt, now, this.reducedMotion);
         }
-        if (moved || (this.cameraPerspective === "third-person" && activePose && this.thirdPersonRig.isSettling(activePose))) {
+        if (input || moved || (this.cameraPerspective === "third-person" && activePose && this.thirdPersonRig.isSettling(activePose))) {
           this.placeWalkingCamera(dt);
           if (moved) this.reportAction();
         }
@@ -1765,7 +1933,8 @@ export class LibrarySceneController {
         if (this.controls) this.hints.update(this.activeCamera, this.controls, this.activeViewId === "walking",
           this.focusedRowId && this.focusedBayId ? this.lastBooks.filter(p => p.address.rowId === this.focusedRowId) : [],
           book => this.callbacks.onSelectBook(book.bookId, this.getBookScreenRect(book.bookId)),
-          !!this.cameraGoal || !!this.player?.firstPerson || !!this.hoveredBookId);
+          !!this.cameraGoal || !!this.player?.firstPerson || !!this.hoveredBookId,
+          Boolean(this.callbacks.guestMode));
         // Track frame intervals, not the CPU time spent submitting GPU work.
         if (frameInterval > 0) {
           this.frameTimes.push(frameInterval);
@@ -1782,6 +1951,7 @@ export class LibrarySceneController {
 
   dispose() {
     this.disposed = true;
+    window.clearTimeout(this.restoreTimer);
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -1810,6 +1980,7 @@ export class LibrarySceneController {
     this.whiteboard.dispose();
     this.carriedBook.dispose();
     this.bookRenderer.dispose();
+    this.shelfLabels.dispose();
     this.readerManager?.dispose();
 
     this.pickVolumesGroup.traverse((obj) => {

@@ -848,7 +848,7 @@ export function AddBookDialog({
                     }} />
                 )}
                 <p className="text-xs text-muted">Up to 50 MiB. Upload starts after the book is added and continues while you browse.</p>
-                {pdf ? (
+                {effectivePdf && effectivePdf.size <= MAX_PDF_BYTES ? (
                   <PdfOutlineBanner
                     file={effectivePdf}
                     hasExistingChapters={chapterRows.some((row) => row.title.trim().length > 0)}
@@ -1012,10 +1012,12 @@ export function AddBookDialog({
               tocSource={tocSource}
               olEntries={olTocEntries}
               maxPage={pages.trim() && Number.isInteger(Number(pages.trim())) ? Number(pages.trim()) : null}
-              onFetchChapters={async () => {
+              lookupKey={JSON.stringify([spaceId, title, author, isbn13, olEditionId, olWorkId])}
+              onFetchChapters={async (signal) => {
                 const parsedIsbn = parseOptionalIsbn13(isbn13);
                 const validIsbn = parsedIsbn.ok ? parsedIsbn.value : null;
                 const { data } = await api.GET("/spaces/{spaceId}/chapters/suggest", {
+                  signal,
                   params: {
                     path: { spaceId },
                     query: {

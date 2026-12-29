@@ -746,6 +746,19 @@ export function SelectedBook({
     // or edition-level page tracking on 0-chapter editions with a page count.
     if (!targetChapter) {
       const isZeroChapterPageEdition = edition.chapters.length === 0 && (edition.pages ?? 0) > 0;
+      if (!mine && detail?.book.open_id && isZeroChapterPageEdition) {
+        const ok = await saveProgress(async signal => {
+          const params={path:{spaceId,bookId,editionId:edition.id}};
+          const {data}=await api.PUT("/spaces/{spaceId}/books/{bookId}/progress/me",{
+            params,body:{edition_id:edition.id,version:"0"},signal
+          });
+          if(!data)throw new Error("Could not start tracking.");
+          return (await api.PUT("/spaces/{spaceId}/books/{bookId}/editions/{editionId}/progress/position",{
+            params,body:{mode:"page",chapter_id:null,page,version:data.version,edition_version:edition.version},signal
+          })).data;
+        });
+        return ok?{status:"saved"}:{status:"error",message:"Could not save your reading page."};
+      }
       if (mine && mine.edition_id === edition.id && isZeroChapterPageEdition) {
         const ok = await setPageBookmark(null, page);
         return ok ? { status: "saved" } : { status: "error", message: "Could not save your reading page." };

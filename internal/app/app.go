@@ -215,9 +215,9 @@ func matchRateLimitRule(cfg RateLimitConfig, r *http.Request) (httpx.RateLimitRu
 		return cfg.AuthProxy, true
 	case m == http.MethodPost && p == "/api/v1/invites/preview":
 		return cfg.InvitePreview, true
-	case m == http.MethodPost && p == "/api/v1/invites/accept":
+	case m == http.MethodPost && (p == "/api/v1/invites/accept" || strings.HasSuffix(p, "/join") || strings.HasSuffix(p, "/report") || strings.HasSuffix(p, "/open-books") || p == "/api/v1/spaces"):
 		return cfg.InviteAccept, true
-	case isRead && (strings.HasPrefix(p, "/api/v1/portfolios/") || strings.HasPrefix(p, "/api/v1/avatars/")):
+	case isRead && (strings.HasPrefix(p, "/api/v1/discover") || strings.HasPrefix(p, "/api/v1/portfolios/") || strings.HasPrefix(p, "/api/v1/avatars/")):
 		return cfg.PublicRead, true
 	case isRead && strings.HasPrefix(p, "/api/v1/spaces/") && strings.HasSuffix(p, "/chapters/suggest"):
 		return cfg.ChapterSuggest, true
@@ -348,7 +348,7 @@ func writeReadyStatus(w http.ResponseWriter, method string, code int, status str
 
 func serveAppRoute(w http.ResponseWriter, r *http.Request, isRead bool, database *db.DB, proxy *auth.Proxy, publicAPI, protected http.Handler) {
 	switch {
-	case isRead && (strings.HasPrefix(r.URL.Path, "/api/v1/portfolios/") || strings.HasPrefix(r.URL.Path, "/api/v1/avatars/")):
+	case isRead && (strings.HasPrefix(r.URL.Path, "/api/v1/discover") || strings.HasPrefix(r.URL.Path, "/api/v1/portfolios/") || strings.HasPrefix(r.URL.Path, "/api/v1/avatars/")):
 		if database == nil {
 			httpx.WriteError(w, r, httpx.Temporary)
 			return
@@ -388,6 +388,7 @@ func serveAppRoute(w http.ResponseWriter, r *http.Request, isRead bool, database
 func publicRoutes(database *db.DB) *http.ServeMux {
 	api := http.NewServeMux()
 	if database != nil {
+		spaces.RegisterPublic(api, database)
 		portfolio.RegisterPublic(api, database)
 		invites.RegisterPublic(api, database)
 	}
