@@ -42,6 +42,13 @@ jobs:
       - name: Vet Go packages
         run: go vet ./...
 
+      - name: Build a serverless entry point at the module root
+        run: |
+          entry=$(mktemp ./vercel-main-XXXXXX.go)
+          trap 'rm -- "$entry"' EXIT
+          printf '%s\n' 'package main' 'import _ "github.com/AHMEDxHAGAG/Shelf/api"' 'func main() {}' > "$entry"
+          go build -o "$RUNNER_TEMP/bootstrap" "$entry"
+
       - name: Verify migrations (up -> down -> up)
         env:
           DATABASE_URL_DIRECT: postgres://postgres:ci_local_password@127.0.0.1:5432/shelf?sslmode=disable

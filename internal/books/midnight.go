@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/AHMEDxHAGAG/Shelf"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
+	"github.com/AHMEDxHAGAG/Shelf/public"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -38,7 +38,7 @@ type midnightEdition struct {
 
 var packagedMidnight = sync.OnceValues(func() (map[string]midnightEdition, error) {
 	var editions []midnightEdition
-	if err := json.Unmarshal(shelf.MidnightShelf, &editions); err != nil {
+	if err := json.Unmarshal(public.MidnightShelf, &editions); err != nil {
 		return nil, err
 	}
 	byID := make(map[string]midnightEdition, len(editions))

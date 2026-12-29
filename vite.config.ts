@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
@@ -26,6 +26,9 @@ export default defineConfig({
       apply: "build",
       writeBundle(options, bundle) {
         const root = options.dir ?? "dist";
+        // The API embeds the same catalog as the browser. Ship only the JSON.
+        const goSource = join(root, "midnight.go");
+        if (existsSync(goSource)) unlinkSync(goSource);
         const assets = new Set(["index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png", "icon.svg"]);
         const include = (name: string) => {
           if (assets.has(name)) return;
