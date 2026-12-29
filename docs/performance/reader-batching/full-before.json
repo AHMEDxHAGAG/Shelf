@@ -1,0 +1,90 @@
+{
+  "measuredAt": "2026-12-29T20:38:31.819Z",
+  "cpu": "12th Gen Intel(R) Core(TM) i7-12650H",
+  "memoryGiB": 15.315143585205078,
+  "hardware": {
+    "renderer": "ANGLE (Intel, Mesa Intel(R) Graphics (ADL GT2), OpenGL ES 3.2)",
+    "vendor": "Google Inc. (Intel)",
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+    "concurrency": 16,
+    "viewport": [
+      1280,
+      720
+    ],
+    "pixelRatio": 1
+  },
+  "sampleFrames": 30,
+  "warmupFrames": 5,
+  "bookCount": 1780,
+  "samples": [
+    {
+      "name": "empty-home",
+      "count": 0,
+      "lod": false,
+      "drawCalls": 42,
+      "triangles": 314862,
+      "visibleReaderMeshes": 0,
+      "geometryCount": 89,
+      "textureCount": 24,
+      "medianSubmitMs": 1.099999999976717,
+      "p95SubmitMs": 1.5,
+      "medianSubmitAndFinishMs": 1.099999999976717,
+      "p95SubmitAndFinishMs": 1.5,
+      "medianFrameIntervalMs": 16.699999999953434,
+      "p95FrameIntervalMs": 16.79999999998836,
+      "dirtyFramesOver15SimulatedSeconds": 0
+    },
+    {
+      "name": "20-home-full-detail",
+      "count": 20,
+      "lod": false,
+      "drawCalls": 202,
+      "triangles": 353046,
+      "visibleReaderMeshes": 780,
+      "geometryCount": 128,
+      "textureCount": 37,
+      "medianSubmitMs": 2.2000000000116415,
+      "p95SubmitMs": 5,
+      "medianSubmitAndFinishMs": 2.2000000000116415,
+      "p95SubmitAndFinishMs": 5,
+      "medianFrameIntervalMs": 16.70000000001164,
+      "p95FrameIntervalMs": 17,
+      "dirtyFramesOver15SimulatedSeconds": 304
+    },
+    {
+      "name": "20-home-distance-detail",
+      "count": 20,
+      "lod": true,
+      "drawCalls": 55,
+      "triangles": 361266,
+      "visibleReaderMeshes": 60,
+      "geometryCount": 130,
+      "textureCount": 37,
+      "medianSubmitMs": 1.2999999999883585,
+      "p95SubmitMs": 4.900000000023283,
+      "medianSubmitAndFinishMs": 1.2999999999883585,
+      "p95SubmitAndFinishMs": 4.900000000023283,
+      "medianFrameIntervalMs": 16.70000000001164,
+      "p95FrameIntervalMs": 17,
+      "dirtyFramesOver15SimulatedSeconds": 0
+    },
+    {
+      "name": "20-portrait-distance-detail",
+      "count": 20,
+      "lod": true,
+      "portrait": true,
+      "drawCalls": 181,
+      "triangles": 593376,
+      "visibleReaderMeshes": 60,
+      "geometryCount": 155,
+      "textureCount": 97,
+      "medianSubmitMs": 1.7000000000116415,
+      "p95SubmitMs": 2.5,
+      "medianSubmitAndFinishMs": 1.7000000000116415,
+      "p95SubmitAndFinishMs": 2.5,
+      "medianFrameIntervalMs": 16.699999999953434,
+      "p95FrameIntervalMs": 16.800000000046566,
+      "dirtyFramesOver15SimulatedSeconds": 0
+    }
+  ]
+}

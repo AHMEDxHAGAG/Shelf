@@ -1,0 +1,230 @@
+{
+  "8-before": [
+    {
+      "frameInterval": {
+        "avgMs": 18.71,
+        "p50Ms": 18,
+        "p95Ms": 24.5,
+        "minMs": 11,
+        "maxMs": 26.1
+      },
+      "drawCalls": 138,
+      "triangles": 202856
+    },
+    {
+      "frameInterval": {
+        "avgMs": 16.66,
+        "p50Ms": 16.6,
+        "p95Ms": 17.3,
+        "minMs": 15.2,
+        "maxMs": 18.3
+      },
+      "drawCalls": 138,
+      "triangles": 202856
+    },
+    {
+      "frameInterval": {
+        "avgMs": 36.78,
+        "p50Ms": 35.5,
+        "p95Ms": 46.5,
+        "minMs": 26.9,
+        "maxMs": 72.6
+      },
+      "drawCalls": 138,
+      "triangles": 202856
+    },
+    {
+      "frameInterval": {
+        "avgMs": 16.67,
+        "p50Ms": 16.7,
+        "p95Ms": 17.2,
+        "minMs": 15,
+        "maxMs": 18.3
+      },
+      "drawCalls": 138,
+      "triangles": 202856
+    },
+    {
+      "frameInterval": {
+        "avgMs": 17.4,
+        "p50Ms": 16.7,
+        "p95Ms": 26,
+        "minMs": 9.9,
+        "maxMs": 50.3
+      },
+      "drawCalls": 138,
+      "triangles": 202856
+    }
+  ],
+  "8-after": [
+    {
+      "frameInterval": {
+        "avgMs": 16.7,
+        "p50Ms": 16.6,
+        "p95Ms": 20.8,
+        "minMs": 11.5,
+        "maxMs": 25.5
+      },
+      "drawCalls": 120,
+      "triangles": 202856
+    },
+    {
+      "frameInterval": {
+        "avgMs": 16.67,
+        "p50Ms": 16.7,
+        "p95Ms": 17.6,
+        "minMs": 14.4,
+        "maxMs": 19.1
+      },
+      "drawCalls": 120,
+      "triangles": 202856
+    },
+    {
+      "frameInterval": {
+        "avgMs": 16.66,
+        "p50Ms": 16.7,
+        "p95Ms": 17.3,
+        "minMs": 15.1,
+        "maxMs": 18.2
+      },
+      "drawCalls": 120,
+      "triangles": 202856
+    },
+    {
+      "frameInterval": {
+        "avgMs": 16.67,
+        "p50Ms": 16.7,
+        "p95Ms": 18.5,
+        "minMs": 13.9,
+        "maxMs": 20.1
+      },
+      "drawCalls": 120,
+      "triangles": 202856
+    },
+    {
+      "frameInterval": {
+        "avgMs": 16.72,
+        "p50Ms": 16.7,
+        "p95Ms": 17.6,
+        "minMs": 12.9,
+        "maxMs": 26
+      },
+      "drawCalls": 120,
+      "triangles": 202856
+    }
+  ],
+  "20-before": [
+    {
+      "frameInterval": {
+        "avgMs": 16.66,
+        "p50Ms": 16.7,
+        "p95Ms": 18.3,
+        "minMs": 12.8,
+        "maxMs": 19.3
+      },
+      "drawCalls": 167,
+      "triangles": 295914
+    },
+    {
+      "frameInterval": {
+        "avgMs": 16.67,
+        "p50Ms": 16.7,
+        "p95Ms": 17.4,
+        "minMs": 15,
+        "maxMs": 18.9
+      },
+      "drawCalls": 167,
+      "triangles": 295914
+    },
+    {
+      "frameInterval": {
+        "avgMs": 16.66,
+        "p50Ms": 16.7,
+        "p95Ms": 17.3,
+        "minMs": 13.7,
+        "maxMs": 18.1
+      },
+      "drawCalls": 167,
+      "triangles": 295914
+    },
+    {
+      "frameInterval": {
+        "avgMs": 16.67,
+        "p50Ms": 16.7,
+        "p95Ms": 17.2,
+        "minMs": 15,
+        "maxMs": 18.6
+      },
+      "drawCalls": 167,
+      "triangles": 295914
+    },
+    {
+      "frameInterval": {
+        "avgMs": 20.89,
+        "p50Ms": 18.5,
+        "p95Ms": 33.4,
+        "minMs": 11.1,
+        "maxMs": 45.2
+      },
+      "drawCalls": 167,
+      "triangles": 295914
+    }
+  ],
+  "20-after": [
+    {
+      "frameInterval": {
+        "avgMs": 17.24,
+        "p50Ms": 16.8,
+        "p95Ms": 22.7,
+        "minMs": 11.6,
+        "maxMs": 25.5
+      },
+      "drawCalls": 149,
+      "triangles": 295914
+    },
+    {
+      "frameInterval": {
+        "avgMs": 16.67,
+        "p50Ms": 16.7,
+        "p95Ms": 17.4,
+        "minMs": 14.8,
+        "maxMs": 18.9
+      },
+      "drawCalls": 149,
+      "triangles": 295914
+    },
+    {
+      "frameInterval": {
+        "avgMs": 16.66,
+        "p50Ms": 16.7,
+        "p95Ms": 17.2,
+        "minMs": 14.7,
+        "maxMs": 18.6
+      },
+      "drawCalls": 149,
+      "triangles": 295914
+    },
+    {
+      "frameInterval": {
+        "avgMs": 16.67,
+        "p50Ms": 16.7,
+        "p95Ms": 17.4,
+        "minMs": 14.4,
+        "maxMs": 18.4
+      },
+      "drawCalls": 149,
+      "triangles": 295914
+    },
+    {
+      "frameInterval": {
+        "avgMs": 26.74,
+        "p50Ms": 27.5,
+        "p95Ms": 38.2,
+        "minMs": 13.2,
+        "maxMs": 41.3
+      },
+      "drawCalls": 149,
+      "triangles": 295914
+    }
+  ]
+}

@@ -8,6 +8,7 @@ import { buildLibraryCatalogLayout } from "@/features/library/layout";
 import { validateRoomManifest } from "@/features/library/manifest";
 import { bindReach, reachTarget, standYaw } from "@/features/library/readerReach";
 import { LibraryEmoteAnimator } from "@/features/library/emoteAnimator";
+import { ReaderPoseCache } from "@/features/library/readerLod";
 import { LibraryReaderManager } from "@/features/library/readerManager";
 
 const manifest = validateRoomManifest(JSON.parse(readFileSync("public/library/manifest.json", "utf8")));
@@ -30,6 +31,44 @@ it("resolves every movable chair and prop after GLTFLoader sanitizes names", asy
   expect(manager["chairNodes"].size).toBe(24);
   expect(manager["propNodes"].size).toBe(5);
   manager.dispose();
+});
+
+it("batches rigid costume details and preserves their colors in distant poses (#258)", async () => {
+  const { scene } = await load("reader");
+  const meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
+  scene.traverse((node) => {
+    if (node instanceof THREE.Mesh) meshes.push(node);
+  });
+  // Original export cost 38 draws. Count every material group as a separate draw.
+  expect(meshes.reduce((sum, mesh) => sum + (mesh.geometry.groups.length || 1), 0)).toBeLessThanOrEqual(22);
+  const indices = meshes.reduce((sum, { geometry }) =>
+    sum + (geometry.index?.count ?? geometry.getAttribute("position").count), 0);
+  expect(indices).toBe(9304 * 3);
+  for (const parent of ["Coat", "Shoe", "Shoe.001", "OpenBook"]) {
+    const batch = meshes.find((mesh) => mesh.parent?.userData.name === parent)!;
+    expect(batch.material.vertexColors).toBe(true);
+    expect(batch.material.metalnessMap).toBeTruthy();
+    const uv = batch.geometry.getAttribute("uv");
+    expect(new Set(Array.from({ length: uv.count }, (_, i) => uv.getX(i)))).toEqual(new Set([0.25, 0.75]));
+  }
+
+  const cache = new ReaderPoseCache();
+  const face = scene.getObjectByName("Face") as THREE.Mesh;
+  const pose = cache.create(scene, "browse", face.material as THREE.Material);
+  const body = pose.children[0] as THREE.Mesh;
+  const colors = body.geometry.getAttribute("color");
+  // Brass appears only in the rigid batches. Losing their colors turns it white.
+  const sample = new THREE.Color();
+  let foundBrass = false;
+  for (let i = 0; i < colors.count; i++) {
+    sample.fromBufferAttribute(colors, i);
+    if (sample.getHex() === 0xf1b854) {
+      foundBrass = true;
+      break;
+    }
+  }
+  expect(foundBrass).toBe(true);
+  cache.dispose();
 });
 
 it("maps upright portraits to both sides of the thin reader head", async () => {
