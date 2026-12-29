@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError } from "@/api/client";
+import { api as privateApi, libraryStudyApi, ApiError } from "@/api/client";
 import { computeLiveElapsedSeconds, type StudySession } from "./format";
 
 export interface UseStudyTimerOptions {
@@ -9,6 +9,7 @@ export interface UseStudyTimerOptions {
 }
 
 export function useStudyTimer({ enabled = true, includeHistory = true, spaceId }: UseStudyTimerOptions = {}) {
+  const api = spaceId === "midnight-shelf" ? libraryStudyApi : privateApi;
   const [session, setSession] = useState<StudySession | null>(null);
   const [shareStudyTime, setShareStudyTime] = useState(false);
   const [history, setHistory] = useState<StudySession[]>([]);
@@ -39,7 +40,7 @@ export function useStudyTimer({ enabled = true, includeHistory = true, spaceId }
     } finally {
       setLoading(false);
     }
-  }, [enabled, includeHistory]);
+  }, [enabled, includeHistory, api]);
 
   useEffect(() => {
     void refresh();

@@ -1,3 +1,5 @@
+import { PUBLIC_SPACE_HREF } from "@/router/publicSpace";
+import {CurateLibrary} from "../publicLibrary/CurateLibrary";
 import {
   useEffect,
   useId,
@@ -307,7 +309,7 @@ export function SpaceSwitcher({
                       })}
                     </ul>
 
-                    {!showWelcome ? (
+                    {!showWelcome && profile?.id !== "library-guest" ? (
                       <div className="border-t border-line/70 bg-canvas/50 p-1.5">
                         <button
                           ref={createOptionRef}
@@ -377,6 +379,7 @@ export function SpaceSwitcher({
                 <span className="hidden lg:inline">Admin</span>
               </a>
             )}
+            {currentSpaceId==="midnight-shelf" && profile?.id !== "library-guest" && <CurateLibrary/>}
             {profile &&
               (onOpenProfile ? (
                 <button
@@ -409,7 +412,7 @@ export function SpaceSwitcher({
               type="button"
               className="shelf-signout"
               title="Sign out"
-              aria-label={isSigningOut ? "Signing out…" : "Sign out"}
+              aria-label={profile?.id === "library-guest" ? "Leave public library" : isSigningOut ? "Signing out…" : "Sign out"}
               onClick={() => void onSignOut()}
               disabled={isSigningOut}
             >
@@ -457,6 +460,9 @@ export function SpaceSwitcher({
               {catalog && (
                 <div className="mt-4 flex flex-wrap gap-2">
                   <JoinLink />
+                  <a className="inline-flex min-h-10 items-center text-sm underline underline-offset-4" href={PUBLIC_SPACE_HREF}>
+                    Visit the public library
+                  </a>
                   <Button
                     variant="secondary"
                     onClick={() => {

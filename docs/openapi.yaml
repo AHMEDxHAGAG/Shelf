@@ -801,6 +801,124 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+  /public/library/stream/{bookId}:
+    get:
+      tags: [spaces]
+      operationId: streamPublicLibraryBook
+      summary: Stream an allowlisted public library edition
+      description: Read-only byte-range streaming proxy restricted strictly to editions pinned in the embedded verified public catalog. Never accepts arbitrary URLs.
+      x-shelf-permission: public
+      security: []
+      parameters:
+        - name: bookId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z0-9][a-z0-9-]{0,120}$'
+        - name: Range
+          in: header
+          required: false
+          schema:
+            type: string
+        - name: If-Range
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Full edition stream.
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            application/epub+zip:
+              schema:
+                type: string
+                format: binary
+            application/xhtml+xml:
+              schema:
+                type: string
+        '206':
+          description: Partial byte range of the edition stream.
+          headers:
+            Content-Range:
+              schema:
+                type: string
+            Accept-Ranges:
+              schema:
+                type: string
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            application/epub+zip:
+              schema:
+                type: string
+                format: binary
+            application/xhtml+xml:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '416':
+          description: Requested byte range is not satisfiable.
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '502':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /public/library/cover/{bookId}:
+    get:
+      tags: [spaces]
+      operationId: getPublicLibraryCover
+      summary: Fetch an allowlisted public library cover image
+      description: Read-only raster image proxy restricted strictly to cover images pinned in the embedded verified public catalog. Rejects SVG, HTML, and arbitrary URLs.
+      x-shelf-permission: public
+      security: []
+      parameters:
+        - name: bookId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z0-9][a-z0-9-]{0,120}$'
+      responses:
+        '200':
+          description: Verified raster cover image.
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+            image/gif:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '502':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /discover:
     get:
       tags: [spaces]

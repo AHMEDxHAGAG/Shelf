@@ -501,12 +501,9 @@ describe("LiveLibraryView bay and catalog two-tier delete menus", () => {
       },
       { timeout: 10000 },
     );
-    // First click opens the bay for the book; wait for the bay row, then second click picks it up into hands.
-    act(() => latestSceneCallbacks?.onSelectBook?.("b1", null));
-    await waitFor(() => {
-      expect(document.querySelector('[data-bay-book="b1"]')).not.toBeNull();
-    });
-    act(() => latestSceneCallbacks?.onSelectBook?.("b1", null));
+    // Pick up via the catalog. The initial camera can already be on this bay.
+    fireEvent.click(screen.getByRole("button", { name: "Find a book" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open" }));
     expect(await screen.findByRole("region", { name: "Held book" })).toBeInTheDocument();
 
     rerender(<LiveLibraryView {...props} allBooks={[]} filteredBooks={[]} />);

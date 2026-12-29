@@ -71,7 +71,7 @@ function drawShelfEdgeCard(
       ctx.font = `800 ${size}px "Plus Jakarta Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
     };
     setFont(fontSize);
-    while (fontSize > 48 && ctx.measureText(label).width > maxTextWidth) {
+    while (fontSize > 34 && ctx.measureText(label).width > maxTextWidth) {
       fontSize -= 2;
       setFont(fontSize);
     }

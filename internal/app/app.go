@@ -47,6 +47,8 @@ type RateLimitConfig struct {
 	InvitePreview  httpx.RateLimitRule
 	InviteAccept   httpx.RateLimitRule
 	PublicRead     httpx.RateLimitRule
+	PublicStream   httpx.RateLimitRule
+	PublicCover    httpx.RateLimitRule
 	ChapterSuggest httpx.RateLimitRule
 	ProviderSearch httpx.RateLimitRule
 	HeavyMutation  httpx.RateLimitRule
@@ -68,6 +70,8 @@ func DefaultRateLimitConfig() RateLimitConfig {
 		InvitePreview:  httpx.RateLimitRule{Name: "invite_preview", Limit: 30, Window: time.Minute},
 		InviteAccept:   httpx.RateLimitRule{Name: "invite_accept", Limit: 20, Window: time.Minute},
 		PublicRead:     httpx.RateLimitRule{Name: "public_read", Limit: 120, Window: time.Minute},
+		PublicStream:   httpx.RateLimitRule{Name: "public_stream", Limit: 1200, Window: time.Minute},
+		PublicCover:    httpx.RateLimitRule{Name: "public_cover", Limit: 600, Window: time.Minute},
 		ChapterSuggest: httpx.RateLimitRule{Name: "chapter_suggest", Limit: 20, Window: time.Minute},
 		ProviderSearch: httpx.RateLimitRule{Name: "provider_search", Limit: 60, Window: time.Minute},
 		HeavyMutation:  httpx.RateLimitRule{Name: "heavy_mutation", Limit: 60, Window: time.Minute},
@@ -237,7 +241,11 @@ func matchRateLimitRule(cfg RateLimitConfig, r *http.Request) (httpx.RateLimitRu
 		return cfg.InviteAccept, true
 	case m == http.MethodPost && p == "/api/v1/feedback":
 		return cfg.FeedbackIP, true
-	case isRead && (strings.HasPrefix(p, "/api/v1/discover") || strings.HasPrefix(p, "/api/v1/portfolios/") || strings.HasPrefix(p, "/api/v1/avatars/")):
+	case isRead && strings.HasPrefix(p, "/api/v1/public/library/stream/"):
+		return cfg.PublicStream, true
+	case isRead && strings.HasPrefix(p, "/api/v1/public/library/cover/"):
+		return cfg.PublicCover, true
+	case isRead && (p == "/api/v1/library" || strings.HasPrefix(p, "/api/v1/discover") || strings.HasPrefix(p, "/api/v1/portfolios/") || strings.HasPrefix(p, "/api/v1/avatars/")):
 		return cfg.PublicRead, true
 	case isRead && strings.HasPrefix(p, "/api/v1/spaces/") && strings.HasSuffix(p, "/chapters/suggest"):
 		return cfg.ChapterSuggest, true
@@ -373,7 +381,13 @@ func writeReadyStatus(w http.ResponseWriter, method string, code int, status str
 
 func serveAppRoute(w http.ResponseWriter, r *http.Request, isRead bool, database *db.DB, proxy *auth.Proxy, publicAPI, protected http.Handler) {
 	switch {
-	case isRead && (strings.HasPrefix(r.URL.Path, "/api/v1/discover") || strings.HasPrefix(r.URL.Path, "/api/v1/portfolios/") || strings.HasPrefix(r.URL.Path, "/api/v1/avatars/")):
+	case isRead && strings.HasPrefix(r.URL.Path, "/api/v1/public/library/"):
+		if badAPIPath(r) {
+			httpx.WriteError(w, r, httpx.Unavailable)
+			return
+		}
+		publicAPI.ServeHTTP(w, r)
+	case isRead && (r.URL.Path == "/api/v1/library" || strings.HasPrefix(r.URL.Path, "/api/v1/discover") || strings.HasPrefix(r.URL.Path, "/api/v1/portfolios/") || strings.HasPrefix(r.URL.Path, "/api/v1/avatars/")):
 		if database == nil {
 			httpx.WriteError(w, r, httpx.Temporary)
 			return
@@ -412,7 +426,11 @@ func serveAppRoute(w http.ResponseWriter, r *http.Request, isRead bool, database
 
 func publicRoutes(database *db.DB) *http.ServeMux {
 	api := http.NewServeMux()
+	proxy := getDefaultPublicLibraryProxy()
+	api.HandleFunc("GET /api/v1/public/library/stream/{bookId}", proxy.streamHandler())
+	api.HandleFunc("GET /api/v1/public/library/cover/{bookId}", proxy.coverHandler())
 	if database != nil {
+		api.HandleFunc("GET /api/v1/library", libraryCatalog(database))
 		spaces.RegisterPublic(api, database)
 		portfolio.RegisterPublic(api, database)
 		invites.RegisterPublic(api, database)
@@ -427,6 +445,10 @@ func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *htt
 	api := http.NewServeMux()
 	if database != nil {
 		router := policy.Router{Mux: api, DB: database, Subject: auth.Subject}
+		api.HandleFunc("GET /api/v1/library/manage", libraryCatalog(database))
+		api.HandleFunc("PUT /api/v1/library/manage", libraryCatalog(database))
+		api.HandleFunc("GET /api/v1/library/reading/{resource}", libraryReading(database))
+		api.HandleFunc("PUT /api/v1/library/reading/{resource}", libraryReading(database))
 		spaces.Register(router, database)
 		presence.Register(router, database)
 		whiteboard.Register(router, database)

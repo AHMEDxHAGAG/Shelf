@@ -96,6 +96,7 @@ function FirstChoice({ children }: { children: ReactNode }) {
   );
 }
 
-export function GraphicsProvider({ userId, children }: { userId: string; children: ReactNode }) {
+export function GraphicsProvider({ userId, children }: { userId: string | undefined; children: ReactNode }) {
+  if (!userId) return <>{children}</>;
   return <Account.Provider key={userId} value={userId}><FirstChoice>{children}</FirstChoice></Account.Provider>;
 }

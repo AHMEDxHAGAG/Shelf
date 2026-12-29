@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { PUBLIC_SPACE, PUBLIC_SPACE_HREF } from "./publicSpace";
 
 const panelNames = [
   "add", "bulk-pdfs", "members", "invites", "trash", "rename", "delete-space", "transfer",
@@ -30,6 +31,7 @@ function readRoute(): ShelfRoute {
   const isRoot = pathname === "/";
   const isLogin = /^\/login\/?$/.test(pathname);
   const isSpacesRoot = /^\/spaces\/?$/.test(pathname);
+  const isLibrary = pathname === PUBLIC_SPACE_HREF || pathname === PUBLIC_SPACE_HREF + "/";
   const join = /^\/join\/?$/.test(pathname);
   const profile = /^\/profile\/?$/.test(pathname);
   const admin = /^\/admin\/?$/.test(pathname);
@@ -39,6 +41,7 @@ function readRoute(): ShelfRoute {
     isRoot ||
     isLogin ||
     isSpacesRoot ||
+    isLibrary ||
     join ||
     profile ||
     admin ||
@@ -52,7 +55,7 @@ function readRoute(): ShelfRoute {
     adminTab: admin ? query.get("tab") : null,
     notFound: !known,
     portfolioHandle: portfolioPath?.[1]?.toLowerCase() ?? null,
-    spaceId: spacePath?.[1] ?? (isRoot || isSpacesRoot ? query.get("space") : null),
+    spaceId: isLibrary ? PUBLIC_SPACE : spacePath?.[1] ?? (isRoot || isSpacesRoot ? query.get("space") : null),
     bookId,
     panel: bookId ? null : parseRoutePanel(query.get("panel")),
   };
@@ -63,7 +66,8 @@ export function buildSpaceHref(
   bookId?: string | null,
   panel?: RoutePanel | null,
 ): string {
-  const path = spaceId ? `/spaces/${encodeURIComponent(spaceId)}` : "/";
+  const path = spaceId === PUBLIC_SPACE ? PUBLIC_SPACE_HREF
+    : spaceId ? `/spaces/${encodeURIComponent(spaceId)}` : "/";
   const params = new URLSearchParams();
   if (bookId) {
     params.set("book", bookId);

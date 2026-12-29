@@ -94,6 +94,7 @@ function makeAddressKey(section: number, rowId: string, slotIndex: number): stri
 }
 
 export interface LibraryLayoutOptions {
+  subjects?: boolean;
   faceOutBookIds?: ReadonlySet<string>;
 }
 
@@ -201,6 +202,27 @@ export function buildLibraryCatalogLayout(
     if (cursor < start + slotsPerSection) reserve(card, cursor % slotsPerSection);
     overflowCursor.set(bay, cursor);
   }
+  // Reserve an entire row per subject and leave clearance for a face-out last book.
+  const displays=new Set<string>();
+  if(options?.subjects && templates.length){
+    const groups=new Map<string,Card[]>();
+    for(const card of books){
+      const subject=card.tags?.[0]??"Books";
+      if(!groups.has(subject))groups.set(subject,[]);
+      groups.get(subject)!.push(card);
+    }
+    let offset=0;
+    for(const group of groups.values()){
+      for(let i=0;i<group.length;){
+        const rowStart=offset%slotsPerSection;
+        const row=templates[rowStart]!;
+        const count=Math.min(group.length-i,Math.max(1,row.slotCountInRow-Math.ceil(0.30/pitch)),12);
+        for(let j=0;j<count;j++)reserve(group[i++]!,offset+j);
+        displays.add(group[i-1]!.id);
+        offset+=row.slotCountInRow;
+      }
+    }
+  }
   let free = 0;
   for (const card of books) {
     if (byBookId.has(card.id)) continue;
@@ -243,7 +265,7 @@ export function buildLibraryCatalogLayout(
       thickness = Math.min(t,maxThick);
     }
 
-    const faceOut = Boolean(options?.faceOutBookIds?.has(card.id));
+    const faceOut = displays.has(card.id) || Boolean(options?.faceOutBookIds?.has(card.id));
 
     // Distance along row from row.start:
     // - Spine-out books sit at slot center = (slotIndex + 0.5) * pitch.
@@ -323,7 +345,7 @@ export function buildLibraryCatalogLayout(
   }
 
   placements.sort((a, b) => a.address.globalSlot - b.address.globalSlot);
-  const sectionsCount = Math.max(1, Math.ceil(placements.length / slotsPerSection));
+  const sectionsCount = Math.max(1, (placements.at(-1)?.address.section ?? 0) + 1);
   const firstOccupiedBayId = placements[0]?.address.bayId ?? orderedBays[0]?.id ?? null;
 
   return {
@@ -337,8 +359,8 @@ export function buildLibraryCatalogLayout(
     firstOccupiedBayId,
     sectionRange(section: number) {
       const clamped = Math.max(0, Math.min(sectionsCount - 1, section));
-      const startIndex = clamped * slotsPerSection;
-      const endIndex = Math.min(placements.length, startIndex + slotsPerSection);
+      const startIndex = options?.subjects ? placements.filter(p=>p.address.section<clamped).length : clamped * slotsPerSection;
+      const endIndex = options?.subjects ? startIndex+placements.filter(p=>p.address.section===clamped).length : Math.min(placements.length, startIndex + slotsPerSection);
       return {
         startIndex,
         endIndex,

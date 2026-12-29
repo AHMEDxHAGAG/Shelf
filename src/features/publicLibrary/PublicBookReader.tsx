@@ -351,9 +351,8 @@ export function PublicBookReader({
         setPlainText(extracted);
         const chapterHeading = formatChapterHeading(chapterName);
         const virtualDoc = createXhtmlBookDocument(
-          edition,
-          chapterHeading,
-          extracted,
+          { ...edition, subject: edition.displaySubject, chapters: [] },
+          [{ title: chapterHeading, text: extracted }],
           coverImageRef.current,
         );
         activeDocRef.current?.destroy();

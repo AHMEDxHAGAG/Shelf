@@ -1,6 +1,7 @@
 import {useOpenBooks} from "../spaces/CommunityFields";
 import {buildPublicLibraryPlan} from "../publicLibrary/publicCatalog";
 import { createPortal } from "react-dom";
+import { PUBLIC_SPACE, PUBLIC_SPACE_HREF } from "@/router/publicSpace";
 import type { RoomAction } from "./roomControls";
 import { savedActionKey, type ActionKey } from "./actionKey";
 import { BookHandoffOverlay } from "./BookHandoffCard";
@@ -16,7 +17,7 @@ import { RoomMic, RoomSoundPanel, RadioDial } from "./AudioControls";
 import { MusicMiniPlayer, MusicPanel } from "./MusicPanel";
 import { usePersonalMusic } from "./usePersonalMusic";
 import { EmptyState, LoadingState } from "@/ui/Feedback";
-import { ScanEye, Eye, Mic, MicOff, Music2, PenTool, Radio, Video } from "lucide-react";
+import { ScanEye, Eye, Link2, Mic, MicOff, Music2, PenTool, Radio, Video } from "lucide-react";
 import {
   loadSavedCameraPerspective,
   saveCameraPerspective,
@@ -635,9 +636,17 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       sized,
       manifest,
       undefined,
-      guest ? { faceOutBookIds: guest.faceOutBookIds } : autoPlace ? {faceOutBookIds:openPlan?.faceOutBookIds}:undefined,
+      space.id === PUBLIC_SPACE ? { subjects: true } : guest ? { faceOutBookIds: guest.faceOutBookIds } : autoPlace ? {faceOutBookIds:openPlan?.faceOutBookIds}:undefined,
     );
-  }, [allBooks, guest, manifest, wideCovers,openPlan,autoPlace]);
+  }, [allBooks, guest, manifest, wideCovers,openPlan,autoPlace,space.id]);
+
+  const shelfLabels = useMemo(() => {
+    if (space.id !== PUBLIC_SPACE || !layout) return guest?.shelfLabels ?? (autoPlace ? openPlan?.shelfLabels : undefined);
+    return layout.getSectionPlacements(section).filter(p => p.faceOut).map(p => {
+      const subject = p.card.tags?.[0] ?? "Books";
+      return { id: p.address.rowId, bayId: p.address.bayId, rowId: p.address.rowId, subject, label: subject, centerFrac: 0.5 };
+    });
+  }, [space.id, layout, section, guest, autoPlace, openPlan]);
 
   // Clamp section if catalog shrank
   useEffect(() => {
@@ -1336,7 +1345,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             </button>
           </div>
         </div>
-        {sceneReady && !roomFailed && rights?.emotes!==false && (
+        {space.id !== PUBLIC_SPACE && sceneReady && !roomFailed && rights?.emotes!==false && (
           <>
             <EmotePicker key={`emotes:${space.id}`} presence={presence} members={membersById}
               currentUserId={currentUserId} localPose={localPose} announcement={emoteAnnouncement}
@@ -1348,6 +1357,25 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       <div className="library-actions-cluster">
         {/* Live session controls grouped calmly together */}
         <div className="library-live-group">
+        {space.id === PUBLIC_SPACE ? (
+          <button
+            type="button"
+            className="library-plaque library-pill-btn"
+            aria-label="Copy public library link"
+            title="Copy public library link · Curated by Mostafa Mahmoud and Ahmed Hagag"
+            onClick={async () => {
+              const link = new URL(PUBLIC_SPACE_HREF, window.location.origin).href;
+              try {
+                await navigator.clipboard.writeText(link);
+                showToast("Public library link copied", { tone: "info" });
+              } catch {
+                showToast(link, { tone: "info" });
+              }
+            }}
+          >
+            <Link2 size={16} aria-hidden /> Public
+          </button>
+        ) : <>
           <button
             type="button"
             onClick={() => setActiveSheet((cur) => (cur === "people" ? null : "people"))}
@@ -1380,6 +1408,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             showError={activeSheet !== "people"}
           />
 
+          </>}
           {!readingBookId && !props.voiceOnly && <StudyControls />}
         </div>
 
@@ -1520,7 +1549,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             key={`${space.id}:${retryKey}`}
             ref={canvasRef}
             guestMode={isGuest}
-            shelfLabels={guest?.shelfLabels??(autoPlace?openPlan?.shelfLabels:undefined)}
+            shelfLabels={shelfLabels}
             initialWalkSpawn={guest?.initialWalkSpawn}
             spaceId={space.id}
             manifest={manifest}
@@ -1997,7 +2026,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             )}
           </aside>
         ) : null}
-        {sceneReady && !roomFailed && !isGuest && rights?.chat !== false && (
+        {space.id !== PUBLIC_SPACE && sceneReady && !roomFailed && !isGuest && rights?.chat !== false && (
           <RoomChat key={space.id} presence={presence} members={membersById} currentUserId={currentUserId}
             hidden={Boolean(readingBookId) || player.reading || sheetHeightPx > 0 || whiteboardOpen} />
         )}

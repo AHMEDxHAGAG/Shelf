@@ -282,7 +282,7 @@ export function PrivatePdfPanel({
   const resumePage = lastPage ?? (initialPage && initialPage > 1 ? initialPage : null);
 
   return (
-    <section className="mt-4" aria-label="Private Space PDF">
+    <section className="mt-4" aria-label={spaceId==="midnight-shelf"?"Public edition":"Private Space PDF"}>
       {pdf ? (
         <div className="space-y-2.5">
           <Button
@@ -291,12 +291,12 @@ export function PrivatePdfPanel({
             onClick={() => setReaderOpen(true)}
           >
             <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{resumePage ? `Continue reading · p. ${resumePage}` : "Read PDF"}</span>
+            <span>{resumePage ? `Continue reading · p. ${resumePage}` : spaceId==="midnight-shelf" ? "Open book" : "Read PDF"}</span>
           </Button>
 
-          <p className="text-xs text-muted">Your last PDF page is visible to members of this space.</p>
-          <PdfPositions pdf={pdf} spaceId={spaceId} bookId={bookId} userId={currentUserId} />
-          <div className="space-y-1 px-0.5 text-[11px] leading-snug text-muted">
+          <p className="text-xs text-muted">{spaceId==="midnight-shelf" ? (currentUserId==="library-guest" ? "Your notes and progress stay on this device." : "Your notes and progress are private to you.") : "Your last PDF page is visible to members of this space."}</p>
+          {spaceId!=="midnight-shelf" && <PdfPositions pdf={pdf} spaceId={spaceId} bookId={bookId} userId={currentUserId} />}
+          <div hidden={spaceId==="midnight-shelf"} className="space-y-1 px-0.5 text-[11px] leading-snug text-muted">
             <div className="flex items-center gap-1.5 min-w-0">
               <Lock className="h-3 w-3 shrink-0 text-muted/80" aria-hidden="true" />
               <span className="truncate text-ink/75" title={pdf.original_filename}>
