@@ -84,9 +84,9 @@ Configure a dedicated private S3-compatible bucket (or deploy `neon.ts` via `neo
 
 Use exact frontend origins in bucket CORS for browser direct PUT uploads: allow `PUT`, allow headers returned by signing plus `Content-Type`, `If-None-Match`, `x-amz-checksum-sha256`, `Cache-Control`, and expose `ETag`.
 
-## Remaining external operational gates
+## Operational checks
 
-1. **Live bucket provisioning & compatibility verification:** Provision the private Neon Object Storage bucket (`neon deploy` for `"shelf-private-pdfs"`) or another private S3-compatible bucket, configure exact frontend CORS origins, and run `go run ./cmd/pdfstoragecheck` against the live bucket to confirm live provider support for conditional PUT (`If-None-Match: *`), HEAD SHA-256 checksums, `If-Match` Range GET, and denied anonymous reads. Live cloud upload compatibility has **not** yet been run against a provisioned bucket in this environment.
+1. **Live storage verified.** [Run 52555172880](https://github.com/AHMEDxHAGAG/Shelf/actions/runs/52555172880) verified conditional writes, SHA-256, conditional range reads, denied anonymous access, production-origin Chromium upload and probe cleanup. Repeat the check after bucket or CORS changes.
 
 ## Updating Folio
 

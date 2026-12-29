@@ -1,3 +1,4 @@
+import {transitionMood,type Mood} from "./roomMood";
 import type { GraphicsTier } from "./graphicsSettings";
 import { radioModel } from "./radioModel";
 import { LibraryWhiteboard } from "./whiteboardModel";
@@ -497,6 +498,14 @@ export class LibrarySceneController {
     this.scene.add(this.winLight);
   }
 
+  private mood: Mood = "Golden hour";
+  private fadeMood?: (dt:number)=>boolean;
+  setMood(mood:Mood) {
+    this.mood=mood;
+    this.fadeMood=transitionMood(this.scene,this.hemiLight,this.keyLight,this.fillLight,this.winLight,mood,this.graphicsTier==="high");
+    this.needsRender=true;
+  }
+
   private applyLightFinish() {
     const high = this.graphicsTier === "high";
     // AgX rolls off the bright opal fixtures like the Blender reference.
@@ -511,6 +520,7 @@ export class LibrarySceneController {
     this.keyLight.shadow.radius = high ? 4 : 1;
     this.fillLight.color.setHex(high ? 0xd5e4ff : 0xeee3dd);
     this.winLight.intensity = high ? 9 : 5;
+    this.setMood(this.mood);
     this.restoreSurfaces?.();
     this.restoreSurfaces = high && this.roomModel
       ? enhanceSurfaces(this.roomModel, Math.min(this.graphicsProfile.maxAnisotropy, this.renderer.capabilities.getMaxAnisotropy()))
@@ -1851,6 +1861,10 @@ export class LibrarySceneController {
       const dt = frameInterval > 0 ? Math.min(.1, frameInterval / 1000) : .016;
       this.lastFrameTs = now;
 
+      if (this.fadeMood) {
+        if (!this.fadeMood(this.reducedMotion ? 1 : dt)) this.fadeMood = undefined;
+        this.needsRender=true;
+      }
       if (this.cameraGoal) {
         // Camera and hands share one clock even when WebGL drops frames.
         this.cameraGoal.elapsed = this.deskStartedAt === null

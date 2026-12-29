@@ -1,3 +1,4 @@
+import {useAtmosphere} from "./RoomAtmosphere";
 import {useOpenBooks} from "../spaces/CommunityFields";
 import {buildPublicLibraryPlan} from "../publicLibrary/publicCatalog";
 import { createPortal } from "react-dom";
@@ -319,6 +320,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const isGuest = Boolean(guest);
   const [heldBook, setHeldBook] = useState<{ id: string; resume: { bookId: string; chapterId: string | null } | null }>();
   const { audio, canJoinVoice } = props;
+  const mood = useAtmosphere(currentUserId,audio.silent, Boolean(audio.voiceId));
   const music = usePersonalMusic(currentUserId);
   const { showToast } = useToast();
   const seenOnlineRef = useRef<{ spaceId: string; initialized: boolean; ids: Set<string> }>({
@@ -1612,7 +1614,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             onDeskReady={setDeskReady}
             reducedMotion={reducedMotion}
             cameraPerspective={cameraPerspective}
-            graphicsTier={graphicsTier}
+            graphicsTier={graphicsTier} mood={mood.mood}
             debugVisible={debugVisible}
             bottomInsetPx={sheetHeightPx}
             rightInsetPx={sheetWidthPx}
@@ -2688,6 +2690,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             {/* Library tools */}
             {activeSheet === "more" && (
               <div className="library-tools-list">
+                {mood.controls}
                 <h3>Study</h3>
                 <Button
                   size="sm"
