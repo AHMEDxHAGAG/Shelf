@@ -10,14 +10,17 @@ try {
     async onNavigate(send) {
       for (let i = 0; i < 100; i++) {
         const ready = await send("Runtime.evaluate", {
-          expression: 'location.href === "https://readonshelf.vercel.app/licenses.txt" && document.readyState === "complete"',
+          expression:
+            'location.href === "https://readonshelf.vercel.app/licenses.txt" && document.readyState === "complete"',
         });
         if (ready.result.value) break;
-        await new Promise(resolve => setTimeout(resolve, 100));
+        await new Promise((resolve) => setTimeout(resolve, 100));
       }
       const result = await send("Runtime.evaluate", {
-        expression: '(' + upload.toString() + ')(' + JSON.stringify(input) + ')',
-        awaitPromise: true, returnByValue: true,
+        expression:
+          "(" + upload.toString() + ")(" + JSON.stringify(input) + ")",
+        awaitPromise: true,
+        returnByValue: true,
       });
       if (result.result.value !== true) throw new Error();
     },
@@ -27,12 +30,22 @@ try {
 }
 
 async function upload({ url, required_headers, payload }) {
-  if (location.href !== "https://readonshelf.vercel.app/licenses.txt" || document.contentType !== "text/plain") return false;
+  if (
+    location.href !== "https://readonshelf.vercel.app/licenses.txt" ||
+    document.contentType !== "text/plain"
+  )
+    return false;
   const headers = new Headers({ "Content-Type": "application/pdf" });
   for (const [k, v] of Object.entries(required_headers)) {
     if (!/^(content-length|host)$/i.test(k)) headers.set(k, v[0]);
   }
-  const res = await fetch(url, {method:"PUT", headers, body:payload, credentials:"omit", redirect:"error"});
+  const res = await fetch(url, {
+    method: "PUT",
+    headers,
+    body: payload,
+    credentials: "omit",
+    redirect: "error",
+  });
   document.body.id = "browser-result";
   return res.ok && Boolean(res.headers.get("ETag"));
 }

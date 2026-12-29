@@ -1,3 +1,4 @@
+import { MarkdownButton } from "./MarkdownButton";
 import { useGraphics } from "@/features/library/GraphicsPreferences";
 import { PUBLIC_SPACE } from "@/router/publicSpace";
 import { PrivateNotesBoard } from "@/features/notes/PrivateNotesBoard";
@@ -192,6 +193,8 @@ export interface PrivatePdfReaderModalProps {
   bookId: string;
   editionId: string;
   bookTitle: string;
+  author?: string;
+  readingStatus?: string;
   pdf: EditionPDF;
   onReaderActiveChange?: (active: boolean) => void;
   edition?: Edition | null;
@@ -247,6 +250,7 @@ export default function PrivatePdfReaderModal({
   bookId,
   editionId,
   bookTitle,
+  author, readingStatus,
   pdf,
   edition = null,
   currentUserId = null,
@@ -1628,6 +1632,7 @@ export default function PrivatePdfReaderModal({
                   aria-label="Book preferences"
                   className="absolute right-3 top-full z-40 mt-2 max-h-[calc(100dvh-6rem)] w-[23rem] space-y-4 overflow-y-auto overscroll-contain rounded-2xl border border-[#ab9575]/40 bg-[#211a14] p-4 text-xs text-[#f5efe6] shadow-2xl max-lg:fixed max-lg:inset-x-3 max-lg:top-16 max-lg:mx-auto max-lg:w-auto max-lg:max-w-[23rem]"
                 >
+                  {currentUserId && edition && <MarkdownButton key={pdf.id} user={currentUserId} spaceId={spaceId} bookId={bookId} edition={edition} title={bookTitle} author={author} status={readingStatus} marks={annotations} doc={docRef.current} />}
                   {privateEpub && (
                     <fieldset className="space-y-2">
                       <legend className="text-sm text-[#dccdb6]">EPUB text</legend>

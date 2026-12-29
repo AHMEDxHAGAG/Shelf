@@ -33,6 +33,8 @@ export interface PrivatePdfPanelProps {
   bookId: string;
   editionId: string;
   bookTitle: string;
+  author?: string;
+  readingStatus?: string;
   edition?: Edition | null;
   currentUserId: string | null;
   canUpload: boolean;
@@ -54,6 +56,7 @@ export function PrivatePdfPanel({
   bookId,
   editionId,
   bookTitle,
+  author, readingStatus,
   edition = null,
   currentUserId,
   canUpload,
@@ -517,7 +520,7 @@ export function PrivatePdfPanel({
             spaceId={spaceId}
             bookId={bookId}
             editionId={editionId}
-            bookTitle={bookTitle}
+            bookTitle={bookTitle} author={author} readingStatus={readingStatus}
             pdf={pdf}
             edition={edition}
             currentUserId={currentUserId}
