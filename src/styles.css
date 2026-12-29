@@ -332,22 +332,23 @@ button:not(:disabled) {
   align-items: center;
 }
 .shelf-masthead {
-  min-height: 4rem;
-  gap: clamp(.5rem, 1.5vw, 1.5rem);
-  padding-inline: clamp(.75rem, 1.75vw, 2rem);
+  min-height: 3.75rem;
+  gap: clamp(.45rem, 1.25vw, 1.15rem);
+  padding-inline: clamp(.75rem, 1.6vw, 1.75rem);
 }
-.shelf-brand { font-weight: 600; }
+.shelf-brand { font-weight: 600; flex-shrink: 0; }
 .shelf-brand span { padding-top: .18em; }
-.shelf-space-tools { min-width: 0; }
+.shelf-space-tools { min-width: 0; flex-shrink: 1; }
 .shelf-space-tools::before {
   content: "";
   width: 1px;
-  height: 1.25rem;
-  margin-inline-end: .85rem;
-  background: #fff1dd45;
+  height: 1.2rem;
+  margin-inline-end: .65rem;
+  background: #fff1dd38;
   transform: skew(-16deg);
+  flex-shrink: 0;
 }
-.shelf-toolbar { margin-inline-start: auto; }
+.shelf-toolbar { margin-inline-start: auto; flex-shrink: 0; }
 .shelf-account {
   flex-shrink: 0;
   gap: .125rem;
@@ -379,9 +380,9 @@ button:not(:disabled) {
 }
 .shelf-masthead :is(button, a):focus-visible { outline-color: #edc49d; }
 .shelf-masthead :is([role="menu"], .shelf-menu) { color: var(--shelf-ink); }
-@media (max-width: 1199px) {
+@media (max-width: 1359px) {
   .shelf-profile > span:not([role="img"]) { display: none; }
-  .shelf-account { padding-inline-start: .25rem; }
+  .shelf-account { padding-inline-start: .35rem; }
   .shelf-space-tools::before { margin-inline-end: .35rem; }
 }
 @media (max-width: 939px) {

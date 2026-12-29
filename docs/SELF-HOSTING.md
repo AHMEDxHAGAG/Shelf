@@ -112,6 +112,12 @@ Configure these in **Vercel Project Settings** (scoped separately for Preview vs
 | `OPENLIBRARY_CONTACT_EMAIL` | Recommended | Recommended | Recommended | Recommended | Contact email or URL sent in the Open Library `User-Agent` header. |
 | `GOOGLE_BOOKS_API_KEY` | Optional | Optional | Optional | Optional | Enables Google Books fallback lookups when Open Library lacks metadata or covers. Leave empty to disable Google Books entirely. |
 | `TRASH_RETENTION_DAYS` | Optional | Optional | Optional | Disabled by default | Opt-in trash retention TTL in days for `cmd/maintenance` (`1`–`36500`). Unset or `0` disables automatic purging of soft-deleted books. |
+| `LINEAR_API_KEY` | Optional | Optional | Optional | Required for in-app feedback | Server-only Linear API key used by `POST /api/v1/feedback`. When unset, the endpoint returns `503` (`temporarily_unavailable`). |
+| `LINEAR_TEAM_ID` | Optional | Optional | Optional | Required for in-app feedback | Target Linear team UUID receiving reader bug reports, feature requests, and UX feedback. |
+| `LINEAR_FEEDBACK_STATE_ID` | Optional | Optional | Optional | Optional | Optional Linear workflow state UUID for newly created feedback issues (uses team default when blank). |
+| `LINEAR_LABEL_BUG_ID` | Optional | Optional | Optional | Optional | Optional override UUID for the `Bug` label (otherwise resolved and cached by name). |
+| `LINEAR_LABEL_FEATURE_ID` | Optional | Optional | Optional | Optional | Optional override UUID for the `Feature` label (otherwise resolved and cached by name). |
+| `LINEAR_LABEL_IMPROVEMENT_ID` | Optional | Optional | Optional | Optional | Optional override UUID for the `Improvement` label (otherwise resolved and cached by name). |
 | `PORT` | Optional | Managed by Vercel | Managed by Vercel | Optional | Port or `:port` read by `cmd/dev/main.go` (defaults to `:8080`). |
 
 ## Deployment Guide

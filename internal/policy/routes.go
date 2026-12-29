@@ -33,6 +33,7 @@ var routeRules = map[string]routeRule{
 	"POST " + space + "/drive/read":                       {"M", Membership},
 	"GET /api/v1/health":                                  {"public", NoMembership},
 	"GET /api/v1/ready":                                   {"public", NoMembership},
+	"POST /api/v1/feedback":                               {"U", NoMembership},
 	"GET /api/v1/me":                                      {"U", NoMembership},
 	"DELETE /api/v1/me":                                   {"U", NoMembership},
 	"POST /api/v1/me/sync":                                {"U + matching session", NoMembership},
