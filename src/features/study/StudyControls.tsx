@@ -75,7 +75,7 @@ export function StudyControls(props: StudyControlsProps) {
         ) : (
           <>
             <Timer size={15} />
-            <span className="hidden lg:inline">Study</span>
+            <span className="hidden min-[1280px]:inline">Study</span>
           </>
         )}
       </button>

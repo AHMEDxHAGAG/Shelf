@@ -26,6 +26,7 @@ export function ShortcutsDialog({
     { keys: ["WASD", "Arrows"], description: "Walk in the library" },
     { keys: ["V"], description: "Switch between third-person and first-person view" },
     { keys: [savedActionKey()], description: "Sit, stand, open a shelf or use nearby stairs" },
+    { keys: ["Enter"], description: "Open room chat" },
     { keys: ["?"], description: "Show keyboard shortcuts" },
     { keys: ["Shift", "Click"], description: "Check or uncheck a range of chapters" },
     { keys: ["Esc"], description: "Close open panel or dialog" },

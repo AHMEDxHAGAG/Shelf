@@ -52,6 +52,7 @@ import {
   Library,
   Mail,
   MapPin,
+  MessageSquarePlus,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -101,6 +102,9 @@ import "./library.css";
 
 const LazyLiveLibraryCanvas = lazy(() => import("./LiveLibraryCanvas"));
 const LazyWhiteboardModal = lazy(() => import("./WhiteboardModal"));
+const LazyFeedbackDialog = lazy(() =>
+  import("@/features/feedback/FeedbackDialog").then((m) => ({ default: m.FeedbackDialog })),
+);
 
 type Card = components["schemas"]["Card"];
 type Member = components["schemas"]["Member"];
@@ -205,6 +209,7 @@ export interface LiveLibraryViewProps {
   onOpenRename: () => void;
   onOpenDeleteSpace: () => void;
   onOpenShortcuts: () => void;
+  onOpenFeedback?: () => void;
   onOpenSpaceSwitcher: () => void;
   onOpenPortfolio: (handle: string) => void;
   findOpenSignal: number;
@@ -285,6 +290,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     onOpenRename,
     onOpenDeleteSpace,
     onOpenShortcuts,
+    onOpenFeedback,
     onOpenSpaceSwitcher,
     onOpenPortfolio,
     findOpenSignal,
@@ -306,6 +312,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   });
   const [looking, setLooking] = useState(false);
   const [whiteboardOpen, setWhiteboardOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const boardRevisionRef = useRef<string | undefined>(undefined);
   const canDeleteWhiteboardAny = Boolean(
     !isGuest && (
@@ -1280,9 +1287,10 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               aria-expanded={activeSheet === "bay"}
               aria-controls={activeSheet === "bay" ? "library-accessible-catalog" : undefined}
               aria-label={focusedBayEntry && !walking ? `Focus ${focusedBayEntry.bay.label}` : "Open shelf"}
+              title={focusedBayEntry && !walking ? `Focus ${focusedBayEntry.bay.label}` : "Browse shelves"}
               className="library-location-btn text-left font-medium text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
-              <Library size={14} aria-hidden="true" />
+              <Library size={15} aria-hidden="true" />
               <span>Shelves</span>
             </button>
           </div>
@@ -1297,113 +1305,124 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       </div>
 
       <div className="library-actions-cluster">
-        {/* Online presence & capacity counter */}
-        <button
-          type="button"
-          onClick={() => setActiveSheet((cur) => (cur === "people" ? null : "people"))}
-          aria-pressed={activeSheet === "people"}
-          className="library-plaque library-pill-btn focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-          aria-label={`People in library: ${presence.onlineCount} online, ${totalMembersCount} of ${maxMembers} members`}
-        >
-          <span
-            aria-hidden="true"
-            className={`h-2 w-2 rounded-full ${
-              presence.status === "live"
-                ? "bg-accent"
-                : presence.status === "connecting"
-                  ? "bg-[var(--shelf-warning)]"
-                  : "bg-muted/60"
-            }`}
-          />
-          <span className="hidden min-[940px]:inline tabular-nums">
-            {presence.status === "unavailable"
-              ? `${totalMembersCount}/${maxMembers} members`
-              : `${presence.onlineCount} online`}
-          </span>
-          <span className="min-[940px]:hidden">{presence.onlineCount} <span className="hidden min-[450px]:max-md:inline">online</span></span>
-        </button>
-
-        <RoomMic
-          audio={audio}
-          canJoin={canJoinVoice}
-          showError={activeSheet !== "people"}
-        />
-
-        {!readingBookId && !props.voiceOnly && <StudyControls />}
-
-        {/* Find a book */}
-        <button
-          type="button"
-          aria-label="Find a book"
-          ref={findLauncherRef}
-          aria-keyshortcuts="/ Control+k Meta+k"
-          aria-pressed={activeSheet === "find"}
-          onClick={(event) => {
-            const trigger = event.currentTarget;
-            const opening = activeSheet !== "find";
-            setActiveSheet(opening ? "find" : null);
-            if (opening) {
-              requestAnimationFrame(() => {
-                const active = document.activeElement;
-                if (active === document.body || active === trigger) {
-                  searchInputRef.current?.focus();
-                }
-              });
-            }
-          }}
-          className="library-plaque library-pill-btn library-desktop-only focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-        >
-          <Search size={14} aria-hidden="true" />
-          <span>{hasFilters && filteredBooks ? `Find (${filteredBooks.length})` : "Find"}</span>
-        </button>
-
-        {/* Personal free music panel (never broadcast to voice or radio) */}
-        <button
-          type="button"
-          ref={musicLauncherRef}
-          aria-label={music.isPlaying && music.currentTrack ? `Personal music, playing ${music.currentTrack.title}` : "Personal music"}
-          aria-pressed={activeSheet === "music"}
-          onClick={() => setActiveSheet((cur) => (cur === "music" ? null : "music"))}
-          className="library-plaque library-pill-btn library-desktop-only relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-        >
-          <Music2 size={14} aria-hidden="true" />
-          <span>Music</span>
-          {music.isPlaying && (
-            <span aria-hidden="true" className="h-2 w-2 rounded-full bg-accent animate-pulse" />
-          )}
-        </button>
-
-        {/* Permission-aware Add book */}
-        {canAddBooks && (
-          <Button
-            size="sm"
-            variant="primary"
-            aria-label="Add Book"
-            onClick={openAdd}
-            className="library-desktop-only min-h-[2.35rem] rounded-lg px-3 text-xs font-semibold shadow-md"
+        {/* Live session controls grouped calmly together */}
+        <div className="library-live-group">
+          <button
+            type="button"
+            onClick={() => setActiveSheet((cur) => (cur === "people" ? null : "people"))}
+            aria-pressed={activeSheet === "people"}
+            title={`${presence.onlineCount} online · ${totalMembersCount}/${maxMembers} members`}
+            className="library-plaque library-pill-btn focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            aria-label={`People in library: ${presence.onlineCount} online, ${totalMembersCount} of ${maxMembers} members`}
           >
-            <Plus size={14} aria-hidden="true" />
-            <span>Add book</span>
-          </Button>
-        )}
-
-        {/* Secondary tools under clearly labelled More menu */}
-        <button
-          type="button"
-          aria-label="More library tools"
-          aria-pressed={activeSheet === "more"}
-          onClick={() => setActiveSheet((cur) => (cur === "more" ? null : "more"))}
-          className="library-plaque library-pill-btn library-desktop-only relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-        >
-          <MoreHorizontal size={15} aria-hidden="true" />
-          <span>More</span>
-          {hasActivityUnread && (
             <span
               aria-hidden="true"
-              className="h-2 w-2 rounded-full bg-accent"
+              className={`library-online-dot h-2 w-2 rounded-full ${
+                presence.status === "live"
+                  ? "bg-accent"
+                  : presence.status === "connecting"
+                    ? "bg-[var(--shelf-warning)]"
+                    : "bg-muted/60"
+              }`}
             />
+            <span className="hidden min-[1280px]:inline tabular-nums">
+              {presence.status === "unavailable"
+                ? `${totalMembersCount}/${maxMembers} members`
+                : `${presence.onlineCount} online`}
+            </span>
+            <span className="min-[1280px]:hidden tabular-nums">{presence.onlineCount} <span className="hidden min-[450px]:max-md:inline">online</span></span>
+          </button>
+
+          <RoomMic
+            audio={audio}
+            canJoin={canJoinVoice}
+            showError={activeSheet !== "people"}
+          />
+
+          {!readingBookId && !props.voiceOnly && <StudyControls />}
+        </div>
+
+        <span className="library-nav-divider library-desktop-only" aria-hidden="true" />
+
+        <div className="library-catalog-group">
+          {/* Find a book */}
+          <button
+            type="button"
+            aria-label="Find a book"
+            title="Find a book (/ or Ctrl+K)"
+            ref={findLauncherRef}
+            aria-keyshortcuts="/ Control+k Meta+k"
+            aria-pressed={activeSheet === "find"}
+            onClick={(event) => {
+              const trigger = event.currentTarget;
+              const opening = activeSheet !== "find";
+              setActiveSheet(opening ? "find" : null);
+              if (opening) {
+                requestAnimationFrame(() => {
+                  const active = document.activeElement;
+                  if (active === document.body || active === trigger) {
+                    searchInputRef.current?.focus();
+                  }
+                });
+              }
+            }}
+            className="library-plaque library-pill-btn library-desktop-only focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            <Search size={15} aria-hidden="true" />
+            <span>{hasFilters && filteredBooks ? `Find (${filteredBooks.length})` : "Find"}</span>
+          </button>
+
+          {/* Personal free music panel (never broadcast to voice or radio) */}
+          <button
+            type="button"
+            ref={musicLauncherRef}
+            title={music.isPlaying && music.currentTrack ? `Personal music · ${music.currentTrack.title}` : "Personal music"}
+            aria-label={music.isPlaying && music.currentTrack ? `Personal music, playing ${music.currentTrack.title}` : "Personal music"}
+            aria-pressed={activeSheet === "music"}
+            onClick={() => setActiveSheet((cur) => (cur === "music" ? null : "music"))}
+            className="library-plaque library-pill-btn library-desktop-only relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            <Music2 size={15} aria-hidden="true" />
+            <span>Music</span>
+            {music.isPlaying && (
+              <span aria-hidden="true" className="h-2 w-2 rounded-full bg-accent animate-pulse" />
+            )}
+          </button>
+
+          {/* Permission-aware Add book */}
+          {canAddBooks && (
+            <Button
+              size="sm"
+              variant="primary"
+              aria-label="Add Book"
+              title="Add a book to the library"
+              onClick={openAdd}
+              className="library-desktop-only library-add-book-btn min-h-[2.25rem] rounded-lg px-3 text-xs font-semibold shadow-sm"
+            >
+              <Plus size={14} aria-hidden="true" />
+              <span>Add book</span>
+            </Button>
           )}
-        </button>
+
+          {/* Secondary tools under clearly labelled More menu */}
+          <button
+            type="button"
+            aria-label="More library tools"
+            title="More library tools"
+            aria-pressed={activeSheet === "more"}
+            onClick={() => setActiveSheet((cur) => (cur === "more" ? null : "more"))}
+            className="library-plaque library-pill-btn library-desktop-only relative focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            <MoreHorizontal size={16} aria-hidden="true" />
+            <span>More</span>
+            {hasActivityUnread && (
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 rounded-full bg-accent"
+              />
+            )}
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -1784,76 +1803,141 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           <div className="library-bottom-left-row">
             <div className={`library-plaque library-walk-controls ${!walking || activeSheet ? "library-desktop-only" : ""}`} aria-label="Room controls">
               {!walking && (
-                <button type="button" className="library-pill-btn" onClick={() => canvasRef.current?.walkAround(true)}>
-                  <Footprints size={15} aria-hidden="true" /> Walk
+                <button type="button" className="library-bar-btn" onClick={() => canvasRef.current?.walkAround(true)}>
+                  <Footprints size={15} aria-hidden="true" />
+                  <span>Walk</span>
                 </button>
               )}
               {walking && !activeSheet && (
                 <div className="library-walk-help">
                   <button
                     type="button"
-                    className="library-icon library-perspective-btn"
+                    className="library-bar-btn library-perspective-btn"
                     aria-pressed={cameraPerspective === "third-person"}
                     aria-keyshortcuts="v"
                     aria-label={cameraPerspective === "third-person" ? "Third-person view active, switch to first person" : "First-person view active, switch to third person"}
                     title="Switch between third-person and first-person view (V)"
                     onClick={toggleCameraPerspective}
                   >
-                    {cameraPerspective === "third-person" ? <UserRound size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
-                    {cameraPerspective === "third-person" ? "3rd" : "1st"}
-                    <kbd aria-hidden="true" className="library-desktop-only rounded border border-line/80 bg-canvas/70 px-1 text-[10px] font-sans text-muted">V</kbd>
+                    {cameraPerspective === "third-person" ? <UserRound size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
+                    <span>{cameraPerspective === "third-person" ? "3rd" : "1st"}</span>
+                    <kbd aria-hidden="true" className="library-bar-kbd library-desktop-only">V</kbd>
                   </button>
-                  <button className="library-icon" aria-label={upstairs ? "Walk downstairs" : "Walk upstairs"} title={upstairs ? "Walk downstairs" : "Walk upstairs"} onClick={() => canvasRef.current?.goToStairs()}><ArrowUpDown size={15}/>{upstairs ? "Downstairs" : "Upstairs"}</button>
-                  {!isGuest && rights?.radio!==false && !upstairs && localSeat==null && <button className="library-icon" aria-label="Find globe radio" title="Find globe radio" onClick={()=>canvasRef.current?.goRadio()}><Radio size={15}/>Radio</button>}
-                  {!isGuest && rights?.board!==false && <button className="library-icon" aria-label="Open whiteboard" title="Open whiteboard" onClick={()=>canvasRef.current?.goWhiteboard()}><PenTool size={15}/>Board</button>}
-                  <span className="library-desktop-only whitespace-nowrap">
-                    {cameraPerspective === "third-person"
-                      ? "WASD · Drag or swipe with two fingers to look · Wheel to zoom"
-                      : `Click to walk · Drag to look · ${actionKey} to interact`}
-                  </span>
-                  <span className="library-touch-tip">
-                    {cameraPerspective === "third-person"
-                      ? "Drag the stick to walk · Swipe to look · Pinch to zoom"
-                      : "Drag the stick to walk · Swipe to look"}
-                  </span>
+                  <span className="library-bar-sep" aria-hidden="true" />
+                  <button
+                    type="button"
+                    className="library-bar-btn"
+                    aria-label={upstairs ? "Walk downstairs" : "Walk upstairs"}
+                    title={upstairs ? "Walk downstairs" : "Walk upstairs"}
+                    onClick={() => canvasRef.current?.goToStairs()}
+                  >
+                    <ArrowUpDown size={14} aria-hidden="true" />
+                    <span className="library-bar-label">{upstairs ? "Downstairs" : "Upstairs"}</span>
+                  </button>
+                  {!isGuest && rights?.radio !== false && !upstairs && localSeat == null && (
+                    <button
+                      type="button"
+                      className="library-bar-btn"
+                      aria-label="Find globe radio"
+                      title="Find globe radio"
+                      onClick={() => canvasRef.current?.goRadio()}
+                    >
+                      <Radio size={14} aria-hidden="true" />
+                      <span className="library-bar-label">Radio</span>
+                    </button>
+                  )}
+                  {!isGuest && rights?.board !== false && <button
+                    type="button"
+                    className="library-bar-btn"
+                    aria-label="Open whiteboard"
+                    title="Open whiteboard"
+                    onClick={() => canvasRef.current?.goWhiteboard()}
+                  >
+                    <PenTool size={14} aria-hidden="true" />
+                    <span className="library-bar-label">Board</span>
+                  </button>}
                 </div>
               )}
-              {!isGuest && (
-                <button type="button" className="library-icon" aria-label="Open library guide" title="Library guide" onClick={() => { startPosition.current = null; setMoved(false); setGuide(true); }}><CircleHelp size={16}/>Guide</button>
-              )}
+              {!isGuest && <button
+                type="button"
+                className="library-bar-btn"
+                aria-label="Open library guide"
+                title="Library guide & controls"
+                onClick={() => { startPosition.current = null; setMoved(false); setGuide(true); }}
+              >
+                <CircleHelp size={15} aria-hidden="true" />
+                <span className={walking && !activeSheet ? "library-guide-label" : undefined}>Guide</span>
+              </button>}
               {import.meta.env.DEV && !isGuest && (
-                <button type="button" className="library-pill-btn" aria-pressed={debugVisible}
-                  onClick={() => setDebugVisible(value => !value)}>Debug</button>
+                <button type="button" className="library-bar-btn" aria-pressed={debugVisible}
+                  onClick={() => setDebugVisible(value => !value)}>
+                  <span>Debug</span>
+                </button>
               )}
             </div>
           </div>
         )}
       </div>
 
-      {/* Book and landmark captions */}
-      {hoveredBook && (!activeSheet || activeSheet === "bay") ? (
-        <div className="library-plaque library-hover-caption" role="status" aria-live="polite">
-          <p dir="auto" className="truncate font-serif text-sm font-semibold text-ink">
-            {hoveredBook.title}
-          </p>
-          {(hoveredBook.author || (guest && hoveredBook.tags?.[0])) && (
-            <p dir="auto" className="truncate text-xs text-muted">
-              {[hoveredBook.author, guest ? hoveredBook.tags?.[0] : undefined].filter(Boolean).join(" · ")}
+      {/* Bottom-center slot: contextual interaction prompts and hover captions never collide with left bar */}
+      <div className="library-hud-bottom-center">
+        {hoveredBook && (!activeSheet || activeSheet === "bay") ? (
+          <div className="library-plaque library-hover-caption" role="status" aria-live="polite">
+            <p dir="auto" className="truncate font-serif text-sm font-semibold text-ink">
+              {hoveredBook.title}
             </p>
-          )}
-        </div>
-      ) : hoverHint && !activeSheet ? (
-        <div className="library-plaque library-hover-caption" role="status" aria-live="polite">
-          <p dir="auto" className="truncate font-serif text-sm font-semibold text-ink">
-            {hoverHint.label}
-          </p>
-          {hoverHint.sublabel && (
-            <p dir="auto" className="truncate text-xs text-muted">
-              {hoverHint.sublabel}
+            {(hoveredBook.author || (guest && hoveredBook.tags?.[0])) && (
+              <p dir="auto" className="truncate text-xs text-muted">
+                {[hoveredBook.author, guest ? hoveredBook.tags?.[0] : undefined].filter(Boolean).join(" · ")}
+              </p>
+            )}
+          </div>
+        ) : hoverHint && !activeSheet ? (
+          <div className="library-plaque library-hover-caption" role="status" aria-live="polite">
+            <p dir="auto" className="truncate font-serif text-sm font-semibold text-ink">
+              {hoverHint.label}
             </p>
-          )}
-        </div>
-      ) : null}
+            {hoverHint.sublabel && (
+              <p dir="auto" className="truncate text-xs text-muted">
+                {hoverHint.sublabel}
+              </p>
+            )}
+          </div>
+        ) : null}
+
+        {walking && !audio.dial && (heldBook || action) && !activeSheet && !readingBookId && localSeat === undefined && (
+          <section className="library-plaque library-carry-hud" aria-label={heldBook ? "Held book" : "Nearby action"}>
+            {heldBook ? <BookOpen size={18} className="shrink-0 text-accent" /> :
+              action === "Open shelf" ? <Library size={16} className="shrink-0 text-accent" /> : null}
+            <div className="min-w-0 flex-1">
+              {heldBook && <p className="truncate text-sm font-semibold text-ink" dir="auto">{cardsById.get(heldBook.id)?.title}</p>}
+              <p className="whitespace-nowrap text-xs text-muted" aria-live="polite">
+                {action === "Tune radio" ? "Globe radio" : action === "Use whiteboard" ? "Reading room whiteboard" : action === "Sit on sofa" ? "Sofa available" : action === "Sit" ? "Chair available" : action === "Open shelf" ? "Shelves nearby" :
+                  action === "Finish climb" ? "W to continue · S to reverse" :
+                  action ? "Face the stairs and walk forward" : nearbyReader ? `${nearbyReader.name} is nearby` : "Choose a chair marker"}
+              </p>
+            </div>
+            {heldBook && nearbyReader && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={handoff.busy}
+                aria-label={`Hand ${cardsById.get(heldBook.id)?.title ?? "book"} to ${nearbyReader.name}`}
+                onClick={() => void handoff.offerBook(nearbyReader.userId)}
+              >
+                Hand to {nearbyReader.name.split(/\s+/)[0]}
+              </Button>
+            )}
+            {heldBook && <button type="button" className="library-bar-btn" aria-label="Put book back" onClick={() => { handoff.cancelIfHolding(heldBook.id); setHeldBook(undefined); }}>
+              <X size={15} aria-hidden="true" />
+            </button>}
+            {action && <Button type="button" size="sm" variant="primary" className="shrink-0 whitespace-nowrap" onClick={() => canvasRef.current?.interact()}>
+              {action} <kbd className="library-bar-kbd library-desktop-only">{actionKey}</kbd>
+            </Button>}
+          </section>
+        )}
+      </div>
 
       {/* Stack nearby actions above chat, clear of the shelf inspector. */}
       <div className="library-hud-bottom-right">
@@ -1872,38 +1956,6 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             )}
           </aside>
         ) : null}
-        {walking && !audio.dial && (heldBook || action) && !activeSheet && !readingBookId && localSeat === undefined && (
-          <section className="library-plaque library-carry-hud" aria-label={heldBook ? "Held book" : "Nearby action"}>
-            {heldBook ? <BookOpen size={18} className="shrink-0 text-accent" /> :
-              action === "Open shelf" ? <Library size={16} /> : null}
-            <div className="min-w-0 flex-1">
-              {heldBook && <p className="truncate text-sm font-semibold text-ink" dir="auto">{cardsById.get(heldBook.id)?.title}</p>}
-              <p className="text-xs text-muted" aria-live="polite">
-                {action === "Tune radio" ? "Globe radio" : action === "Use whiteboard" ? "Reading room whiteboard" : action === "Sit on sofa" ? "Sofa available" : action === "Sit" ? "Chair available" : action === "Open shelf" ? "Shelves nearby" :
-                  action === "Finish climb" ? "W to continue · S to reverse" :
-                  action ? "Face the stairs and walk forward" : nearbyReader ? `${nearbyReader.name} is nearby` : "Choose a chair marker"}
-              </p>
-            </div>
-            {heldBook && nearbyReader && (
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                disabled={handoff.busy}
-                aria-label={`Hand ${cardsById.get(heldBook.id)?.title ?? "book"} to ${nearbyReader.name}`}
-                onClick={() => void handoff.offerBook(nearbyReader.userId)}
-              >
-                Hand to {nearbyReader.name.split(/\s+/)[0]}
-              </Button>
-            )}
-            {heldBook && <button type="button" className="library-pill-btn" aria-label="Put book back" onClick={() => { handoff.cancelIfHolding(heldBook.id); setHeldBook(undefined); }}>
-              <X size={15} aria-hidden="true" />
-            </button>}
-            {action && <Button type="button" size="sm" variant="primary" onClick={() => canvasRef.current?.interact()}>
-              {action} <kbd className="library-desktop-only text-[10px]">{actionKey}</kbd>
-            </Button>}
-          </section>
-        )}
         {sceneReady && !roomFailed && !isGuest && rights?.chat !== false && (
           <RoomChat key={space.id} presence={presence} members={membersById} currentUserId={currentUserId}
             hidden={Boolean(readingBookId) || player.reading || sheetHeightPx > 0 || whiteboardOpen} />
@@ -2727,8 +2779,22 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   <Keyboard size={15} className="text-muted" aria-hidden="true" />
                   <span>Keyboard shortcuts</span>
                 </Button>
+                <h3>Feedback &amp; info</h3>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="min-h-10 w-full justify-start gap-2.5 text-sm"
+                  onClick={() => {
+                    setActiveSheet(null);
+                    if (onOpenFeedback) onOpenFeedback();
+                    else setFeedbackOpen(true);
+                  }}
+                >
+                  <MessageSquarePlus size={15} className="text-accent" aria-hidden="true" />
+                  <span>Send feedback</span>
+                </Button>
                 <a href="/licenses.txt" target="_blank" rel="noreferrer"
-                  className="block rounded px-3 py-2 text-sm text-muted hover:text-ink focus-visible:underline">
+                  className="block rounded px-2.5 py-2 text-xs text-muted hover:text-ink focus-visible:underline">
                   Source code and licenses
                 </a>
                 {isOwner && (
@@ -2897,6 +2963,17 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             }}
           />
         </Suspense>, document.body
+      )}
+      {feedbackOpen && (
+        <Suspense fallback={null}>
+          <LazyFeedbackDialog
+            open={feedbackOpen}
+            onClose={() => setFeedbackOpen(false)}
+            cameraMode={cameraPerspective}
+            graphics={graphicsTier}
+            currentView="/library"
+          />
+        </Suspense>
       )}
     </section>
   );

@@ -18,6 +18,7 @@ import (
 	"github.com/AHMEDxHAGAG/Shelf/internal/covers"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/discussions"
+	"github.com/AHMEDxHAGAG/Shelf/internal/feedback"
 	"github.com/AHMEDxHAGAG/Shelf/internal/goals"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/AHMEDxHAGAG/Shelf/internal/invites"
@@ -52,6 +53,7 @@ type RateLimitConfig struct {
 	WhiteboardIP   httpx.RateLimitRule
 	PdfRange       httpx.RateLimitRule
 	PdfAnnotations httpx.RateLimitRule
+	FeedbackIP     httpx.RateLimitRule
 }
 
 func DefaultRateLimitConfig() RateLimitConfig {
@@ -69,6 +71,7 @@ func DefaultRateLimitConfig() RateLimitConfig {
 		WhiteboardIP:   httpx.RateLimitRule{Name: "whiteboard_ip", Limit: 6000, Window: time.Minute},
 		PdfRange:       httpx.RateLimitRule{Name: "pdf_range", Limit: 1200, Window: time.Minute},
 		PdfAnnotations: httpx.RateLimitRule{Name: "pdf_annotations", Limit: 120, Window: time.Minute},
+		FeedbackIP:     httpx.RateLimitRule{Name: "feedback_ip", Limit: 20, Window: 10 * time.Minute},
 	}
 }
 
@@ -76,6 +79,7 @@ type Handlers struct {
 	ProvidersHandler http.Handler
 	CoversHandler    http.Handler
 	PDFsHandler      http.Handler
+	FeedbackHandler  http.Handler
 	RateLimits       *RateLimitConfig
 	RateLimiter      *httpx.RateLimiter
 }
@@ -217,6 +221,8 @@ func matchRateLimitRule(cfg RateLimitConfig, r *http.Request) (httpx.RateLimitRu
 		return cfg.InvitePreview, true
 	case m == http.MethodPost && (p == "/api/v1/invites/accept" || strings.HasSuffix(p, "/join") || strings.HasSuffix(p, "/report") || strings.HasSuffix(p, "/open-books") || p == "/api/v1/spaces"):
 		return cfg.InviteAccept, true
+	case m == http.MethodPost && p == "/api/v1/feedback":
+		return cfg.FeedbackIP, true
 	case isRead && (strings.HasPrefix(p, "/api/v1/discover") || strings.HasPrefix(p, "/api/v1/portfolios/") || strings.HasPrefix(p, "/api/v1/avatars/")):
 		return cfg.PublicRead, true
 	case isRead && strings.HasPrefix(p, "/api/v1/spaces/") && strings.HasSuffix(p, "/chapters/suggest"):
@@ -413,6 +419,13 @@ func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *htt
 		goals.Register(router, database)
 		study.Register(router, database)
 		portfolio.Register(router, database)
+		if handlers.FeedbackHandler == nil {
+			fbCfg := feedback.ConfigFromEnv()
+			fbCfg.RateLimiter = handlers.RateLimiter
+			feedback.Register(router, feedback.New(database, fbCfg))
+		} else {
+			router.HandleFunc("POST /api/v1/feedback", handlers.FeedbackHandler.ServeHTTP)
+		}
 		origin := func(r *http.Request) string {
 			if proxy == nil {
 				return ""

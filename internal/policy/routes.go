@@ -45,6 +45,7 @@ var routeRules = map[string]routeRule{
 	"GET /api/v1/me":                                                 {"U", NoMembership},
 	"DELETE /api/v1/me":                                              {"U", NoMembership},
 	"POST /api/v1/me/sync":                                           {"U + matching session", NoMembership},
+	"POST /api/v1/feedback":                                          {"U", NoMembership},
 	"GET /api/v1/me/portfolio":                                       {"U", NoMembership},
 	"PATCH /api/v1/me/portfolio":                                     {"U", NoMembership},
 	"GET /api/v1/me/reading-goals":                                   {"U", NoMembership},

@@ -247,6 +247,26 @@ export interface paths {
         patch: operations["updateStudyPrivacy"];
         trace?: never;
     };
+    "/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit feedback or a feature suggestion
+         * @description Creates an issue in the configured Linear team for an authenticated reader.
+         */
+        post: operations["submitFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/portfolio": {
         parameters: {
             query?: never;
@@ -3599,6 +3619,31 @@ export interface components {
             message: string;
             request_id: string;
         };
+        /** @enum {string} */
+        FeedbackCategory: "bug" | "feature" | "ux";
+        FeedbackDiagnostics: {
+            viewport?: string;
+            /** @enum {string} */
+            camera_mode?: "first-person" | "third-person";
+            /** @enum {string} */
+            graphics?: "high" | "standard" | "low" | "medium";
+            view?: string;
+        };
+        FeedbackRequest: {
+            category: components["schemas"]["FeedbackCategory"];
+            title: string;
+            description: string;
+            /** @default false */
+            include_diagnostics: boolean;
+            diagnostics?: components["schemas"]["FeedbackDiagnostics"];
+        };
+        FeedbackResponse: {
+            id: string;
+            identifier: string;
+            /** Format: uri */
+            url: string;
+            category: components["schemas"]["FeedbackCategory"];
+        };
     };
     responses: {
         /** @description The request could not be parsed. */
@@ -4566,6 +4611,40 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    submitFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackRequest"];
+            };
+        };
+        responses: {
+            /** @description Feedback submitted to Linear. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackResponse"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            413: components["responses"]["TooLarge"];
+            415: components["responses"]["UnsupportedMedia"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["Error"];
             503: components["responses"]["TemporarilyUnavailable"];
             default: components["responses"]["Error"];
         };
