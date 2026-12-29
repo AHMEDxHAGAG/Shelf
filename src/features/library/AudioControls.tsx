@@ -47,7 +47,7 @@ export function RoomCamera({ audio, location = "room" }: {
   audio: Audio;
   location?: "room" | "reader" | "mixer";
 }) {
-  if (!audio.voiceId) return null;
+  if (!audio.voiceId||audio.rights?.camera===false) return null;
   const label = audio.cameraPending ? "Cancel camera request" : audio.camera ? "Turn camera off" : "Turn camera on";
   const icon = audio.cameraPending
     ? <LoaderCircle size={17} className="animate-spin" aria-hidden />
@@ -89,11 +89,11 @@ export function RoomMic({
       <button
         type="button"
         className="library-pill-btn room-mic-button"
-        disabled={(audio.pending && !audio.mic) || (!audio.voiceId && !canJoin)}
+        disabled={(!!audio.voiceId&&audio.rights?.mic===false) || (audio.pending && !audio.mic) || (!audio.voiceId && !canJoin)}
         onClick={audio.voiceId ? audio.toggleMic : audio.join}
         aria-label={label}
         data-mic-live={audio.mic}
-        title={audio.voiceId ? label : "Join voice (speakers on, mic off)"}
+        title={audio.voiceId&&audio.rights?.mic===false?"Listening only. The space owner has disabled your microphone.":audio.voiceId ? label : "Join voice (speakers on, mic off)"}
       >
         {(audio.pending && !audio.mic) ? (
           <LoaderCircle size={17} className="animate-spin" aria-hidden="true" />
@@ -154,7 +154,7 @@ export function RoomSoundPanel({ audio, onOpenMusic }: { audio: Audio; onOpenMus
           {audio.error}
         </p>
       )}
-      {audio.voiceId && <div className="mt-2 flex items-center gap-2 text-xs">
+      {audio.voiceId && audio.rights?.camera!==false && <div className="mt-2 flex items-center gap-2 text-xs">
         <RoomCamera audio={audio} location="mixer" />
         <span className="text-muted">Video appears on your avatar for others in the room, even while reading.</span>
       </div>}

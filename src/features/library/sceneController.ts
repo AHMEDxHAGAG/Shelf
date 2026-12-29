@@ -32,6 +32,8 @@ import { LibraryReaderManager } from "./readerManager";
 import type { EmoteEvent } from "./emotes";
 import { firstVisibleHit, roomOcclusionDistance } from "./picking";
 import type { PresenceEntry } from "./useRoomPresence";
+import type { ShelfEdgeLabelSpec } from "@/features/publicLibrary/publicCatalog";
+import { ShelfEdgeLabelRenderer } from "@/features/publicLibrary/shelfLabels";
 
 type Member = components["schemas"]["Member"];
 
@@ -40,7 +42,17 @@ export interface SceneHoverHint {
   sublabel?: string;
 }
 
+export interface WalkSpawnPose {
+  x: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  upper?: boolean;
+}
+
 export interface SceneCallbacks {
+  guestMode?: boolean;
+  initialWalkSpawn?: WalkSpawnPose;
   onRadio?: () => void;
   onWhiteboard?: () => void;
   onPose?: (pose: RoomPose) => void;
@@ -192,6 +204,7 @@ export class LibrarySceneController {
   private readonly pickVolumesGroup = new THREE.Group();
   private readonly debugGroup = new THREE.Group();
   private readonly bookRenderer = new LibraryBookRenderer();
+  private readonly shelfLabels = new ShelfEdgeLabelRenderer();
   private controls?: RoomControls;
   private readonly footsteps = createBookSounds();
   private unlockAudio = () => this.footsteps.prepare();
@@ -212,9 +225,41 @@ export class LibrarySceneController {
   }
 
   setWhiteboardSpace(spaceId: string) {
+    if (this.callbacks.guestMode) return;
     if (this.whiteboardSpaceId === spaceId) return;
     this.whiteboardSpaceId = spaceId;
     void this.whiteboard.loadSpaceBoard(spaceId);
+  }
+
+  setShelfLabels(labels: readonly ShelfEdgeLabelSpec[]) {
+    this.shelfLabels.setLabels(this.manifest, labels);
+    this.needsRender = true;
+  }
+
+  enterWalkView(spawn: WalkSpawnPose) {
+    const upper = Boolean(spawn.upper);
+    this.walkYaw = Math.atan2(-Math.sin(spawn.yaw), -Math.cos(spawn.yaw));
+    this.walkPitch = THREE.MathUtils.clamp(spawn.pitch, -1.41, 1.18);
+    this.activeCamera.zoom = 1;
+    this.zoomOffset.set(0, 0);
+    this.activeViewId = "walking";
+    this.focusedBayId = null;
+    this.focusedRowId = undefined;
+    this.cameraGoal = null;
+    this.setRailObscuringHidden(false);
+    this.readerManager?.setFocusedBay(null);
+    this.bookRenderer.setHighlightState({
+      hoveredBookId: this.hoveredBookId,
+      focusedBookId: this.focusedBookId,
+      focusedBayId: null,
+    });
+    this.standPose = { x: spawn.x, z: spawn.z, yaw: spawn.yaw, zone: upper ? "gallery" : "stacks" };
+    this.controls?.spawnAtShelf({ x: spawn.x, z: spawn.z }, spawn.yaw, upper);
+    this.placeWalkingCamera();
+    this.updateCameraProjection();
+    this.reportAction();
+    this.callbacks.onWalk?.();
+    this.needsRender = true;
   }
 
   updateWhiteboardCanvas(canvas: HTMLCanvasElement | null, backgroundColor?: string) {
@@ -342,6 +387,9 @@ export class LibrarySceneController {
       this.graphicsProfile,
       this.renderer.capabilities.getMaxAnisotropy(),
     );
+    this.shelfLabels.setMaxAnisotropy(
+      Math.min(8, this.renderer.capabilities.getMaxAnisotropy()),
+    );
 
     this.disposeSky = atmosphere(this.scene);
 
@@ -367,15 +415,19 @@ export class LibrarySceneController {
       () => { this.renderer.shadowMap.needsUpdate = true; },
     );
     this.roomRoot.add(this.enclosure, radioModel(), this.whiteboard.group);
-    void this.whiteboard.init(this.whiteboardSpaceId);
+    void this.whiteboard.init(this.callbacks.guestMode ? undefined : this.whiteboardSpaceId);
     this.pickVolumesGroup.name = "LibraryPickVolumes";
     this.debugGroup.name = "LibraryDebugOverlay";
     this.debugGroup.visible = false;
 
-    this.scene.add(this.roomRoot, this.bookRenderer.group, this.pickVolumesGroup, this.debugGroup);
+    this.scene.add(this.roomRoot, this.bookRenderer.group, this.shelfLabels.group, this.pickVolumesGroup, this.debugGroup);
     this.buildPickVolumes();
     this.buildDebugOverlay();
-    if (manifest.bays[0]) this.focusBay(manifest.bays[0].id, undefined, true);
+    if (this.callbacks.initialWalkSpawn) {
+      this.enterWalkView(this.callbacks.initialWalkSpawn);
+    } else if (manifest.bays[0]) {
+      this.focusBay(manifest.bays[0].id, undefined, true);
+    }
 
     this.boundPointerDown = this.handlePointerDown.bind(this);
     this.boundPointerMove = this.handlePointerMove.bind(this);
@@ -587,6 +639,7 @@ export class LibrarySceneController {
       if (this.disposed) return;
 
       this.controls = new RoomControls(this.container, this.manifest, this.readerManager, {
+        guestMode: this.callbacks.guestMode,
         publish: pose => {
           if (pose.seat !== undefined && pose.seat !== this.standPose?.seat && !this.player?.firstPerson) {
             this.walkYaw = Math.atan2(-Math.sin(pose.yaw), -Math.cos(pose.yaw));
@@ -653,12 +706,20 @@ export class LibrarySceneController {
           this.transitionToCamera(this.wasPdfReading ? deskBookCamera(seat, this.activeCamera.aspect) : readingCamera(seat));
         },
       });
-      if (this.focusedBayId) this.spawnAtShelf();
+      if (this.callbacks.initialWalkSpawn) {
+        this.enterWalkView(this.callbacks.initialWalkSpawn);
+      } else if (this.focusedBayId) {
+        this.spawnAtShelf();
+      }
       this.controls.pause(this.paused || this.contextLost);
       this.readerManager.catalog = this.catalog?.byBookId;
       this.readerManager.setBooks(this.lastBooks);
       if (this.lastPresence) {
         this.syncReaders();
+      }
+      if (this.callbacks.initialWalkSpawn) {
+        // Re-apply spawn after initial sync so the room opens facing the stocked shelves.
+        this.enterWalkView(this.callbacks.initialWalkSpawn);
       }
 
       this.needsRender = true;
@@ -1404,6 +1465,29 @@ export class LibrarySceneController {
     this.setPointerNdcFromEvent(e);
     this.raycaster.setFromCamera(this.pointerNdc, this.activeCamera);
 
+    // In public guest mode, let visitors hover individual books directly while walking.
+    if (this.callbacks.guestMode) {
+      const bookHit = this.pickVisibleBook();
+      const hitBookId = bookHit?.instanceId !== undefined
+        ? this.bookRenderer.getBookIdFromInstance(bookHit.instanceId)
+        : null;
+      if (hitBookId !== this.hoveredBookId) {
+        this.hoveredBookId = hitBookId;
+        this.bookRenderer.setHighlightState({
+          hoveredBookId: this.hoveredBookId,
+          focusedBookId: this.focusedBookId,
+          focusedBayId: this.focusedBayId,
+        });
+        this.callbacks.onHoverBook(hitBookId);
+        this.needsRender = true;
+      }
+      if (hitBookId) {
+        this.renderer.domElement.style.cursor = "pointer";
+        this.emitHoverHint(null);
+        return;
+      }
+    }
+
     // Overview / preset hover picking for avatars, interactive furniture, and bays
     // Only check line of sight if the ray would actually hit a control.
     let obstruction: number | undefined;
@@ -1431,15 +1515,17 @@ export class LibrarySceneController {
       }
     }
 
-    this.whiteboard.group.updateWorldMatrix(true, true);
-    const wbHover = firstVisibleHit(this.raycaster.intersectObject(this.whiteboard.group, true));
-    if (wbHover && wbHover.distance <= limit() + .012) {
-      this.renderer.domElement.style.cursor = "pointer";
-      this.emitHoverHint({
-        label: "Whiteboard",
-        sublabel: "Open Excalidraw · tablet pressure supported",
-      });
-      return;
+    if (!this.callbacks.guestMode) {
+      this.whiteboard.group.updateWorldMatrix(true, true);
+      const wbHover = firstVisibleHit(this.raycaster.intersectObject(this.whiteboard.group, true));
+      if (wbHover && wbHover.distance <= limit() + .012) {
+        this.renderer.domElement.style.cursor = "pointer";
+        this.emitHoverHint({
+          label: "Whiteboard",
+          sublabel: "Open Excalidraw · tablet pressure supported",
+        });
+        return;
+      }
     }
 
     this.pickVolumesGroup.updateWorldMatrix(true, true);
@@ -1549,6 +1635,29 @@ export class LibrarySceneController {
     this.setPointerNdcFromEvent(e);
     this.raycaster.setFromCamera(this.pointerNdc, this.activeCamera);
 
+    // In public guest mode, let visitors hover individual books directly while walking.
+    if (this.callbacks.guestMode) {
+      const bookHit = this.pickVisibleBook();
+      const hitBookId = bookHit?.instanceId !== undefined
+        ? this.bookRenderer.getBookIdFromInstance(bookHit.instanceId)
+        : null;
+      if (hitBookId !== this.hoveredBookId) {
+        this.hoveredBookId = hitBookId;
+        this.bookRenderer.setHighlightState({
+          hoveredBookId: this.hoveredBookId,
+          focusedBookId: this.focusedBookId,
+          focusedBayId: this.focusedBayId,
+        });
+        this.callbacks.onHoverBook(hitBookId);
+        this.needsRender = true;
+      }
+      if (hitBookId) {
+        this.renderer.domElement.style.cursor = "pointer";
+        this.emitHoverHint(null);
+        return;
+      }
+    }
+
     // Compare visible books and readers together, behind the nearest rendered room surface.
     const roomDistance = roomOcclusionDistance(this.raycaster, this.roomRoot);
     this.bookRenderer.group.updateWorldMatrix(true, true);
@@ -1576,14 +1685,16 @@ export class LibrarySceneController {
     }
 
     // 3. Check whiteboard, bays & interactive room landmarks (globe, lecterns, lit desks)
-    this.whiteboard.group.updateWorldMatrix(true, true);
-    const wbHit = firstVisibleHit(
-      this.raycaster.intersectObject(this.whiteboard.group, true),
-      roomDistance + 0.01,
-    );
-    if (wbHit) {
-      this.callbacks.onWhiteboard?.();
-      return;
+    if (!this.callbacks.guestMode) {
+      this.whiteboard.group.updateWorldMatrix(true, true);
+      const wbHit = firstVisibleHit(
+        this.raycaster.intersectObject(this.whiteboard.group, true),
+        roomDistance + 0.01,
+      );
+      if (wbHit) {
+        this.callbacks.onWhiteboard?.();
+        return;
+      }
     }
 
     this.pickVolumesGroup.updateWorldMatrix(true, true);
@@ -1822,7 +1933,8 @@ export class LibrarySceneController {
         if (this.controls) this.hints.update(this.activeCamera, this.controls, this.activeViewId === "walking",
           this.focusedRowId && this.focusedBayId ? this.lastBooks.filter(p => p.address.rowId === this.focusedRowId) : [],
           book => this.callbacks.onSelectBook(book.bookId, this.getBookScreenRect(book.bookId)),
-          !!this.cameraGoal || !!this.player?.firstPerson || !!this.hoveredBookId);
+          !!this.cameraGoal || !!this.player?.firstPerson || !!this.hoveredBookId,
+          Boolean(this.callbacks.guestMode));
         // Track frame intervals, not the CPU time spent submitting GPU work.
         if (frameInterval > 0) {
           this.frameTimes.push(frameInterval);
@@ -1868,6 +1980,7 @@ export class LibrarySceneController {
     this.whiteboard.dispose();
     this.carriedBook.dispose();
     this.bookRenderer.dispose();
+    this.shelfLabels.dispose();
     this.readerManager?.dispose();
 
     this.pickVolumesGroup.traverse((obj) => {

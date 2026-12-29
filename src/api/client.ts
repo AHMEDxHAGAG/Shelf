@@ -14,6 +14,7 @@ const shelfErrorCodes = {
   query_too_short: true,
   unauthenticated: true,
   forbidden: true,
+  room_permission_denied: true,
   not_found: true,
   unavailable: true,
   invite_unavailable: true,
@@ -259,7 +260,7 @@ async function fetchShelf(request: Request): Promise<Response> {
   if (url.origin !== origin || !url.pathname.startsWith("/api/v1/")) {
     throw new Error("Shelf API requests must use the same-origin API");
   }
-  if (url.pathname === "/api/v1/health" || url.pathname === "/api/v1/invites/preview") {
+  if (url.pathname === "/api/v1/discover" || url.pathname.startsWith("/api/v1/discover/") || url.pathname === "/api/v1/health" || url.pathname === "/api/v1/invites/preview") {
     return checkedResponse(await fetch(request));
   }
 
@@ -329,12 +330,13 @@ export const api = new Proxy(shelfClient, {
     return async (...args: unknown[]) => {
       const expected = session;
       const path = args[method === "request" ? 1 : 0];
+      const anonymous = path === "/health" || path === "/invites/preview" || path === "/discover" || path === "/discover/{slug}";
       try {
         const result: unknown = await Reflect.apply(call, client, args);
-        if (path !== "/health" && path !== "/invites/preview") expected.controller.signal.throwIfAborted();
+        if (!anonymous) expected.controller.signal.throwIfAborted();
         return result;
       } catch (error) {
-        if (path !== "/health" && path !== "/invites/preview" && !(error instanceof ApiError && error.status === 401)) {
+        if (!anonymous && !(error instanceof ApiError && error.status === 401)) {
           expected.controller.signal.throwIfAborted();
         }
         throw error;

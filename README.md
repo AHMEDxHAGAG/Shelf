@@ -18,7 +18,7 @@ Share a 3D library with friends, read PDFs together, or settle in for a quiet st
 
 ## Your first visit
 
-1. [Open Shelf](https://readonshelf.vercel.app/) and choose **Enter with Google**. Create a space or follow an invitation from a friend.
+1. [Open Shelf](https://readonshelf.vercel.app/) and choose **Enter with Google**. Choose **Private** for your invitation-only spaces or **Public** to find a group by language, subject or available seats.
 2. **Pick a book.** Browse the shelves or search by title or author. If you have permission, add a book and attach a PDF you can share.
 3. **Take a seat.** Choose a chair marker to walk to it. You can also sit down without a book and set a study status.
 
@@ -30,6 +30,14 @@ At your desk, choose **Look around** to hide the controls. Drag to turn toward t
   <img src="docs/screenshots/look-around.jpg" width="49%" alt="Look around mode facing a table of readers and the stained-glass window">
   <img src="docs/screenshots/desk.jpg" width="49%" alt="A reading partner across the desk beside a green lamp and the library shelves">
 </p>
+
+## Start a space
+
+Choose **New space** and pick who can join. Private is the default. Start with empty shelves or choose from 254 open editions by subject. You can add more later under **Manage members**.
+
+Public spaces have a shareable preview. Visitors can browse open books in 3D without signing in. **Anyone who joins can read all shared PDFs**, including earlier uploads. Keep a space private if those files are just for friends.
+
+Up to 500 people can belong to a space. The live room fits 36 at once. If it fills up, you keep your membership and Shelf checks for an opening.
 
 ## Inside the reader
 

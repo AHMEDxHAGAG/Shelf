@@ -4,16 +4,18 @@ import type { components } from "@/api/generated/schema";
 import type { CameraPerspective } from "./cameraRig";
 import type { BookPlacement, LibraryCatalogLayout } from "./layout";
 import type { InteractiveVolume, RoomManifest } from "./manifest";
-import { LibrarySceneController, type SceneHoverHint, type SceneMetrics } from "./sceneController";
+import { LibrarySceneController, type SceneHoverHint, type SceneMetrics, type WalkSpawnPose } from "./sceneController";
 import type { Player, RoomAction } from "./roomControls";
 import type { RoomPose } from "./navigation";
 import type { PresenceEntry } from "./useRoomPresence";
 import type { EmoteEvent } from "./emotes";
+import type { ShelfEdgeLabelSpec } from "@/features/publicLibrary/publicCatalog";
 
 type Member = components["schemas"]["Member"];
 
 export interface LiveLibraryCanvasHandle {
   walkAround: (faceAisle?: boolean) => void;
+  enterWalkView: (spawn: WalkSpawnPose) => void;
   interact: () => boolean;
   stopMoving: () => void;
   setStick: (x: number, z: number) => void;
@@ -36,6 +38,9 @@ export interface LiveLibraryCanvasHandle {
 }
 
 export interface LiveLibraryCanvasProps {
+  guestMode?: boolean;
+  shelfLabels?: readonly ShelfEdgeLabelSpec[];
+  initialWalkSpawn?: WalkSpawnPose;
   spaceId: string;
   manifest: RoomManifest;
   layout: LibraryCatalogLayout;
@@ -91,6 +96,7 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
       ref,
       () => ({
         walkAround: (faceAisle) => controllerRef.current?.walkAround(faceAisle),
+        enterWalkView: (spawn) => controllerRef.current?.enterWalkView(spawn),
         goRadio: () => controllerRef.current?.goRadio(),
         goWhiteboard: () => controllerRef.current?.goWhiteboard(),
         updateWhiteboardCanvas: (canvas, bg) => controllerRef.current?.updateWhiteboardCanvas(canvas, bg),
@@ -122,6 +128,8 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
       let controller: LibrarySceneController;
       try {
         controller = new LibrarySceneController(container, props.manifest, {
+          guestMode: props.guestMode,
+          initialWalkSpawn: props.initialWalkSpawn,
           onRadio: () => callbacksRef.current.onRadio?.(),
           onWhiteboard: () => callbacksRef.current.onWhiteboard?.(),
           onPose: pose => callbacksRef.current.onPose?.(pose),
@@ -166,6 +174,10 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
     useEffect(() => {
       controllerRef.current?.setWhiteboardSpace?.(props.spaceId);
     }, [props.manifest, props.spaceId]);
+
+    useEffect(() => {
+      controllerRef.current?.setShelfLabels?.(props.shelfLabels??[]);
+    }, [props.manifest, props.shelfLabels]);
 
     useEffect(() => {
       controllerRef.current?.updateCatalog(props.layout, props.section, props.matchingBookIds);

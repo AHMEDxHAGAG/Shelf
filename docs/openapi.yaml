@@ -758,6 +758,165 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+  /discover:
+    get:
+      tags: [spaces]
+      operationId: discoverSpaces
+      summary: Find public spaces
+      x-shelf-permission: public
+      security: []
+      parameters:
+        - {name: q, in: query, schema: {type: string}}
+        - {name: sort, in: query, schema: {type: string}}
+        - {name: category, in: query, schema: {type: string}}
+        - {name: language, in: query, schema: {type: string}}
+        - {name: available, in: query, schema: {type: boolean}}
+        - {name: page, in: query, schema: {type: integer}}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/PublicSpace'}}
+        '400':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /discover/{slug}:
+    get:
+      tags: [spaces]
+      operationId: previewSpace
+      summary: Preview a public space
+      x-shelf-permission: public
+      security: []
+      parameters:
+        - {name: slug, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicSpace'}
+        '400':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/join:
+    post:
+      tags: [spaces]
+      operationId: joinPublicSpace
+      summary: Join a public space
+      x-shelf-permission: U
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Space'}
+        '400':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/community:
+    patch:
+      tags: [spaces]
+      operationId: setCommunity
+      summary: Manage discovery and permissions
+      x-shelf-permission: O
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CommunityUpdate'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Space'}
+        '400':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/moderate:
+    post:
+      tags: [spaces]
+      operationId: moderateMember
+      summary: Moderate a member
+      x-shelf-permission: O
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Moderate'}
+      responses:
+        '204': {description: Saved}
+        '400':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/moderation:
+    get:
+      tags: [spaces]
+      operationId: getModeration
+      summary: Review bans and member reports
+      x-shelf-permission: O
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/ModerationRecord'}}
+        '400':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/report:
+    post:
+      tags: [spaces]
+      operationId: reportCommunity
+      summary: Report a space or member
+      x-shelf-permission: M
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReportCommunity'}
+      responses:
+        '204': {description: Saved}
+        '400':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/open-books:
+    post:
+      tags: [spaces]
+      operationId: addOpenBooks
+      summary: Add open editions
+      x-shelf-permission: A
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OpenSelection'}
+      responses:
+        '204': {description: Saved}
+        '400':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /spaces:
     get:
       tags: [spaces]
@@ -5022,7 +5181,7 @@ components:
                   - $ref: '#/components/schemas/LastOwnerError'
                   - $ref: '#/components/schemas/StaleVersionError'
     SpaceFull:
-      description: The space already has all 36 current members.
+      description: The space has 500 members or the live room has 36 active occupants.
       content:
         application/json:
           schema:
@@ -5487,11 +5646,84 @@ components:
           items:
             type: string
             format: uuid
+    RoomPermissions:
+      type: object
+      additionalProperties: false
+      required: [mic, camera, chat, board, radio, emotes]
+      properties:
+        mic: {type: boolean}
+        camera: {type: boolean}
+        chat: {type: boolean}
+        board: {type: boolean}
+        radio: {type: boolean}
+        emotes: {type: boolean}
+    Community:
+      type: object
+      additionalProperties: false
+      required: [public, slug, description, language, category, defaults]
+      properties:
+        public: {type: boolean}
+        slug: {type: string}
+        description: {type: string}
+        language: {type: string}
+        category: {type: string}
+        defaults: {$ref: '#/components/schemas/RoomPermissions'}
+    PublicSpace:
+      type: object
+      additionalProperties: false
+      required: [id, name, community, members, online, books, open_books]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        community: {$ref: '#/components/schemas/Community'}
+        members: {type: integer}
+        online: {type: integer}
+        books: {type: integer}
+        open_books: {type: array, items: {type: string}, maxItems: 300}
+    CommunityUpdate:
+      type: object
+      additionalProperties: false
+      required: [community, confirm_public, revision]
+      properties:
+        community: {$ref: '#/components/schemas/Community'}
+        confirm_public: {type: boolean}
+        revision: {type: string}
+    Moderate:
+      type: object
+      additionalProperties: false
+      required: [target, action]
+      properties:
+        target: {type: string}
+        action: {type: string, enum: [ban, unban, permissions, dismiss]}
+        permissions: {$ref: '#/components/schemas/RoomPermissions'}
+    ModerationRecord:
+      type: object
+      additionalProperties: false
+      required: [target, name, reason, banned]
+      properties:
+        target: {type: string}
+        name: {type: string}
+        reason: {type: string}
+        banned: {type: boolean}
+    ReportCommunity:
+      type: object
+      additionalProperties: false
+      required: [target, reason]
+      properties:
+        target: {type: string}
+        reason: {type: string}
+    OpenSelection:
+      type: object
+      additionalProperties: false
+      required: [open_books]
+      properties:
+        open_books: {type: array, items: {type: string}, maxItems: 300}
     Space:
       type: object
       additionalProperties: false
       required: [id, name, revision, my_membership]
       properties:
+        community: {$ref: '#/components/schemas/Community'}
         id:
           type: string
           format: uuid
@@ -5515,12 +5747,13 @@ components:
         max_members:
           type: integer
           minimum: 1
-          description: Maximum allowed current members in the space (36).
+          description: Membership limit. Spaces support 500 members and 36 simultaneous room occupants.
     Member:
       type: object
       additionalProperties: false
       required: [profile, is_owner, flags, version, joined_at]
       properties:
+        permissions: {$ref: '#/components/schemas/RoomPermissions'}
         profile:
           $ref: '#/components/schemas/Profile'
         is_owner:
@@ -5537,7 +5770,7 @@ components:
           type: [integer, 'null']
           minimum: 0
           maximum: 35
-          description: Stable server-assigned room slot (0..35) mapping to a unique chair and standing anchor, or null for legacy overflow members.
+          description: Optional preferred anchor. Only the presence lease reserves a live room slot.
     PresenceState:
       type: string
       enum: [browsing, reading]
@@ -6773,6 +7006,7 @@ components:
       additionalProperties: false
       required: [id, title, author, cover, version, readers]
       properties:
+        open_id: {type: string}
         book_size: { type: string, enum: [pocket, standard, large, landscape] }
         shelf_section: {type: integer, minimum: 0}
         shelf_position: {type: integer, minimum: 0, maximum: 17}
@@ -6876,6 +7110,7 @@ components:
       additionalProperties: false
       required: [id, title, author, cover, version, readers, description, ol_work_id, editions]
       properties:
+        open_id: {type: string}
         book_size: { type: string, enum: [pocket, standard, large, landscape] }
         shelf_section: {type: integer, minimum: 0}
         shelf_position: {type: integer, minimum: 0, maximum: 17}
@@ -7179,6 +7414,8 @@ components:
       additionalProperties: false
       required: [name]
       properties:
+        community: {$ref: '#/components/schemas/Community'}
+        open_books: {type: array, items: {type: string}, maxItems: 300}
         name:
           type: string
           minLength: 1
@@ -7601,7 +7838,7 @@ components:
       properties:
         code:
           type: string
-          const: forbidden
+          enum: [forbidden, room_permission_denied]
         message:
           type: string
           minLength: 1
@@ -8041,7 +8278,7 @@ components:
           minLength: 1
     SpaceFullError:
       type: object
-      description: The space already has all 36 current members.
+      description: The space has 500 members or the live room has 36 active occupants.
       additionalProperties: false
       required: [code, message, request_id]
       properties:

@@ -22,6 +22,7 @@ export interface RoomPresenceValue {
   handoffs?: BookHandoff[];
   onlineCount: number;
   status: PresenceConnectionStatus;
+  roomFull?: boolean;
   voiceLeaseValid?: boolean;
   hasPose?: boolean;
   myState: PresenceState;
@@ -94,6 +95,8 @@ export function useRoomPresence({
   );
   const blockTargetedEmotesRef = useRef(blockTargetedEmotes);
   blockTargetedEmotesRef.current = blockTargetedEmotes;
+  const [roomFull, setRoomFull] = useState(false);
+  useEffect(() => setRoomFull(false), [spaceId]);
   const [voiceLeaseValid, setVoiceLeaseValid] = useState(false);
   const [hasPose, setHasPose] = useState(false);
   const [roster, setRoster] = useState<PresenceEntry[]>([]);
@@ -399,6 +402,7 @@ export function useRoomPresence({
               signal: signal(),
             });
             if (!current() || !data) return false;
+            setRoomFull(false);
             staleRecoveries = 0;
             acceptedPutCount += 1;
             lastPutAt = Date.now();
@@ -413,7 +417,16 @@ export function useRoomPresence({
             accept(data, true);
             return true;
           } catch (cause) {
-            if (!current() || terminal(cause)) return false;
+            if (!current()) return false;
+            // A permission change can reject a previously valid media or chat update.
+            // Stop transmitting, refresh membership, and retry with the new permissions.
+            if (cause instanceof ApiError && cause.code === "room_permission_denied") {
+              setVoiceLeaseValid(false);
+              onUnauthorizedRef.current?.();
+              putAfter = Date.now() + 5000;
+              return false;
+            }
+            if (terminal(cause)) return false;
             if (cause instanceof ApiError && cause.status === 429) {
               // Chat cooldown (when sending a message) only limits messages;
               // never stall heartbeats, pose updates, or voice signaling.
@@ -421,6 +434,12 @@ export function useRoomPresence({
                 putAfter = Date.now() + retryDelay(cause);
               }
             } else if (cause instanceof ApiError && cause.status === 409) {
+              if(cause.code==="space_full"){
+                setRoomFull(true);
+                setVoiceLeaseValid(false);
+                putAfter=Date.now()+5000;
+                return false;
+              }
               // A fenced/released session marker or rejoined membership cannot
               // accept further writes; rotate once to a fresh session ID.
               if (staleRecoveries < 2) {
@@ -538,7 +557,7 @@ export function useRoomPresence({
     handoffs,
     onlineCount: roster.length,
     status,
-    voiceLeaseValid,
+    voiceLeaseValid,roomFull,
     hasPose,
     myState,
     manualReading,

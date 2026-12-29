@@ -1,3 +1,4 @@
+import { CommunityFields, CollectionPicker, defaults } from "./CommunityFields";
 import { Dialog } from "@/ui/Dialog";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Library, Plus } from "lucide-react";
@@ -32,6 +33,8 @@ export function CreateSpaceDialog({
   onCreated,
   variant = "inline",
 }: CreateSpaceDialogProps) {
+  const [community, setCommunity] = useState(defaults);
+  const [ids, setIds] = useState<string[]>([]);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -44,12 +47,13 @@ export function CreateSpaceDialog({
   useEffect(() => {
     if (open) {
       setName("");
+      setCommunity(defaults);
+      setIds([]);
       setError(null);
       setIsSubmitting(false);
       requestAnimationFrame(() => inputRef.current?.focus());
     }
   }, [open]);
-
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -61,7 +65,9 @@ export function CreateSpaceDialog({
       return;
     }
     if (Array.from(trimmed).length > SPACE_NAME_MAX_LENGTH) {
-      setError(`Space name must be ${SPACE_NAME_MAX_LENGTH} characters or fewer.`);
+      setError(
+        `Space name must be ${SPACE_NAME_MAX_LENGTH} characters or fewer.`,
+      );
       inputRef.current?.focus();
       return;
     }
@@ -76,7 +82,13 @@ export function CreateSpaceDialog({
           onCreated?.(created);
         }
       } else {
-        const { data } = await api.POST("/spaces", { body: { name: trimmed } });
+        const { data } = await api.POST("/spaces", {
+          body: {
+            name: trimmed,
+            ...(community.public ? { community } : {}),
+            ...(ids.length ? { open_books: ids } : {}),
+          },
+        });
         if (!data) {
           throw new Error("Could not create the space.");
         }
@@ -104,13 +116,21 @@ export function CreateSpaceDialog({
       aria-label="New reading space"
       onSubmit={(event) => void handleSubmit(event)}
       onKeyDown={(event) => {
-        if (variant !== "modal" && event.key === "Escape" && !submitting.current) {
+        if (
+          variant !== "modal" &&
+          event.key === "Escape" &&
+          !submitting.current
+        ) {
           event.preventDefault();
           onClose();
         }
       }}
       noValidate
-      className={variant === "modal" ? "" : "max-w-lg rounded-2xl border border-line bg-surface text-ink shadow-[var(--shelf-shadow-md)]"}
+      className={
+        variant === "modal"
+          ? ""
+          : "max-w-lg rounded-2xl border border-line bg-surface text-ink shadow-[var(--shelf-shadow-md)]"
+      }
     >
       {variant !== "modal" && (
         <div className="flex items-start gap-3.5 px-6 py-5">
@@ -121,11 +141,15 @@ export function CreateSpaceDialog({
             <Library className="h-5 w-5" strokeWidth={1.75} />
           </span>
           <div>
-            <h2 id={titleId} className="font-serif text-2xl leading-tight tracking-tight text-ink">
+            <h2
+              id={titleId}
+              className="font-serif text-2xl leading-tight tracking-tight text-ink"
+            >
               New reading space
             </h2>
             <p id={descId} className="mt-1 text-xs leading-relaxed text-muted">
-              A shared bookshelf for your reading group, friends, or personal collection.
+              A shared bookshelf for your reading group, friends, or personal
+              collection.
             </p>
           </div>
         </div>
@@ -135,7 +159,10 @@ export function CreateSpaceDialog({
         {error ? <ErrorBanner message={error} /> : null}
 
         <div>
-          <label htmlFor={inputId} className="block text-sm font-medium text-ink">
+          <label
+            htmlFor={inputId}
+            className="block text-sm font-medium text-ink"
+          >
             Space name
           </label>
           <input
@@ -155,7 +182,10 @@ export function CreateSpaceDialog({
             className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-canvas/50 px-3.5 py-2.5 text-sm text-ink shadow-[var(--shelf-shadow-sm)] transition-colors placeholder:text-muted/70 focus:border-accent focus:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent focus-visible:ring-2 focus-visible:ring-accent/25"
           />
 
-          <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Name ideas">
+          <div
+            className="mt-2.5 flex flex-wrap gap-1.5"
+            aria-label="Name ideas"
+          >
             {SUGGESTED_NAMES.map((idea) => (
               <button
                 key={idea}
@@ -175,6 +205,12 @@ export function CreateSpaceDialog({
         </div>
       </div>
 
+      {!onCreate && (
+        <div className="grid gap-5 px-6 pb-5">
+          <CommunityFields value={community} onChange={setCommunity} />
+          <CollectionPicker selected={ids} onChange={setIds} />
+        </div>
+      )}
       <div className="flex items-center justify-end gap-2 border-t border-line/70 bg-canvas/40 px-6 py-3.5">
         <Button
           variant="ghost"
@@ -185,7 +221,13 @@ export function CreateSpaceDialog({
         >
           Cancel
         </Button>
-        <Button type="submit" variant="primary" size="sm" disabled={isSubmitting} className="px-4">
+        <Button
+          type="submit"
+          variant="primary"
+          size="sm"
+          disabled={isSubmitting}
+          className="px-4"
+        >
           <Plus className="h-4 w-4" aria-hidden="true" />
           {isSubmitting ? "Creating…" : "Create space"}
         </Button>
@@ -195,9 +237,15 @@ export function CreateSpaceDialog({
 
   if (variant === "modal") {
     return (
-      <Dialog open={open} title="New reading space" onClose={onClose} dismissible={!isSubmitting}
-        initialFocusRef={inputRef} size="sm"
-        description="A shared bookshelf for your reading group, friends, or personal collection.">
+      <Dialog
+        open={open}
+        title="New reading space"
+        onClose={onClose}
+        dismissible={!isSubmitting}
+        initialFocusRef={inputRef}
+        size="sm"
+        description="A shared bookshelf for your reading group, friends, or personal collection."
+      >
         {formCard}
       </Dialog>
     );

@@ -1,3 +1,5 @@
+import {lazy,Suspense} from "react";
+const OpenBookPanel=lazy(()=>import("../publicLibrary/OpenBookPanel"));
 import { PrivateNotesBoard } from "@/features/notes/PrivateNotesBoard";
 import { StudyControls } from "@/features/study/StudyControls";
 import { ShelfPicker } from "@/features/library/ReaderTools";
@@ -1819,7 +1821,14 @@ export function BookDetailDialog({
       ? `Tracking ${cleanEditionLabel(editionLabelsById.get(mine.edition_id) ?? "another edition", book?.title)}`
       : "Not started";
 
-  const pdfPanel = spaceId && book && edition ? (
+  const pdfPanel = spaceId && book && edition && book.open_id && currentUserId ? (
+    <Suspense fallback={<p>Loading open book…</p>}>
+      <OpenBookPanel key={book.id} id={book.open_id} user={currentUserId} spaceId={spaceId} bookId={book.id}
+        initialChapter={Math.max(0, edition.chapters.findIndex(c=>c.id===progress?.mine?.current_chapter_id))}
+        chapterIds={edition.chapters.map(c=>c.id)} initialPage={progress?.mine?.current_page}
+        sync={canTrackProgress?onSyncReadingPage:undefined} onChange={onPdfReadingChange}/>
+    </Suspense>
+  ) : spaceId && book && edition ? (
     <PrivatePdfPanel
       inLibrary={inLibrary}
       spaceId={spaceId}

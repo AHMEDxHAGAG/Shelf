@@ -284,6 +284,9 @@ func (r routes) patch(w http.ResponseWriter, req *http.Request) {
 		if err != nil {
 			return err
 		}
+		if member.Permissions != nil && !member.Permissions.Board {
+			return httpx.Forbidden
+		}
 		editorPlus := canDeleteAny(member)
 		if _, err := tx.Exec(ctx, `INSERT INTO shelf.room_whiteboards (space_id) VALUES ($1) ON CONFLICT (space_id) DO NOTHING`, spaceID); err != nil {
 			return err
@@ -443,7 +446,9 @@ func (r routes) clear(w http.ResponseWriter, req *http.Request) {
 	sub := auth.Subject(req.Context())
 	var snap Snapshot
 	err = r.database.Transaction(req.Context(), pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := policy.RequireRoute(ctx, tx, spaceID, sub, req); err != nil {
+		if m, err := policy.RequireRoute(ctx, tx, spaceID, sub, req); err == nil && m.Permissions != nil && !m.Permissions.Board {
+			return httpx.Forbidden
+		} else if err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO shelf.room_whiteboards (space_id) VALUES ($1) ON CONFLICT (space_id) DO NOTHING`, spaceID); err != nil {

@@ -61,14 +61,13 @@ Validated at runtime by `src/features/library/manifest.ts` (`schema_version: 1`,
 
 ## 3. Member capacity and seats
 
-Each space has **36 current members at most**, including its owner. Member slots and seat IDs span 0–35. Migration `0023_winter_garden` widens the slot constraint and updates the assignment function. Existing assignments remain stable. If a legacy space exceeds capacity, members without slots can still use People and Find.
-- **Concurrency-safe invite acceptance (`internal/invites/invites.go`)**:
-  - Runs inside `WithSpaceLock` (`SELECT ... FOR UPDATE` on `shelf.spaces`).
-  - Counts active members (`left_at IS NULL`); if `>= 36`, returns `409 Conflict` with error code `space_full`, without consuming invite uses, bumping revision, or writing activity events.
-  - Current active members retrying an invite remain idempotent (`200 OK`); former members (`left_at IS NOT NULL`) cannot bypass a full space.
-  - Migration `0019_room_slot_reassignment` fills vacant slots in legacy spaces, then reassigns seats on departure, removal, transfer with departure, or account deletion. Members waiting longest get priority, with user ID breaking ties. Existing seats stay fixed.
-- **Seat ordering (`src/features/library/readerManager.ts`)**:
-  - Explicit choices take priority. The renderer resolves simultaneous claims in member slot order and gives remaining readers a free seat. The membership slot still defines the default stand.
+A space can have **500 members**. Public joins and invitations share the same admission check under the space lock. Joining never reserves a chair. Leaving the room keeps your membership.
+
+The server assigns a live slot from 0 to 35 when a member starts sending presence updates. Concurrent tabs share the same slot. A transaction lock serializes allocation across servers. Released and expired leases free the slot. The legacy member slot is only a preference. A full room returns `409 space_full` and the client retries. Physical seats, including sofa cushions, are chosen separately.
+
+Public previews use a local room with no presence session. The public API returns space metadata, aggregate counts and open edition IDs. Private uploads and live room data still require membership. Switching to private removes discovery and closes public admission without evicting members.
+
+Open editions use an allowlist in `public/classics.json`. Run `node scripts/check-classics.mjs` to check sources and `node scripts/open-catalog.mjs` to regenerate the embedded metadata after changes. Maintain existing source identifiers for saved progress. Books stream from the linked hosts and retain edition-specific licensing information.
 
 ---
 
@@ -132,7 +131,7 @@ The GLBs contain embedded images. Three.js uses fetch on blob URLs to decode tho
 
 ## 6. Migration order and rollback
 
-Apply migrations through `0029_pdf_positions` before deploying the new API. Roll back in reverse order. Reverting `0019` removes the reassignment triggers and functions and leaves assigned slots in place.
+Apply migrations through `0035_community` before deploying the new API. Roll back in reverse order. Reverting `0019` removes the reassignment triggers and functions and leaves assigned slots in place.
 
 The original migration files are listed below.
 - Up: `db/migrations/0018_live_library_presence.up.sql`

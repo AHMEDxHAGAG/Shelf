@@ -23,6 +23,7 @@ type Cover struct {
 }
 
 type Card struct {
+	OpenID        *string           `json:"open_id,omitempty"`
 	ShelfPosition *int              `json:"shelf_position,omitempty"`
 	ShelfSection  *int              `json:"shelf_section,omitempty"`
 	ShelfBayID    *string           `json:"shelf_bay_id,omitempty"`
@@ -115,7 +116,7 @@ func Register(mux policy.Registrar, database *db.DB) {
 	mux.HandleFunc("DELETE /api/v1/spaces/{spaceId}/collections/{collectionId}/books/{bookId}", r.removeBookFromCollection)
 }
 
-const cardColumns = "b.id, b.title, b.author, b.version::text, c.id, c.public_url, b.tags, b.series_name, b.series_number::double precision, b.shelf_bay_id, b.shelf_row_id, b.book_size, b.shelf_position, b.shelf_section"
+const cardColumns = "b.id, b.title, b.author, b.version::text, c.id, c.public_url, b.tags, b.series_name, b.series_number::double precision, b.shelf_bay_id, b.shelf_row_id, b.book_size, b.shelf_position, b.shelf_section, b.open_id"
 const coverJoin = " LEFT JOIN shelf.covers c ON (c.space_id, c.id) = (b.space_id, b.cover_id)"
 const hasChaptersExpr = `EXISTS (
 	SELECT 1 FROM shelf.editions e
@@ -126,7 +127,7 @@ const hasChaptersExpr = `EXISTS (
 func scanCard(row pgx.Row, card *Card, extra ...any) error {
 	var id *uuid.UUID
 	var publicURL *string
-	err := row.Scan(append([]any{&card.ID, &card.Title, &card.Author, &card.Version, &id, &publicURL, &card.Tags, &card.SeriesName, &card.SeriesNumber, &card.ShelfBayID, &card.ShelfRowID, &card.BookSize, &card.ShelfPosition, &card.ShelfSection}, extra...)...)
+	err := row.Scan(append([]any{&card.ID, &card.Title, &card.Author, &card.Version, &id, &publicURL, &card.Tags, &card.SeriesName, &card.SeriesNumber, &card.ShelfBayID, &card.ShelfRowID, &card.BookSize, &card.ShelfPosition, &card.ShelfSection, &card.OpenID}, extra...)...)
 	if err != nil {
 		return err
 	}

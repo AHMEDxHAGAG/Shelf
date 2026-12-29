@@ -14,9 +14,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const MaxSpaceMembers = 36
+const MaxSpaceMembers = 500
+const RoomCapacity = 36
 
 type Space struct {
+	Community   *Community    `json:"community,omitempty"`
 	ID          uuid.UUID     `json:"id"`
 	Name        string        `json:"name"`
 	Revision    string        `json:"revision"`
@@ -30,6 +32,12 @@ type routes struct{ database *db.DB }
 
 func Register(mux policy.Registrar, database *db.DB) {
 	r := routes{database}
+	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/join", r.join)
+	mux.HandleFunc("PATCH /api/v1/spaces/{spaceId}/community", r.configure)
+	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/report", r.report)
+	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/moderate", r.moderate)
+	mux.HandleFunc("GET /api/v1/spaces/{spaceId}/moderation", r.moderation)
+	mux.HandleFunc("POST /api/v1/spaces/{spaceId}/open-books", r.addOpen)
 	mux.HandleFunc("GET /api/v1/spaces", r.list)
 	mux.HandleFunc("POST /api/v1/spaces", r.create)
 	mux.HandleFunc("GET /api/v1/spaces/{spaceId}", r.get)
@@ -74,7 +82,7 @@ func (r routes) list(w http.ResponseWriter, req *http.Request) {
 	rows, err := r.database.Query(ctx, `SELECT s.id, s.name, s.revision::text, `+policy.MemberColumns+`,
 			(SELECT count(*) FROM shelf.members cm WHERE cm.space_id = s.id AND cm.left_at IS NULL),
 			(SELECT count(*) FROM shelf.books b WHERE b.space_id = s.id AND b.active),
-			s.created_at
+			s.created_at, s.community
 		FROM shelf.spaces s JOIN shelf.members m ON m.space_id = s.id
 		JOIN shelf.profiles p ON p.id = m.user_id
 		WHERE m.user_id = $1 AND m.left_at IS NULL
@@ -92,7 +100,7 @@ func (r routes) list(w http.ResponseWriter, req *http.Request) {
 	collected, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (spaceRow, error) {
 		var entry spaceRow
 		targets := append([]any{&entry.space.ID, &entry.space.Name, &entry.space.Revision}, entry.space.Membership.ScanTargets()...)
-		targets = append(targets, &entry.space.MemberCount, &entry.space.BookCount, &entry.createdAt)
+		targets = append(targets, &entry.space.MemberCount, &entry.space.BookCount, &entry.createdAt, &entry.space.Community)
 		err := row.Scan(targets...)
 		entry.space.MaxMembers = MaxSpaceMembers
 		entry.space.Membership.JoinedAt = entry.space.Membership.JoinedAt.UTC()
@@ -121,7 +129,9 @@ func (r routes) list(w http.ResponseWriter, req *http.Request) {
 
 func (r routes) create(w http.ResponseWriter, req *http.Request) {
 	var draft struct {
-		Name string `json:"name"`
+		Community *Community `json:"community"`
+		Editions  []string   `json:"open_books"`
+		Name      string     `json:"name"`
 	}
 	if err := httpx.DecodeJSON(w, req, &draft); err != nil {
 		httpx.WriteError(w, req, err)
@@ -131,26 +141,35 @@ func (r routes) create(w http.ResponseWriter, req *http.Request) {
 		httpx.WriteError(w, req, httpx.Invalid("name"))
 		return
 	}
-	space := Space{Name: strings.TrimSpace(draft.Name)}
+	space := Space{ID: uuid.New(), Name: strings.TrimSpace(draft.Name), Community: draft.Community}
+	if space.Community != nil {
+		if !space.Community.Public || !space.Community.prepare(space.Name, space.ID, "") {
+			httpx.WriteError(w, req, httpx.Invalid("community"))
+			return
+		}
+	}
 	sub := auth.Subject(req.Context())
 	err := r.database.Transaction(req.Context(), pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(ctx context.Context, tx pgx.Tx) error {
 		if err := auth.RequireProfile(ctx, tx, sub); err != nil {
 			return err
 		}
-		err := tx.QueryRow(ctx, `INSERT INTO shelf.spaces (name, owner_witness) VALUES ($1, $2)
-			RETURNING id, revision::text`, space.Name, sub).Scan(&space.ID, &space.Revision)
+		err := tx.QueryRow(ctx, `INSERT INTO shelf.spaces (name, owner_witness,id,community) VALUES ($1, $2,$3,$4)
+			RETURNING id, revision::text`, space.Name, sub, space.ID, jsonParam(space.Community)).Scan(&space.ID, &space.Revision)
 		if err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO shelf.members (space_id, user_id, is_owner, can_add_books,
 			can_edit_books, can_delete_books, can_invite, can_track_progress, room_slot)
-			VALUES ($1, $2, true, true, true, true, true, true, 0)`, space.ID, sub); err != nil {
+			VALUES ($1, $2, true, true, true, true, true, true, CASE WHEN $3 THEN NULL ELSE 0 END)`, space.ID, sub, space.Community != nil); err != nil {
 			return err
 		}
 		space.Membership, err = policy.Require(ctx, tx, space.ID, sub, policy.Membership)
 		space.MemberCount = 1
 		space.MaxMembers = MaxSpaceMembers
-		return err
+		if err != nil {
+			return err
+		}
+		return seed(ctx, tx, space.ID, sub, draft.Editions)
 	})
 	if err != nil {
 		httpx.WriteError(w, req, err)
@@ -244,9 +263,9 @@ func (r routes) members(w http.ResponseWriter, req *http.Request) {
 
 func Load(ctx context.Context, q db.Queryer, id uuid.UUID, member policy.Member) (Space, error) {
 	space := Space{ID: id, Membership: member, MaxMembers: MaxSpaceMembers}
-	err := q.QueryRow(ctx, `SELECT s.name, s.revision::text,
+	err := q.QueryRow(ctx, `SELECT s.name, s.revision::text,s.community,
 			(SELECT count(*) FROM shelf.members cm WHERE cm.space_id = s.id AND cm.left_at IS NULL)
 		FROM shelf.spaces s WHERE s.id = $1`, id).
-		Scan(&space.Name, &space.Revision, &space.MemberCount)
+		Scan(&space.Name, &space.Revision, &space.Community, &space.MemberCount)
 	return space, err
 }

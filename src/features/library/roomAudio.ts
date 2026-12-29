@@ -650,7 +650,7 @@ class VoiceRoom {
 }
 
 function readAudioPreferences(key: string) {
-  const defaults = { input: "auto", joined: true, muted: new Set<string>(), silent: false, volume: 0.38,
+  const defaults = { input: "auto", joined: !key.endsWith(".community"), muted: new Set<string>(), silent: false, volume: 0.38,
     voices: 1, levels: new Map<string, number>() };
   const level = (value: unknown, fallback: number) =>
     typeof value === "number" && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : fallback;
@@ -678,7 +678,7 @@ function readAudioPreferences(key: string) {
 
 type AudioPreferences = ReturnType<typeof readAudioPreferences>;
 
-export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: string, hasSlot = true) {
+export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: string, hasSlot = true, community=false, rights?:{mic:boolean;camera:boolean;radio:boolean}) {
   const ctx = useRef<AudioContext | null>(null);
   const ctxStateHandler = useRef<(() => void) | null>(null);
   const voice = useRef<VoiceRoom | null>(null);
@@ -695,7 +695,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   const camera = cameraTracks.has(uid);
   const [pending, setPending] = useState(false);
   const [connected, setConnected] = useState(0);
-  const preferencesKey = `shelf.room.audio.${uid}.${space}`;
+  const preferencesKey = `shelf.room.audio.${uid}.${space}${community?".community":""}`;
   const [prefState, setPrefState] = useState<{ key: string; value: AudioPreferences }>(() => ({
     key: preferencesKey,
     value: readAudioPreferences(preferencesKey),
@@ -949,6 +949,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   async function toggleCamera() {
     const room = voice.current;
     if (cameraPending || room?.camera) return stopCamera();
+    if(rights?.camera===false)return;
     if (!room || !joined || room.closed || !hasSlot || presence.voiceLeaseValid === false) return;
     if (room.standingDown) {
       setCameraError("Voice is active in another tab. Open the camera there.");
@@ -989,6 +990,16 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   }
 
   const micRequest = useRef(0);
+  useEffect(()=>{
+    if(rights?.camera===false)stopCamera();
+    if(rights?.mic===false){
+      micRequest.current++;
+      voice.current?.setTrack();
+      setMic(false);
+      setPending(false);
+    }
+    if(rights?.radio===false)setDial(false);
+  },[rights?.mic,rights?.camera,rights?.radio,stopCamera]);
   function leave() {
     stopCamera();
     setPreferences(old => ({ ...old, joined: false }));
@@ -1020,7 +1031,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
   }
   async function startMic(id: string) {
     const room = voice.current;
-    if (!room || !joined || pending) return;
+    if (!room || !joined || pending || rights?.mic===false) return;
     const request = ++micRequest.current;
     setError("");
     setPending(true);
@@ -1165,6 +1176,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     else setLoop(null);
   }
   return {
+    rights,
     voiceId: joined ? voiceId : undefined,
     transportId: voiceId,
     mic,
