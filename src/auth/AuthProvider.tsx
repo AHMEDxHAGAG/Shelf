@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { offlineSession } from "@/features/pdfs/offline";
 import { ApiError, api, clearAccessToken, confirmSession, onSessionInvalidated, setAccessToken } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 import { clearInviteToken } from "@/features/invites/inviteStorage";
@@ -229,6 +230,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
   }, [onNavigate]);
 
   const endSession = useCallback(() => {
+    void offlineSession().catch(() => {});
     activeAbortRef.current?.abort();
     setSessionGeneration(clearAccessToken());
     clearInviteToken();
@@ -275,6 +277,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       }
 
       if (sessionResponse.status === 401) {
+        void offlineSession().catch(() => {});
         if (verifier) throw new Error(getSignInFailedMessage(currentURL?.pathname));
         setSessionGeneration(clearAccessToken());
         setProfile(null);
@@ -290,12 +293,20 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       if (controller.signal.aborted) return;
 
       if (!sessionData || !sessionData.session || !sessionData.user) {
+        void offlineSession().catch(() => {});
         if (verifier) throw new Error(getSignInFailedMessage(currentURL?.pathname));
         setSessionGeneration(clearAccessToken());
         setProfile(null);
         setStatus("unauthenticated");
         return;
       }
+
+      const expectedSubject = sessionData.user.id;
+      if (!expectedSubject || sessionData.session.userId !== expectedSubject) {
+        void offlineSession().catch(() => {});
+        throw new Error("Sign-in session is missing a consistent user ID.");
+      }
+      void offlineSession(expectedSubject).catch(() => {});
 
       const tokenResponse = await fetch("/api/auth/token", {
         method: "GET",
@@ -310,6 +321,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       if (controller.signal.aborted) return;
 
       if (tokenResponse.status === 401) {
+        void offlineSession().catch(() => {});
         if (verifier) throw new Error(getSignInFailedMessage(currentURL?.pathname));
         setSessionGeneration(clearAccessToken());
         setProfile(null);
@@ -327,10 +339,6 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
         throw new Error("Auth token response is missing a token");
       }
 
-      const expectedSubject = sessionData.user.id;
-      if (!expectedSubject || sessionData.session.userId !== expectedSubject) {
-        throw new Error("Sign-in session is missing a consistent user ID.");
-      }
       const generation = setAccessToken(tokenData.token, expectedSubject, retryOnSubjectMismatch);
 
       const { data: syncedProfile } = await api.POST("/me/sync", {
@@ -344,6 +352,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       }
 
       confirmSession(syncedProfile.id, generation, retryOnSubjectMismatch);
+      void offlineSession(syncedProfile.id, sessionData.session.expiresAt).catch(() => {});
       setSessionGeneration(generation);
       setProfile(syncedProfile);
       setAccountInfo({
@@ -355,6 +364,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
       setStatus("authenticated");
     } catch (err: unknown) {
       if (controller.signal.aborted) return;
+      if (err instanceof ApiError && [401, 403].includes(err.status)) void offlineSession().catch(() => {});
       if (verifier) clearInviteToken();
       setSessionGeneration(clearAccessToken());
       setProfile(null);
@@ -374,6 +384,7 @@ export function AuthProvider({ children, onSignOut, onNavigate }: AuthProviderPr
 
   useEffect(() => onSessionInvalidated((reason) => {
     if (reason === "subject_changed") {
+      void offlineSession().catch(() => {});
       clearInviteToken();
       onSignOutRef.current?.();
       void hydrateSession(undefined, false);

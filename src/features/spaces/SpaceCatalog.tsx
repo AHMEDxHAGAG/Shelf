@@ -94,19 +94,31 @@ export function SpaceCatalog({
   const [discover, change] = useState(
     () =>
       new URLSearchParams(location.search).get("view") === "public" ||
-      (spaces.length > 0 && spaces.every((s) => s.id === PUBLIC_SPACE || s.community?.public)),
+      (!new URLSearchParams(location.search).has("view") && spaces.length > 0 && spaces.every((s) => s.id === PUBLIC_SPACE || s.community?.public)),
   );
   const [query, setQuery] = useState("");
   const mine = spaces.filter((s) => (s.id === PUBLIC_SPACE || Boolean(s.community?.public)) === discover);
+  function selectView(isPublic: boolean) {
+    change(isPublic);
+    setQuery("");
+    const url = new URL(location.href);
+    url.searchParams.set("view", isPublic ? "public" : "private");
+    history.replaceState(history.state, "", url);
+  }
   const filtered = mine.filter((space) =>
     space.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
   return (
     <main className="space-catalog mx-auto w-full max-w-6xl px-5 py-10 text-ink sm:px-10 sm:py-16">
       <div className="mb-7 flex flex-wrap items-start justify-between gap-5 border-b border-line pb-6">
+        <div>
         <h1 className="font-serif text-4xl tracking-tight sm:text-5xl">
           Your spaces
         </h1>
+        <p className="mt-2 text-sm text-muted">
+          {discover ? "Explore open collections and rooms you’ve joined." : "Only invited readers can enter your private spaces."}
+        </p>
+        </div>
         <div className="flex max-w-full flex-wrap items-start gap-2">
           <JoinLink />
           <Button variant="primary" onClick={onCreate}>
@@ -122,15 +134,7 @@ export function SpaceCatalog({
             type="button"
             className="rounded-lg px-6 text-sm font-medium text-muted aria-pressed:bg-accent/15 aria-pressed:text-accent"
             aria-pressed={discover === !!i}
-            onClick={() => {
-              change(!!i);
-              setQuery("");
-              history.replaceState(
-                history.state,
-                "",
-                location.pathname + (i ? "?view=public" : ""),
-              );
-            }}
+            onClick={() => selectView(Boolean(i))}
           >
             {name}
           </button>
@@ -153,12 +157,18 @@ export function SpaceCatalog({
         />
       )}
       {!mine.length && !discover && (
-        <p className="text-muted">
-          Create a private space or join with an invitation.
-        </p>
+        <section className="space-empty">
+          <BookOpen aria-hidden size={32} className="text-accent" />
+          <h2 className="mt-3 font-serif text-2xl">Start your first shelf</h2>
+          <p className="my-3 text-sm text-muted">Create a private space or join with an invitation.</p>
+          <Button onClick={() => selectView(true)}>Explore public spaces</Button>
+        </section>
       )}
       {mine.length > 0 && !filtered.length && (
-        <p role="status">No spaces match your search.</p>
+        <div className="space-empty">
+          <p role="status">No spaces match your search.</p>
+          <Button variant="ghost" onClick={() => setQuery("")}>Clear search</Button>
+        </div>
       )}
       <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {filtered.map(
@@ -177,6 +187,7 @@ export function SpaceCatalog({
             return (
               <li key={id} className="min-w-0">
                 <a
+                  data-recent={recent === id}
                   className="space-volume block h-full overflow-hidden rounded-xl border border-line bg-surface"
                   href={buildSpaceHref(id)}
                   onClick={(e) => {
@@ -230,7 +241,7 @@ export function SpaceCatalog({
                       {member_count != null && (
                         <span>
                           <Users aria-hidden size={15} />
-                          {member_count} / {max_members ?? 36} members
+                          {member_count} / {max_members ?? 500} members
                         </span>
                       )}
                     </div>

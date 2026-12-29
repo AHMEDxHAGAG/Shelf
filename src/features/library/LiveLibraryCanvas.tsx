@@ -70,6 +70,7 @@ export interface LiveLibraryCanvasProps {
   reducedMotion: boolean;
   cameraPerspective: CameraPerspective;
   graphicsTier: GraphicsTier;
+  mood?: import("./roomMood").Mood;
   debugVisible: boolean;
   bottomInsetPx: number;
   rightInsetPx: number;
@@ -219,6 +220,10 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
     useEffect(() => {
       controllerRef.current?.setCameraPerspective?.(props.cameraPerspective);
     }, [props.cameraPerspective, props.manifest]);
+
+    useEffect(() => {
+      controllerRef.current?.setMood?.(props.mood ?? "Golden hour");
+    }, [props.mood, props.manifest]);
 
     useEffect(() => {
       controllerRef.current?.setGraphicsTier?.(props.graphicsTier);

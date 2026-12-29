@@ -678,7 +678,7 @@ function readAudioPreferences(key: string) {
 
 type AudioPreferences = ReturnType<typeof readAudioPreferences>;
 
-export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: string, hasSlot = true, community=false, rights?:{mic:boolean;camera:boolean;radio:boolean}) {
+export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: string, hasSlot = true, community=false, rights?:{mic:boolean;camera:boolean;radio:boolean;voice_blocked?:boolean}) {
   const ctx = useRef<AudioContext | null>(null);
   const ctxStateHandler = useRef<(() => void) | null>(null);
   const voice = useRef<VoiceRoom | null>(null);
@@ -901,7 +901,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
 
   // Save the choice to listen, never permission or intent to transmit.
   useEffect(() => {
-    if (!pageActive || (!joined && !host && !dial) || !hasSlot || presence.voiceLeaseValid === false) {
+    if (rights?.voice_blocked || !pageActive || (!joined && !host && !dial) || !hasSlot || presence.voiceLeaseValid === false) {
       if (voice.current) disconnect();
       return;
     }
@@ -919,7 +919,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     } catch {
       setError("Voice unavailable. Check your audio settings and try again.");
     }
-  }, [pageActive, host, dial, joined, hasSlot, presence.voiceLeaseValid, presence.status, presence.command, uid, space, disconnect, unlock, handleAutoplayBlocked]);
+  }, [rights?.voice_blocked, pageActive, host, dial, joined, hasSlot, presence.voiceLeaseValid, presence.status, presence.command, uid, space, disconnect, unlock, handleAutoplayBlocked]);
 
   useEffect(() => {
     if (voiceId && presence.status === "live") voice.current?.sync(host, presence.roster, joined, hasPose);
@@ -1011,7 +1011,7 @@ export function useRoomAudio(presence: RoomPresenceValue, uid: string, space: st
     if (!host) disconnect();
   }
   function join() {
-    if (!hasSlot || presence.status !== "live") return;
+    if (rights?.voice_blocked || !hasSlot || presence.status !== "live") return;
     setError("");
     setPreferences(old => ({ ...old, joined: true }));
     unlock();

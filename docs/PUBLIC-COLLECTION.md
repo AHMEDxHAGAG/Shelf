@@ -25,3 +25,21 @@ In the reader, open **Book settings** (under **More reader controls** on phones)
 Guest data is local to the browser profile, shared by visitors using that profile. Signing in uses separate account data. The library does not silently assign a guest's notes to the next person who signs in. Signed-in records are partitioned by authenticated subject and resource, with conditional versioned writes. Public study sessions are personal to this collection. The private-space study leaderboard is separate.
 
 Desktop and mobile captures are in [public-collection](public-collection/).
+
+## Public rooms and trust in 0.20
+
+Guest exploration is local and read-only, including Midnight Shelf. Open the public directory at `/spaces?view=public`. Directory credits come from the optional public curator field. No account names are inferred. Add to my shelf sends a catalog ID, checks Add Books and private visibility under the destination lock and creates independent metadata and chapter records. Reading still depends on the public source. Private files, reading state and annotations stay in their original space.
+
+For listed community spaces, Shelf applies the following rules on the server.
+
+| Reader | Access |
+|---|---|
+| Guest | Read public metadata and explore an isolated copy. No live presence. |
+| Signed-in member | After explicit join, enter the 36-seat room, move and read. Social sending is locked. |
+| Returning reader | After 24 hours of membership and a saved page or chapter check, use only the chat and emotes enabled by the owner. This signal is a delay against drive-by abuse, not identity verification. |
+| Individually approved member | Use the exact tools granted by the owner. Voice signaling requires explicit microphone or camera approval. Device permission and joining are separate. |
+| Owner | Grant individual permissions, revoke social access, pause all member communication, review reports or ban. Use defaults removes an override. |
+
+Pause takes precedence over explicit grants. Revoking or changing rights clears presence leases. Audio links are peer-to-peer, so established connections can take until client refresh or lease expiry to disconnect. Room presence remains available for quiet reading. Private rooms retain their existing membership policy. The hosted application logs successful decisions with actor, space, target, action and permission settings, without chat text or SDP. These operational logs follow host retention. They are not an immutable case history.
+
+Chat has a three-second cooldown across tabs. Presence and board requests have separate rate budgets of 360 and 240 per minute respectively, plus per-IP ceilings. A ban removes access and prevents rejoining. Separate kick-only controls and a delegated moderator role remain outside this release.

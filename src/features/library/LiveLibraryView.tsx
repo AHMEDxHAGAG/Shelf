@@ -1,3 +1,4 @@
+import {useAtmosphere} from "./RoomAtmosphere";
 import {useOpenBooks} from "../spaces/CommunityFields";
 import {buildPublicLibraryPlan} from "../publicLibrary/publicCatalog";
 import { createPortal } from "react-dom";
@@ -319,6 +320,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const isGuest = Boolean(guest);
   const [heldBook, setHeldBook] = useState<{ id: string; resume: { bookId: string; chapterId: string | null } | null }>();
   const { audio, canJoinVoice } = props;
+  const mood = useAtmosphere(currentUserId,audio.silent, Boolean(audio.voiceId));
   const music = usePersonalMusic(currentUserId);
   const { showToast } = useToast();
   const seenOnlineRef = useRef<{ spaceId: string; initialized: boolean; ids: Set<string> }>({
@@ -625,7 +627,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     if(!manifest||!openBooks.length||!allBooks?.length)return;
     const ids=new Map(allBooks.filter(b=>b.open_id).map(b=>[b.open_id,b.id]));
     const editions=openBooks.flatMap(e=>{const id=ids.get(e.id);return id?[{...e,id}]:[]});
-    return buildPublicLibraryPlan(editions,manifest);
+    return editions.length ? buildPublicLibraryPlan(editions,manifest) : undefined;
   },[allBooks,openBooks,manifest]);
   const sharedShelf = !isGuest && space.id !== PUBLIC_SPACE;
   const [editingLabel, setEditingLabel] = useState(false);
@@ -1244,7 +1246,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
               <span>Shelf</span>
             </a>
             <span className="public-brand-sep" aria-hidden="true">·</span>
-            <span className="public-brand-subtitle">{space.name}</span>
+            <a className="public-brand-link" href="/spaces?view=public" aria-label="Explore public spaces">Explore</a>
             <span
               className="public-guest-badge library-desktop-only"
               title="Read-only guest mode: no microphone, chat, whiteboard, or shelf edits"
@@ -1372,7 +1374,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       <div className="library-actions-cluster">
         {/* Live session controls grouped calmly together */}
         <div className="library-live-group">
-        {space.id === PUBLIC_SPACE ? (
+        {space.id === PUBLIC_SPACE ? (<>
+          <a className="library-plaque library-pill-btn" href="/spaces?view=public" aria-label="Explore public spaces">Explore</a>
           <button
             type="button"
             className="library-plaque library-pill-btn"
@@ -1389,7 +1392,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             }}
           >
             <Link2 size={16} aria-hidden /> Public
-          </button>
+          </button></>
         ) : <>
           <button
             type="button"
@@ -1612,7 +1615,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             onDeskReady={setDeskReady}
             reducedMotion={reducedMotion}
             cameraPerspective={cameraPerspective}
-            graphicsTier={graphicsTier}
+            graphicsTier={graphicsTier} mood={mood.mood}
             debugVisible={debugVisible}
             bottomInsetPx={sheetHeightPx}
             rightInsetPx={sheetWidthPx}
@@ -2688,6 +2691,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             {/* Library tools */}
             {activeSheet === "more" && (
               <div className="library-tools-list">
+                {mood.controls}
                 <h3>Study</h3>
                 <Button
                   size="sm"

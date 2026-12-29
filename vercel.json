@@ -38,6 +38,12 @@
     }
   ],
   "rewrites": [
+    {
+      "source": "/u/([a-z0-9-]{3,40})",
+      "has": [{ "type": "header", "key": "user-agent", "value": ".*(?:Twitterbot|facebookexternalhit|LinkedInBot|Slackbot|Discordbot|WhatsApp|TelegramBot|Bluesky Cardyb).*" }],
+      "destination": "/api/index",
+      "transforms": [{ "type": "request.path", "op": "set", "args": "/api/v1/portfolios/$1/preview" }]
+    },
     { "source": "/library", "destination": "/library.html" },
     {
       "source": "/api/((?!index(?:/)?$).*)",

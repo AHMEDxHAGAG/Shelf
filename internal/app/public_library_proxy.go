@@ -6,7 +6,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"hash/fnv"
 	"io"
 	"log/slog"
 	"mime"
@@ -19,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/AHMEDxHAGAG/Shelf/internal/books"
 	"github.com/AHMEDxHAGAG/Shelf/internal/covers"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 )
@@ -68,16 +68,7 @@ var (
 )
 
 func computePublicBookID(streamURL string) string {
-	// Matches bookId() in src/features/publicLibrary/libraryCatalog.ts:
-	// FNV-1a 32-bit + DJB2 32-bit encoded in base36.
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(streamURL))
-	a := h.Sum32()
-	var b uint32 = 5381
-	for i := 0; i < len(streamURL); i++ {
-		b = b*33 ^ uint32(streamURL[i])
-	}
-	return "open-" + strconv.FormatUint(uint64(a), 36) + "-" + strconv.FormatUint(uint64(b), 36)
+	return books.MidnightID(streamURL)
 }
 
 func validateUpstreamPublicURL(u *url.URL) bool {

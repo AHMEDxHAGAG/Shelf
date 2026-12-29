@@ -1,3 +1,5 @@
+import { AddToShelf } from "./AddToShelf";
+import "./catalog.css";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { ArrowUpRight, BookOpen, Users } from "lucide-react";
 import { api, ApiError } from "@/api/client";
@@ -68,6 +70,11 @@ function Join({
 function Counts({ item: p }: { item: Preview }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted tabular-nums">
+      {p.community.curator && (
+        <span dir="auto" className="wrap-anywhere">
+          Curated by {p.community.curator}
+        </span>
+      )}
       <span className="inline-flex items-center gap-1">
         <Users size={14} />
         {p.members} {p.members === 1 ? "member" : "members"}
@@ -87,10 +94,37 @@ function Counts({ item: p }: { item: Preview }) {
     </div>
   );
 }
+export function GuestDirectory() {
+  useDocumentTitle(formatDocumentTitle("Explore public spaces"));
+  return (
+    <main className="space-catalog mx-auto max-w-6xl px-5 py-10 text-ink">
+      <a href="/" className="text-accent">
+        ← Shelf
+      </a>
+      <h1 className="my-5 font-serif text-4xl">Explore public spaces</h1>
+      <a
+        className="space-volume block rounded-xl border border-line bg-surface p-5"
+        href="/library"
+      >
+        <h2 className="font-serif text-2xl">Midnight Shelf ↗</h2>
+        <p className="my-2 text-sm">
+          Curated by Mostafa Mahmoud and Ahmed Hagag
+        </p>
+        <p className="text-sm text-muted">
+          800 open books · Classics, science, computing and more
+        </p>
+      </a>
+      <Discover spaces={[]} guest onJoined={() => {}} />
+    </main>
+  );
+}
+
 export function Discover({
+  guest = false,
   spaces,
   onJoined,
 }: {
+  guest?: boolean;
   spaces: Space[];
   onJoined: (s: Space) => void;
 }) {
@@ -262,7 +296,16 @@ export function Discover({
                 </div>
               </a>
               <div className="p-5 pt-1">
-                <Join item={p} onJoined={onJoined} />
+                {guest ? (
+                  <a
+                    className="inline-flex min-h-11 items-center text-accent"
+                    href={"/s/" + p.community.slug}
+                  >
+                    Explore space
+                  </a>
+                ) : (
+                  <Join item={p} onJoined={onJoined} />
+                )}
               </div>
             </li>
           ))}
@@ -290,7 +333,11 @@ export function PublicPreview({
     [failed, fail] = useState(false),
     [guest, visit] = useState(false),
     [member, setMember] = useState(false);
-  useDocumentTitle(formatDocumentTitle(p?.name ?? (failed ? "Space unavailable" : "Public space")));
+  useDocumentTitle(
+    formatDocumentTitle(
+      p?.name ?? (failed ? "Space unavailable" : "Public space"),
+    ),
+  );
   const { books } = useOpenBooks(!!p?.open_books.length);
   useEffect(() => {
     const ac = new AbortController();
@@ -355,10 +402,10 @@ export function PublicPreview({
           {!!p.open_books.length && (
             <>
               <h2 className="font-serif text-2xl">On the shelves</h2>
-              <ul className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+              <ul className="grid max-h-[42vh] grid-cols-2 gap-4 overflow-y-auto p-1 sm:grid-cols-4">
                 {books
                   .filter((b) => p.open_books.includes(b.id))
-                  .slice(0, 4)
+
                   .map((b) => (
                     <li key={b.id} className="text-sm">
                       {b.art ? (
@@ -370,7 +417,10 @@ export function PublicPreview({
                       ) : (
                         <BookOpen size={36} />
                       )}
-                      {b.title}
+                      <p className="mb-2 wrap-anywhere">{b.title}</p>
+                      {status === "authenticated" && (
+                        <AddToShelf key={b.id} id={b.id} from={p.id} />
+                      )}
                     </li>
                   ))}
               </ul>
@@ -405,7 +455,9 @@ export function PublicPreview({
           {error && <p role="alert">{error}</p>}
           <p className="text-xs text-muted">
             Guests explore a quiet copy with only open editions. Join to meet
-            members and see shared books. Your microphone and camera start off.
+            members and see shared books. The owner can allow chat after one day
+            and saved reading progress. Voice and drawing require individual
+            approval.
           </p>
         </div>
       )}

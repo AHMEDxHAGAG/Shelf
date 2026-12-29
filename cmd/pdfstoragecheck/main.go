@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/pdfs"
@@ -24,8 +25,15 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	if err := storage.RunLiveCompatibilityCheck(ctx); err != nil {
-		log.Fatalf("private PDF storage compatibility check failed: %v", err)
+		message, _, _ := strings.Cut(err.Error(), "https://")
+		log.Fatalf("private PDF storage compatibility check failed: %s", message)
 	}
-	log.Printf("private PDF storage compatibility check passed (bucket=%s)", cfg.Bucket)
+	log.Print("private PDF storage compatibility check passed")
+	if os.Getenv("SHELF_CHECK_BROWSER_UPLOAD") == "1" {
+		if err := browserCheck(ctx, storage); err != nil {
+			log.Fatal(err)
+		}
+		log.Print("browser PUT, exposed ETag, verification and cleanup passed")
+	}
 	os.Exit(0)
 }

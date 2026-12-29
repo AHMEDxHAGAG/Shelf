@@ -59,22 +59,26 @@ const labels = {
 export function RightsFields({
   value,
   onChange,
+  publicDefaults = false,
 }: {
   value: Rights;
+  publicDefaults?: boolean;
   onChange: (v: Rights) => void;
 }) {
   return (
     <div className="grid grid-cols-2 gap-2 text-sm">
-      {(Object.keys(labels) as (keyof Rights)[]).map((k) => (
-        <label key={k} className="flex items-center gap-2 py-1">
-          <input
-            type="checkbox"
-            checked={value[k]}
-            onChange={(e) => onChange({ ...value, [k]: e.target.checked })}
-          />
-          {labels[k]}
-        </label>
-      ))}
+      {(Object.keys(labels) as (keyof typeof labels)[])
+        .filter((k) => !publicDefaults || k === "chat" || k === "emotes")
+        .map((k) => (
+          <label key={k} className="flex items-center gap-2 py-1">
+            <input
+              type="checkbox"
+              checked={value[k]}
+              onChange={(e) => onChange({ ...value, [k]: e.target.checked })}
+            />
+            {labels[k]}
+          </label>
+        ))}
     </div>
   );
 }
@@ -140,6 +144,16 @@ export function CommunityFields({
               </label>
             ))}
           </div>
+          <label className="grid gap-1">
+            Public curator credit (optional)
+            <input
+              className={inputStyle}
+              maxLength={60}
+              value={c.curator ?? ""}
+              placeholder="Pen name or group"
+              onChange={(e) => set({ ...c, curator: e.target.value })}
+            />
+          </label>
           <p className="text-xs leading-relaxed text-muted">
             Up to 500 members, with 36 in the room at once. Visitors can preview
             open editions. Anyone who joins can access all shared PDFs,
@@ -153,10 +167,12 @@ export function CommunityFields({
             Member permissions
           </summary>
           <p className="my-2 text-xs text-muted">
-            Applies to readers without individual overrides. Voice requires
-            opting in.
+            {c.public
+              ? "Readers earn these permissions after one day and a saved page or checked chapter. Only individual grants enable voice, camera, radio or board editing."
+              : "Applies to readers without individual overrides. Voice requires opting in."}
           </p>
           <RightsFields
+            publicDefaults={c.public}
             value={c.defaults}
             onChange={(v) => set({ ...c, defaults: v })}
           />

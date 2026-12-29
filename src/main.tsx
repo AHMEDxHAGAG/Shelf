@@ -2,6 +2,11 @@ import "./features/library/excalidrawAssets";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { OfflineGate } from "./features/pdfs/OfflineShelf";
+
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  void navigator.serviceWorker.register("/sw.js").catch(() => { /* Online-only browser. */ });
+}
 import { AuthProvider } from "./auth";
 import { ErrorBoundary, ToastProvider } from "./ui";
 import "./styles.css";
@@ -14,7 +19,7 @@ createRoot(root).render(
     <ErrorBoundary>
       <ToastProvider>
         <AuthProvider>
-          <App />
+          <OfflineGate><App /></OfflineGate>
         </AuthProvider>
       </ToastProvider>
     </ErrorBoundary>

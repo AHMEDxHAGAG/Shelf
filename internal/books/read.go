@@ -136,6 +136,10 @@ func scanCard(row pgx.Row, card *Card, extra ...any) error {
 	}
 	if id != nil {
 		card.Cover = &Cover{ID: *id, PublicURL: *publicURL}
+	} else if card.OpenID != nil && strings.HasPrefix(*card.OpenID, "open-") {
+		if art := midnightCover(*card.OpenID); art != "" {
+			card.Cover = &Cover{ID: card.ID, PublicURL: art}
+		}
 	}
 	if card.Tags == nil {
 		card.Tags = []string{}

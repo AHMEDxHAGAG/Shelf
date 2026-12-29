@@ -1,3 +1,4 @@
+import { MarkdownButton } from "./MarkdownButton";
 import { useGraphics } from "@/features/library/GraphicsPreferences";
 import { PUBLIC_SPACE } from "@/router/publicSpace";
 import { PrivateNotesBoard } from "@/features/notes/PrivateNotesBoard";
@@ -57,6 +58,7 @@ import {
 } from "./FolioBookView";
 import { ReaderRails } from "./ReaderRails";
 import { draftSlot, hasDraftStorage } from "./readerDrafts";
+import { updateOffline, type OfflineBook } from "./offline";
 import { PdfPositions, usePdfPosition } from "./PdfPositions";
 import { InkSize, useInkSizes } from "./InkSize";
 import { usePageMarks } from "./PageMarks";
@@ -187,11 +189,14 @@ export interface PageSyncOptions {
 }
 
 export interface PrivatePdfReaderModalProps {
+  offlineCopy?: {book: OfflineBook; bytes: Uint8Array<ArrayBuffer>};
   cinematicEntrance?: boolean;
   spaceId: string;
   bookId: string;
   editionId: string;
   bookTitle: string;
+  author?: string;
+  readingStatus?: string;
   pdf: EditionPDF;
   onReaderActiveChange?: (active: boolean) => void;
   edition?: Edition | null;
@@ -242,11 +247,13 @@ interface OutlineImportDraft {
 }
 
 export default function PrivatePdfReaderModal({
+  offlineCopy,
   cinematicEntrance = false,
   spaceId,
   bookId,
   editionId,
   bookTitle,
+  author, readingStatus,
   pdf,
   edition = null,
   currentUserId = null,
@@ -302,7 +309,7 @@ export default function PrivatePdfReaderModal({
   const moreTrigger = useRef<HTMLButtonElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
-  const [driveBytes, setDriveBytes] = useState<Uint8Array>();
+  const [driveBytes, setDriveBytes] = useState<Uint8Array | undefined>(offlineCopy?.bytes);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
@@ -512,10 +519,18 @@ export default function PrivatePdfReaderModal({
 
     const ctrl = createAnnotationPersistenceController({
       pdfId: pdf.id, scope,
-      loadAnnotations: (signal) =>
-        getEditionPdfAnnotations(spaceId, bookId, editionId, pdf.id, signal),
-      saveAnnotations: (body, signal) =>
-        putEditionPdfAnnotations(spaceId, bookId, editionId, body, signal),
+      loadAnnotations: async (signal) => {
+        if (offlineCopy && !navigator.onLine) return offlineCopy.book.marks;
+        const marks = await getEditionPdfAnnotations(spaceId, bookId, editionId, pdf.id, signal);
+        if (scope && !signal.aborted) void updateOffline(scope, marks).catch(() => {});
+        return marks;
+      },
+      saveAnnotations: async (body, signal) => {
+        if (offlineCopy && !navigator.onLine) throw new Error("Waiting for connection.");
+        const marks = await putEditionPdfAnnotations(spaceId, bookId, editionId, body, signal);
+        if (scope) void updateOffline(scope, marks, body).catch(() => {});
+        return marks;
+      },
       onLoaded: (snapshot) => {
         setAnnHistory(createAnnotationHistory(snapshot));
       },
@@ -552,6 +567,7 @@ export default function PrivatePdfReaderModal({
     };
     const disconnected = () => setOffline(true);
     window.addEventListener("online", online);
+    window.addEventListener("shelf-reader-reconnected", online);
     window.addEventListener("offline", disconnected);
     window.addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", hidden);
@@ -561,13 +577,14 @@ export default function PrivatePdfReaderModal({
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("online", online);
+      window.removeEventListener("shelf-reader-reconnected", online);
       window.removeEventListener("offline", disconnected);
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", hidden);
     };
   }, []);
   const retryDestination = useRef<string | undefined>(undefined);
-  const requestClose = useCallback(async (destination?: string, skipPage = false, keepLocal = false) => {
+  const requestClose = useCallback(async (destination?: string, skipPage = false, keepLocal = !!offlineCopy && !navigator.onLine) => {
     if (closingFlush) return;
     retryDestination.current = destination;
     const ctrl = persistenceRef.current;
@@ -742,7 +759,7 @@ export default function PrivatePdfReaderModal({
     };
 
     loadingTask = pdfjsLib.getDocument({
-      ...(driveBytes ? { data: driveBytes } : { range: transport, rangeChunkSize: chunkSize }),
+      ...(driveBytes ? { data: offlineCopy ? driveBytes.slice() : driveBytes } : { range: transport, rangeChunkSize: chunkSize }),
       ...PDFJS_DOCUMENT_OPTIONS,
       disableWorkerRendering: false,
     });
@@ -783,7 +800,7 @@ export default function PrivatePdfReaderModal({
   const initialProgress = useRef(initialPage ?? 0);
   const progressReady = useRef<Promise<unknown> | undefined>(undefined);
   useEffect(() => {
-    if (!progressDraft) return;
+    if (!progressDraft || (offlineCopy && !onSyncPage)) return;
     let active = true;
     progressReady.current = progressDraft.read().then(change => {
       if (!active || !change || hasNavigatedRef.current) return;
@@ -1628,6 +1645,7 @@ export default function PrivatePdfReaderModal({
                   aria-label="Book preferences"
                   className="absolute right-3 top-full z-40 mt-2 max-h-[calc(100dvh-6rem)] w-[23rem] space-y-4 overflow-y-auto overscroll-contain rounded-2xl border border-[#ab9575]/40 bg-[#211a14] p-4 text-xs text-[#f5efe6] shadow-2xl max-lg:fixed max-lg:inset-x-3 max-lg:top-16 max-lg:mx-auto max-lg:w-auto max-lg:max-w-[23rem]"
                 >
+                  {currentUserId && edition && <MarkdownButton key={pdf.id} user={currentUserId} spaceId={spaceId} bookId={bookId} edition={edition} title={bookTitle} author={author} status={readingStatus} marks={annotations} doc={docRef.current} />}
                   {privateEpub && (
                     <fieldset className="space-y-2">
                       <legend className="text-sm text-[#dccdb6]">EPUB text</legend>
@@ -1959,7 +1977,7 @@ export default function PrivatePdfReaderModal({
                 <Suspense fallback="Preparing book…">
                   <DriveOpen key={pdf.id} spaceId={spaceId} bookId={bookId} pdf={pdf} ready={setDriveBytes} />
                 </Suspense>
-              ) : spaceId === PUBLIC_SPACE ? "Opening public edition…" : privateEpub ? "Typesetting EPUB…" : pdf.drive ? "Rendering PDF…" : "Streaming private PDF…"}
+              ) : offlineCopy ? "Opening download…" : spaceId === PUBLIC_SPACE ? "Opening public edition…" : privateEpub ? "Typesetting EPUB…" : pdf.drive ? "Rendering PDF…" : "Streaming private PDF…"}
             </div>
           ) : null}
 
@@ -2285,7 +2303,7 @@ export default function PrivatePdfReaderModal({
             </button>
           </span>
         ) : null}
-        {annPersist.status !== "load_error" && annPersist.error ? (
+        {annPersist.status !== "load_error" && annPersist.error && !(offlineCopy && offline && annPersist.error === "Waiting for connection.") ? (
           <span role="status" className={`flex items-center gap-2 ${chrome.matchPage}`}>
             <span>{annPersist.error}</span>
             {annPersist.conflict ? (
@@ -2407,7 +2425,7 @@ export default function PrivatePdfReaderModal({
         {position.conflict && <span role="status" className={chrome.matchPage}>
           Your saved page changed elsewhere. Reopen the book to refresh it.
         </span>}
-        {positionFailed && <span role="status" className={chrome.matchPage}>
+        {positionFailed && (!offlineCopy || !offline || positionPrompt) && <span role="status" className={chrome.matchPage}>
           Couldn’t save your last PDF page.{" "}
           <button type="button" className="underline" onClick={() => positionPrompt
             ? void requestClose(retryDestination.current) : void persist.current()}>Retry</button>

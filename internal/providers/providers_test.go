@@ -121,6 +121,13 @@ func providerDatabase(t *testing.T) *db.DB {
 	if _, err := database.Exec(t.Context(), string(up)); err != nil {
 		t.Fatal(err)
 	}
+	up, err = migrations.Migrations.ReadFile("migrations/0004_reading_page.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = database.Exec(t.Context(), string(up)); err != nil {
+		t.Fatal(err)
+	}
 	up, err = migrations.Migrations.ReadFile("migrations/0018_live_library_presence.up.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -144,6 +151,11 @@ func providerDatabase(t *testing.T) *db.DB {
 		}
 		if downPres, err := migrations.Migrations.ReadFile("migrations/0018_live_library_presence.down.sql"); err == nil {
 			_, _ = database.Exec(context.Background(), string(downPres))
+		}
+		if downPage, err := migrations.Migrations.ReadFile("migrations/0004_reading_page.down.sql"); err != nil {
+			t.Error(err)
+		} else if _, err = database.Exec(context.Background(), string(downPage)); err != nil {
+			t.Error(err)
 		}
 		if downPort, err := migrations.Migrations.ReadFile("migrations/0003_reader_portfolio.down.sql"); err == nil {
 			_, _ = database.Exec(context.Background(), string(downPort))

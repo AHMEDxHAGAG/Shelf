@@ -89,11 +89,11 @@ export function RoomMic({
       <button
         type="button"
         className="library-pill-btn room-mic-button"
-        disabled={(!!audio.voiceId&&audio.rights?.mic===false) || (audio.pending && !audio.mic) || (!audio.voiceId && !canJoin)}
+        disabled={audio.rights?.voice_blocked || (!!audio.voiceId&&audio.rights?.mic===false) || (audio.pending && !audio.mic) || (!audio.voiceId && !canJoin)}
         onClick={audio.voiceId ? audio.toggleMic : audio.join}
         aria-label={label}
         data-mic-live={audio.mic}
-        title={audio.voiceId&&audio.rights?.mic===false?"Listening only. The space owner has disabled your microphone.":audio.voiceId ? label : "Join voice (speakers on, mic off)"}
+        title={audio.rights?.voice_blocked?"Voice requires space owner approval":audio.voiceId&&audio.rights?.mic===false?"Listening only. The space owner has disabled your microphone.":audio.voiceId ? label : "Join voice (speakers on, mic off)"}
       >
         {(audio.pending && !audio.mic) ? (
           <LoaderCircle size={17} className="animate-spin" aria-hidden="true" />

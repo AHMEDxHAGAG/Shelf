@@ -21,10 +21,21 @@ import {
   type FolioBookView,
   type FolioPaperMood,
 } from "@/features/pdfs/FolioBookView";
-import { HIGH_CANVAS_DIM, HIGH_CANVAS_PIXELS, MAX_CANVAS_DIM, MAX_CANVAS_PIXELS } from "@/features/pdfs/pageScale";
+import {
+  HIGH_CANVAS_DIM,
+  HIGH_CANVAS_PIXELS,
+  MAX_CANVAS_DIM,
+  MAX_CANVAS_PIXELS,
+} from "@/features/pdfs/pageScale";
 import { BookCover, Button } from "@/ui";
 import type { PublicEdition } from "./publicCatalog";
+import type { PublicEdition as MidnightEdition } from "./schema";
 import { VIRTUAL_PAGE_ASPECT, createXhtmlBookDocument } from "./xhtmlBookDoc";
+
+export type ReaderEdition = Omit<PublicEdition, "format"> & {
+  format: MidnightEdition["format"];
+  midnight?: MidnightEdition;
+};
 
 const PAPER_OPTIONS: ReadonlyArray<{ id: FolioPaperMood; label: string }> = [
   { id: "wove", label: "Book wove" },
@@ -89,7 +100,7 @@ function supportsWebGL(): boolean {
 }
 
 export interface PublicBookReaderProps {
-  edition: PublicEdition;
+  edition: ReaderEdition;
   onClose: () => void;
   initialChapter?: number;
   initialPage?: number;
@@ -105,6 +116,8 @@ export function PublicBookReader({
   tools,
   notes,
 }: PublicBookReaderProps) {
+  // The Midnight stream adapter exposes a single paginated document in every format.
+  const paged = !!edition.midnight || edition.format === "pdf";
   const resume = useRef({
     chapter: Math.max(
       0,
@@ -288,16 +301,25 @@ export function PublicBookReader({
         controller.signal.throwIfAborted();
         lastRequestAtRef.current = Date.now();
 
-        if (edition.format === "pdf") {
+        if (paged) {
           let existing = activeDocRef.current;
           if (!existing) {
-            const { openPdfDocument } = await import("@/publicReader");
-            controller.signal.throwIfAborted();
-            existing = await openPdfDocument(
-              edition.source,
-              edition.size!,
-              controller.signal,
-            );
+            if (edition.midnight) {
+              const { openPublicDocument } = await import("./stream");
+              controller.signal.throwIfAborted();
+              existing = await openPublicDocument(
+                edition.id,
+                controller.signal,
+              );
+            } else {
+              const { openPdfDocument } = await import("@/publicReader");
+              controller.signal.throwIfAborted();
+              existing = await openPdfDocument(
+                edition.source,
+                edition.size!,
+                controller.signal,
+              );
+            }
             if (controller.signal.aborted || cancelled) {
               existing.destroy();
               return;
@@ -313,7 +335,9 @@ export function PublicBookReader({
           setPageCount(existing.doc.numPages);
           const first = Math.min(
             existing.doc.numPages,
-            resume.current.page ?? 1,
+            resume.current.page ??
+              edition.midnight?.chapters[resume.current.chapter]?.page ??
+              1,
           );
           setPageNumber(first);
           if (folioRef.current) {
@@ -386,17 +410,11 @@ export function PublicBookReader({
       cancelled = true;
       controller.abort();
     };
-  }, [fullQuality, chapterIndex, edition, retryTick, webglUnavailable]);
+  }, [fullQuality, chapterIndex, edition, paged, retryTick, webglUnavailable]);
 
   useEffect(() => {
     const doc = activeDocRef.current?.doc;
-    if (
-      !webglUnavailable ||
-      edition.format !== "pdf" ||
-      !doc ||
-      status !== "ready"
-    )
-      return;
+    if (!webglUnavailable || !paged || !doc || status !== "ready") return;
     let current = true;
     void doc
       .getPage(pageNumber)
@@ -404,7 +422,9 @@ export function PublicBookReader({
         if (!current) return;
         const vp = page.getViewport({ scale: 1 });
         const viewport = page.getViewport({
-          scale: (fullQuality ? HIGH_CANVAS_DIM : 1600) / Math.max(vp.width, vp.height),
+          scale:
+            (fullQuality ? HIGH_CANVAS_DIM : 1600) /
+            Math.max(vp.width, vp.height),
         });
         const canvas = document.createElement("canvas");
         canvas.width = Math.ceil(viewport.width);
@@ -419,47 +439,41 @@ export function PublicBookReader({
     return () => {
       current = false;
     };
-  }, [fullQuality, edition, pageNumber, status, webglUnavailable]);
+  }, [fullQuality, edition, paged, pageNumber, status, webglUnavailable]);
 
   const handleTurnPrev = useCallback(() => {
     if (folioRef.current) {
-      if (pageNumber <= 1 && edition.format === "xhtml" && chapterIndex > 0) {
+      if (pageNumber <= 1 && !paged && chapterIndex > 0) {
         setChapterIndex((i) => Math.max(0, i - 1));
       } else {
         folioRef.current.turnBy(-1);
       }
-    } else if (edition.format === "pdf") {
+    } else if (paged) {
       setPageNumber((p) => Math.max(1, p - 1));
     } else if (chapterIndex > 0) {
       setChapterIndex((i) => Math.max(0, i - 1));
     }
-  }, [chapterIndex, edition.format, pageNumber]);
+  }, [chapterIndex, paged, pageNumber]);
 
   const handleTurnNext = useCallback(() => {
     if (folioRef.current) {
       const totalChapters = edition.chapters?.length ?? 1;
       if (
         pageNumber >= pageCount &&
-        edition.format === "xhtml" &&
+        !paged &&
         chapterIndex < totalChapters - 1
       ) {
         setChapterIndex((i) => Math.min(totalChapters - 1, i + 1));
       } else {
         folioRef.current.turnBy(1);
       }
-    } else if (edition.format === "pdf") {
+    } else if (paged) {
       setPageNumber((p) => Math.min(pageCount, p + 1));
     } else {
       const totalChapters = edition.chapters?.length ?? 1;
       if (chapterIndex < totalChapters - 1) setChapterIndex((i) => i + 1);
     }
-  }, [
-    chapterIndex,
-    edition.chapters?.length,
-    edition.format,
-    pageCount,
-    pageNumber,
-  ]);
+  }, [chapterIndex, edition.chapters?.length, paged, pageCount, pageNumber]);
 
   const handleZoomStep = useCallback(
     (delta: number) => {
@@ -480,11 +494,9 @@ export function PublicBookReader({
   }, []);
 
   const totalChapters = edition.chapters?.length ?? 1;
-  const canPrev =
-    pageNumber > 1 || (edition.format === "xhtml" && chapterIndex > 0);
+  const canPrev = pageNumber > 1 || (!paged && chapterIndex > 0);
   const canNext =
-    pageNumber < pageCount ||
-    (edition.format === "xhtml" && chapterIndex < totalChapters - 1);
+    pageNumber < pageCount || (!paged && chapterIndex < totalChapters - 1);
   const paragraphs = plainText ? plainText.split(/\n{2,}/) : [];
 
   return (
@@ -515,9 +527,11 @@ export function PublicBookReader({
                 {edition.displaySubject}
               </span>
               <span className="hidden text-xs text-muted sm:inline">
-                {edition.format === "pdf"
-                  ? "3D Folio · Direct PDF stream"
-                  : "3D Folio · Direct source stream"}
+                {edition.midnight
+                  ? "3D Folio · " + edition.format.toUpperCase()
+                  : edition.format === "pdf"
+                    ? "3D Folio · Direct PDF stream"
+                    : "3D Folio · Direct source stream"}
               </span>
             </div>
             <h2
@@ -530,8 +544,18 @@ export function PublicBookReader({
         </div>
 
         <div className="public-reader-header-right">
-          {status === "ready" && tools?.(pageNumber, chapterIndex)}
-          {edition.format === "xhtml" ? (
+          {status === "ready" &&
+            tools?.(
+              pageNumber,
+              edition.midnight
+                ? edition.midnight.chapters.reduce(
+                    (found, { page }, i) =>
+                      page != null && page <= pageNumber ? i : found,
+                    0,
+                  )
+                : chapterIndex,
+            )}
+          {!paged ? (
             <>
               <label className="sr-only" htmlFor="public-reader-section">
                 Chapter
@@ -753,12 +777,10 @@ export function PublicBookReader({
               tabIndex={-1}
               aria-label="Book text"
               className={
-                edition.format === "pdf"
-                  ? "public-reader-pdf-stage"
-                  : "public-reader-prose"
+                paged ? "public-reader-pdf-stage" : "public-reader-prose"
               }
             >
-              {edition.format === "pdf" ? (
+              {paged ? (
                 <div
                   ref={pdfFallbackHostRef}
                   className="public-reader-pdf-canvas-host"

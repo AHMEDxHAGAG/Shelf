@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
@@ -20,6 +21,40 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    {
+      name: "shelf-offline-shell",
+      apply: "build",
+      writeBundle(options, bundle) {
+        const root = options.dir ?? "dist";
+        const assets = new Set(["index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png", "icon.svg"]);
+        const include = (name: string) => {
+          if (assets.has(name)) return;
+          const asset = bundle[name];
+          if (!asset) return;
+          assets.add(name);
+          if (asset.type === "chunk") asset.imports.forEach(include);
+        };
+        for (const [name, asset] of Object.entries(bundle)) {
+          if ((asset.type === "chunk" && asset.isEntry) ||
+              /^assets\/(PrivatePdfReaderModal|FolioBookView|privateEpub|BoardEditor|pdf\.|index-)/.test(name) ||
+              /^assets\/(roundRect-|file-open-|file-save-|directory-open-|vendor-excalidraw-)/.test(name) ||
+              name.endsWith(".woff2") || name.startsWith("pdfjs/")) include(name);
+        }
+        for (const file of readdirSync(join(root, "folio"), { recursive: true })) {
+          const name = join("folio", String(file));
+          if (statSync(join(root, name)).isFile()) assets.add(name);
+        }
+        const worker = readFileSync(new URL("scripts/offline-worker.js", import.meta.url), "utf8");
+        const version = createHash("sha256").update(worker);
+        const paths = [...assets].sort().map(name => {
+          version.update(name).update(readFileSync(join(root, name)));
+          return "/" + name.replaceAll("\\", "/");
+        });
+        const cache = "shelf-shell-" + version.digest("hex").slice(0, 16);
+        writeFileSync(join(root, "sw.js"),
+          `const CACHE = ${JSON.stringify(cache)}, SHELL = ${JSON.stringify(paths)};\n` + worker);
+      },
+    },
     {
       name: "shelf-license-notices",
       apply: "build",

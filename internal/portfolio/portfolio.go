@@ -236,11 +236,15 @@ func Register(mux policy.Registrar, database *db.DB) {
 	mux.HandleFunc("GET /api/v1/me/portfolio", r.getMine)
 	mux.HandleFunc("PATCH /api/v1/me/portfolio", r.patchMine)
 	mux.HandleFunc("GET /api/v1/portfolios/{handle}", r.getPublic)
+	mux.HandleFunc("GET /api/v1/portfolios/{handle}/recap.png", r.recapPNG)
+	mux.HandleFunc("GET /api/v1/portfolios/{handle}/preview", r.recapPreview)
 }
 
 func RegisterPublic(mux *http.ServeMux, database *db.DB) {
 	r := routes{database: database}
 	mux.HandleFunc("GET /api/v1/portfolios/{handle}", r.getPublic)
+	mux.HandleFunc("GET /api/v1/portfolios/{handle}/recap.png", r.recapPNG)
+	mux.HandleFunc("GET /api/v1/portfolios/{handle}/preview", r.recapPreview)
 	mux.HandleFunc("GET "+avatarPath+"{avatarId}", r.getAvatar)
 }
 

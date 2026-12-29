@@ -438,7 +438,7 @@ func (r routes) put(w http.ResponseWriter, req *http.Request) {
 			return err
 		}
 		if p := member.Permissions; p != nil {
-			if (!p.Chat && (input.Message != nil || (input.Typing != nil && *input.Typing))) || (!p.Emotes && input.Emote != nil) ||
+			if (p.VoiceBlocked && (len(input.Links) > 0 || (input.Pose != nil && input.Pose.Voice != ""))) || (p.VoiceBlocked && !p.Emotes && input.Handoff != nil) || (!p.Chat && (input.Message != nil || (input.Typing != nil && *input.Typing))) || (!p.Emotes && input.Emote != nil) ||
 				(!p.Radio && input.Station != "") || (input.Pose != nil && ((!p.Camera && input.Pose.Camera) || (!p.Mic && input.Pose.Mic))) {
 				return &httpx.Error{Status: http.StatusForbidden, Code: "room_permission_denied", Message: "Your room permissions have changed."}
 			}

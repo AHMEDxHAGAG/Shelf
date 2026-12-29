@@ -42,14 +42,18 @@ export class ReaderPoseCache {
         }
         // Keep a consistent attribute set across all authored parts before merging.
         for (const name of Object.keys(geometry.attributes)) {
-          if (name !== "position" && name !== "normal") geometry.deleteAttribute(name);
+          if (name !== "position" && name !== "normal" && name !== "color") geometry.deleteAttribute(name);
         }
         if (!geometry.getAttribute("normal")) geometry.computeVertexNormals();
-        const material = Array.isArray(node.material) ? node.material[0] : node.material;
-        const color = material instanceof THREE.MeshStandardMaterial ? material.color : new THREE.Color(0x888888);
-        const colors = new Float32Array(geometry.getAttribute("position").count * 3);
-        for (let i = 0; i < colors.length; i += 3) color.toArray(colors, i);
-        geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+        // The packed costume already has linear RGB per vertex. Only the
+        // remaining single-color parts need to bake their material tint.
+        if (!geometry.hasAttribute("color")) {
+          const material = Array.isArray(node.material) ? node.material[0] : node.material;
+          const color = material instanceof THREE.MeshStandardMaterial ? material.color : new THREE.Color(0x888888);
+          const colors = new Float32Array(geometry.getAttribute("position").count * 3);
+          for (let i = 0; i < colors.length; i += 3) color.toArray(colors, i);
+          geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+        }
         parts.push(geometry);
       });
       const body = mergeGeometries(parts, false) ?? new THREE.BufferGeometry();

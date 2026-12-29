@@ -72,11 +72,21 @@ The animated reader adapts [Folio](https://github.com/proclus381/folio) under GP
     - Custom bounded `PDFDataRangeTransport` (`rangeTransport.ts`) with `X-Shelf-Pdf-Id` pinning and immediate purge of canvases, Three.js resources, transport, and annotation/search/outline UI state on access revocation or replacement.
     - Three.js curved two-page open-book 3D view with interactive margin-drag page turning (hinged curved page mesh), daylight/lamp/candle/dark lighting presets, keyboard parity (`ArrowLeft`/`ArrowRight`/`PageUp`/`PageDown`/`Home`/`End`/`Escape`), and automatic 2D canvas + reduced-motion fallback.
     - Personal annotation toolbar (pen, pencil, highlighter, eraser, undo/redo, page bookmarks) backed by a single serialized persistence controller (`annotationPersistence.ts`) with immutable snapshots, monotonic local revisions, gated editing until initial load succeeds, flush-on-Close/Escape with explicit retry/reload/discard on failure/conflict, and full purge on account change or session invalidation.
-    - **Local recovery and sync.** After an authorized load, each completed stroke, bookmark change and page turn queues an IndexedDB checkpoint. Keys include the account, space, book, edition and PDF. The browser retains pending changes, including private ink, until acknowledged, discarded or cleared on sign-out or session invalidation. This does not cache PDF bytes. Opening the book still needs network access. Browser eviction or clearing site data can lose unsynced work.
+    - **Local recovery and sync.** After an authorized load, each completed stroke, bookmark change and page turn queues an IndexedDB checkpoint. Keys include the account, space, book, edition and PDF. The browser retains pending changes, including private ink, until acknowledged, discarded or cleared on sign-out or session invalidation. Opening an edition requires network access unless the reader explicitly saves a download. Browser eviction or clearing site data can lose unsynced work.
     - The reader batches saves after 5 seconds idle, checks for changes every 15 seconds and flushes on close, tab hide and reconnect. With no IndexedDB support it uses short network debounces. A failed save offers **Keep on this device and close** only for backed-up changes. Closed books retry pending marks and physical pages while the same account has Shelf open. Chapter changes wait for the open reader to recheck progress and edition versions, permissions and backward movement confirmations.
     - A partial annotation PUT sends only changed page arrays and includes the bookmark list only when it changes. Empty arrays erase a page or clear bookmarks. The server checks the version and merged limits in one transaction. Stale drafts require review on reopen. A stale physical page cannot overwrite a different last page via replay. Deploy the API with the client or first.
     - Bounded/lazy cancellable in-book text search (`searchAndOutline.ts`), PDF outline viewer with explicit user-reviewed chapter import (saving `start_page` boundaries via `PUT .../chapters` with confirmation on destructive removal), chapter-boundary page sync (sequencing chapter transitions before page bookmarks and prompting before backward chapter unchecks), zoom controls, and reading loupe magnifier.
     - Lazily loaded `pdf-lib` local annotated PDF export (`exportPdf.ts`) using only the member-authorized PDF bytes and the current user's own marks, accurately mapping CropBox/MediaBox and page rotation (`0`/`90`/`180`/`270`).
+
+## Reading offline
+
+Choose **Save for offline** under a private edition while online. The download control shows the file size, progress and an estimate of storage use. Wait for **Available offline**. The app checks the authorized byte ranges and SHA-256 digest before saving the file, personal page, marks, bookmarks and notes in IndexedDB. Public editions stay online. To remove a copy, choose **Remove** in the same place or on the offline shelf.
+
+Open Shelf without a connection or choose **Open downloaded books** in the offline banner. Reconnect with the same account to sync local drafts. If another device edited the same marks, reopen online to review the conflict. Removing a download leaves pending drafts available for sync. Sign-out and switching accounts discard local copies and drafts.
+
+Use a private browser profile. Downloads are visible to people with access to the profile and subject to browser eviction. The offline shelf checks the last verified session expiry. It cannot detect remote revocation during disconnection. Online access checks run on startup, focus, reconnection and every minute. Loss of membership, a missing or replaced attachment, and confirmed access denial invalidate the affected downloads. Temporary network failures leave the copy intact.
+
+The production build generates a versioned service worker from `scripts/offline-worker.js`. It caches a fixed list of public app, PDF.js, notes and Folio assets on install. Authenticated requests, range requests and API routes bypass its cache. Navigation prefers the network and falls back to the prebuilt shell. A secure origin with IndexedDB and service workers is required. To test, run a production build and preview on localhost, wait for a download, disconnect the browser and reload. Verify a bookmark, page turn and private note survive another reload. Restore connectivity and check sync before signing out. Reload offline again and verify no private books remain.
 
 ## Storage deployment requirements
 
@@ -84,9 +94,9 @@ Configure a dedicated private S3-compatible bucket (or deploy `neon.ts` via `neo
 
 Use exact frontend origins in bucket CORS for browser direct PUT uploads: allow `PUT`, allow headers returned by signing plus `Content-Type`, `If-None-Match`, `x-amz-checksum-sha256`, `Cache-Control`, and expose `ETag`.
 
-## Remaining external operational gates
+## Operational checks
 
-1. **Live bucket provisioning & compatibility verification:** Provision the private Neon Object Storage bucket (`neon deploy` for `"shelf-private-pdfs"`) or another private S3-compatible bucket, configure exact frontend CORS origins, and run `go run ./cmd/pdfstoragecheck` against the live bucket to confirm live provider support for conditional PUT (`If-None-Match: *`), HEAD SHA-256 checksums, `If-Match` Range GET, and denied anonymous reads. Live cloud upload compatibility has **not** yet been run against a provisioned bucket in this environment.
+1. **Live storage verified.** [Run 52555172880](https://github.com/AHMEDxHAGAG/Shelf/actions/runs/52555172880) verified conditional writes, SHA-256, conditional range reads, denied anonymous access, production-origin Chromium upload and probe cleanup. Repeat the check after bucket or CORS changes.
 
 ## Updating Folio
 

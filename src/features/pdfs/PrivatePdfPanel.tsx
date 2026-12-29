@@ -1,3 +1,5 @@
+import { SaveOffline } from "./OfflineShelf";
+import { downloads, offlineBytes, removeDownloads, updateOffline, watchDownloads, type OfflineBook } from "./offline";
 import { draftSlot } from "./readerDrafts";
 import { PdfPositions } from "./PdfPositions";
 import { ConfirmDelete } from "@/ui/ConfirmDelete";
@@ -33,6 +35,8 @@ export interface PrivatePdfPanelProps {
   bookId: string;
   editionId: string;
   bookTitle: string;
+  author?: string;
+  readingStatus?: string;
   edition?: Edition | null;
   currentUserId: string | null;
   canUpload: boolean;
@@ -54,6 +58,7 @@ export function PrivatePdfPanel({
   bookId,
   editionId,
   bookTitle,
+  author, readingStatus,
   edition = null,
   currentUserId,
   canUpload,
@@ -72,12 +77,29 @@ export function PrivatePdfPanel({
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [pendingPage, setPendingPage] = useState<{ pdfId: string; page: number }>();
   const [readerOpen, setReaderOpen] = useState(false);
+  const [localCopy, setLocalCopy] = useState<{book: OfflineBook; bytes: Uint8Array<ArrayBuffer>}>();
+  useEffect(() => {
+    if (!localCopy) return;
+    const refresh = () => void downloads().then(list => {
+      if (!list.some(item => item.userId === localCopy.book.userId && item.pdfId === localCopy.book.pdfId)) {
+        setLocalCopy(undefined);
+        setReaderOpen(false);
+      }
+    }).catch(() => {});
+    const stop = watchDownloads(refresh);
+    const timer = window.setInterval(refresh, 15000);
+    return () => {
+      stop();
+      window.clearInterval(timer);
+    };
+  }, [localCopy]);
   const refreshPosition = useRef(false);
   const desk = useContext(ReaderDeskContext);
   useEffect(() => {
     if (!desk?.opening || loading) return;
-    if (pdf && pdf.edition_id === editionId) setReaderOpen(true);
-    else desk.finishSwitch();
+    if (!pdf || pdf.edition_id !== editionId) desk.finishSwitch();
+    else if (navigator.onLine) setReaderOpen(true);
+    else void read();
   }, [desk, loading, pdf, editionId]);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
@@ -116,6 +138,7 @@ export function PrivatePdfPanel({
     setLookupError(null);
     setError(null);
     setReaderOpen(false);
+    setLocalCopy(undefined);
     setUploadOpen(false);
     setFile(null);
     setCompressedFile(null);
@@ -124,8 +147,20 @@ export function PrivatePdfPanel({
     setPageCount("1");
     setBusy(false);
 
-    void getEditionPdf(spaceId, bookId, editionId, controller.signal)
+    const lookup = !navigator.onLine && currentUserId && spaceId !== "midnight-shelf"
+      ? downloads().then(list => {
+          const item = list.find(book => book.userId === currentUserId && book.spaceId === spaceId &&
+            book.bookId === bookId && book.editionId === editionId);
+          if (!item) throw new Error("No download.");
+          return item.pdf;
+        })
+      : getEditionPdf(spaceId, bookId, editionId, controller.signal);
+    void lookup
       .then(async (result) => {
+        if (navigator.onLine && currentUserId && !controller.signal.aborted) {
+          void removeDownloads(currentUserId, b => b.spaceId === spaceId && b.bookId === bookId &&
+            b.editionId === editionId && b.pdfId !== result?.id).catch(() => {});
+        }
         if (currentUserId && result) {
           const slot = draftSlot({
             userId: currentUserId, spaceId, bookId, editionId, pdfId: result.id,
@@ -155,6 +190,9 @@ export function PrivatePdfPanel({
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted || scopeGenRef.current !== gen) return;
+        if (currentUserId && cause instanceof ApiError && [403, 404].includes(cause.status)) {
+          void removeDownloads(currentUserId, b => b.spaceId === spaceId && b.editionId === editionId).catch(() => {});
+        }
         setPdf(null);
         setLoading(false);
         setLookupError(cause instanceof ApiError && [403, 404].includes(cause.status)
@@ -276,6 +314,7 @@ export function PrivatePdfPanel({
     setError(null);
     try {
       await deleteEditionPdf(spaceId, bookId, editionId, controller.signal);
+      if (currentUserId) void removeDownloads(currentUserId, b => b.spaceId === spaceId && b.editionId === editionId).catch(() => {});
       if (controller.signal.aborted || scopeGenRef.current !== gen) return;
       setPdf(null);
       setReaderOpen(false);
@@ -310,6 +349,36 @@ export function PrivatePdfPanel({
     return null;
   }
 
+  async function read() {
+    if (!pdf || !currentUserId || spaceId === "midnight-shelf") return setReaderOpen(true);
+    const generation = scopeGenRef.current;
+    const available = (await downloads().catch(() => [])).find(book =>
+      book.userId === currentUserId && book.spaceId === spaceId && book.bookId === bookId &&
+      book.editionId === editionId && book.pdfId === pdf.id && book.pdf.sha256 === pdf.sha256);
+    if (generation !== scopeGenRef.current) return;
+    if (available) {
+      // Revalidate membership before online use, even when the shelf was left open.
+      if (navigator.onLine) {
+        try {
+          const fresh = await getEditionPdf(spaceId, bookId, editionId);
+          if (generation !== scopeGenRef.current) return;
+          if (fresh?.id !== pdf.id || fresh.sha256 !== pdf.sha256) {
+            setRetry(value => value + 1);
+            return;
+          }
+        } catch {
+          setRetry(value => value + 1);
+          return;
+        }
+      }
+      const bytes = await offlineBytes(available).catch(() => undefined);
+      if (generation !== scopeGenRef.current) return;
+      if (bytes) setLocalCopy({book:available,bytes});
+      else if (!navigator.onLine) return setError("Download unavailable. Reconnect and save it again.");
+    } else if (!navigator.onLine) return setError("Reconnect and save this book for offline reading.");
+    setReaderOpen(true);
+  }
+
   const lastPage = pendingPage && pendingPage.pdfId === pdf?.id
     ? pendingPage.page : pdf?.positions?.find(p => p.user_id === currentUserId)?.page;
   const resumePage = lastPage ?? (initialPage && initialPage > 1 ? initialPage : null);
@@ -321,13 +390,15 @@ export function PrivatePdfPanel({
           <Button
             variant="primary"
             className="h-11 w-full justify-center gap-2 rounded-lg text-sm font-semibold shadow-sm"
-            onClick={() => setReaderOpen(true)}
+            onClick={() => void read()}
           >
             <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{resumePage ? `Continue reading · p. ${resumePage}` : spaceId==="midnight-shelf" ? "Open book" : attachedEpub ? "Read EPUB" : "Read PDF"}</span>
           </Button>
 
           <p className="text-xs text-muted">{spaceId==="midnight-shelf" ? (currentUserId==="library-guest" ? "Your notes and progress stay on this device." : "Your notes and progress are private to you.") : attachedEpub ? "Your last EPUB page is visible to members of this space." : "Your last PDF page is visible to members of this space."}</p>
+          {spaceId !== "midnight-shelf" && currentUserId && <SaveOffline key={pdf.id} userId={currentUserId}
+            spaceId={spaceId} bookId={bookId} pdf={pdf} title={bookTitle} />}
           {spaceId!=="midnight-shelf" && <PdfPositions pdf={pdf} spaceId={spaceId} bookId={bookId} userId={currentUserId} />}
           <div hidden={spaceId==="midnight-shelf"} className="space-y-1 px-0.5 text-[11px] leading-snug text-muted">
             <div className="flex items-center gap-1.5 min-w-0">
@@ -513,11 +584,12 @@ export function PrivatePdfPanel({
         >
           <LazyPrivatePdfReaderModal
             key={`${currentUserId}:${bookId}:${pdf.id}`}
+            offlineCopy={localCopy}
             cinematicEntrance={inLibrary}
             spaceId={spaceId}
             bookId={bookId}
             editionId={editionId}
-            bookTitle={bookTitle}
+            bookTitle={bookTitle} author={author} readingStatus={readingStatus}
             pdf={pdf}
             edition={edition}
             currentUserId={currentUserId}
@@ -534,6 +606,7 @@ export function PrivatePdfPanel({
                 if (cause instanceof ApiError && cause.status === 409) refreshPosition.current = true;
                 throw cause;
               }
+              void updateOffline({userId: currentUserId, spaceId, bookId, editionId, pdfId:pdf.id}, page).catch(() => {});
               setPendingPage(undefined);
               setPdf(previous => previous?.id === pdf.id ? {
                 ...previous, positions: [{ user_id: currentUserId, page },
@@ -546,6 +619,7 @@ export function PrivatePdfPanel({
             onClose={() => {
               onReaderActiveChange?.(false);
               setReaderOpen(false);
+              setLocalCopy(undefined);
               if (refreshPosition.current) setRetry(value => value + 1);
             }}
           />

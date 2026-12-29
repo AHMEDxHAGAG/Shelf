@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"reflect"
 	"strings"
 	"syscall"
 	"time"
@@ -28,6 +29,7 @@ type options struct {
 	limit                    int
 	delay                    time.Duration
 	spaceID                  *uuid.UUID
+	reviewed                 map[uuid.UUID]itemReport
 }
 
 type editionCandidate struct {
@@ -45,16 +47,18 @@ type editionCandidate struct {
 }
 
 type itemReport struct {
-	SpaceID      uuid.UUID `json:"space_id"`
-	BookID       uuid.UUID `json:"book_id"`
-	EditionID    uuid.UUID `json:"edition_id"`
-	Title        string    `json:"title"`
-	Author       string    `json:"author"`
-	ISBN13       *string   `json:"isbn13,omitempty"`
-	Outcome      string    `json:"outcome"`
-	Source       *string   `json:"source,omitempty"`
-	MatchLevel   *string   `json:"match_level,omitempty"`
-	ChapterCount int       `json:"chapter_count"`
+	SpaceID      uuid.UUID           `json:"space_id"`
+	BookID       uuid.UUID           `json:"book_id"`
+	EditionID    uuid.UUID           `json:"edition_id"`
+	Title        string              `json:"title"`
+	Author       string              `json:"author"`
+	ISBN13       *string             `json:"isbn13,omitempty"`
+	Outcome      string              `json:"outcome"`
+	Source       *string             `json:"source,omitempty"`
+	MatchLevel   *string             `json:"match_level,omitempty"`
+	ChapterCount int                 `json:"chapter_count"`
+	Chapters     []providers.Chapter `json:"chapters,omitempty"`
+	Version      int64               `json:"version"`
 }
 
 type summaryReport struct {
@@ -89,7 +93,8 @@ func main() {
 func parseOptions(args []string) (options, error) {
 	fs := flag.NewFlagSet("tocbackfill", flag.ContinueOnError)
 	var opts options
-	var rawSpaceID string
+	var rawSpaceID, reviewFile string
+	fs.StringVar(&reviewFile, "reviewed", "", "JSON audit report restricted to selected items, requires --space-id. Apply only exact matches.")
 	fs.BoolVar(&opts.dryRun, "dry-run", true, "audit missing ToCs without writing to the database (default true)")
 	fs.BoolVar(&opts.apply, "apply", false, "explicitly enable database writes for editions with 0 chapters (overrides --dry-run)")
 	fs.BoolVar(&opts.allowClearStandalonePage, "allow-clear-standalone-page", false, "allow filling chapters on 0-chapter editions that have active standalone page tracking (default false to preserve progress)")
@@ -115,6 +120,29 @@ func parseOptions(args []string) (options, error) {
 			return options{}, fmt.Errorf("invalid --space-id: %w", err)
 		}
 		opts.spaceID = &parsed
+	}
+	if reviewFile != "" {
+		if opts.spaceID == nil || opts.allowClearStandalonePage {
+			return options{}, errors.New("reviewed runs require --space-id and preserve standalone tracking")
+		}
+		raw, err := os.ReadFile(reviewFile)
+		if err != nil {
+			return options{}, err
+		}
+		var report summaryReport
+		if err = json.Unmarshal(raw, &report); err != nil {
+			return options{}, err
+		}
+		if !report.DryRun || len(report.Items) == 0 {
+			return options{}, errors.New("expected selected items from a dry run")
+		}
+		opts.reviewed = make(map[uuid.UUID]itemReport)
+		for _, item := range report.Items {
+			if item.SpaceID != *opts.spaceID || item.Outcome != "would_apply" || (opts.apply && len(item.Chapters) == 0) {
+				return options{}, errors.New("invalid reviewed item or missing chapter preview")
+			}
+			opts.reviewed[item.EditionID] = item
+		}
 	}
 	return opts, nil
 }
@@ -318,6 +346,11 @@ func processCandidates(
 		if ctx.Err() != nil {
 			return report, ctx.Err()
 		}
+		if opts.reviewed != nil {
+			if _, ok := opts.reviewed[cand.EditionID]; !ok {
+				continue
+			}
+		}
 		if i > 0 && opts.delay > 0 {
 			timer := time.NewTimer(opts.delay)
 			select {
@@ -364,6 +397,8 @@ func processCandidates(
 		item.Source = suggestion.Source
 		item.MatchLevel = suggestion.MatchLevel
 		item.ChapterCount = len(sanitized)
+		item.Chapters = sanitized
+		item.Version = cand.EditionVersion
 		if suggestion.Source != nil {
 			report.BySource[*suggestion.Source]++
 		}
@@ -377,6 +412,13 @@ func processCandidates(
 			continue
 		}
 
+		if opts.reviewed != nil {
+			want := opts.reviewed[item.EditionID]
+			item.Outcome = "would_apply"
+			if !reflect.DeepEqual(item, want) {
+				return report, fmt.Errorf("edition %s changed since review", item.EditionID)
+			}
+		}
 		applied, err := applyFn(ctx, cand, sanitized)
 		if err != nil {
 			return report, err

@@ -305,6 +305,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/portfolios/{handle}/recap.png": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Public reader portfolio handle. */
+                handle: components["parameters"]["PortfolioHandle"];
+            };
+            cookie?: never;
+        };
+        /** Render a public bookshelf recap */
+        get: operations["getPortfolioRecap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portfolios/{handle}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Public reader portfolio handle. */
+                handle: components["parameters"]["PortfolioHandle"];
+            };
+            cookie?: never;
+        };
+        /** Get link preview metadata for a public bookshelf */
+        get: operations["getPortfolioPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/avatars/{avatarId}": {
         parameters: {
             query?: never;
@@ -2700,6 +2740,7 @@ export interface components {
             pinned_book_ids?: string[];
         };
         RoomPermissions: {
+            readonly voice_blocked?: boolean;
             mic: boolean;
             camera: boolean;
             chat: boolean;
@@ -2708,6 +2749,8 @@ export interface components {
             emotes: boolean;
         };
         Community: {
+            curator?: string;
+            social_paused?: boolean;
             public: boolean;
             slug: string;
             description: string;
@@ -2746,6 +2789,7 @@ export interface components {
             reason: string;
         };
         OpenSelection: {
+            private_only?: boolean;
             open_books: string[];
         };
         Space: {
@@ -5747,6 +5791,66 @@ export interface operations {
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getPortfolioRecap: {
+        parameters: {
+            query?: {
+                format?: "og" | "landscape" | "portrait";
+                row?: "featured" | "finished" | "reading";
+            };
+            header?: never;
+            path: {
+                /** @description Public reader portfolio handle. */
+                handle: components["parameters"]["PortfolioHandle"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Public books and opted-in stats only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
+            };
+            /** @description The public card is unchanged. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getPortfolioPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Public reader portfolio handle. */
+                handle: components["parameters"]["PortfolioHandle"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description HTML with Open Graph and X metadata. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            404: components["responses"]["NotFound"];
             default: components["responses"]["Error"];
         };
     };

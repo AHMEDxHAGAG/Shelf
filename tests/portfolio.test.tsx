@@ -115,6 +115,35 @@ afterEach(() => {
 });
 
 describe("PortfolioPage — self mode", () => {
+  it("only enables downloads after the requested public card has loaded", async () => {
+    authenticate();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(makePortfolio({ show_currently_reading: false }))));
+    render(<PortfolioPage mode="self" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Reading recap" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Reading recap" }));
+    expect(dialog.queryByRole("button", { name: "Reading" })).not.toBeInTheDocument();
+    const image = () => dialog.getByAltText("@ada-lovelace’s public reading recap");
+    const download = () => dialog.queryByRole("link", { name: "Download PNG" });
+    expect(image()).toHaveAttribute("src", "/api/v1/portfolios/ada-lovelace/recap.png?format=landscape&row=featured");
+    expect(download()).toBeNull();
+    fireEvent.load(image());
+    expect(download()).toHaveAttribute("href", image().getAttribute("src"));
+    fireEvent.click(dialog.getByRole("button", { name: "Finished" }));
+    fireEvent.click(dialog.getByRole("button", { name: /Story/ }));
+    expect(download()).toBeNull();
+    expect(image()).toHaveAttribute("src", "/api/v1/portfolios/ada-lovelace/recap.png?format=portrait&row=finished");
+    fireEvent.load(image());
+    expect(download()).toHaveAttribute("download", "shelf-ada-lovelace-finished-portrait.png");
+  });
+
+  it("keeps social cards unavailable for a private profile", async () => {
+    authenticate();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(makePortfolio({ portfolio_public: false }))));
+    render(<PortfolioPage mode="self" />);
+    await screen.findByRole("heading", { level: 1, name: "Ada Lovelace" });
+    expect(screen.queryByRole("button", { name: "Reading recap" })).not.toBeInTheDocument();
+  });
+
   it("renders milestone, currently reading section, and finished books", async () => {
     authenticate();
     const portfolio = makePortfolio({

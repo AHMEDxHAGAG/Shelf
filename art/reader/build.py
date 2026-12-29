@@ -320,6 +320,68 @@ for side in [-1,1]:
 solid('Ribbon',book,rust,(.01,-.002,.033),(.007,.122,.001),.0005)
 scene.frame_set(0)
 bpy.ops.wm.save_as_mainfile(filepath=str(out/'reader.blend'),compress=True)
+
+# Export only. Leave the editable .blend with its named individual parts.
+# The hinged leaves never move relative to OpenBook. Bake them at full size
+# to avoid sampling noise from the hidden book's 0.0001 scale during walking.
+def batch_costume():
+    scene.frame_set(60)
+    shader = mat('ReaderClothAndBrass','FFFFFF')
+    nodes, links = shader.node_tree.nodes, shader.node_tree.links
+    surface = nodes.get('Principled BSDF')
+    colors = nodes.new('ShaderNodeVertexColor')
+    colors.layer_name = 'Dye'
+    links.new(colors.outputs['Color'], surface.inputs['Base Color'])
+
+    # One two-texel non-color map distinguishes the brass hardware from cloth.
+    # Nearest sampling at the texel centers avoids bleed on small details.
+    image = bpy.data.images.new('ReaderMetal', 2, 1, alpha=False)
+    image.colorspace_settings.name = 'Non-Color'
+    image.pixels.foreach_set([0,0,0,1, 0,0,gold.node_tree.nodes.get('Principled BSDF').inputs['Metallic'].default_value,1])
+    image.pack()
+    texture = nodes.new('ShaderNodeTexImage')
+    texture.interpolation = 'Closest'
+    texture.image = image
+    channels = nodes.new('ShaderNodeSeparateColor')
+    links.new(texture.outputs['Color'], channels.inputs['Color'])
+    links.new(channels.outputs['Blue'], surface.inputs['Metallic'])
+
+    def combine(parent, parts):
+        verts, faces, smooth, dyes, metal = [], [], [], [], []
+        inverse = parent.matrix_world.inverted()
+        for part in parts:
+            assert not part.animation_data and not part.data.shape_keys
+            data = part.data
+            transform = inverse @ part.matrix_world
+            offset = len(verts)
+            verts.extend(transform @ v.co for v in data.vertices)
+            faces.extend(tuple(offset + i for i in p.vertices) for p in data.polygons)
+            smooth.extend(p.use_smooth for p in data.polygons)
+            dyes.extend([data.materials[0].diffuse_color[:]] * len(data.vertices))
+            metal.extend([data.materials[0] == gold] * len(data.vertices))
+        for part in parts:
+            bpy.data.objects.remove(part, do_unlink=True)
+        joined = mesh(parent.name + 'Details', parent, shader, verts, faces).data
+        for polygon, flag in zip(joined.polygons, smooth):
+            polygon.use_smooth = flag
+        dye = joined.color_attributes.new(name='Dye', type='FLOAT_COLOR', domain='POINT')
+        for point, color_value in zip(dye.data, dyes):
+            point.color = color_value
+        uv = joined.uv_layers.new()
+        for loop in joined.loops:
+            uv.data[loop.index].uv = (.75 if metal[loop.vertex_index] else .25, .5)
+
+    # Keep head/portrait UVs, animated joints, limb morphs and attachment
+    # origins separate. Each shoe retains its own translation and rotation.
+    combine(body, [part for part in body.children if part.type == 'MESH'])
+    for shoe in [child for child in root.children if child.name.startswith('Shoe')]:
+        combine(shoe, list(shoe.children))
+    combine(book, [part for part in book.children_recursive if part.type == 'MESH'])
+    for hinge in [child for child in book.children if child.name.startswith('Leaf')]:
+        bpy.data.objects.remove(hinge, do_unlink=True)
+    scene.frame_set(0)
+
+batch_costume()
 bpy.ops.export_scene.gltf(filepath=str(out/'reader.glb'),export_format='GLB',export_animation_mode='SCENE',
     export_extras=True,export_frame_range=True,export_force_sampling=True,export_morph=True,
     export_morph_normal=True,export_anim_scene_split_object=False)

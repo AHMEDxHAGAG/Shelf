@@ -1,3 +1,6 @@
+import {AddToShelf} from "../spaces/AddToShelf";
+import {PUBLIC_SPACE} from "@/router/publicSpace";
+import { MarkdownButton } from "../pdfs/MarkdownButton";
 import {lazy,Suspense} from "react";
 const OpenBookPanel=lazy(()=>import("../publicLibrary/OpenBookPanel"));
 import { PrivateNotesBoard } from "@/features/notes/PrivateNotesBoard";
@@ -1794,7 +1797,7 @@ export function BookDetailDialog({
       spaceId={spaceId}
       bookId={book.id}
       editionId={edition.id}
-      bookTitle={book.title}
+      bookTitle={book.title} author={book.author} readingStatus={progress?.mine?.status}
       edition={edition}
       currentUserId={currentUserId}
       canUpload={Boolean(canAddBooks || canEditBooks)}
@@ -2098,6 +2101,9 @@ export function BookDetailDialog({
 
               {/* Hero Reading Action (Private Space PDF) */}
               {pdfPanel}
+              {spaceId && currentUserId && currentUserId !== "library-guest" && book && (spaceId === PUBLIC_SPACE || book.open_id) &&
+                <AddToShelf key={book.id} id={book.open_id ?? book.id} from={spaceId}/>}
+              {spaceId && currentUserId && book && edition && <MarkdownButton key={edition.id} spaceId={spaceId} user={currentUserId} bookId={book.id} edition={edition} title={book.title} author={book.author} status={progress?.mine?.status} skipPdf={!!book.open_id} />}
 
               {/* Explicit Read here action for physical / external books (live room presence — only in full-page fallback, already seated when inLibrary) */}
               {!inLibrary && spaceId && book && (onStartManualReading || onStopManualReading) ? (
