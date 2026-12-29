@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/activity"
+	"github.com/AHMEDxHAGAG/Shelf/internal/admin"
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
 	"github.com/AHMEDxHAGAG/Shelf/internal/books"
 	"github.com/AHMEDxHAGAG/Shelf/internal/covers"
@@ -31,6 +33,7 @@ import (
 	"github.com/AHMEDxHAGAG/Shelf/internal/spaces"
 	"github.com/AHMEDxHAGAG/Shelf/internal/study"
 	"github.com/AHMEDxHAGAG/Shelf/internal/whiteboard"
+	"github.com/jackc/pgx/v5"
 )
 
 type verifyFunc func(context.Context, string) (string, error)
@@ -52,6 +55,9 @@ type RateLimitConfig struct {
 	WhiteboardIP   httpx.RateLimitRule
 	PdfRange       httpx.RateLimitRule
 	PdfAnnotations httpx.RateLimitRule
+	AdminRead      httpx.RateLimitRule
+	AdminMutation  httpx.RateLimitRule
+	AdminIP        httpx.RateLimitRule
 }
 
 func DefaultRateLimitConfig() RateLimitConfig {
@@ -69,6 +75,9 @@ func DefaultRateLimitConfig() RateLimitConfig {
 		WhiteboardIP:   httpx.RateLimitRule{Name: "whiteboard_ip", Limit: 6000, Window: time.Minute},
 		PdfRange:       httpx.RateLimitRule{Name: "pdf_range", Limit: 1200, Window: time.Minute},
 		PdfAnnotations: httpx.RateLimitRule{Name: "pdf_annotations", Limit: 120, Window: time.Minute},
+		AdminRead:      httpx.RateLimitRule{Name: "admin_read", Limit: 120, Window: time.Minute},
+		AdminMutation:  httpx.RateLimitRule{Name: "admin_mutation", Limit: 30, Window: time.Minute},
+		AdminIP:        httpx.RateLimitRule{Name: "admin_ip", Limit: 300, Window: time.Minute},
 	}
 }
 
@@ -134,6 +143,15 @@ func NewHandlerWith(handlers Handlers) http.Handler {
 	database, err := db.Open(ctx, os.Getenv("DATABASE_URL"))
 	if err != nil {
 		log.Print("Shelf database configuration is unavailable")
+	} else if ids := admin.ParseBootstrapIDs(os.Getenv(admin.BootstrapEnvVar)); len(ids) > 0 {
+		bootCtx, cancel := context.WithTimeout(ctx, db.Timeout)
+		res, bootErr := admin.Bootstrap(bootCtx, database, ids, "Env bootstrap super_admin", false)
+		cancel()
+		if bootErr != nil {
+			slog.Warn("platform admin bootstrap skipped", "err", bootErr)
+		} else {
+			slog.Info("platform admin bootstrap checked", "granted", len(res.Granted), "existing", len(res.Existing), "missing", len(res.Missing))
+		}
 	}
 	return newHandlerWith(database, proxy, verifier, handlers)
 }
@@ -207,6 +225,11 @@ func matchRateLimitRule(cfg RateLimitConfig, r *http.Request) (httpx.RateLimitRu
 	m := r.Method
 	isRead := m == http.MethodGet || m == http.MethodHead
 	switch {
+	case p == "/api/v1/admin" || strings.HasPrefix(p, "/api/v1/admin/"):
+		if isRead {
+			return cfg.AdminRead, true
+		}
+		return cfg.AdminMutation, true
 	case isRead && strings.HasPrefix(p, "/api/v1/spaces/") && strings.HasSuffix(p, "/pdf/content"):
 		return cfg.PdfRange, true
 	case m == http.MethodPut && strings.HasPrefix(p, "/api/v1/spaces/") && (strings.HasSuffix(p, "/pdf/annotations") || strings.HasSuffix(p, "/pdf/position")):
@@ -259,7 +282,8 @@ func affectsDrivePermissions(pattern string) bool {
 	switch pattern {
 	case "DELETE /api/v1/me", "DELETE " + space, "DELETE " + space + "/members/{userId}",
 		"PATCH " + space + "/members/{userId}", "POST " + space + "/leave", "POST " + space + "/transfer-ownership",
-		"POST " + book + "/delete", "DELETE " + edition, "DELETE " + edition + "/pdf", "POST " + edition + "/pdf/complete":
+		"POST " + book + "/delete", "DELETE " + edition, "DELETE " + edition + "/pdf", "POST " + edition + "/pdf/complete",
+		"PATCH /api/v1/admin/spaces/{spaceId}", "DELETE /api/v1/admin/spaces/{spaceId}", "DELETE /api/v1/admin/books/{bookId}":
 		return true
 	}
 	return false
@@ -277,7 +301,7 @@ func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerif
 	if limiter == nil {
 		limiter = httpx.NewRateLimiter()
 	}
-	protected := auth.Authenticate(verifier, presenceMemberRateLimit(rlConfig, limiter, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	protected := auth.Authenticate(verifier, presenceMemberRateLimit(rlConfig, limiter, enforceAccountState(database, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		api.ServeHTTP(w, r)
 		if affectsDrivePermissions(r.Pattern) {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 4*time.Second)
@@ -286,7 +310,7 @@ func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerif
 				slog.Warn("Drive access cleanup queued for retry")
 			}
 		}
-	})))
+	}))))
 	return httpx.RequestID(recoverMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -324,6 +348,8 @@ func newHandlerWith(database *db.DB, proxy *auth.Proxy, verifier auth.TokenVerif
 					rule = rlConfig.PresenceIP
 				} else if rule == rlConfig.Whiteboard {
 					rule = rlConfig.WhiteboardIP
+				} else if rule == rlConfig.AdminRead || rule == rlConfig.AdminMutation {
+					rule = rlConfig.AdminIP
 				}
 				if allowed, retryAfter := limiter.Allow(rule, httpx.ClientIP(r)); !allowed {
 					httpx.WriteRateLimited(w, r, retryAfter)
@@ -435,8 +461,12 @@ func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *htt
 			router.HandleFunc("GET /api/v1/spaces/{spaceId}/providers/{provider}/{providerId}", handlers.ProvidersHandler.ServeHTTP)
 			router.HandleFunc("GET /api/v1/spaces/{spaceId}/chapters/suggest", handlers.ProvidersHandler.ServeHTTP)
 		}
+		var adminDeps admin.Deps
 		if handlers.CoversHandler == nil {
 			blob := covers.NewBlobClient(os.Getenv("BLOB_READ_WRITE_TOKEN"), os.Getenv("BLOB_PUBLIC_HOST"))
+			if blob.Ready() {
+				adminDeps.DeleteCover = blob.DeletePath
+			}
 			covers.Register(router, covers.New(database, blob, providerClient, contact))
 		} else {
 			router.HandleFunc("POST /api/v1/spaces/{spaceId}/covers/upload", handlers.CoversHandler.ServeHTTP)
@@ -451,6 +481,7 @@ func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *htt
 					log.Printf("Private PDF storage configuration is invalid: %v", err)
 				} else {
 					pdfObjects = storage
+					adminDeps.DeletePDF = storage.Delete
 				}
 			}
 			pdfs.Register(router, pdfs.New(database, pdfObjects))
@@ -464,6 +495,7 @@ func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *htt
 			router.HandleFunc("GET "+pdfBase+"/annotations", handlers.PDFsHandler.ServeHTTP)
 			router.HandleFunc("PUT "+pdfBase+"/annotations", handlers.PDFsHandler.ServeHTTP)
 		}
+		admin.Register(router, database, adminDeps)
 	}
 	api.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.Unavailable)
@@ -475,13 +507,117 @@ func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *htt
 // The outer IP budget still bounds unauthenticated traffic and aggregate abuse.
 func presenceMemberRateLimit(cfg RateLimitConfig, limiter *httpx.RateLimiter, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if rule, ok := matchRateLimitRule(cfg, r); ok && (rule == cfg.Presence || rule == cfg.Whiteboard) {
-			space, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/api/v1/spaces/"), "/")
-			if allowed, retry := limiter.Allow(rule, strings.ToLower(space)+"\x00"+auth.Subject(r.Context())); !allowed {
-				httpx.WriteRateLimited(w, r, retry)
-				return
+		if rule, ok := matchRateLimitRule(cfg, r); ok {
+			switch rule {
+			case cfg.Presence, cfg.Whiteboard:
+				space, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/api/v1/spaces/"), "/")
+				if allowed, retry := limiter.Allow(rule, strings.ToLower(space)+"\x00"+auth.Subject(r.Context())); !allowed {
+					httpx.WriteRateLimited(w, r, retry)
+					return
+				}
+			case cfg.AdminRead, cfg.AdminMutation:
+				if allowed, retry := limiter.Allow(rule, auth.Subject(r.Context())); !allowed {
+					httpx.WriteRateLimited(w, r, retry)
+					return
+				}
 			}
 		}
 		next.ServeHTTP(w, r)
+	})
+}
+
+func isInviteMutationPath(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	return r.URL.Path == "/api/v1/invites/accept" || isCreateInviteRequest(r)
+}
+
+func enforceAccountState(database *db.DB, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if database == nil || database.Pool == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		sub := auth.Subject(r.Context())
+		if sub == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), db.Timeout)
+		var suspendedAt *time.Time
+		var revokedAfter *time.Time
+		var lastSeenAt *time.Time
+		err := database.QueryRow(ctx, `SELECT suspended_at, token_revoked_after, last_seen_at
+			FROM shelf.profiles WHERE id = $1`, sub).Scan(&suspendedAt, &revokedAfter, &lastSeenAt)
+		if err == nil {
+			if suspendedAt != nil {
+				cancel()
+				httpx.WriteError(w, r, &httpx.Error{
+					Status:  http.StatusForbidden,
+					Code:    "account_suspended",
+					Message: "This account has been suspended.",
+				})
+				return
+			}
+			if revokedAfter != nil {
+				if iat, hasIat := auth.IssuedAt(r.Context()); !hasIat || iat.Before(*revokedAfter) {
+					cancel()
+					httpx.WriteError(w, r, &httpx.Error{
+						Status:  http.StatusUnauthorized,
+						Code:    "unauthenticated",
+						Message: "Your session has been revoked. Please sign in again.",
+					})
+					return
+				}
+			}
+			if isInviteMutationPath(r) {
+				var invitesEnabled, isAdmin bool
+				setErr := database.QueryRow(ctx, `SELECT
+					coalesce((SELECT invites_enabled FROM shelf.platform_settings WHERE id = true), true),
+					EXISTS (SELECT 1 FROM shelf.platform_admins WHERE user_id = $1)`, sub).Scan(&invitesEnabled, &isAdmin)
+				if setErr != nil {
+					cancel()
+					httpx.WriteError(w, r, setErr)
+					return
+				}
+				if !invitesEnabled && !isAdmin {
+					cancel()
+					httpx.WriteError(w, r, &httpx.Error{
+						Status:  http.StatusForbidden,
+						Code:    "invites_disabled",
+						Message: "Invitations are currently paused by platform administrators.",
+					})
+					return
+				}
+			}
+			if lastSeenAt == nil || time.Since(*lastSeenAt) >= time.Minute {
+				_, _ = database.Exec(ctx, `UPDATE shelf.profiles SET last_seen_at = now()
+					WHERE id = $1 AND (last_seen_at IS NULL OR last_seen_at < now() - interval '60 seconds')`, sub)
+			}
+			cancel()
+			next.ServeHTTP(w, r)
+			return
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			if isInviteMutationPath(r) {
+				var invitesEnabled bool
+				setErr := database.QueryRow(ctx, `SELECT coalesce((SELECT invites_enabled FROM shelf.platform_settings WHERE id = true), true)`).Scan(&invitesEnabled)
+				if setErr == nil && !invitesEnabled {
+					cancel()
+					httpx.WriteError(w, r, &httpx.Error{
+						Status:  http.StatusForbidden,
+						Code:    "invites_disabled",
+						Message: "Invitations are currently paused by platform administrators.",
+					})
+					return
+				}
+			}
+			cancel()
+			next.ServeHTTP(w, r)
+			return
+		}
+		cancel()
+		httpx.WriteError(w, r, err)
 	})
 }

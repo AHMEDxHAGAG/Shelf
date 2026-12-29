@@ -110,8 +110,13 @@ func NewVerifier(ctx context.Context, base *url.URL, client *http.Client) (*Veri
 }
 
 func (v *Verifier) Verify(ctx context.Context, raw string) (string, error) {
+	sub, _, err := v.VerifyClaims(ctx, raw)
+	return sub, err
+}
+
+func (v *Verifier) VerifyClaims(ctx context.Context, raw string) (string, time.Time, error) {
 	if len(raw) > 8192 {
-		return "", httpx.Unauthenticated
+		return "", time.Time{}, httpx.Unauthenticated
 	}
 	claims := struct {
 		jwt.RegisteredClaims
@@ -126,39 +131,55 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (string, error) {
 				ctx.Err() != nil ||
 				errors.Is(err, context.DeadlineExceeded) ||
 				errors.Is(err, context.Canceled) {
-				return "", httpx.Temporary
+				return "", time.Time{}, httpx.Temporary
 			}
 			if strings.Contains(err.Error(), "refresh rate limiter") {
 				if v.lastRefreshFailed.Load() {
-					return "", httpx.Temporary
+					return "", time.Time{}, httpx.Temporary
 				}
 				if ks, readErr := v.keys.VerificationKeySet(ctx); readErr != nil || len(ks.Keys) == 0 {
-					return "", httpx.Temporary
+					return "", time.Time{}, httpx.Temporary
 				}
 			}
 		}
-		return "", httpx.Unauthenticated
+		return "", time.Time{}, httpx.Unauthenticated
 	}
 	if !token.Valid || !httpx.ValidText(claims.Subject, 256) || claims.IssuedAt == nil ||
 		len(claims.Audience) != 1 || claims.Banned {
-		return "", httpx.Unauthenticated
+		return "", time.Time{}, httpx.Unauthenticated
 	}
 	lifetime := claims.ExpiresAt.Sub(claims.IssuedAt.Time)
 	if lifetime <= 0 || lifetime > 16*time.Minute {
-		return "", httpx.Unauthenticated
+		return "", time.Time{}, httpx.Unauthenticated
 	}
-	return claims.Subject, nil
+	return claims.Subject, claims.IssuedAt.Time.UTC(), nil
 }
 
 type TokenVerifier interface {
 	Verify(context.Context, string) (string, error)
 }
 
+// ClaimsVerifier is optionally implemented by verifiers that expose JWT issued-at
+// timestamps for session revocation enforcement.
+type ClaimsVerifier interface {
+	VerifyClaims(context.Context, string) (sub string, iat time.Time, err error)
+}
+
 type subjectKey struct{}
+type issuedAtKey struct{}
 
 func Subject(ctx context.Context) string {
 	value, _ := ctx.Value(subjectKey{}).(string)
 	return value
+}
+
+func WithIssuedAt(ctx context.Context, iat time.Time) context.Context {
+	return context.WithValue(ctx, issuedAtKey{}, iat.UTC())
+}
+
+func IssuedAt(ctx context.Context) (time.Time, bool) {
+	value, ok := ctx.Value(issuedAtKey{}).(time.Time)
+	return value, ok
 }
 
 func Authenticate(verifier TokenVerifier, next http.Handler) http.Handler {
@@ -173,7 +194,16 @@ func Authenticate(verifier TokenVerifier, next http.Handler) http.Handler {
 			httpx.WriteError(w, r, httpx.Unauthenticated)
 			return
 		}
-		sub, err := verifier.Verify(r.Context(), token)
+		var (
+			sub string
+			iat time.Time
+			err error
+		)
+		if cv, hasClaims := verifier.(ClaimsVerifier); hasClaims {
+			sub, iat, err = cv.VerifyClaims(r.Context(), token)
+		} else {
+			sub, err = verifier.Verify(r.Context(), token)
+		}
 		if err != nil || sub == "" {
 			if !errors.Is(err, httpx.Temporary) {
 				err = httpx.Unauthenticated
@@ -181,6 +211,10 @@ func Authenticate(verifier TokenVerifier, next http.Handler) http.Handler {
 			httpx.WriteError(w, r, err)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), subjectKey{}, sub)))
+		ctx := context.WithValue(r.Context(), subjectKey{}, sub)
+		if !iat.IsZero() {
+			ctx = WithIssuedAt(ctx, iat)
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

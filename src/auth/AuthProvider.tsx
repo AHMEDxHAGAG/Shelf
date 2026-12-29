@@ -102,7 +102,7 @@ function getErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
-const ALLOWED_CALLBACK_PATHS = new Set(["/", "/login", "/join", "/spaces", "/profile"]);
+const ALLOWED_CALLBACK_PATHS = new Set(["/", "/login", "/join", "/spaces", "/profile", "/admin"]);
 
 function normalizeCallbackPath(pathname: string): string | null {
   if (!pathname.startsWith("/") || pathname.startsWith("//")) return null;

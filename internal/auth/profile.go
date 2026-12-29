@@ -13,6 +13,7 @@ import (
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
+	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -33,27 +34,66 @@ func RegisterProfiles(mux policy.Registrar, database *db.DB, proxy *Proxy) {
 		ctx, cancel := context.WithTimeout(r.Context(), db.Timeout)
 		defer cancel()
 		var profile policy.Profile
-		err := database.QueryRow(ctx, "SELECT id, display_name, avatar_url FROM shelf.profiles WHERE id = $1",
-			Subject(ctx)).Scan(&profile.ID, &profile.DisplayName, &profile.AvatarURL)
+		var isAdmin bool
+		var banner *string
+		err := database.QueryRow(ctx, `SELECT p.id, p.display_name, p.avatar_url,
+				EXISTS (SELECT 1 FROM shelf.platform_admins pa WHERE pa.user_id = p.id),
+				(SELECT nullif(ps.maintenance_banner, '') FROM shelf.platform_settings ps WHERE ps.id = true)
+			FROM shelf.profiles p WHERE p.id = $1`,
+			Subject(ctx)).Scan(&profile.ID, &profile.DisplayName, &profile.AvatarURL, &isAdmin, &banner)
 		if err != nil {
 			httpx.WriteError(w, r, policy.Missing(err))
 			return
 		}
+		profile.IsPlatformAdmin = &isAdmin
+		profile.MaintenanceBanner = banner
 		httpx.JSON(w, http.StatusOK, profile)
 	})
 	mux.HandleFunc("DELETE /api/v1/me", deleteAccountHandler(database, proxy))
 	mux.HandleFunc("POST /api/v1/me/sync", func(w http.ResponseWriter, r *http.Request) {
-		profile, err := proxy.sessionProfile(r)
+		profile, email, err := proxy.sessionProfileWithEmail(r)
 		if err == nil {
 			ctx, cancel := context.WithTimeout(r.Context(), db.Timeout)
 			defer cancel()
-			err = database.QueryRow(ctx, `INSERT INTO shelf.profiles AS current (id, display_name, avatar_url)
-				VALUES ($1, $2, $3) ON CONFLICT (id) DO UPDATE
-				SET display_name = CASE WHEN current.custom_display_name THEN current.display_name ELSE EXCLUDED.display_name END,
-					avatar_url = CASE WHEN current.avatar_id IS NOT NULL THEN current.avatar_url ELSE EXCLUDED.avatar_url END,
-					synced_at = now()
-				RETURNING display_name, avatar_url`, profile.ID, profile.DisplayName, profile.AvatarURL).
-				Scan(&profile.DisplayName, &profile.AvatarURL)
+			err = database.Transaction(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(ctx context.Context, tx pgx.Tx) error {
+				var exists bool
+				if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM shelf.profiles WHERE id = $1)", profile.ID).Scan(&exists); err != nil {
+					return err
+				}
+				if !exists {
+					var signupsEnabled bool
+					err := tx.QueryRow(ctx, "SELECT signups_enabled FROM shelf.platform_settings WHERE id = true").Scan(&signupsEnabled)
+					if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+						return err
+					}
+					if err == nil && !signupsEnabled {
+						return &httpx.Error{
+							Status:  http.StatusForbidden,
+							Code:    "signups_disabled",
+							Message: "New account sign-ups are currently paused.",
+						}
+					}
+				}
+				var isAdmin bool
+				var banner *string
+				if err := tx.QueryRow(ctx, `INSERT INTO shelf.profiles AS current (id, display_name, avatar_url, email, last_seen_at)
+					VALUES ($1, $2, $3, nullif($4, ''), now()) ON CONFLICT (id) DO UPDATE
+					SET display_name = CASE WHEN current.custom_display_name THEN current.display_name ELSE EXCLUDED.display_name END,
+						avatar_url = CASE WHEN current.avatar_id IS NOT NULL THEN current.avatar_url ELSE EXCLUDED.avatar_url END,
+						email = COALESCE(EXCLUDED.email, current.email),
+						last_seen_at = now(),
+						synced_at = now()
+					RETURNING display_name, avatar_url,
+						EXISTS (SELECT 1 FROM shelf.platform_admins pa WHERE pa.user_id = current.id),
+						(SELECT nullif(ps.maintenance_banner, '') FROM shelf.platform_settings ps WHERE ps.id = true)`,
+					profile.ID, profile.DisplayName, profile.AvatarURL, email).
+					Scan(&profile.DisplayName, &profile.AvatarURL, &isAdmin, &banner); err != nil {
+					return err
+				}
+				profile.IsPlatformAdmin = &isAdmin
+				profile.MaintenanceBanner = banner
+				return nil
+			})
 		}
 		if err != nil {
 			var limited *rateLimitedError
@@ -68,42 +108,47 @@ func RegisterProfiles(mux policy.Registrar, database *db.DB, proxy *Proxy) {
 }
 
 func (p *Proxy) sessionProfile(r *http.Request) (policy.Profile, error) {
+	profile, _, err := p.sessionProfileWithEmail(r)
+	return profile, err
+}
+
+func (p *Proxy) sessionProfileWithEmail(r *http.Request) (policy.Profile, string, error) {
 	// Bearer authentication protects this endpoint. Validate an Origin if the
 	// caller sends one, and supply the configured app origin to Neon.
 	origin := p.origins[strings.ToLower(r.Host)]
 	if origin == "" || r.Header.Get("Origin") != "" && r.Header.Get("Origin") != origin ||
 		strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
-		return policy.Profile{}, httpx.Forbidden
+		return policy.Profile{}, "", httpx.Forbidden
 	}
 	endpoint := p.base.JoinPath("get-session")
 	endpoint.RawQuery = "disableCookieCache=true"
 	upstream, err := http.NewRequestWithContext(r.Context(), http.MethodGet, endpoint.String(), nil)
 	if err != nil {
-		return policy.Profile{}, err
+		return policy.Profile{}, "", err
 	}
 	copyCookies(upstream.Header, r)
 	if upstream.Header.Get("Cookie") == "" {
-		return policy.Profile{}, httpx.Unauthenticated
+		return policy.Profile{}, "", httpx.Unauthenticated
 	}
 	upstream.Header.Set("Origin", origin)
 	upstream.Header.Set(middlewareHeader, "true")
 	upstream.Header.Set("Accept", "application/json")
 	res, err := p.client.Do(upstream)
 	if err != nil {
-		return policy.Profile{}, httpx.Temporary
+		return policy.Profile{}, "", httpx.Temporary
 	}
 	defer res.Body.Close()
 	switch res.StatusCode {
 	case http.StatusUnauthorized:
-		return policy.Profile{}, httpx.Unauthenticated
+		return policy.Profile{}, "", httpx.Unauthenticated
 	case http.StatusForbidden:
-		return policy.Profile{}, httpx.Forbidden
+		return policy.Profile{}, "", httpx.Forbidden
 	case http.StatusTooManyRequests:
 		retryAfter := strings.TrimSpace(res.Header.Get("Retry-After"))
 		if strings.ContainsAny(retryAfter, "\r\n") {
 			retryAfter = ""
 		}
-		return policy.Profile{}, &rateLimitedError{
+		return policy.Profile{}, "", &rateLimitedError{
 			err: &httpx.Error{
 				Status:  http.StatusTooManyRequests,
 				Code:    "rate_limited",
@@ -113,7 +158,7 @@ func (p *Proxy) sessionProfile(r *http.Request) (policy.Profile, error) {
 		}
 	case http.StatusOK:
 	default:
-		return policy.Profile{}, httpx.Temporary
+		return policy.Profile{}, "", httpx.Temporary
 	}
 	var session *struct {
 		Session *struct {
@@ -128,17 +173,30 @@ func (p *Proxy) sessionProfile(r *http.Request) (policy.Profile, error) {
 	}
 	decoder := json.NewDecoder(io.LimitReader(res.Body, 64<<10))
 	if decoder.Decode(&session) != nil || decoder.Decode(new(any)) != io.EOF {
-		return policy.Profile{}, httpx.Temporary
+		return policy.Profile{}, "", httpx.Temporary
 	}
 	if session == nil || session.Session == nil || session.User == nil {
-		return policy.Profile{}, httpx.Unauthenticated
+		return policy.Profile{}, "", httpx.Unauthenticated
 	}
 	user := session.User
 	if user.ID != Subject(r.Context()) || session.Session.UserID != user.ID {
-		return policy.Profile{}, httpx.Forbidden
+		return policy.Profile{}, "", httpx.Forbidden
 	}
 	name := normalizeDisplayName(user.Name, user.Email)
-	return policy.Profile{ID: user.ID, DisplayName: name, AvatarURL: googleAvatar(user.Image)}, nil
+	email := normalizeEmail(user.Email)
+	return policy.Profile{ID: user.ID, DisplayName: name, AvatarURL: googleAvatar(user.Image)}, email, nil
+}
+
+func normalizeEmail(raw string) string {
+	email := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(raw, "\x00", "")))
+	if email == "" || len(email) > 320 || !utf8.ValidString(email) {
+		return ""
+	}
+	local, domain, ok := strings.Cut(email, "@")
+	if !ok || local == "" || domain == "" || strings.Contains(domain, "@") || strings.ContainsAny(email, " \t\r\n") {
+		return ""
+	}
+	return email
 }
 
 func normalizeDisplayName(name, email string) string {
