@@ -1,3 +1,4 @@
+import { PUBLIC_SPACE } from "@/router/publicSpace";
 import type { GraphicsTier } from "./graphicsSettings";
 import type { ActionKey } from "./actionKey";
 import { useEffect, useImperativeHandle, useRef, forwardRef } from "react";
@@ -128,6 +129,7 @@ export const LiveLibraryCanvas = forwardRef<LiveLibraryCanvasHandle, LiveLibrary
       try {
         controller = new LibrarySceneController(container, props.manifest, {
           guestMode: props.guestMode,
+          solo: props.spaceId === PUBLIC_SPACE,
           initialWalkSpawn: props.initialWalkSpawn,
           onRadio: () => callbacksRef.current.onRadio?.(),
           onWhiteboard: () => callbacksRef.current.onWhiteboard?.(),

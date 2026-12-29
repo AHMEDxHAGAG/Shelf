@@ -53,6 +53,7 @@ export interface WalkSpawnPose {
 
 export interface SceneCallbacks {
   guestMode?: boolean;
+  solo?: boolean;
   initialWalkSpawn?: WalkSpawnPose;
   onRadio?: () => void;
   onWhiteboard?: () => void;
@@ -228,7 +229,7 @@ export class LibrarySceneController {
   }
 
   setWhiteboardSpace(spaceId: string) {
-    if (this.callbacks.guestMode) return;
+    if (this.callbacks.guestMode || this.callbacks.solo) return;
     if (this.whiteboardSpaceId === spaceId) return;
     this.whiteboardSpaceId = spaceId;
     void this.whiteboard.loadSpaceBoard(spaceId);
@@ -663,7 +664,7 @@ export class LibrarySceneController {
       if (this.disposed) return;
 
       this.controls = new RoomControls(this.container, this.manifest, this.readerManager, {
-        guestMode: this.callbacks.guestMode,
+        guestMode: this.callbacks.guestMode || this.callbacks.solo,
         publish: pose => {
           if (pose.seat !== undefined && pose.seat !== this.standPose?.seat && !this.player?.firstPerson) {
             this.walkYaw = Math.atan2(-Math.sin(pose.yaw), -Math.cos(pose.yaw));
@@ -1539,7 +1540,7 @@ export class LibrarySceneController {
       }
     }
 
-    if (!this.callbacks.guestMode) {
+    if (!this.callbacks.guestMode && !this.callbacks.solo) {
       this.whiteboard.group.updateWorldMatrix(true, true);
       const wbHover = firstVisibleHit(this.raycaster.intersectObject(this.whiteboard.group, true));
       if (wbHover && wbHover.distance <= limit() + .012) {
@@ -1709,7 +1710,7 @@ export class LibrarySceneController {
     }
 
     // 3. Check whiteboard, bays & interactive room landmarks (globe, lecterns, lit desks)
-    if (!this.callbacks.guestMode) {
+    if (!this.callbacks.guestMode && !this.callbacks.solo) {
       this.whiteboard.group.updateWorldMatrix(true, true);
       const wbHit = firstVisibleHit(
         this.raycaster.intersectObject(this.whiteboard.group, true),
@@ -1958,7 +1959,7 @@ export class LibrarySceneController {
           this.focusedRowId && this.focusedBayId ? this.lastBooks.filter(p => p.address.rowId === this.focusedRowId) : [],
           book => this.callbacks.onSelectBook(book.bookId, this.getBookScreenRect(book.bookId)),
           !!this.cameraGoal || !!this.player?.firstPerson || !!this.hoveredBookId,
-          Boolean(this.callbacks.guestMode));
+          Boolean(this.callbacks.guestMode), Boolean(this.callbacks.solo));
         // Track frame intervals, not the CPU time spent submitting GPU work.
         if (frameInterval > 0) {
           this.frameTimes.push(frameInterval);

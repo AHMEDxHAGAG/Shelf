@@ -140,7 +140,7 @@ jobs:
         run: npm run typecheck
 
       - name: Check shared audio, third-person exploration, idle reader and private notes in Chromium
-        run: node --test --test-concurrency=1 tests/room-stream.browser.mjs tests/room-exploration.browser.mjs tests/room-aisles.browser.mjs tests/folio-idle.browser.mjs tests/private-notes.browser.mjs
+        run: node --test --test-concurrency=1 tests/room-stream.browser.mjs tests/room-exploration.browser.mjs tests/room-aisles.browser.mjs tests/folio-idle.browser.mjs tests/private-notes.browser.mjs tests/private-epub.browser.mjs
 
       - name: Check mobile reader header in Chromium
         run: npm run test:reader-mobile

@@ -1128,7 +1128,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
 
   // Keep the 3D whiteboard synced with shared room edits while the modal is closed.
   useEffect(() => {
-    if (isGuest || !browsing || readingBookId || !sceneReady || roomFailed || whiteboardOpen) return;
+    if (!sharedShelf || !browsing || readingBookId || !sceneReady || roomFailed || whiteboardOpen) return;
     const controller = new AbortController();
     let timer: number | null = null;
     let cancelled = false;
@@ -1163,7 +1163,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       controller.abort();
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [browsing, isGuest, readingBookId, roomFailed, sceneReady, space.id, whiteboardOpen]);
+  }, [browsing, sharedShelf, readingBookId, roomFailed, sceneReady, space.id, whiteboardOpen]);
   const sectionRange = layout?.sectionRange(section);
   const totalBooksCount = allBooks?.length ?? 0;
 
@@ -1580,9 +1580,9 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             onAction={setAction}
             actionKey={actionKey}
             panelOpen={!!activeSheet || whiteboardOpen}
-            onRadio={() => { if(isGuest||rights?.radio===false)return; audio.unlock(); audio.setDial(v=>!v); }}
+            onRadio={() => { if(!sharedShelf||rights?.radio===false)return; audio.unlock(); audio.setDial(v=>!v); }}
             onWhiteboard={() => {
-              if(isGuest||rights?.board===false)return;
+              if(!sharedShelf||rights?.board===false)return;
               setActiveSheet(null);
               setHoveredBookId(null);
               setWhiteboardOpen(true);
@@ -1734,14 +1734,14 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                     ? "No books yet"
                     : "Select a book to start reading"}
                 </h2>
-                <p className="mt-0.5 text-xs leading-relaxed text-muted">
+                {sharedShelf && <p className="mt-0.5 text-xs leading-relaxed text-muted">
                   {totalBooksCount === 0
                     ? canAddBooks ? "Add the first book from your seat or share your study status." : "You can still share what you’re working on."
                     : "Or share what you’re working on without a book."}
-                </p>
+                </p>}
               </div>
             </div>
-            <form className="mt-3" onSubmit={e=>{e.preventDefault();setStudy(draftStudy.trim());setLooking(true);}}>
+            {sharedShelf && <form className="mt-3" onSubmit={e=>{e.preventDefault();setStudy(draftStudy.trim());setLooking(true);}}>
               <label className="text-xs font-medium">Study status · visible to members
                 <input type="text" maxLength={80} value={draftStudy} onChange={e=>setDraftStudy(e.target.value)}
                   className="mt-1 block w-full rounded-lg border border-line bg-black/20 p-2.5 text-sm"
@@ -1752,7 +1752,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                 {study && <button type="button" className="library-pill-btn" onClick={()=>{setStudy("");setDraftStudy("");}}>Clear</button>}
                 {lookControl}
               </div>
-            </form>
+            </form>}
             <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2 border-t border-line pt-3">
               <Button size="sm" variant="secondary" onClick={handleStandUpFromSeat}>
                 Stand up <kbd className="library-desktop-only ml-1 rounded border border-line/80 bg-canvas/70 px-1 text-[10px] font-sans text-muted">{actionKey}</kbd>
@@ -1919,7 +1919,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                     <ArrowUpDown size={14} aria-hidden="true" />
                     <span className="library-bar-label">{upstairs ? "Downstairs" : "Upstairs"}</span>
                   </button>
-                  {!isGuest && rights?.radio !== false && !upstairs && localSeat == null && (
+                  {sharedShelf && rights?.radio !== false && !upstairs && localSeat == null && (
                     <button
                       type="button"
                       className="library-bar-btn"
@@ -1931,7 +1931,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                       <span className="library-bar-label">Radio</span>
                     </button>
                   )}
-                  {!isGuest && rights?.board !== false && <button
+                  {sharedShelf && rights?.board !== false && <button
                     type="button"
                     className="library-bar-btn"
                     aria-label="Open whiteboard"
@@ -2702,7 +2702,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                       : "Personal music"}
                   </span>
                 </Button>
-                <Button
+                {sharedShelf && <Button
                   size="sm"
                   variant="ghost"
                   className="min-h-10 w-full justify-start gap-2.5 text-sm"
@@ -2713,7 +2713,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                 >
                   <PenTool size={15} className="text-accent" aria-hidden="true" />
                   <span>{rights?.board===false?"Whiteboard disabled by owner":"Whiteboard (Excalidraw)"}</span>
-                </Button>
+                </Button>}
                 <Button
                   size="sm"
                   variant="ghost"
@@ -2728,6 +2728,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                     <StudyMenuLabel />
                   </span>
                 </Button>
+                {sharedShelf && <>
                 <Button
                   size="sm"
                   variant="ghost"
@@ -2766,6 +2767,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   <Users size={15} className="text-muted" aria-hidden="true" />
                   <span>Members ({totalMembersCount}/{maxMembers})</span>
                 </Button>
+                </>}
                 {canSeeInvites && (
                   <Button
                     size="sm"
@@ -2910,7 +2912,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                   <span>Keyboard shortcuts</span>
                 </Button>
                 <h3>Feedback &amp; info</h3>
-                <Button
+                {currentUserId !== "library-guest" && <Button
                   size="sm"
                   variant="ghost"
                   className="min-h-10 w-full justify-start gap-2.5 text-sm"
@@ -2922,7 +2924,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                 >
                   <MessageSquarePlus size={15} className="text-accent" aria-hidden="true" />
                   <span>Send feedback</span>
-                </Button>
+                </Button>}
                 <a href="/licenses.txt" target="_blank" rel="noreferrer"
                   className="block rounded px-2.5 py-2 text-xs text-muted hover:text-ink focus-visible:underline">
                   Source code and licenses
@@ -3028,7 +3030,12 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             {walking ? <Library size={17} aria-hidden="true" /> : <Footprints size={17} aria-hidden="true" />}
             <span>{walking ? "Shelf" : "Walk"}</span>
           </button>
-          {canAddBooks ? (
+          {space.id === PUBLIC_SPACE ? (
+            <button type="button" onClick={() => onOpenStudy()} className="library-mobile-dock-btn">
+              <Timer size={17} aria-hidden="true" />
+              <span>Study</span>
+            </button>
+          ) : canAddBooks ? (
             <button
               type="button"
               onClick={openAdd}

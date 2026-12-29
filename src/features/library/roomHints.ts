@@ -28,6 +28,7 @@ export class RoomHints {
     pick: (book: BookPlacement) => void,
     hidden: boolean,
     guestMode = false,
+    solo = false,
   ) {
     const { clientWidth: width, clientHeight: height } = this.host;
     const placed: THREE.Vector3[] = [];
@@ -66,10 +67,10 @@ export class RoomHints {
     };
     if (!hidden && walking && pose && pose.seat === undefined && !controls.climbing) {
       const upper = pose.zone === "gallery";
-      if (!guestMode && !upper && range(pose,radioPoint)<6) {
+      if (!guestMode && !solo && !upper && range(pose,radioPoint)<6) {
         add("radio",new THREE.Vector3(radioPoint.x,1.25,radioPoint.z),controls.action==="Tune radio"?"Open radio":"Walk to radio",()=>controls.openRadio());
       }
-      if (!guestMode && !upper && Math.hypot(pose.x - WHITEBOARD_PLACEMENT.x, pose.z - WHITEBOARD_PLACEMENT.z) < 8) {
+      if (!guestMode && !solo && !upper && Math.hypot(pose.x - WHITEBOARD_PLACEMENT.x, pose.z - WHITEBOARD_PLACEMENT.z) < 8) {
         add(
           "whiteboard",
           new THREE.Vector3(WHITEBOARD_PLACEMENT.x, WHITEBOARD_PLACEMENT.y + 1.85 * WHITEBOARD_PLACEMENT.scale, WHITEBOARD_PLACEMENT.z),
