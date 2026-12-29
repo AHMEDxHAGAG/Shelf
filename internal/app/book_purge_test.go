@@ -48,7 +48,7 @@ func seedDriveEditionPDF(t *testing.T, p phase4, spaceID, bookID, editionID uuid
 		if _, err := p.database.Exec(bg, `DELETE FROM shelf.drive_grants WHERE space_id=$1`, spaceID); err != nil {
 			t.Error(err)
 		}
-		if _, err := p.database.Exec(bg, `DELETE FROM shelf.drive_files WHERE space_id=$1`, spaceID); err != nil {
+		if _, err := p.database.Exec(bg, `DELETE FROM shelf.drive_files WHERE file_id=$1`, fileID); err != nil {
 			t.Error(err)
 		}
 		if _, err := p.database.Exec(bg, `DELETE FROM shelf.drive_spaces WHERE space_id=$1`, spaceID); err != nil {

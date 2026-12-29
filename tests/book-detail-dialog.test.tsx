@@ -1104,9 +1104,9 @@ describe("BookDetailDialog", () => {
         />,
       );
 
-      // Open Manage -> Delete Book
+      // Open Manage -> Move to Trash
       fireEvent.click(screen.getByText("Manage book").closest("summary")!);
-      fireEvent.click(screen.getByRole("button", { name: "Delete Book" }));
+      fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
 
       const dialog = screen.getByRole("dialog", { name: "Move book to trash?" });
       fireEvent.click(within(dialog).getByRole("button", { name: "Move to trash" }));
@@ -1124,7 +1124,7 @@ describe("BookDetailDialog", () => {
 
       // Re-opening starts with a clean dialog
       fireEvent.click(screen.getByText("Manage book").closest("summary")!);
-      fireEvent.click(screen.getByRole("button", { name: "Delete Book" }));
+      fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
       expect(screen.queryByText("Delete failed temporarily")).not.toBeInTheDocument();
     } finally {
       postSpy.mockRestore();
@@ -1285,18 +1285,21 @@ describe("BookDetailDialog", () => {
     const manageDetails = manageSummary.closest("details")!;
     const addEditionBtn = screen.getByRole("button", { name: "Add Edition" });
     const editDetailsBtn = screen.getByRole("button", { name: "Edit details" });
-    const deleteBookBtn = screen.getByRole("button", { name: "Delete Book" });
+    const moveToTrashBtn = screen.getByRole("button", { name: "Move to Trash" });
+    const deletePermanentlyBtn = screen.getByRole("button", { name: "Delete Permanently" });
     await waitFor(() => expect(addEditionBtn).toHaveFocus());
 
     fireEvent.keyDown(addEditionBtn, { key: "ArrowDown" });
     expect(editDetailsBtn).toHaveFocus();
     fireEvent.keyDown(editDetailsBtn, { key: "End" });
-    expect(deleteBookBtn).toHaveFocus();
-    fireEvent.keyDown(deleteBookBtn, { key: "Home" });
+    expect(deletePermanentlyBtn).toHaveFocus();
+    fireEvent.keyDown(deletePermanentlyBtn, { key: "Home" });
     expect(addEditionBtn).toHaveFocus();
     fireEvent.keyDown(addEditionBtn, { key: "ArrowUp" });
-    expect(deleteBookBtn).toHaveFocus();
-    fireEvent.keyDown(deleteBookBtn, { key: "Tab" });
+    expect(deletePermanentlyBtn).toHaveFocus();
+    fireEvent.keyDown(deletePermanentlyBtn, { key: "ArrowUp" });
+    expect(moveToTrashBtn).toHaveFocus();
+    fireEvent.keyDown(moveToTrashBtn, { key: "Tab" });
     expect(manageDetails).not.toHaveAttribute("open");
 
     // Bookmark actions menu
@@ -1551,7 +1554,8 @@ describe("BookDetailDialog", () => {
 
     // Layered Escape closes Manage book popover before standing up
     fireEvent.click(screen.getByText("Manage book"));
-    expect(screen.getByRole("button", { name: "Delete Book" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move to Trash" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete Permanently" })).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.keyDown(document, { key: "Escape" });
