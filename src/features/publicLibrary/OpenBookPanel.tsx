@@ -9,7 +9,8 @@ import type {
   PageSyncOptions,
   PageSyncResult,
 } from "../pdfs/PrivatePdfReaderModal";
-import { PublicBookReader } from "./PublicBookReader";
+import { PublicBookReader, type ReaderEdition } from "./PublicBookReader";
+import { edition as lookup, coverSrc } from "./libraryCatalog";
 import "./publicLibrary.css";
 
 type Props = {
@@ -35,8 +36,44 @@ export default function OpenBookPanel({
   sync,
 }: Props) {
   const desk = useContext(ReaderDeskContext);
-  const { books, failed } = useOpenBooks();
-  const edition = books.find((b) => b.id === id);
+  const midnight = id.startsWith("open-");
+  const { books, failed: unavailable } = useOpenBooks(!midnight);
+  const [source, setSource] = useState<ReaderEdition | null>();
+  useEffect(() => {
+    if (!midnight) return;
+    let current = true;
+    setSource(undefined);
+    void lookup(id)
+      .then((b) => {
+        if (!current) return;
+        setSource({
+          id,
+          midnight: b,
+          format: b.format,
+          title: b.title,
+          author: b.author,
+          description: b.description ?? "",
+          subject: b.subject,
+          displaySubject: b.subject,
+          art: coverSrc(b),
+          publisher: b.publisher ?? "Midnight Shelf",
+          license: b.license,
+          evidence: b.licenseUrl || b.sourceUrl,
+          source: b.sourceUrl,
+          chapters: b.chapters.map((c) => c.title),
+        });
+      })
+      .catch(() => {
+        if (current) setSource(null);
+      });
+    return () => {
+      current = false;
+    };
+  }, [id, midnight]);
+  const edition = midnight ? source : books.find((b) => b.id === id);
+  const failed = midnight
+    ? source === null
+    : unavailable || (!!books.length && !edition);
   const [opened, setOpen] = useState(false),
     [notes, board] = useState(false),
     [message, tell] = useState("");
@@ -65,7 +102,9 @@ export default function OpenBookPanel({
     if (!sync) return;
     tell("Saving…");
     try {
-      const opts = { targetChapterId: chapterIds[chapter] };
+      const opts = {
+        targetChapterId: chapterIds[Math.min(chapter, chapterIds.length - 1)],
+      };
       let result = await sync(page, opts);
       if (
         result &&
