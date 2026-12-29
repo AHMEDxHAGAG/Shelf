@@ -83,6 +83,7 @@ import {
 } from "@/features/shelf/shelfQuery";
 import type { BookLaunchOrigin } from "@/features/shelf/types";
 import { ContinueReadingCard } from "@/features/shelf/ContinueReadingCard";
+import { NextClubSession } from "@/features/study/NextClubSession";
 import { StudyControls, StudyMenuLabel } from "@/features/study/StudyControls";
 import {
   BookDeleteMenu,
@@ -1986,6 +1987,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                 {hoverHint.sublabel}
               </p>
             )}
+            {hoverHint.sublabel === "Search catalog" && <NextClubSession />}
           </div>
         ) : null}
 
@@ -2251,6 +2253,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
             {/* FIND & FILTER SHEET */}
             {activeSheet === "find" && (
               <>
+                <NextClubSession onOpen={() => { closeActiveSheet(); onOpenStudy(); }} />
                 <label className="flex h-10 w-full items-center gap-2 rounded-lg border border-line bg-canvas px-2.5 text-muted">
                   <Search size={15} className="shrink-0" aria-hidden="true" />
                   <input

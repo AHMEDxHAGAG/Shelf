@@ -564,6 +564,109 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/spaces/{spaceId}/study-room": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        /** Read the room clock and upcoming book club sessions */
+        get: operations["getStudyRoom"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/study-room/sprint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a room sprint in minutes or join a running sprint by ID */
+        post: operations["joinRoomSprint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/study-room/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Schedule a book club session */
+        post: operations["scheduleClub"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/study-room/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Update a book club session or recurring series */
+        put: operations["updateClub"];
+        post?: never;
+        /** Cancel a book club session or recurring series */
+        delete: operations["cancelClub"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{spaceId}/study-room/sessions/{id}/rsvp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Set your RSVP for a book club session or series */
+        put: operations["rsvpClub"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spaces/{spaceId}/study-leaderboard": {
         parameters: {
             query?: never;
@@ -3967,9 +4070,60 @@ export interface components {
             revision: string;
             results: components["schemas"]["ImportRowResult"][];
         };
+        RoomSprintRequest: {
+            /** Format: uuid */
+            sprint_id?: string;
+            /** @enum {integer} */
+            minutes?: 25 | 50;
+        } & (unknown | unknown);
+        ClubRSVP: {
+            attending: boolean;
+        };
+        BookClubInput: {
+            /** Format: uuid */
+            book_id: string;
+            chapter: string;
+            /** Format: date-time */
+            starts_at: string;
+            agenda: string;
+            weekly: boolean;
+        };
+        ClubSession: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            /** Format: uuid */
+            book_id: string;
+            chapter: string;
+            /** Format: date-time */
+            starts_at: string;
+            agenda: string;
+            weekly: boolean;
+            attending: boolean;
+            going: number;
+        };
+        StudyRoom: {
+            /** Format: date-time */
+            server_time: string;
+            can_schedule: boolean;
+            sprint: {
+                /** Format: uuid */
+                id: string;
+                /** Format: date-time */
+                focus_until: string;
+                /** Format: date-time */
+                break_until: string;
+                joined: boolean;
+            } | null;
+            sessions: components["schemas"]["ClubSession"][];
+        };
         /** @enum {string} */
         StudySessionStatus: "running" | "paused" | "completed";
         StudySession: {
+            /** Format: uuid */
+            sprint_id?: string;
+            /** Format: date-time */
+            sprint_ends_at?: string;
             /** Format: uuid */
             id: string;
             user_id: string;
@@ -6119,6 +6273,208 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PageActivityEvent"];
                 };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getStudyRoom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Only the caller's participation and aggregate RSVP counts are visible. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudyRoom"];
+                };
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    joinRoomSprint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomSprintRequest"];
+            };
+        };
+        responses: {
+            /** @description Change saved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    scheduleClub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookClubInput"];
+            };
+        };
+        responses: {
+            /** @description Change saved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateClub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookClubInput"];
+            };
+        };
+        responses: {
+            /** @description Change saved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelClub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Change saved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Malformed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Unavailable"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["TemporarilyUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    rsvpClub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space UUID. */
+                spaceId: components["parameters"]["SpaceId"];
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClubRSVP"];
+            };
+        };
+        responses: {
+            /** @description Change saved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: components["responses"]["Malformed"];
             401: components["responses"]["Unauthenticated"];

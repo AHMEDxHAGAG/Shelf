@@ -8,6 +8,7 @@ import { ReadingGoalsCard, type GoalsSummary } from "@/features/goals/ReadingGoa
 import { SpaceStudyLeaderboard } from "./SpaceStudyLeaderboard";
 import { formatClock, formatDurationSummary, type StudySession } from "./format";
 import type { StudyControlsProps } from "./StudyControls";
+import { GroupStudy } from "./GroupStudy";
 import { useStudy } from "./StudyScope";
 
 export function focusTotals(history: StudySession[], now = new Date()) {
@@ -200,14 +201,14 @@ export default function StudyPopover({
                 <p role="status">Target reached. Pause for a {targetMinutes >= 50 ? 10 : 5}-minute break.</p>
               )}
               <div className="flex justify-center gap-2">
-                <button
+                {!session.sprint_id && <button
                   className={button}
                   type="button"
                   disabled={busy || loading}
                   onClick={() => void (running ? timer.pause() : timer.resume())}
                 >
                   {running ? "Pause" : "Resume"}
-                </button>
+                </button>}
                 <button
                   className={button}
                   type="button"
@@ -283,6 +284,8 @@ export default function StudyPopover({
             </div>
           )}
         </div>
+
+        <GroupStudy key={spaceId} />
 
         <div className="flex gap-5 border-y border-line py-1">
           <button

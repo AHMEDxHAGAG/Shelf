@@ -1292,6 +1292,215 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/study-room:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [study]
+      summary: Read the room clock and upcoming book club sessions
+      operationId: getStudyRoom
+      x-shelf-permission: M
+      responses:
+        '200':
+          description: Only the caller's participation and aggregate RSVP counts are visible.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudyRoom'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        'default':
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/study-room/sprint:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    post:
+      tags: [study]
+      summary: Start a room sprint in minutes or join a running sprint by ID
+      operationId: joinRoomSprint
+      x-shelf-permission: M
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomSprintRequest'
+      responses:
+        '204':
+          description: Change saved.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        'default':
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/study-room/sessions:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    post:
+      tags: [study]
+      summary: Schedule a book club session
+      operationId: scheduleClub
+      x-shelf-permission: E | O
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookClubInput'
+      responses:
+        '204':
+          description: Change saved.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        'default':
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/study-room/sessions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      tags: [study]
+      summary: Update a book club session or recurring series
+      operationId: updateClub
+      x-shelf-permission: E | O
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookClubInput'
+      responses:
+        '204':
+          description: Change saved.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        'default':
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [study]
+      summary: Cancel a book club session or recurring series
+      operationId: cancelClub
+      x-shelf-permission: E | O
+      responses:
+        '204':
+          description: Change saved.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        'default':
+          $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/study-room/sessions/{id}/rsvp:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      tags: [study]
+      summary: Set your RSVP for a book club session or series
+      operationId: rsvpClub
+      x-shelf-permission: M
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClubRSVP'
+      responses:
+        '204':
+          description: Change saved.
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        'default':
+          $ref: '#/components/responses/Error'
   /spaces/{spaceId}/study-leaderboard:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
@@ -9792,6 +10001,65 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ImportRowResult'
+    RoomSprintRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        sprint_id: { type: string, format: uuid }
+        minutes: { type: integer, enum: [25, 50] }
+      oneOf:
+        - required: [sprint_id]
+        - required: [minutes]
+    ClubRSVP:
+      type: object
+      additionalProperties: false
+      required: [attending]
+      properties:
+        attending: { type: boolean }
+    BookClubInput:
+      type: object
+      additionalProperties: false
+      required: [book_id, chapter, starts_at, agenda, weekly]
+      properties:
+        book_id: { type: string, format: uuid }
+        chapter: { type: string, minLength: 1, maxLength: 120 }
+        starts_at: { type: string, format: date-time }
+        agenda: { type: string, maxLength: 500 }
+        weekly: { type: boolean }
+    ClubSession:
+      type: object
+      additionalProperties: false
+      required: [id, title, book_id, chapter, starts_at, agenda, weekly, attending, going]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        book_id: { type: string, format: uuid }
+        chapter: { type: string }
+        starts_at: { type: string, format: date-time }
+        agenda: { type: string }
+        weekly: { type: boolean }
+        attending: { type: boolean }
+        going: { type: integer, minimum: 0 }
+    StudyRoom:
+      type: object
+      additionalProperties: false
+      required: [server_time, can_schedule, sprint, sessions]
+      properties:
+        server_time: { type: string, format: date-time }
+        can_schedule: { type: boolean }
+        sprint:
+          type: [object, 'null']
+          additionalProperties: false
+          required: [id, focus_until, break_until, joined]
+          properties:
+            id: { type: string, format: uuid }
+            focus_until: { type: string, format: date-time }
+            break_until: { type: string, format: date-time }
+            joined: { type: boolean }
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ClubSession'
     StudySessionStatus:
       type: string
       enum: [running, paused, completed]
@@ -9811,6 +10079,8 @@ components:
         - created_at
         - updated_at
       properties:
+        sprint_id: { type: string, format: uuid }
+        sprint_ends_at: { type: string, format: date-time }
         id:
           type: string
           format: uuid

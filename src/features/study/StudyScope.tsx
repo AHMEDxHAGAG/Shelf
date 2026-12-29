@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 import { useToast } from "@/ui/Toast";
 import type { StudyBookOption } from "./StudyTimerPanel";
+import { useSprintChime, useStudyRoom } from "./useStudyRoom";
 import { useStudyTimer } from "./useStudyTimer";
 
 interface Workspace {
@@ -14,6 +15,8 @@ interface Workspace {
 const StudyContext = createContext<
   | (Workspace & {
       timer: ReturnType<typeof useStudyTimer>;
+      group: ReturnType<typeof useStudyRoom>;
+      chime: ReturnType<typeof useSprintChime>;
       targetMinutes: number;
       reached: boolean;
     })
@@ -32,6 +35,19 @@ export function focusMinutes(label: string) {
 // never the room, active book or PDF renderer.
 export function StudyScope({ children, ...workspace }: Workspace & { children: ReactNode }) {
   const timer = useStudyTimer({ spaceId: workspace.spaceId });
+  const group = useStudyRoom(workspace.spaceId);
+  const chime = useSprintChime(group);
+
+  // Reconcile an opt-in or early finish from another tab on the next room snapshot.
+  const synced = useRef<typeof group.room>(undefined);
+  useEffect(() => {
+    if (!group.room || timer.loading || timer.busy || synced.current === group.room) return;
+    synced.current = group.room;
+    const joined = group.clock?.phase === "Focus" && group.room.sprint?.joined;
+    const local = timer.session?.space_id === workspace.spaceId && timer.session?.sprint_id;
+    if ((joined ? group.room.sprint?.id : undefined) !== (local || undefined)) void timer.refresh();
+  }, [group.room, group.clock?.phase, timer.loading, timer.busy, timer.session, timer.refresh, workspace.spaceId]);
+
   const { showToast } = useToast();
   const targetMinutes = focusMinutes(timer.session?.label ?? "");
   const reached = targetMinutes > 0 && timer.elapsedSeconds >= targetMinutes * 60;
@@ -47,7 +63,7 @@ export function StudyScope({ children, ...workspace }: Workspace & { children: R
   }, [reached, id, targetMinutes, showToast]);
 
   return (
-    <StudyContext.Provider value={{ ...workspace, timer, targetMinutes, reached }}>
+    <StudyContext.Provider value={{ ...workspace, timer, group, chime, targetMinutes, reached }}>
       {children}
     </StudyContext.Provider>
   );

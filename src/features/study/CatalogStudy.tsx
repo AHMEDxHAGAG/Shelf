@@ -4,6 +4,8 @@ import { api } from "@/api/client";
 import { buildSpaceHref } from "@/router/useShelfRoute";
 import { Button } from "@/ui";
 import type { GoalsSummary } from "../goals/ReadingGoalsCard";
+import { MeetingBanner } from "./NextClubSession";
+import { useStudyRoom } from "./useStudyRoom";
 import { formatClock } from "./format";
 import { useStudyTimer } from "./useStudyTimer";
 
@@ -21,6 +23,7 @@ export function CatalogStudy({ spaces, recent }: Props) {
   const activeSpace = spaces.find(s => s.id === session?.space_id);
   const running = session?.status === "running";
   const destination = session ? activeSpace?.id : spaceId;
+  const next = useStudyRoom(destination, true).room?.sessions[0];
 
   useEffect(() => {
     const controller = new AbortController();
@@ -54,9 +57,9 @@ export function CatalogStudy({ spaces, recent }: Props) {
               className="inline-flex min-h-11 min-w-0 items-center underline underline-offset-4 [overflow-wrap:anywhere]">
               {session.book_id ? "Return to book" : activeSpace.name}
             </a>}
-            <Button variant="secondary" disabled={busy} onClick={() => void (running ? timer.pause() : timer.resume())}>
+            {!session.sprint_id && <Button variant="secondary" disabled={busy} onClick={() => void (running ? timer.pause() : timer.resume())}>
               {running ? "Pause" : "Resume"}
-            </Button>
+            </Button>}
             <Button variant="secondary" disabled={busy} onClick={() => void timer.finish()}>Finish</Button>
           </>
         ) : (
@@ -73,6 +76,11 @@ export function CatalogStudy({ spaces, recent }: Props) {
             className="inline-flex min-h-11 items-center px-2 underline underline-offset-4">Leaderboard</a>
         )}
       </div>
+      {destination && next && (
+        <a href={buildSpaceHref(destination, null, "study-timer")} className="w-full border-t border-line pt-3 text-accent">
+          <MeetingBanner meeting={next} />
+        </a>
+      )}
       {error && <p role="alert" className="w-full text-danger-text">{error} <Button variant="ghost" disabled={busy || loading} onClick={() => void timer.refresh()}>Refresh</Button></p>}
     </section>
   );

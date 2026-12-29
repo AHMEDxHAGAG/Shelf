@@ -1,3 +1,4 @@
+import { GroupStudy } from "./GroupStudy";
 import { useStudy } from "./StudyScope";
 import { useToast } from "@/ui/Toast";
 import { useState } from "react";
@@ -86,6 +87,7 @@ export function StudyPanel({
         })}
       </div>
 
+      {tab === "timer" && <GroupStudy key={spaceId} />}
       {tab === "timer" ? (
         <StudyTimerPanel
           session={session}
