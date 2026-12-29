@@ -1,3 +1,4 @@
+import {ShelfEdgeLabelRenderer} from "../publicLibrary/shelfLabels";
 import { radioModel } from "./radioModel";
 import { LibraryWhiteboard } from "./whiteboardModel";
 import type { ActionKey } from "./actionKey";
@@ -191,6 +192,7 @@ export class LibrarySceneController {
   private whiteboardSpaceId?: string;
   private readonly pickVolumesGroup = new THREE.Group();
   private readonly debugGroup = new THREE.Group();
+  private readonly plaques = new ShelfEdgeLabelRenderer();
   private readonly bookRenderer = new LibraryBookRenderer();
   private controls?: RoomControls;
   private readonly footsteps = createBookSounds();
@@ -372,7 +374,7 @@ export class LibrarySceneController {
     this.debugGroup.name = "LibraryDebugOverlay";
     this.debugGroup.visible = false;
 
-    this.scene.add(this.roomRoot, this.bookRenderer.group, this.pickVolumesGroup, this.debugGroup);
+    this.scene.add(this.roomRoot,this.plaques.group, this.bookRenderer.group, this.pickVolumesGroup, this.debugGroup);
     this.buildPickVolumes();
     this.buildDebugOverlay();
     if (manifest.bays[0]) this.focusBay(manifest.bays[0].id, undefined, true);
@@ -788,6 +790,7 @@ export class LibrarySceneController {
     this.catalog = layout;
     if (this.readerManager) this.readerManager.catalog = layout.byBookId;
     const placements = changed ? layout.getSectionPlacements(section) : this.lastBooks;
+    if(changed)this.plaques.setLabels(this.manifest,placements.filter(p=>p.faceOut).map(p=>({rowId:p.address.rowId,label:p.card.tags?.[0]??"Books",centerFrac:0.5})));
     this.bookRenderer.setPlacements(placements, matchingIds);
     if (this.lastBooks !== placements) this.renderer.shadowMap.needsUpdate = true;
     this.lastBooks = placements;
@@ -1867,6 +1870,7 @@ export class LibrarySceneController {
     if (radio instanceof THREE.Mesh) { radio.geometry.dispose(); radio.material.dispose(); }
     this.whiteboard.dispose();
     this.carriedBook.dispose();
+    this.plaques.dispose();
     this.bookRenderer.dispose();
     this.readerManager?.dispose();
 

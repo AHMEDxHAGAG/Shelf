@@ -1,4 +1,4 @@
-import { api, ApiError, isCurrentSubject } from "@/api/client";
+import { api, ApiError, isBoardReader } from "@/api/client";
 import type { components } from "@/api/generated/schema";
 
 export type Item = components["schemas"]["PrivateBoardElement"];
@@ -32,7 +32,7 @@ export function captureScene(previous: readonly Item[], scene: readonly Item[]) 
 }
 
 function path({ userId, spaceId, bookId }: Scope) {
-  if (!isCurrentSubject(userId)) throw new Error("Your account changed. Reopen this book.");
+  if (!isBoardReader(userId, spaceId)) throw new Error("Your account changed. Reopen this book.");
   return { spaceId, bookId };
 }
 

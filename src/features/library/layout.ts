@@ -37,6 +37,8 @@ export interface BookPlacement {
   depth: number;
   /** Yaw around +Y so local +Z points along frontNormal. */
   yaw: number;
+  /** When true, the volume stands face-out with its front cover (+X) facing the aisle. */
+  faceOut?: boolean;
   cloth: string;
   ink: string;
   foil: string;
@@ -91,6 +93,10 @@ function makeAddressKey(section: number, rowId: string, slotIndex: number): stri
   return `s${section}:${rowId}:${slotIndex}`;
 }
 
+export interface LibraryLayoutOptions {
+  subjects?: boolean;
+}
+
 /**
  * Deterministic, pure catalog-to-shelf layout engine.
  * - Accepts the full authorized catalog in canonical order (creation time + ID from snapshot).
@@ -102,6 +108,7 @@ export function buildLibraryCatalogLayout(
   books: readonly Card[],
   manifest: RoomManifest,
   layoutVersion = LIBRARY_LAYOUT_VERSION,
+  options?: LibraryLayoutOptions,
 ): LibraryCatalogLayout {
   const pitch = manifest.slot_summary?.nominal_pitch_m > 0
     ? manifest.slot_summary.nominal_pitch_m
@@ -194,6 +201,26 @@ export function buildLibraryCatalogLayout(
     if (cursor < start + slotsPerSection) reserve(card, cursor % slotsPerSection);
     overflowCursor.set(bay, cursor);
   }
+  // Reserve an entire row per subject and leave clearance for a face-out last book.
+  const displays=new Set<string>();
+  if(options?.subjects && templates.length){
+    const groups=new Map<string,Card[]>();
+    for(const card of books){
+      const subject=card.tags?.[0]??"Books";
+      if(!groups.has(subject))groups.set(subject,[]);
+      groups.get(subject)!.push(card);
+    }
+    let offset=0;
+    for(const group of groups.values()){
+      for(let i=0;i<group.length;){
+        const row=templates[offset%slotsPerSection]!;
+        const count=Math.min(group.length-i,Math.max(1,row.slotCountInRow-Math.ceil(0.30/pitch)),12);
+        for(let j=0;j<count;j++)reserve(group[i++]!,offset+j);
+        displays.add(group[i-1]!.id);
+        offset+=row.slotCountInRow;
+      }
+    }
+  }
   let free = 0;
   for (const card of books) {
     if (byBookId.has(card.id)) continue;
@@ -236,11 +263,23 @@ export function buildLibraryCatalogLayout(
       thickness = Math.min(t,maxThick);
     }
 
-    // Distance along row from row.start: slot center = (slotIndex + 0.5) * pitch.
-    const along = (slotIndex + 0.5) * pitch;
-    // Recess back slightly from spine plane along -frontNormal by depth / 2 + small natural setback (0..10mm)
+    const faceOut = displays.has(card.id);
+
+    // Distance along row from row.start:
+    // - Spine-out books sit at slot center = (slotIndex + 0.5) * pitch.
+    // - Face-out display volumes stand beside the spine-out books with their front cover
+    //   facing the aisle, clamped strictly inside the shelf bay width.
+    let along = (slotIndex + 0.5) * pitch;
     const setback = ((h3 % 100) / 100) * 0.010;
-    const inward = depth * 0.5 + setback;
+    let inward = depth * 0.5 + setback;
+    if (faceOut) {
+      const gap = slotIndex > 0 ? 0.022 : 0.014;
+      const desiredAlong = slotIndex * pitch + gap + depth * 0.5;
+      const minAlong = depth * 0.5 + 0.012;
+      const maxAlong = Math.max(minAlong, row.usable_width - depth * 0.5 - 0.012);
+      along = Math.max(minAlong, Math.min(maxAlong, desiredAlong));
+      inward = thickness * 0.5 + 0.052;
+    }
 
     const [sx, sy, sz] = row.start;
     const [rx, ry, rz] = row.run_dir;
@@ -261,8 +300,9 @@ export function buildLibraryCatalogLayout(
       baseCenter[2],
     ];
 
-    // Local +Z faces spine normal (nx, nz): atan2(nx, nz)
-    const yaw = Math.atan2(nx, nz);
+    // Spine-out: local +Z faces spine normal (nx, nz): atan2(nx, nz).
+    // Face-out: rotate -90 deg around Y so local +X (front cover) faces frontNormal.
+    const yaw = faceOut ? Math.atan2(nx, nz) - Math.PI / 2 : Math.atan2(nx, nz);
 
     const appearance = bookAppearance(card.id);
     const addressKey = makeAddressKey(section, row.id, slotIndex);
@@ -289,6 +329,7 @@ export function buildLibraryCatalogLayout(
       height,
       depth,
       yaw,
+      ...(faceOut ? { faceOut: true } : {}),
       cloth: appearance.cloth,
       ink: appearance.ink,
       foil: appearance.ink.toLowerCase().startsWith("#2") || appearance.ink.toLowerCase().startsWith("#3")
@@ -302,7 +343,7 @@ export function buildLibraryCatalogLayout(
   }
 
   placements.sort((a, b) => a.address.globalSlot - b.address.globalSlot);
-  const sectionsCount = Math.max(1, Math.ceil(placements.length / slotsPerSection));
+  const sectionsCount = Math.max(1, (placements.at(-1)?.address.section ?? 0) + 1);
   const firstOccupiedBayId = placements[0]?.address.bayId ?? orderedBays[0]?.id ?? null;
 
   return {
@@ -316,8 +357,8 @@ export function buildLibraryCatalogLayout(
     firstOccupiedBayId,
     sectionRange(section: number) {
       const clamped = Math.max(0, Math.min(sectionsCount - 1, section));
-      const startIndex = clamped * slotsPerSection;
-      const endIndex = Math.min(placements.length, startIndex + slotsPerSection);
+      const startIndex = options?.subjects ? placements.filter(p=>p.address.section<clamped).length : clamped * slotsPerSection;
+      const endIndex = options?.subjects ? startIndex+placements.filter(p=>p.address.section===clamped).length : Math.min(placements.length, startIndex + slotsPerSection);
       return {
         startIndex,
         endIndex,

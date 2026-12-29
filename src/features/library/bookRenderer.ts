@@ -698,6 +698,11 @@ export class LibraryBookRenderer {
     const swingFrac = THREE.MathUtils.smoothstep(clamped, 0.5, 1);
     const [cx, cy, cz] = p.center;
     const [nx, ny, nz] = p.frontNormal;
+    if (p.faceOut) {
+      this.tempEuler.set(0,p.yaw,0,"YXZ");
+      this.tempQuat.setFromEuler(this.tempEuler);
+      return {px:cx+nx*0.055*clamped,py:cy+0.012*clamped,pz:cz+nz*0.055*clamped,quat:this.tempQuat};
+    }
     const forward = (p.depth * 0.96 + 0.055) * pullFrac;
     const shift = (p.address.slotIndex === 0 ? 0.068 : p.address.slotIndex === 1 ? 0.036 : 0.018) * swingFrac;
     const yaw = SWING_YAW_RAD * swingFrac;
@@ -841,7 +846,7 @@ export class LibraryBookRenderer {
         entry = { key: this.artworkKey(p), mesh };
         this.rowCovers.set(id, entry);
         this.group.add(mesh);
-        this.paintCover(mesh, p, ROW_COVER_HEIGHT, () => this.rowCovers.get(id)?.mesh === mesh);
+        this.paintCover(mesh, p, p.faceOut ? 512 : ROW_COVER_HEIGHT, () => this.rowCovers.get(id)?.mesh === mesh);
       }
       entry.mesh.material.color.set(this.matchingIds && !this.matchingIds.has(id) ? 0x908478 : 0xffffff);
       entry.mesh.visible = this.activeRowCoverFloor === null || (p.center[1] > 2 ? "upper" : "lower") === this.activeRowCoverFloor;
@@ -971,7 +976,7 @@ export class LibraryBookRenderer {
       if (!id) continue;
       for (const p of this.placements) {
         if (desired.size >= cap) break;
-        if (p.address.bayId === id) desired.add(p.bookId);
+        if (!p.faceOut && p.address.bayId === id) desired.add(p.bookId);
       }
     }
     if (this.hoveredBookId && this.indexByBookId.has(this.hoveredBookId)) desired.add(this.hoveredBookId);

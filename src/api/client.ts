@@ -118,6 +118,10 @@ export function sessionSignal() {
   return session.controller.signal;
 }
 
+export function isBoardReader(subject: string, space: string) {
+  return isCurrentSubject(subject) || (space === "midnight-shelf" && subject === "library-guest" && !session.subject);
+}
+
 export function isCurrentSubject(subject: string) {
   return session.synchronized && session.subject === subject;
 }
@@ -254,10 +258,17 @@ function waitForToken(promise: Promise<AccessToken | null>, signal: AbortSignal)
   });
 }
 
-async function fetchShelf(request: Request): Promise<Response> {
+export async function fetchShelf(request: Request): Promise<Response> {
   const url = new URL(request.url);
   if (url.origin !== origin || !url.pathname.startsWith("/api/v1/")) {
     throw new Error("Shelf API requests must use the same-origin API");
+  }
+  if (url.pathname.startsWith("/api/v1/spaces/midnight-shelf/") || url.pathname.startsWith("/api/v1/library-study/")) {
+    const expected = session;
+    const { libraryRequest } = await import("@/features/publicLibrary/adapter");
+    expected.controller.signal.throwIfAborted();
+    if (expected.subject && !expected.synchronized) throw sessionChanged();
+    return checkedResponse(await libraryRequest(request, expected.subject, expected.controller.signal));
   }
   if (url.pathname === "/api/v1/health" || url.pathname === "/api/v1/invites/preview") {
     return checkedResponse(await fetch(request));
@@ -310,6 +321,9 @@ async function fetchShelf(request: Request): Promise<Response> {
   }
 }
 
+export const libraryStudyApi = createClient<ShelfPaths>({
+ baseUrl: origin+"/api/v1",fetch:request=>fetchShelf(new Request(request.url.replace("/api/v1/study/","/api/v1/library-study/"),request))
+});
 const shelfClient = createClient<ShelfPaths>({
   baseUrl: `${origin}/api/v1`,
   credentials: "same-origin",

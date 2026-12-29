@@ -609,7 +609,7 @@ export function SignInScreen({ callbackURL, className }: SignInScreenProps) {
               <span aria-live="polite">{isSigningIn ? "Redirecting to Google…" : isSigningOut ? "Signing out…" : "Enter with Google"}</span>
             </Button>
             <p id="login-google-hint" className="login-google-hint">
-              Free to join. No setup.
+              <a className="underline underline-offset-4" href="/spaces/midnight-shelf">Visit the public library as a guest</a>
             </p>
           </div>
         </main>

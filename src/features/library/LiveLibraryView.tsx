@@ -585,8 +585,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     if (!manifest) return null;
     const sized = (allBooks ?? []).map(book => !book.book_size && book.cover && wideCovers.has(book.cover.public_url)
       ? { ...book, book_size: "landscape" as const } : book);
-    return buildLibraryCatalogLayout(sized, manifest);
-  }, [allBooks, manifest, wideCovers]);
+    return buildLibraryCatalogLayout(sized, manifest, undefined, { subjects: space.id === "midnight-shelf" });
+  }, [allBooks, manifest, wideCovers,space.id]);
 
   // Clamp section if catalog shrank
   useEffect(() => {
@@ -1129,7 +1129,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
       </div>
 
       <div className="library-actions-cluster">
-        {/* Online presence & capacity counter */}
+        {space.id==="midnight-shelf"?<span className="library-plaque library-pill-btn" title="Curated by Mostafa Mahmoud and Ahmed Hagag">Public</span>:<>
         <button
           type="button"
           onClick={() => setActiveSheet((cur) => (cur === "people" ? null : "people"))}
@@ -1161,6 +1161,7 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
           showError={activeSheet !== "people"}
         />
 
+        </>}
         {!readingBookId && !props.voiceOnly && <StudyControls />}
 
         {/* Find a book */}

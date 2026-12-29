@@ -1,3 +1,4 @@
+import {CurateLibrary} from "../publicLibrary/CurateLibrary";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { SpaceCatalog, JoinLink } from "./SpaceCatalog";
 import { DriveSetup } from "./DriveSetup";
@@ -266,7 +267,7 @@ export function SpaceSwitcher({
                       })}
                     </ul>
 
-                    {!showWelcome ? (
+                    {!showWelcome && profile?.id !== "library-guest" ? (
                       <div className="border-t border-line/70 bg-canvas/50 p-1.5">
                         <button
                           ref={createOptionRef}
@@ -296,6 +297,7 @@ export function SpaceSwitcher({
 
           <div ref={toolbarRef} className="shelf-toolbar" />
           <div className="shelf-account">
+            {currentSpaceId==="midnight-shelf" && profile?.id !== "library-guest" && <CurateLibrary/>}
             {profile && (
               onOpenProfile ? (
                 <button type="button" className="shelf-profile" onClick={onOpenProfile}
@@ -309,7 +311,7 @@ export function SpaceSwitcher({
               )
             )}
             <button type="button" className="shelf-signout" title="Sign out"
-              aria-label={isSigningOut ? "Signing out…" : "Sign out"}
+              aria-label={profile?.id === "library-guest" ? "Leave public library" : isSigningOut ? "Signing out…" : "Sign out"}
               onClick={() => void onSignOut()} disabled={isSigningOut}>
               <LogOut size={16} aria-hidden="true" />
             </button>

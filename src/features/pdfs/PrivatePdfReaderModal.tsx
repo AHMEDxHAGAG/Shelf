@@ -651,6 +651,18 @@ export default function PrivatePdfReaderModal({
       setError(cause.message || "Your access to this private PDF ended or the stream was interrupted.");
     };
 
+    if(spaceId==="midnight-shelf"){
+      let close: (()=>void)|undefined;
+      void import("../publicLibrary/stream").then(m=>m.openPublicDocument(bookId,controller.signal)).then(({doc,destroy})=>{
+        if(!active){destroy();return}
+        close=destroy;
+        docRef.current=doc;
+        setNumPages(doc.numPages);
+        setLoading(false);
+      }).catch(error=>{if(active)handleFatalAccessFailure(error)});
+      return ()=>{active=false;controller.abort();close?.();docRef.current=null;purgeVisualResources()};
+    }
+
     const scheduler = createBoundedRangeScheduler({
       byteSize: pdf.byte_size,
       maxChunkBytes: pdf.max_chunk_bytes,

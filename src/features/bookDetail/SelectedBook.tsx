@@ -179,6 +179,18 @@ export function SelectedBook({
   const [writing, setWriting] = useState(false);
   const [editor, setEditor] = useState<"metadata" | "chapters">();
   const [olToc, setOlToc] = useState<OpenLibraryTocEntry[]>();
+  useEffect(()=>{
+    if(spaceId!=="midnight-shelf")return;
+    const update=(event:Event)=>{
+      if((event as CustomEvent).detail!==bookId)return;
+      void Promise.all([import("../publicLibrary/publicCatalog"),import("../publicLibrary/adapter")]).then(async ([library,adapter])=>{
+        const book=await library.edition(bookId);
+        setDetail(old=>old?.edition?.id===bookId?{...old,edition:{...old.edition,pages:book.pages??null,chapters:adapter.chapters(book)}}:old);
+      });
+    };
+    window.addEventListener("library-pagination",update);
+    return ()=>window.removeEventListener("library-pagination",update);
+  },[spaceId,bookId]);
   const [optimisticChecks, setOptimisticChecks] = useState<Record<string, boolean>>({});
   const [queuedChapterIds, setQueuedChapterIds] = useState<string[]>([]);
   const viewedEdition = useRef<string>(null);

@@ -348,7 +348,7 @@ func writeReadyStatus(w http.ResponseWriter, method string, code int, status str
 
 func serveAppRoute(w http.ResponseWriter, r *http.Request, isRead bool, database *db.DB, proxy *auth.Proxy, publicAPI, protected http.Handler) {
 	switch {
-	case isRead && (strings.HasPrefix(r.URL.Path, "/api/v1/portfolios/") || strings.HasPrefix(r.URL.Path, "/api/v1/avatars/")):
+	case isRead && (r.URL.Path == "/api/v1/library" || strings.HasPrefix(r.URL.Path, "/api/v1/portfolios/") || strings.HasPrefix(r.URL.Path, "/api/v1/avatars/")):
 		if database == nil {
 			httpx.WriteError(w, r, httpx.Temporary)
 			return
@@ -388,6 +388,7 @@ func serveAppRoute(w http.ResponseWriter, r *http.Request, isRead bool, database
 func publicRoutes(database *db.DB) *http.ServeMux {
 	api := http.NewServeMux()
 	if database != nil {
+		api.HandleFunc("GET /api/v1/library", libraryCatalog(database))
 		portfolio.RegisterPublic(api, database)
 		invites.RegisterPublic(api, database)
 	}
@@ -401,6 +402,10 @@ func protectedRoutes(database *db.DB, proxy *auth.Proxy, handlers Handlers) *htt
 	api := http.NewServeMux()
 	if database != nil {
 		router := policy.Router{Mux: api, DB: database, Subject: auth.Subject}
+		api.HandleFunc("GET /api/v1/library/manage", libraryCatalog(database))
+		api.HandleFunc("PUT /api/v1/library/manage", libraryCatalog(database))
+		api.HandleFunc("GET /api/v1/library/reading/{resource}", libraryReading(database))
+		api.HandleFunc("PUT /api/v1/library/reading/{resource}", libraryReading(database))
 		spaces.Register(router, database)
 		presence.Register(router, database)
 		whiteboard.Register(router, database)

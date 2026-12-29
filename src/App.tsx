@@ -1,3 +1,4 @@
+import { guest, publicSpace, PUBLIC_SPACE } from "@/features/publicLibrary/publicCatalog";
 import { Input } from "@/ui/Fields";
 import { StandaloneHeader } from "@/ui/StandaloneHeader";
 import {
@@ -318,7 +319,7 @@ export default function App() {
       </>
     );
   }
-  if (!profile || status !== "authenticated") {
+  if ((!profile || status !== "authenticated") && route.spaceId !== PUBLIC_SPACE) {
     return (
       <>
         <OfflineBanner />
@@ -332,7 +333,7 @@ export default function App() {
       {uploadTray}
       <AuthenticatedShelf
         key={sessionGeneration}
-        profile={profile}
+        profile={profile ?? guest}
         accountInfo={accountInfo}
         cache={cache}
         bookDetailCache={bookDetailCache}
@@ -343,7 +344,7 @@ export default function App() {
           cache.clear();
           bookDetailCache.clear();
           pdfUploadManager.abortAll();
-          void forgetReaderDrafts(profile.id);
+          void forgetReaderDrafts((profile ?? guest).id);
           setJoinedSpace(undefined);
           clearInviteToken();
           navigate(undefined, undefined, true);
@@ -353,7 +354,7 @@ export default function App() {
           cache.clear();
           bookDetailCache.clear();
           pdfUploadManager.abortAll();
-          void forgetReaderDrafts(profile.id);
+          void forgetReaderDrafts((profile ?? guest).id);
           setJoinedSpace(undefined);
           clearInviteToken();
           navigate(undefined, undefined, true);
@@ -434,6 +435,7 @@ function AuthenticatedShelf({
   }, [joinedSpace]);
 
   const refreshSpaces = useCallback(() => {
+    if (profile === guest) { setSpaces([publicSpace(guest)]); return; }
     spacesRequest.current?.abort();
     const controller = new AbortController();
     spacesRequest.current = controller;
@@ -458,14 +460,14 @@ function AuthenticatedShelf({
         }
       }
       for (const id of unavailableSpaces.current) merged.delete(id);
-      setSpaces([...merged.values()]);
+      setSpaces([...merged.values(), publicSpace(profile)]);
       setError(undefined);
     }).catch((cause: unknown) => {
       if (!controller.signal.aborted) {
         setError(cause instanceof ApiError ? cause.message : "Could not load your spaces.");
       }
     });
-  }, []);
+  }, [profile]);
 
   useEffect(() => {
     refreshSpaces();
@@ -591,9 +593,9 @@ function AuthenticatedShelf({
           navigate(created.id);
         }}
         profile={profile}
-        onOpenProfile={() => navigateToProfile()}
+        onOpenProfile={profile === guest ? undefined : () => navigateToProfile()}
         profileActive={route.profile}
-        onSignOut={onSignOut}
+        onSignOut={profile === guest ? async () => navigate(undefined) : onSignOut}
         isSigningOut={isSigningOut}
         catalog={inCatalog && !!spaces && !error}
         showWelcome={showWelcome}
@@ -777,7 +779,7 @@ function SpaceWorkspace({
   const presence = useRoomPresence({
     spaceId: space.id,
     userId: profile.id,
-    enabled: !lostAccess,
+    enabled: !lostAccess && space.id !== PUBLIC_SPACE,
     onUnauthorizedSpace: () => {
       invalidate();
       void directory.refresh();
