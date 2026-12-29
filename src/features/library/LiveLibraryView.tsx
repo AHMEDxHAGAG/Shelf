@@ -83,6 +83,13 @@ import {
 import type { BookLaunchOrigin } from "@/features/shelf/types";
 import { ContinueReadingCard } from "@/features/shelf/ContinueReadingCard";
 import { StudyControls, StudyMenuLabel } from "@/features/study/StudyControls";
+import {
+  BookDeleteMenu,
+  MoveBookToTrashDialog,
+  PurgeBookDialog,
+  type DeleteBookTarget,
+  type PurgeBookResult,
+} from "@/features/trash/BookDeleteDialogs";
 import { Avatar, BookCover, Button, SelectMenu, useToast } from "@/ui";
 import { MoveBookDialog } from "./MoveBookDialog";
 import { RoomJoystick } from "./RoomJoystick";
@@ -159,6 +166,8 @@ export interface LiveLibraryViewProps {
   canExportCatalog: boolean;
   canDeleteBooks: boolean;
   isOwner: boolean;
+  onBookTrashed?: (bookId: string) => void;
+  onBookPurged?: (result: PurgeBookResult, bookId: string) => void;
   trashCount: number;
   hasActivityUnread: boolean;
   sound: boolean;
@@ -250,6 +259,8 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
     canExportCatalog,
     canDeleteBooks,
     isOwner,
+    onBookTrashed,
+    onBookPurged,
     trashCount,
     hasActivityUnread,
     sound,
@@ -702,7 +713,37 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   ), [rows, activeBayEntry, layout, cardsById]);
   const visibleBooks = rowBooks[rowIndex] ?? [];
   const [movingId, setMovingId] = useState<string | null>(null);
+  const [trashTarget, setTrashTarget] = useState<DeleteBookTarget | null>(null);
+  const [purgeTarget, setPurgeTarget] = useState<DeleteBookTarget | null>(null);
   const movingBook = movingId ? layout?.byBookId.get(movingId) : undefined;
+
+  useEffect(() => {
+    setTrashTarget(null);
+    setPurgeTarget(null);
+  }, [space.id]);
+
+  // Clear stale carried/focused/hovered/moving references if a book is purged or trashed remotely.
+  useEffect(() => {
+    if (!allBooks) return;
+    if (heldBook && !cardsById.has(heldBook.id)) {
+      handoff.cancelIfHolding(heldBook.id);
+      setHeldBook(undefined);
+    }
+    if (focusedBookId && !cardsById.has(focusedBookId)) setFocusedBookId(null);
+    if (hoveredBookId && !cardsById.has(hoveredBookId)) setHoveredBookId(null);
+    if (movingId && !cardsById.has(movingId)) setMovingId(null);
+  }, [allBooks, cardsById, focusedBookId, handoff, heldBook, hoveredBookId, movingId]);
+
+  const clearLocalBookRefs = useCallback(
+    (bookId: string) => {
+      handoff.cancelIfHolding(bookId);
+      setHeldBook((cur) => (cur?.id === bookId ? undefined : cur));
+      setFocusedBookId((cur) => (cur === bookId ? null : cur));
+      setHoveredBookId((cur) => (cur === bookId ? null : cur));
+      setMovingId((cur) => (cur === bookId ? null : cur));
+    },
+    [handoff],
+  );
 
   const hoveredBook = hoveredBookId ? cardsById.get(hoveredBookId) ?? null : null;
 
@@ -1884,6 +1925,17 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                           {props.shelfEditor && <button type="button" aria-label={`Move ${book.title}`}
                             className="flex shrink-0 items-center gap-1 rounded-lg px-2 py-3 text-xs font-medium text-muted hover:bg-canvas hover:text-ink"
                             onClick={() => setMovingId(book.id)}><ArrowLeftRight size={14}/>Move</button>}
+                          {canDeleteBooks && (
+                            <BookDeleteMenu
+                              bookTitle={book.title}
+                              onMoveToTrash={() =>
+                                setTrashTarget({ id: book.id, title: book.title, author: book.author, version: book.version })
+                              }
+                              onDeletePermanently={() =>
+                                setPurgeTarget({ id: book.id, title: book.title, author: book.author, version: book.version })
+                              }
+                            />
+                          )}
                         </li>
                       );
                     })}
@@ -2095,6 +2147,17 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
                             >
                               Open
                             </Button>
+                            {canDeleteBooks && (
+                              <BookDeleteMenu
+                                bookTitle={book.title}
+                                onMoveToTrash={() =>
+                                  setTrashTarget({ id: book.id, title: book.title, author: book.author, version: book.version })
+                                }
+                                onDeletePermanently={() =>
+                                  setPurgeTarget({ id: book.id, title: book.title, author: book.author, version: book.version })
+                                }
+                              />
+                            )}
                           </div>
                         </li>
                       );
@@ -2623,6 +2686,34 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
         </nav>
       )}
       </div>
+      {canDeleteBooks && (
+        <>
+          <MoveBookToTrashDialog
+            open={Boolean(trashTarget)}
+            spaceId={space.id}
+            book={trashTarget}
+            onClose={() => setTrashTarget(null)}
+            onTrashed={(bookId) => {
+              setTrashTarget(null);
+              clearLocalBookRefs(bookId);
+              showToast("Moved book to trash");
+              onBookTrashed?.(bookId);
+            }}
+          />
+          <PurgeBookDialog
+            open={Boolean(purgeTarget)}
+            spaceId={space.id}
+            book={purgeTarget}
+            onClose={() => setPurgeTarget(null)}
+            onPurged={(result, bookId) => {
+              setPurgeTarget(null);
+              clearLocalBookRefs(bookId);
+              showToast(`Permanently deleted "${result.title}"`);
+              onBookPurged?.(result, bookId);
+            }}
+          />
+        </>
+      )}
       {movingBook && layout && manifest && props.shelfEditor && (
         <MoveBookDialog spaceId={space.id} layout={layout} manifest={manifest} book={movingBook}
           revision={props.shelfEditor.revision} refresh={props.shelfEditor.refresh}

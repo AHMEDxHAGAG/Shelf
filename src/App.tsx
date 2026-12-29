@@ -54,6 +54,7 @@ import {
   SpaceSwitcher,
 } from "@/features/spaces";
 import { StudyScope } from "@/features/study/StudyScope";
+import { canDeleteSpaceBooks } from "@/features/trash/permissions";
 import { useTrashCount } from "@/features/trash/useTrashCount";
 import { createBookSounds, prefersReducedMotion, type BookSounds } from "@/lib/audio";
 import { useShelfPolling, type ShelfCache } from "@/queries/useShelfPolling";
@@ -721,7 +722,7 @@ function SpaceWorkspace({
   onSpaceSaved, onRefreshSpaces, onMembershipChanged, onOpenPortfolio, onOpenSpaceSwitcher, onDeleted, onLeft, onUnavailable,
 }: SpaceWorkspaceProps) {
   const { showToast } = useToast();
-  const { snapshot, error, unavailable, invalidate } = useShelfPolling(space.id, cache);
+  const { snapshot, error, unavailable, invalidate, removeBook } = useShelfPolling(space.id, cache);
   const directory = useSpaceMembers(space.id, space.my_membership);
   const membersById = useMemo(() => Object.fromEntries(
     directory.members.map((member) => [
@@ -748,7 +749,8 @@ function SpaceWorkspace({
   const memberList = useMemo(() => Object.values(membersById), [membersById]);
   const membership = membersById[profile.id] ?? space.my_membership;
   const flags = membership.flags;
-  const trashCount = useTrashCount(space.id, flags.can_delete_books);
+  const canDeleteBooks = canDeleteSpaceBooks(membership);
+  const trashCount = useTrashCount(space.id, canDeleteBooks);
   const activityUnread = useActivityUnread(space.id, snapshot?.revision ?? space.revision);
   const { collections, setCollections } = useCollections(space.id, snapshot?.revision ?? space.revision);
   const [collectionFilter, setCollectionFilter] = useState("all");
@@ -816,7 +818,7 @@ function SpaceWorkspace({
     routePanel &&
     routePanel !== "add" &&
     (routePanel !== "invites" || canSeeInvites) &&
-    (routePanel !== "trash" || flags.can_delete_books)
+    (routePanel !== "trash" || canDeleteBooks)
       ? routePanel
       : undefined;
   const panel = urlPanel;
@@ -897,7 +899,7 @@ function SpaceWorkspace({
     if (
       ((routePanel === "add" || routePanel === "bulk-pdfs") && !flags.can_add_books) ||
       (routePanel === "invites" && !canSeeInvites) ||
-      (routePanel === "trash" && !flags.can_delete_books) ||
+      (routePanel === "trash" && !canDeleteBooks) ||
       (routePanel === "transfer" && !canTransferCatalog) ||
       ((routePanel === "rename" || routePanel === "delete-space") && !membership.is_owner)
     ) {
@@ -905,10 +907,10 @@ function SpaceWorkspace({
       onSelectPanel(null, false, true);
     }
   }, [
+    canDeleteBooks,
     canSeeInvites,
     canTransferCatalog,
     flags.can_add_books,
-    flags.can_delete_books,
     membership.is_owner,
     onSelectPanel,
     routePanel,
@@ -1003,6 +1005,16 @@ function SpaceWorkspace({
       onSelectPanel(null, false, true);
     }
   }
+
+  const handleBookRemoved = useCallback(
+    (bookId: string) => {
+      removeBook(bookId);
+      bookDetailCache.invalidateBook(space.id, bookId);
+      invalidate();
+      void trashCount.refresh();
+    },
+    [bookDetailCache, invalidate, removeBook, space.id, trashCount.refresh],
+  );
 
   useEffect(() => {
     if (readerFilter === "all" || readerFilter === "active") return;
@@ -1120,11 +1132,13 @@ function SpaceWorkspace({
           canTrackProgress={flags.can_track_progress}
           canAddBooks={flags.can_add_books}
           canEditBooks={flags.can_edit_books}
-          canDeleteBooks={flags.can_delete_books}
+          canDeleteBooks={canDeleteBooks}
           shelfRevision={snapshot?.revision}
           bookDetailCache={bookDetailCache}
           onBookTitleLoaded={(loadedId, title) => setLoadedBookTitle({ bookId: loadedId, title })}
           onClose={closeBook}
+          onTrashed={handleBookRemoved}
+          onPurged={(_result, purgedId) => handleBookRemoved(purgedId)}
           onOpenShelf={
             inLibraryDesk && selectedBookId
               ? () => {
@@ -1187,7 +1201,7 @@ function SpaceWorkspace({
               afterBookMutation(bookId);
             }}
             onTrackExisting={afterBookMutation}
-            onRestoreDeleted={flags.can_delete_books ? (_id, candidate) => {
+            onRestoreDeleted={canDeleteBooks ? (_id, candidate) => {
               setRestoreCandidate(candidate);
               openRoutePanel("trash", true);
             } : undefined}
@@ -1351,7 +1365,7 @@ function SpaceWorkspace({
             currentUserId={profile.id}
             canAddBooks={flags.can_add_books}
             canEditBooks={flags.can_edit_books}
-            canDeleteBooks={flags.can_delete_books}
+            canDeleteBooks={canDeleteBooks}
             canTrackProgress={flags.can_track_progress}
             returnFocusRef={heading}
             onClose={() => closePanel()}
@@ -1359,11 +1373,11 @@ function SpaceWorkspace({
               invalidate();
               void trashCount.refresh();
             }}
-            onOpenTrash={flags.can_delete_books ? () => openRoutePanel("trash", true) : undefined}
+            onOpenTrash={canDeleteBooks ? () => openRoutePanel("trash", true) : undefined}
           />
         </Suspense>
       )}
-      {!selectedBookId && panel === "trash" && flags.can_delete_books && (
+      {!selectedBookId && panel === "trash" && canDeleteBooks && (
         <Dialog open onClose={() => closePanel()} returnFocusRef={heading} title="Deleted books" size="lg">
           <Suspense fallback={<LoadingState compact label="Loading trash..." />}>
             <LazyTrashPanel spaceId={space.id} canDeleteBooks hideHeading candidate={restoreCandidate}
@@ -1427,8 +1441,10 @@ function SpaceWorkspace({
           canSeeInvites={canSeeInvites}
           canTransferCatalog={canTransferCatalog}
           canExportCatalog={canExportCatalog}
-          canDeleteBooks={flags.can_delete_books}
+          canDeleteBooks={canDeleteBooks}
           isOwner={membership.is_owner}
+          onBookTrashed={handleBookRemoved}
+          onBookPurged={(_result, purgedId) => handleBookRemoved(purgedId)}
           trashCount={trashCount.count ?? 0}
           hasActivityUnread={activityUnread.hasUnread}
           sound={sound}

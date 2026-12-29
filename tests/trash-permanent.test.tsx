@@ -589,7 +589,7 @@ describe("TrashPanel permanent deletion (#48)", () => {
     renderPanel({ canDeleteBooks: false });
 
     expect(
-      await screen.findByText(/only members with delete permission/i),
+      await screen.findByText(/only editors, owners, or members with delete permission/i),
     ).toBeInTheDocument();
     expect(fake.getTrashUrls).toHaveLength(0);
     expect(screen.queryByRole("button", { name: /empty trash/i })).toBeNull();

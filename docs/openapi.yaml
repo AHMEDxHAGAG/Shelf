@@ -943,7 +943,7 @@ paths:
       summary: List space activity events
       operationId: listActivity
       x-shelf-permission: M
-      description: Returns newest-first cursor-paginated activity events for active members, excluding events tied to soft-deleted books.
+      description: Returns newest-first cursor-paginated activity events for active members. Events tied to soft-deleted books are hidden except book_trashed (visible to editors, deleters, and owners), while durable book_purged events remain visible with book_id set to null.
       parameters:
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/Limit'
@@ -2263,8 +2263,8 @@ paths:
       tags: [trash]
       summary: Move a book to trash
       operationId: deleteBook
-      x-shelf-permission: D
-      description: If other readers have tracking history, use the aggregate confirmation and its digest.
+      x-shelf-permission: E | D | O
+      description: Allowed for editors, deleters, and space owners. Records a book_trashed activity event. If other readers have tracking history, use the aggregate confirmation and its digest.
       requestBody:
         required: true
         content:
@@ -2298,6 +2298,63 @@ paths:
           $ref: '#/components/responses/TemporarilyUnavailable'
         default:
           $ref: '#/components/responses/Error'
+  /spaces/{spaceId}/books/{bookId}/purge:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/BookId'
+    post:
+      tags: [trash]
+      summary: Permanently delete a book globally
+      operationId: purgeBook
+      x-shelf-permission: E | D | O
+      description: >-
+        Allowed for editors, deleters, and space owners. Permanently deletes an
+        active or trashed book across the entire space. Calling without a
+        matching confirm_digest returns 409 confirmation_required containing
+        affected_readers, editions_count, pdfs_count, and a deterministic
+        confirmation digest bound to the space, book, version, actor, and
+        impact counts. Calling with the matching confirm_digest purges the book
+        and dependent records atomically, queues PDF/Drive cleanup, retires
+        unreferenced covers, clears active presence references, preserves study
+        sessions with book_id set to null, and records a durable book_purged
+        activity event with book_id set to null.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PurgeBook'
+      responses:
+        '200':
+          description: The book was permanently deleted across the space.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurgeBookResult'
+        '400':
+          $ref: '#/components/responses/Malformed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/DeleteBookConflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
+        default:
+          $ref: '#/components/responses/Error'
   /spaces/{spaceId}/trash:
     parameters:
       - $ref: '#/components/parameters/SpaceId'
@@ -2305,7 +2362,7 @@ paths:
       tags: [trash]
       summary: List deleted books
       operationId: listTrash
-      x-shelf-permission: D
+      x-shelf-permission: E | D | O
       parameters:
         - $ref: '#/components/parameters/BookQuery'
         - $ref: '#/components/parameters/Cursor'
@@ -2339,7 +2396,7 @@ paths:
       tags: [trash]
       summary: Empty trash
       operationId: emptyTrash
-      x-shelf-permission: D
+      x-shelf-permission: E | D | O
       description: Permanently deletes all trashed books in the space regardless of any search filter, guarded by the reviewed space revision.
       parameters:
         - $ref: '#/components/parameters/SpaceRevision'
@@ -2374,7 +2431,7 @@ paths:
       tags: [trash]
       summary: Permanently delete a trashed book
       operationId: permanentlyDeleteBook
-      x-shelf-permission: D
+      x-shelf-permission: E | D | O
       description: Permanently deletes a single soft-deleted book, its editions, chapters, progress, and queued PDF attachments, and marks newly unreferenced covers for cleanup.
       parameters:
         - $ref: '#/components/parameters/BookVersion'
@@ -2409,7 +2466,7 @@ paths:
       tags: [trash]
       summary: Restore a deleted book
       operationId: restoreBook
-      x-shelf-permission: D
+      x-shelf-permission: E | D | O
       requestBody:
         required: true
         content:
@@ -7068,6 +7125,8 @@ components:
       enum:
         - book_added
         - book_restored
+        - book_trashed
+        - book_purged
         - member_joined
         - book_started
         - book_finished
@@ -7369,6 +7428,51 @@ components:
           type: string
           minLength: 1
           description: Opaque server-issued confirmation digest.
+    PurgeBook:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version:
+          $ref: '#/components/schemas/Version'
+        confirm_digest:
+          type: string
+          minLength: 1
+          description: Opaque server-issued confirmation digest returned by the unconfirmed 409 impact preview.
+    PurgeBookResult:
+      type: object
+      additionalProperties: false
+      required:
+        - deleted_book_id
+        - title
+        - author
+        - affected_readers
+        - editions_count
+        - pdfs_count
+        - was_trashed
+      properties:
+        deleted_book_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+        author:
+          type: string
+          minLength: 1
+          maxLength: 300
+        affected_readers:
+          type: integer
+          minimum: 0
+        editions_count:
+          type: integer
+          minimum: 0
+        pdfs_count:
+          type: integer
+          minimum: 0
+        was_trashed:
+          type: boolean
     RestoreBook:
       type: object
       additionalProperties: false
@@ -7876,7 +7980,16 @@ components:
           properties:
             affected_count:
               type: integer
-              minimum: 1
+              minimum: 0
+            affected_readers:
+              type: integer
+              minimum: 0
+            editions_count:
+              type: integer
+              minimum: 0
+            pdfs_count:
+              type: integer
+              minimum: 0
             digest:
               type: string
               minLength: 1
