@@ -275,6 +275,7 @@ func TestAdminStatsSpacesBooksStorageAndSettings(t *testing.T) {
 		h := sha256.Sum256([]byte(s))
 		return hex.EncodeToString(h[:])
 	}
+	attestedAt := time.Now().UTC().Truncate(time.Microsecond)
 	att1, att2, expAtt := uuid.New(), uuid.New(), uuid.New()
 	key1, key2, expKey := pdfs.ObjectKey(space.ID, att1), pdfs.ObjectKey(space.ID, att2), pdfs.ObjectKey(space.ID, expAtt)
 	for _, row := range []struct {
@@ -290,14 +291,14 @@ func TestAdminStatsSpacesBooksStorageAndSettings(t *testing.T) {
 	} {
 		if _, err := database.Exec(ctx, `INSERT INTO shelf.pdf_upload_attempts
 			(id,space_id,book_id,edition_id,uploaded_by,storage_key,sha256,byte_size,original_filename,legal_attested_at,created_at,expires_at,state,finished_at)
-			VALUES ($1,$2,$3,$4,'alice',$5,$6,$7,'f.pdf',now(),now(),now()+interval '1 hour','committed',now())`,
-			row.id, space.ID, row.bookID, row.edID, row.key, digest(row.key), row.bytes); err != nil {
+			VALUES ($1,$2,$3,$4,'alice',$5,$6,$7,'f.pdf',$8,$8,$9,'committed',$8)`,
+			row.id, space.ID, row.bookID, row.edID, row.key, digest(row.key), row.bytes, attestedAt, attestedAt.Add(time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := database.Exec(ctx, `INSERT INTO shelf.edition_pdfs
 			(space_id,book_id,edition_id,attempt_id,storage_key,storage_etag,sha256,byte_size,page_count,original_filename,uploaded_by,legal_attested_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,10,'f.pdf','alice',now())`,
-			space.ID, row.bookID, row.edID, row.id, row.key, row.etag, digest(row.key), row.bytes); err != nil {
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,10,'f.pdf','alice',$9)`,
+			space.ID, row.bookID, row.edID, row.id, row.key, row.etag, digest(row.key), row.bytes, attestedAt); err != nil {
 			t.Fatal(err)
 		}
 	}
