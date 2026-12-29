@@ -6956,6 +6956,7 @@ components:
       additionalProperties: false
       required: [mic, camera, chat, board, radio, emotes]
       properties:
+        voice_blocked: {type: boolean, readOnly: true}
         mic: {type: boolean}
         camera: {type: boolean}
         chat: {type: boolean}
@@ -6967,6 +6968,8 @@ components:
       additionalProperties: false
       required: [public, slug, description, language, category, defaults]
       properties:
+        curator: {type: string, maxLength: 60}
+        social_paused: {type: boolean}
         public: {type: boolean}
         slug: {type: string}
         description: {type: string}
@@ -7022,6 +7025,7 @@ components:
       additionalProperties: false
       required: [open_books]
       properties:
+        private_only: {type: boolean}
         open_books: {type: array, items: {type: string}, maxItems: 300}
     Space:
       type: object

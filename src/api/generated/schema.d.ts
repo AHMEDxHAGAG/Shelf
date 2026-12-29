@@ -2740,6 +2740,7 @@ export interface components {
             pinned_book_ids?: string[];
         };
         RoomPermissions: {
+            readonly voice_blocked?: boolean;
             mic: boolean;
             camera: boolean;
             chat: boolean;
@@ -2748,6 +2749,8 @@ export interface components {
             emotes: boolean;
         };
         Community: {
+            curator?: string;
+            social_paused?: boolean;
             public: boolean;
             slug: string;
             description: string;
@@ -2786,6 +2789,7 @@ export interface components {
             reason: string;
         };
         OpenSelection: {
+            private_only?: boolean;
             open_books: string[];
         };
         Space: {

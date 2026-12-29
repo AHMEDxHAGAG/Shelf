@@ -30,12 +30,13 @@ type Profile struct {
 }
 
 type Permissions struct {
-	Chat   bool `json:"chat"`
-	Emotes bool `json:"emotes"`
-	Mic    bool `json:"mic"`
-	Camera bool `json:"camera"`
-	Board  bool `json:"board"`
-	Radio  bool `json:"radio"`
+	VoiceBlocked bool `json:"voice_blocked,omitempty"`
+	Chat         bool `json:"chat"`
+	Emotes       bool `json:"emotes"`
+	Mic          bool `json:"mic"`
+	Camera       bool `json:"camera"`
+	Board        bool `json:"board"`
+	Radio        bool `json:"radio"`
 }
 type Member struct {
 	Permissions *Permissions `json:"permissions,omitempty"`
@@ -52,7 +53,18 @@ const MemberColumns = `p.id, p.display_name, p.avatar_url,
 	CASE WHEN p.portfolio_public THEN p.handle ELSE NULL END, p.portfolio_public,
 	m.is_owner, m.can_add_books, m.can_edit_books, m.can_delete_books,
 	m.can_invite, m.can_track_progress, m.version::text, m.joined_at, m.room_slot,
- CASE WHEN NOT m.is_owner THEN COALESCE(m.permissions, (SELECT sc.community->'defaults' FROM shelf.spaces sc WHERE sc.id=m.space_id)) END`
+ CASE WHEN NOT m.is_owner THEN (SELECT
+ CASE WHEN sc.community->>'public' IS DISTINCT FROM 'true' THEN COALESCE(m.permissions, sc.community->'defaults')
+ WHEN sc.community->>'social_paused'='true' THEN '{"voice_blocked":true}'::jsonb
+ WHEN m.permissions IS NOT NULL THEN m.permissions || jsonb_build_object('voice_blocked',
+   NOT (m.permissions @> '{"mic":true}' OR m.permissions @> '{"camera":true}'))
+ WHEN m.joined_at <= now()-interval '1 day' AND EXISTS (
+   SELECT FROM shelf.tracking t WHERE t.space_id=m.space_id AND t.user_id=m.user_id
+    AND t.updated_at>=m.joined_at AND (t.current_page>0 OR EXISTS (
+     SELECT FROM shelf.chapter_checks cc WHERE cc.space_id=t.space_id AND cc.user_id=t.user_id
+       AND cc.edition_id=t.edition_id)))
+ THEN jsonb_build_object('chat',sc.community->'defaults'->'chat','emotes',sc.community->'defaults'->'emotes','voice_blocked',true)
+ ELSE '{"voice_blocked":true}'::jsonb END FROM shelf.spaces sc WHERE sc.id=m.space_id) END`
 
 func (m *Member) ScanTargets() []any {
 	return []any{&m.Profile.ID, &m.Profile.DisplayName, &m.Profile.AvatarURL,

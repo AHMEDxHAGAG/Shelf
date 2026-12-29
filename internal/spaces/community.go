@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/AHMEDxHAGAG/Shelf/internal/activity"
 	"github.com/AHMEDxHAGAG/Shelf/internal/auth"
+	"github.com/AHMEDxHAGAG/Shelf/internal/books"
 	"github.com/AHMEDxHAGAG/Shelf/internal/db"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
 	"github.com/AHMEDxHAGAG/Shelf/internal/policy"
@@ -20,17 +22,23 @@ import (
 )
 
 type Community struct {
-	Public      bool               `json:"public"`
-	Slug        string             `json:"slug"`
-	Description string             `json:"description"`
-	Language    string             `json:"language"`
-	Category    string             `json:"category"`
-	Defaults    policy.Permissions `json:"defaults"`
+	Curator      string             `json:"curator,omitempty"`
+	SocialPaused bool               `json:"social_paused,omitempty"`
+	Public       bool               `json:"public"`
+	Slug         string             `json:"slug"`
+	Description  string             `json:"description"`
+	Language     string             `json:"language"`
+	Category     string             `json:"category"`
+	Defaults     policy.Permissions `json:"defaults"`
 }
 
 var nonSlug = regexp.MustCompile("[^a-z0-9]+")
 
 func (c *Community) prepare(name string, id uuid.UUID, slug string) bool {
+	c.Curator = strings.TrimSpace(c.Curator)
+	if c.Curator != "" && !httpx.ValidText(c.Curator, 60) {
+		return false
+	}
 	if slug == "" {
 		base := strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(name), "-"), "-")
 		if base == "" {
@@ -85,7 +93,8 @@ func (r routes) addOpen(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	var in struct {
-		Books []string `json:"open_books"`
+		Books       []string `json:"open_books"`
+		PrivateOnly bool     `json:"private_only"`
 	}
 	if err := httpx.DecodeJSON(w, req, &in); err != nil {
 		httpx.WriteError(w, req, err)
@@ -95,8 +104,35 @@ func (r routes) addOpen(w http.ResponseWriter, req *http.Request) {
 		if _, err := policy.RequireRoute(ctx, tx, id, auth.Subject(ctx), req); err != nil {
 			return err
 		}
-		if err := seed(ctx, tx, id, auth.Subject(ctx), in.Books); err != nil {
+		var err error
+		if in.PrivateOnly {
+			if len(in.Books) != 1 {
+				return httpx.Invalid("open_books")
+			}
+			var private bool
+			if err = tx.QueryRow(ctx, "SELECT community->>'public' IS DISTINCT FROM 'true' FROM shelf.spaces WHERE id=$1", id).Scan(&private); err != nil {
+				return err
+			}
+			if !private {
+				return httpx.Forbidden
+			}
+		}
+		if len(in.Books) == 1 && strings.HasPrefix(in.Books[0], "open-") {
+			err = books.ForkMidnight(ctx, tx, id, auth.Subject(ctx), in.Books[0])
+		} else {
+			err = seed(ctx, tx, id, auth.Subject(ctx), in.Books)
+		}
+		if err != nil {
 			return err
+		}
+		if in.PrivateOnly && !strings.HasPrefix(in.Books[0], "open-") {
+			var exists bool
+			if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM shelf.books WHERE space_id=$1 AND open_id=$2 AND active)", id, in.Books[0]).Scan(&exists); err != nil {
+				return err
+			}
+			if !exists {
+				return &httpx.Error{Status: 409, Code: "duplicate_book", Message: "A matching title already exists."}
+			}
 		}
 		return db.BumpRevision(ctx, tx, id)
 	})
@@ -259,6 +295,7 @@ func (r routes) configure(w http.ResponseWriter, req *http.Request) {
 		if s.Community != nil {
 			slug = s.Community.Slug
 		}
+		in.Community.Defaults.VoiceBlocked = false
 		if !in.Community.prepare(s.Name, id, slug) || (!in.Community.Public && s.Community == nil) {
 			return httpx.Invalid("community")
 		}
@@ -273,7 +310,7 @@ func (r routes) configure(w http.ResponseWriter, req *http.Request) {
 		if _, err = tx.Exec(ctx, "UPDATE shelf.spaces SET community=$2,revision=revision+1 WHERE id=$1", id, jsonParam(&in.Community)); err != nil {
 			return err
 		}
-		if s.Community == nil || s.Community.Defaults != in.Community.Defaults {
+		if s.Community == nil || *s.Community != in.Community {
 			if _, err = tx.Exec(ctx, "DELETE FROM shelf.presence_leases WHERE space_id=$1", id); err != nil {
 				return err
 			}
@@ -285,6 +322,7 @@ func (r routes) configure(w http.ResponseWriter, req *http.Request) {
 		httpx.WriteError(w, req, policy.Missing(err))
 		return
 	}
+	slog.InfoContext(req.Context(), "community policy saved", "space", id, "actor", auth.Subject(req.Context()), "public", in.Community.Public, "paused", in.Community.SocialPaused, "defaults", in.Community.Defaults)
 	httpx.JSON(w, 200, s)
 }
 
@@ -395,6 +433,9 @@ func (r routes) moderate(w http.ResponseWriter, req *http.Request) {
 		case "unban":
 			_, err = tx.Exec(ctx, "UPDATE shelf.members SET banned=false WHERE space_id=$1 AND user_id=$2", id, in.Target)
 		case "permissions":
+			if in.Permissions != nil {
+				in.Permissions.VoiceBlocked = false
+			}
 			_, err = tx.Exec(ctx, "UPDATE shelf.members SET permissions=$3,version=version+1 WHERE space_id=$1 AND user_id=$2 AND left_at IS NULL", id, in.Target, jsonParam(in.Permissions))
 		case "dismiss":
 			_, err = tx.Exec(ctx, "DELETE FROM shelf.community_reports WHERE space_id=$1 AND target=$2", id, in.Target)
@@ -414,6 +455,7 @@ func (r routes) moderate(w http.ResponseWriter, req *http.Request) {
 		httpx.WriteError(w, req, policy.Missing(err))
 		return
 	}
+	slog.InfoContext(req.Context(), "community decision", "space", id, "actor", auth.Subject(req.Context()), "target", in.Target, "action", in.Action, "permissions", in.Permissions)
 	w.WriteHeader(204)
 }
 

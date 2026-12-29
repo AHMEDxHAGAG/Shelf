@@ -154,7 +154,7 @@ function Mixer({ desk }: { desk: ReaderDesk }) {
           </button>
           <RoomCamera audio={audio} location="mixer" />
           <button type="button" onClick={audio.leave}>Leave voice</button>
-        </> : <button type="button" disabled={!canJoin} onClick={audio.join}>Join voice</button>}
+        </> : <button type="button" disabled={!canJoin || audio.rights?.voice_blocked} onClick={audio.join}>Join voice</button>}
       </div>
       {audio.loop && <button type="button" className="desk-stop" onClick={() => void audio.playLoop(null)}>
         {audio.loop instanceof File ? "Stop sharing audio" : "Stop personal audio"}

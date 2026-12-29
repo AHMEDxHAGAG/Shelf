@@ -47,6 +47,33 @@ func TestPublicRoomMembership(t *testing.T) {
 	p.expect("POST", path+"/join", "other", 200, "")
 	p.expect("POST", path+"/open-books", "other", 403, "{}")
 	p.expect("PUT", path+"/presence/active_user_0001", "other", 403, `{"state":"browsing","seq":1,"pose":{"x":3,"z":3,"yaw":1,"zone":"lounge","voice":"voice_other_0001","camera":true}}`)
+	stream := path + "/presence/active_user_0001"
+	const chat = `{"state":"browsing","seq":1,"message":"hello"}`
+	const voice = `{"state":"browsing","seq":2,"pose":{"x":3,"z":3,"yaw":1,"zone":"lounge","voice":"voice_other_0001"}}`
+	p.expect("PUT", stream, "other", 403, chat)
+	p.expect("PUT", stream, "other", 403, voice)
+	if _, err := p.database.Exec(t.Context(), `UPDATE shelf.members SET joined_at=now()-interval '25 hours' WHERE space_id=$1 AND user_id='other'`, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	p.expect("PUT", stream, "other", 403, chat)
+	if _, err := p.database.Exec(t.Context(), `INSERT INTO shelf.tracking(space_id,user_id,book_id,edition_id,current_page) SELECT space_id,'other',book_id,id,1 FROM shelf.editions WHERE space_id=$1`, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	p.expect("PUT", stream, "other", 200, chat)
+	p.expect("PUT", stream, "other", 403, voice)
+	p.expect("POST", path+"/moderate", "host", 204, `{"action":"permissions","target":"other","permissions":{"chat":true,"mic":true}}`)
+	p.expect("PUT", stream, "other", 200, chat)
+	p.expect("PUT", stream, "other", 200, voice)
+	setPause := func(paused bool) {
+		cur := readJSON[spaces.Space](t, p.expect("GET", path, "host", 200, ""))
+		p.expect("PATCH", path+"/community", "host", 200, fmt.Sprintf(`{"revision":"%s","community":{"public":true,"social_paused":%t,"language":"English","category":"General","defaults":{"chat":true}}}`, cur.Revision, paused))
+	}
+	setPause(true)
+	p.expect("PUT", stream, "other", 403, voice)
+	p.expect("PUT", stream, "other", 403, chat)
+	setPause(false)
+	p.expect("POST", path+"/moderate", "host", 204, `{"action":"permissions","target":"other","permissions":{}}`)
+	p.expect("PUT", stream, "other", 403, voice)
 	p.expect("POST", path+"/report", "other", 204, `{"reason":"test"}`)
 	p.expect("POST", path+"/moderate", "host", 204, `{"action":"ban","target":"other"}`)
 	p.expect("POST", path+"/join", "other", 403, "")

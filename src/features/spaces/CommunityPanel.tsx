@@ -118,6 +118,47 @@ export function CommunityPanel({
           </Button>
         </div>
       )}
+      {space.community?.public && (
+        <div className="grid gap-2">
+          <p className="text-xs text-muted">
+            {space.community.social_paused
+              ? "The owner has paused member communication."
+              : "You can enter and read immediately. After one day, save a page or check off a chapter to earn enabled chat and reactions. Voice and shared tools need individual approval."}
+          </p>
+          {owner && (
+            <Button
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  const community = space.community!;
+                  const { data } = await api.PATCH(
+                    "/spaces/{spaceId}/community",
+                    {
+                      params,
+                      body: {
+                        revision,
+                        confirm_public: false,
+                        community: {
+                          ...community,
+                          social_paused: !community.social_paused,
+                        },
+                      },
+                    },
+                  );
+                  if (data) {
+                    save(data);
+                    change(data.community ?? defaults);
+                  }
+                })
+              }
+            >
+              {space.community.social_paused
+                ? "Resume member communication"
+                : "Pause member communication"}
+            </Button>
+          )}
+        </div>
+      )}
       {owner && (
         <details>
           <summary className="cursor-pointer py-1 font-medium">
@@ -246,6 +287,25 @@ export function CommunityPanel({
                       >
                         Use defaults
                       </Button>
+                      {space.community.public && (
+                        <Button
+                          disabled={busy}
+                          onClick={() => {
+                            const none = {
+                              chat: false,
+                              emotes: false,
+                              board: false,
+                              radio: false,
+                              mic: false,
+                              camera: false,
+                            };
+                            grant(none);
+                            moderate("permissions", target, none);
+                          }}
+                        >
+                          Revoke social access
+                        </Button>
+                      )}
                       <Button disabled={busy} onClick={() => moderate("ban")}>
                         Ban member
                       </Button>
