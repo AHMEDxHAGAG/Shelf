@@ -117,3 +117,23 @@ func TestProcessCandidatesDryRunAndProgressProtection(t *testing.T) {
 		t.Fatalf("writeReport text failed: err=%v", err)
 	}
 }
+
+func TestReviewedEditsFailClosed(t *testing.T) {
+	candidate := editionCandidate{EditionID: uuid.New(), Title: "Example", EditionVersion: 3}
+	source := fakeSuggester{map[string]providers.ChapterSuggestion{"Example": {Chapters: []providers.Chapter{{Title: "Original"}}}}}
+	candidates := []editionCandidate{candidate, {EditionID: uuid.New(), Title: "Example"}}
+	preview, err := processCandidates(t.Context(), candidates, source, options{dryRun: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := options{reviewed: map[uuid.UUID]itemReport{candidate.EditionID: preview.Items[0]}}
+	writes := 0
+	write := func(context.Context, editionCandidate, []providers.Chapter) (bool, error) { writes++; return true, nil }
+	if _, err = processCandidates(t.Context(), candidates, source, opts, write); err != nil || writes != 1 {
+		t.Fatalf("selection: %v writes %d", err, writes)
+	}
+	source.results["Example"].Chapters[0].Title = "Changed"
+	if _, err = processCandidates(t.Context(), candidates, source, opts, write); err == nil || writes != 1 {
+		t.Fatal("applied changed content")
+	}
+}
