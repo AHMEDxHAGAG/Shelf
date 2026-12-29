@@ -60,3 +60,28 @@
 .space-spines[data-tone="3"] {
   filter: hue-rotate(168deg) saturate(0.6);
 }
+
+.space-empty {
+  display: grid;
+  justify-items: center;
+  background: var(--shelf-surface);
+  border: 1px dashed var(--shelf-line);
+  border-radius: 1rem;
+  text-align: center;
+  padding: clamp(1.5rem, 4vw, 4rem) 1rem;
+}
+.space-catalog [aria-label="Your study progress"] {
+  border-inline-start: .25rem solid var(--shelf-accent);
+  background: linear-gradient(115deg, color-mix(in srgb, var(--shelf-accent) 8%, var(--shelf-surface)), var(--shelf-surface));
+}
+.space-volume[data-recent="true"] {
+  border-color: var(--shelf-accent);
+}
+.space-volume[data-recent="true"] h2 {
+  color: var(--shelf-accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .space-volume { transition: box-shadow .18s, border-color .18s; }
+  .space-volume .space-spines i:nth-child(4n + 3) { transition: transform .22s ease-out; }
+  .space-volume:is(:hover,:focus-visible) .space-spines i:nth-child(4n + 3) { transform: translateY(-4px); }
+}

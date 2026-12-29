@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1460" height="900" viewBox="0 0 1460 900">
+<title>Shelf · Reading spaces · 0.20 design study</title>
+<rect width="1460" height="900" fill="#121210"/>
+<g font-family="Inter, sans-serif" fill="#f1ece2">
+<text x="52" y="62" font-family="Georgia, serif" font-size="36">Shelf   /   Reading spaces</text>
+<text x="1408" y="59" text-anchor="end" fill="#82c4a0" font-size="15">0.20   ·   DESIGN STUDY</text>
+<g transform="translate(52 105)">
+<rect width="860" height="374" rx="20" fill="#211e1a"/>
+<text x="34" y="61" font-family="Georgia, serif" font-size="38">Your spaces</text>
+<text x="34" y="95" fill="#b5ae9f">Only invited readers can enter your private spaces.</text>
+<rect x="680" y="32" width="148" height="46" rx="10" fill="#82c4a0"/>
+<text x="696" y="61" fill="#211e1a">＋ New space</text>
+<rect x="34" y="124" width="96" height="44" rx="9" fill="#30372e"/>
+<text x="54" y="152" fill="#82c4a0">Private</text><text x="154" y="152">Public</text>
+<rect x="34" y="193" width="792" height="66" rx="10" fill="#30372e"/>
+<path d="M36 203v46" stroke="#82c4a0" stroke-width="4"/>
+<text x="61" y="233">4-day streak    ·    3 of 8 books</text><text x="679" y="233" fill="#82c4a0">Start studying</text>
+<path d="M34 296H826" stroke="#645b50"/>
+<text x="34" y="340" font-family="Georgia, serif" font-size="27">Reading room</text><text x="230" y="339" fill="#82c4a0">Last visited</text><text x="719" y="339">24 books   ↗</text>
+</g>
+<g transform="translate(52 508)">
+<rect width="860" height="337" rx="20" fill="#4c3426"/>
+<path d="M0 124H860M0 253H860" stroke="#876a4e" stroke-width="8"/>
+<rect x="27" y="24" width="380" height="52" rx="16" fill="#211e1a"/>
+<text x="50" y="56">Reading room      /      Find a book       ⋯</text>
+<rect x="237" y="96" width="390" height="214" rx="14" fill="#211e1a"/>
+<text x="264" y="143" font-size="26" font-family="Georgia, serif">The Odyssey</text>
+<text x="264" y="176" fill="#b5ae9f">Homer     ·     Book IV</text>
+<rect x="264" y="204" width="330" height="46" rx="8" fill="#82c4a0"/>
+<text x="367" y="233" fill="#211e1a">Resume reading</text>
+<text x="264" y="283">Notes       ·       Export Markdown</text>
+<rect x="671" y="24" width="160" height="51" rx="12" fill="#211e1a"/><text x="713" y="56">Chat     →</text>
+</g>
+<g transform="translate(958 105)">
+<rect width="450" height="740" rx="32" fill="#211e1a"/>
+<text x="30" y="54">←  Library</text><text x="291" y="54">Search     ···     ×</text>
+<rect x="28" y="91" width="394" height="490" rx="6" fill="#f1ece2"/>
+<g fill="#211e1a" font-family="Georgia, serif">
+<text x="226" y="169" text-anchor="middle" font-size="16">IV</text>
+<text x="226" y="219" text-anchor="middle" font-size="31">The Odyssey</text>
+<text x="226" y="539" text-anchor="middle" font-size="14">57</text>
+</g>
+<path d="M75 275h298M75 303h298M75 331h279M75 359h298M75 387h298M75 415h197" stroke="#a09582" stroke-width="6"/>
+<text x="31" y="640" fill="#b5ae9f">57 / 240</text><text x="312" y="640" fill="#82c4a0">Bookmark</text>
+<path d="M31 680H418" stroke="#645b50" stroke-width="5"/><path d="M31 680H123" stroke="#82c4a0" stroke-width="5"/>
+</g></g></svg>

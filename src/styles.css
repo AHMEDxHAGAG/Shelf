@@ -917,3 +917,16 @@ button:not(:disabled) {
   src: url("../node_modules/@excalidraw/excalidraw/dist/prod/fonts/Virgil/Virgil-Regular.woff2") format("woff2");
   font-display: swap;
 }
+
+/* Keep keyboard location visible over moving, bright or dark room scenery. */
+:is(.library-plaque, .reading-page, .reader-actions) :is(button, a, input, select):focus-visible {
+  outline: 2px solid white;
+  outline-offset: 1px;
+  box-shadow: 0 0 0 5px #211e1a;
+}
+:is(.reading-page, .library-sheet-body, #reader-more-controls) {
+  scroll-padding-block: 1rem;
+}
+@media (pointer: coarse) {
+  :is(.library-glass-bar, #reader-more-controls) button { min-height: 44px; }
+}
