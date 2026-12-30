@@ -17,6 +17,20 @@ import {
   renderStrokesOnCanvas,
   type AnnotationTool,
 } from "./annotations";
+import {
+  clampMoveDelta,
+  drawSelectionBox,
+  expandHighlightGroup,
+  hitTestBox,
+  moveStroke,
+  moveStrokesInPages,
+  normalizeRect,
+  pointInRect,
+  sameSelection,
+  selectionVisualBounds,
+  type MarqueeBox,
+  type MarkSelection,
+} from "./markSelection";
 import type { PDFAnnotationStroke } from "./api";
 import { pageUvToDocument, readingSign, type ReadingDirection } from "./readingDirection";
 import {
@@ -105,6 +119,8 @@ export interface FolioBookOptions extends MarkHandlers {
   onTiltChange?: (tiltDeg: number) => void;
   onCommitStroke?: (page: number, stroke: PDFAnnotationStroke) => void;
   onEraseStrokes?: (erased: ReadonlyMap<number, ReadonlySet<string>>) => void;
+  onMoveStrokes?: (page: number, ids: ReadonlySet<string>, du: number, dv: number, aspect: number) => void;
+  onSelectionChange?: (selection: MarkSelection | null) => void;
   onRenderError?: (message: string | null) => void;
   onWebGLUnavailable?: () => void;
 }
@@ -374,6 +390,19 @@ export class FolioBookView {
   private highlightPreview?: Record<string, PDFAnnotationStroke[]>;
   private onCommitStroke?: (page: number, stroke: PDFAnnotationStroke) => void;
   private onEraseStrokes?: FolioBookOptions["onEraseStrokes"];
+  private onMoveStrokes?: FolioBookOptions["onMoveStrokes"];
+  private onSelectionChange?: FolioBookOptions["onSelectionChange"];
+  private selection: MarkSelection | null = null;
+  private selectBox: MarqueeBox | null = null;
+  private selectDrag: {
+    page: number;
+    ids: ReadonlySet<string>;
+    startU: number;
+    startV: number;
+    du: number;
+    dv: number;
+    moved: boolean;
+  } | null = null;
   private erasedStrokes = new Map<number, Set<string>>();
   private onRenderError?: (message: string | null) => void;
   private rafId = 0;
@@ -392,8 +421,9 @@ export class FolioBookView {
 
   private pointerState: {
     pointerId: number;
-    mode: "turn-pending" | "turn-drag" | "pan" | "tilt" | "ink" | "erase" | "text";
+    mode: "turn-pending" | "turn-drag" | "pan" | "tilt" | "ink" | "erase" | "text" | "select-box" | "select-drag";
     labelStart?: PagePoint;
+    shiftKey?: boolean;
     startX: number;
     startY: number;
     lastX: number;
@@ -456,6 +486,8 @@ export class FolioBookView {
     this.marks = { onInkTap: opts.onInkTap, onMoveLabel: opts.onMoveLabel, onHighlight: opts.onHighlight };
     this.onCommitStroke = opts.onCommitStroke;
     this.onEraseStrokes = opts.onEraseStrokes;
+    this.onMoveStrokes = opts.onMoveStrokes;
+    this.onSelectionChange = opts.onSelectionChange;
     this.onRenderError = opts.onRenderError;
 
     this.look = {
@@ -730,16 +762,24 @@ export class FolioBookView {
       if (!layer.dirty) continue;
       const { ctx, canvas } = layer;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const drag = this.selectDrag?.page === page ? this.selectDrag : null;
+      const box = this.selectBox?.page === page ? this.selectBox : null;
+      const activeSel = this.tool === "select" && this.selection?.page === page && this.selection.ids.size > 0
+        ? this.selection
+        : null;
       const live = this.highlightPreview?.[page] ??
         (this.liveStroke?.page === page ? [this.liveStroke.stroke] : null);
-      if (live && this.inkBase?.page === page) {
+      if (live && !drag && !box && !activeSel && this.inkBase?.page === page) {
         ctx.drawImage(this.inkBase.canvas, 0, 0);
       } else {
         const erased = this.erasedStrokes.get(page);
         const strokes = this.annotations[String(page)];
-        renderStrokesOnCanvas(ctx, canvas.width, canvas.height,
-          erased ? strokes?.filter(stroke => !erased.has(stroke.id)) : strokes);
-        if (live && strokes?.length) {
+        const hidden = drag?.ids;
+        const visible = erased || hidden
+          ? strokes?.filter(stroke => !erased?.has(stroke.id) && !hidden?.has(stroke.id))
+          : strokes;
+        renderStrokesOnCanvas(ctx, canvas.width, canvas.height, visible);
+        if (live && !drag && !box && !activeSel && strokes?.length) {
           // Keep only one temporary snapshot, even on heavily annotated books.
           const base = document.createElement("canvas");
           base.width = canvas.width;
@@ -752,9 +792,28 @@ export class FolioBookView {
         }
       }
       if (live) renderStrokesOnCanvas(ctx, canvas.width, canvas.height, live);
+      const aspect = canvas.width / Math.max(1, canvas.height);
+      if (drag) {
+        const moved = (this.annotations[String(page)] ?? [])
+          .filter(s => drag.ids.has(s.id))
+          .map(s => moveStroke(s, drag.du, drag.dv, aspect));
+        if (moved.length) {
+          renderStrokesOnCanvas(ctx, canvas.width, canvas.height, moved);
+          const bounds = selectionVisualBounds(moved, aspect);
+          if (bounds) drawSelectionBox(ctx, canvas.width, canvas.height, bounds, "selection");
+        }
+      } else if (activeSel) {
+        const selected = (this.annotations[String(page)] ?? []).filter(s => activeSel.ids.has(s.id));
+        const bounds = selectionVisualBounds(selected, aspect);
+        if (bounds) drawSelectionBox(ctx, canvas.width, canvas.height, bounds, "selection");
+      }
+      if (box) {
+        drawSelectionBox(ctx, canvas.width, canvas.height,
+          normalizeRect(box.startU, box.startV, box.curU, box.curV), "marquee");
+      }
       // A live overlay is uploaded every frame. Rebuild its mip chain once
       // when the gesture ends, including cancellation and the last erase.
-      const editing = !!live || !!this.erasedStrokes.get(page)?.size;
+      const editing = !!live || !!this.erasedStrokes.get(page)?.size || !!drag || !!box;
       layer.tex.generateMipmaps = !editing;
       layer.tex.minFilter = editing ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter;
       layer.tex.needsUpdate = true;
@@ -788,6 +847,21 @@ export class FolioBookView {
     if (this.disposed) return;
     const settling = this.hover.target || this.hoveredFlagKey || this.pointerState;
     if (tool !== "text" && this.pointerState?.mode === "text") this.pointerState = null;
+    if (tool !== "select") {
+      if (this.pointerState?.mode === "select-box" || this.pointerState?.mode === "select-drag") {
+        this.pointerState = null;
+      }
+      const prevDragPage = this.selectDrag?.page;
+      const prevBoxPage = this.selectBox?.page;
+      const prevSelPage = this.selection?.page;
+      this.selectDrag = null;
+      this.selectBox = null;
+      if (prevDragPage != null) this.markInkDirty(prevDragPage);
+      if (prevBoxPage != null && prevBoxPage !== prevDragPage) this.markInkDirty(prevBoxPage);
+      if (prevSelPage != null && prevSelPage !== prevDragPage && prevSelPage !== prevBoxPage) {
+        this.markInkDirty(prevSelPage);
+      }
+    }
     this.tool = tool;
     if (tool !== "read") {
       this.hover.target = 0;
@@ -798,8 +872,22 @@ export class FolioBookView {
     this.toolWidth = width;
     this.inkColor = color;
     this.renderer.domElement.style.cursor =
-      tool === "text" ? "text" : tool !== "read" ? "crosshair" : this.zoomed ? "grab" : "default";
+      tool === "select" ? "default" : tool === "text" ? "text" : tool !== "read" ? "crosshair" : this.zoomed ? "grab" : "default";
     if (settling) this.invalidate(2);
+  }
+
+  setSelection(selection: MarkSelection | null) {
+    if (this.disposed || sameSelection(this.selection, selection)) return;
+    const prevPage = this.selection?.page;
+    this.selection = selection;
+    if (prevPage != null) this.markInkDirty(prevPage);
+    if (selection && selection.page !== prevPage) this.markInkDirty(selection.page);
+  }
+
+  private emitSelection(selection: MarkSelection | null) {
+    if (sameSelection(this.selection, selection)) return;
+    this.setSelection(selection);
+    this.onSelectionChange?.(selection);
   }
 
   ageLeaf(leaf: Leaf, k: number | null = leaf.k) {
@@ -1892,6 +1980,32 @@ export class FolioBookView {
         return;
       }
 
+      if (st.mode === "select-drag" && this.selectDrag && st.inkLeaf) {
+        const hit = this.hitPage(e.clientX, e.clientY, st.inkLeaf);
+        if (hit && hit.leaf === st.inkLeaf && hit.front === st.inkFront && hit.page === this.selectDrag.page) {
+          const aspect = this.d.Wp / this.d.Hp;
+          const selected = (this.annotations[String(this.selectDrag.page)] ?? []).filter(s => this.selectDrag!.ids.has(s.id));
+          const delta = clampMoveDelta(selected, hit.u - this.selectDrag.startU, hit.v - this.selectDrag.startV, aspect);
+          this.selectDrag.du = delta.du;
+          this.selectDrag.dv = delta.dv;
+          if (Math.hypot(e.clientX - st.startX, e.clientY - st.startY) > 3) {
+            this.selectDrag.moved = true;
+          }
+          this.markInkDirty(this.selectDrag.page);
+        }
+        return;
+      }
+
+      if (st.mode === "select-box" && this.selectBox && st.inkLeaf) {
+        const hit = this.hitPage(e.clientX, e.clientY, st.inkLeaf);
+        if (hit && hit.leaf === st.inkLeaf && hit.front === st.inkFront && hit.page === this.selectBox.page) {
+          this.selectBox.curU = hit.u;
+          this.selectBox.curV = hit.v;
+          this.markInkDirty(this.selectBox.page);
+        }
+        return;
+      }
+
       if (st.mode === "erase" && st.inkLeaf) {
         const hit = this.hitPage(e.clientX, e.clientY, st.inkLeaf);
         if (hit && hit.leaf === st.inkLeaf && hit.front === st.inkFront) {
@@ -1927,6 +2041,29 @@ export class FolioBookView {
       if (st.mode === "turn-drag") {
         this.updateDrag(e.clientX, e.clientY);
       }
+      return;
+    }
+
+    if (this.tool === "select") {
+      const hit = this.hitPage(e.clientX, e.clientY);
+      if (hit) {
+        const list = this.annotations[String(hit.page)] ?? [];
+        const aspect = this.d.Wp / this.d.Hp;
+        const pagePxH = this.d.Hp / Math.max(0.0001, this.worldPerPx());
+        const pagePxW = pagePxH * aspect;
+        if (this.selection?.page === hit.page && this.selection.ids.size > 0) {
+          const box = selectionVisualBounds(list.filter(s => this.selection!.ids.has(s.id)), aspect);
+          if (box && pointInRect(hit.u, hit.v, box, 8 / pagePxW, 8 / pagePxH)) {
+            this.renderer.domElement.style.cursor = "move";
+            return;
+          }
+        }
+        if (hitTestStroke(list, hit.u, hit.v, 0.012, undefined, aspect)) {
+          this.renderer.domElement.style.cursor = "move";
+          return;
+        }
+      }
+      this.renderer.domElement.style.cursor = "default";
       return;
     }
 
@@ -1991,6 +2128,16 @@ export class FolioBookView {
       if (this.pointers.size > 1) {
         if (this.pointerState?.mode === "turn-drag") this.releaseDrag(true);
         if (this.pointerState?.mode === "erase") this.finishEraseGesture(true);
+        if (this.selectDrag) {
+          const page = this.selectDrag.page;
+          this.selectDrag = null;
+          this.markInkDirty(page);
+        }
+        if (this.selectBox) {
+          const page = this.selectBox.page;
+          this.selectBox = null;
+          this.markInkDirty(page);
+        }
         const live = this.liveStroke;
         live?.contact.stop();
         this.liveStroke = null;
@@ -2036,7 +2183,76 @@ export class FolioBookView {
       return;
     }
 
-    // Active 3D drawing or erasing tool: raycast straight onto the curved 3D page mesh.
+    // Active 3D drawing, selection, or erasing tool: raycast straight onto the curved 3D page mesh.
+    if (this.tool === "select") {
+      const hit = this.hitPage(e.clientX, e.clientY);
+      if (!hit) {
+        if (!e.shiftKey) this.emitSelection(null);
+        return;
+      }
+      e.preventDefault();
+      const list = this.annotations[String(hit.page)] ?? [];
+      const aspect = this.d.Wp / this.d.Hp;
+      const pagePxH = this.d.Hp / Math.max(0.0001, this.worldPerPx());
+      const pagePxW = pagePxH * aspect;
+      const baseState = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        lastT: performance.now(),
+        vx: 0,
+        dir: 1 as const,
+        panStart: this.panTarget.clone(),
+        tiltStartDeg: this.look.tiltDeg,
+        inkLeaf: hit.leaf,
+        inkFront: hit.front,
+        inkPage: hit.page,
+        shiftKey: e.shiftKey,
+      };
+      if (!e.shiftKey && this.selection?.page === hit.page && this.selection.ids.size > 0) {
+        const box = selectionVisualBounds(list.filter(s => this.selection!.ids.has(s.id)), aspect);
+        if (box && pointInRect(hit.u, hit.v, box, 8 / pagePxW, 8 / pagePxH)) {
+          this.selectDrag = {
+            page: hit.page, ids: this.selection.ids, startU: hit.u, startV: hit.v, du: 0, dv: 0, moved: false,
+          };
+          this.pointerState = { ...baseState, mode: "select-drag" };
+          this.renderer.domElement.style.cursor = "grabbing";
+          this.markInkDirty(hit.page);
+          try { this.renderer.domElement.setPointerCapture(e.pointerId); } catch { /* Ignore */ }
+          return;
+        }
+      }
+      const hitId = hitTestStroke(list, hit.u, hit.v, 0.012, undefined, aspect);
+      if (hitId) {
+        const groupIds = expandHighlightGroup(list, hitId);
+        if (e.shiftKey) {
+          const next = new Set(this.selection?.page === hit.page ? this.selection.ids : []);
+          const allSelected = [...groupIds].every(id => next.has(id));
+          for (const id of groupIds) {
+            if (allSelected) next.delete(id);
+            else next.add(id);
+          }
+          this.emitSelection(next.size ? { page: hit.page, ids: next } : null);
+          return;
+        }
+        this.emitSelection({ page: hit.page, ids: groupIds });
+        this.selectDrag = {
+          page: hit.page, ids: groupIds, startU: hit.u, startV: hit.v, du: 0, dv: 0, moved: false,
+        };
+        this.pointerState = { ...baseState, mode: "select-drag" };
+        this.renderer.domElement.style.cursor = "grabbing";
+        this.markInkDirty(hit.page);
+        try { this.renderer.domElement.setPointerCapture(e.pointerId); } catch { /* Ignore */ }
+        return;
+      }
+      this.selectBox = { page: hit.page, startU: hit.u, startV: hit.v, curU: hit.u, curV: hit.v };
+      this.pointerState = { ...baseState, mode: "select-box" };
+      try { this.renderer.domElement.setPointerCapture(e.pointerId); } catch { /* Ignore */ }
+      return;
+    }
+
     if (this.tool !== "read") {
       const hit = this.hitPage(e.clientX, e.clientY);
       if (hit) {
@@ -2179,6 +2395,42 @@ export class FolioBookView {
       this.renderer.domElement.releasePointerCapture(e.pointerId);
     } catch {
       // Ignore synthetic release failures.
+    }
+    if (st.mode === "select-drag") {
+      const drag = this.selectDrag;
+      this.selectDrag = null;
+      if (drag) {
+        if (e.type === "pointerup" && drag.moved && (drag.du !== 0 || drag.dv !== 0)) {
+          const aspect = this.d.Wp / this.d.Hp;
+          this.annotations = moveStrokesInPages(this.annotations, drag.page, drag.ids, drag.du, drag.dv, aspect);
+          this.onMoveStrokes?.(drag.page, drag.ids, drag.du, drag.dv, aspect);
+        }
+        this.markInkDirty(drag.page);
+      }
+      this.renderer.domElement.style.cursor = "move";
+      this.invalidate(4);
+      return;
+    }
+    if (st.mode === "select-box") {
+      const box = this.selectBox;
+      this.selectBox = null;
+      if (box) {
+        if (e.type === "pointerup") {
+          if (Math.hypot(e.clientX - st.startX, e.clientY - st.startY) > 4) {
+            const list = this.annotations[String(box.page)] ?? [];
+            const hits = hitTestBox(list, box.startU, box.startV, box.curU, box.curV, this.d.Wp / this.d.Hp);
+            const next = new Set(st.shiftKey && this.selection?.page === box.page ? this.selection.ids : []);
+            for (const id of hits) next.add(id);
+            this.emitSelection(next.size ? { page: box.page, ids: next } : null);
+          } else if (!st.shiftKey) {
+            this.emitSelection(null);
+          }
+        }
+        this.markInkDirty(box.page);
+      }
+      this.renderer.domElement.style.cursor = "default";
+      this.invalidate(4);
+      return;
     }
     if (st.mode === "text") {
       const end = e.type === "pointerup" && this.hitPage(e.clientX, e.clientY);

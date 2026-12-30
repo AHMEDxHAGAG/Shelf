@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditionPDF, PDFAnnotationStroke } from "./api";
 
 import type { MarkHandlers } from "./PageMarks";
+import type { MarkSelection } from "./markSelection";
 
 interface TestOutlineNode { title: string; dest: number[]; items?: TestOutlineNode[] }
 
@@ -21,6 +22,9 @@ const folioMock = vi.hoisted(() => ({
   lastBookmarkCount: 0,
   lastAppearance: { material: "cloth", cloth: "#5c1f22", paper: "wove", tiltDeg: 0, readingDirection: "ltr" },
   onEraseStrokes: null as null | ((erased: ReadonlyMap<number, ReadonlySet<string>>) => void),
+  onMoveStrokes: null as null | ((page: number, ids: ReadonlySet<string>, du: number, dv: number, aspect: number) => void),
+  onSelectionChange: null as null | ((selection: MarkSelection | null) => void),
+  lastSelection: null as MarkSelection | null,
   lastTool: "read",
   lastWidth: 0,
   lastInkColor: "#1d4ed8",
@@ -66,6 +70,8 @@ vi.mock("./FolioBookView", () => ({
   pickDefaultCloth: () => "#5c1f22",
   createFolioBookView: (opts: MarkHandlers & {
     onEraseStrokes?: (erased: ReadonlyMap<number, ReadonlySet<string>>) => void;
+    onMoveStrokes?: (page: number, ids: ReadonlySet<string>, du: number, dv: number, aspect: number) => void;
+    onSelectionChange?: (selection: MarkSelection | null) => void;
     container: HTMLElement;
     lighting: string;
     appearance?: { material: string; cloth: string; paper: string; tiltDeg?: number };
@@ -83,6 +89,8 @@ vi.mock("./FolioBookView", () => ({
     }
     folioMock.marks = opts;
     folioMock.onEraseStrokes = opts.onEraseStrokes ?? null;
+    folioMock.onMoveStrokes = opts.onMoveStrokes ?? null;
+    folioMock.onSelectionChange = opts.onSelectionChange ?? null;
     folioMock.instances += 1;
     folioMock.lastLighting = opts.lighting;
     if (opts.appearance) folioMock.lastAppearance = { ...folioMock.lastAppearance, ...opts.appearance };
@@ -138,6 +146,9 @@ vi.mock("./FolioBookView", () => ({
         folioMock.lastWidth = width;
         folioMock.lastTool = tool;
         folioMock.lastInkColor = color;
+      },
+      setSelection: (selection: MarkSelection | null) => {
+        folioMock.lastSelection = selection;
       },
       setBookmarks: (b: unknown[]) => {
         folioMock.lastBookmarkCount = b.length;
@@ -294,6 +305,9 @@ beforeEach(() => {
   folioMock.lastZoom = 1;
   folioMock.lastPage = 1;
   folioMock.lastAnnotationsCount = 0;
+  folioMock.lastSelection = null;
+  folioMock.onMoveStrokes = null;
+  folioMock.onSelectionChange = null;
   folioMock.lastBookmarkCount = 0;
   folioMock.lastAppearance = { material: "cloth", cloth: "#5c1f22", paper: "wove", tiltDeg: 0, readingDirection: "ltr" };
   folioMock.onEraseStrokes = null;
@@ -350,6 +364,9 @@ beforeEach(() => {
     moveTo: vi.fn(),
     lineTo: vi.fn(),
     stroke: vi.fn(),
+    strokeRect: vi.fn(),
+    arc: vi.fn(),
+    fill: vi.fn(),
     setLineDash: vi.fn(),
     drawImage: vi.fn(),
     save: vi.fn(),
@@ -781,6 +798,90 @@ describe("PrivatePdfReaderModal", () => {
     expect(apiMock.putAnnotations.mock.calls[0]![3].pages).toEqual({
       2: [{ ...line, color: "#86efac" }], 3: [{ ...line, color: "#86efac", id: "b" }],
     });
+  });
+
+  it("selects marks in 2D via marquee box, moves them rigidly, removes with Delete, and undoes", async () => {
+    localStorage.setItem("shelf.pdf.view", "2d");
+    renderDesk();
+    const ink = await screen.findByLabelText("PDF page 1");
+    vi.spyOn(ink, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 400));
+    await waitFor(() => expect(screen.getByLabelText("Pen tool")).toBeEnabled());
+
+    // Draw a pen stroke from (0.2, 0.2) to (0.4, 0.2)
+    fireEvent.click(screen.getByLabelText("Pen tool"));
+    fireEvent.pointerDown(ink, { pointerId: 1, button: 0, clientX: 80, clientY: 80 });
+    fireEvent.pointerMove(ink, { pointerId: 1, button: 0, clientX: 160, clientY: 80 });
+    fireEvent.pointerUp(ink, { pointerId: 1, button: 0, clientX: 160, clientY: 80 });
+
+    // Switch to Select tool and drag a marquee box around it
+    fireEvent.click(screen.getByLabelText("Select tool"));
+    expect(screen.getByLabelText("Select tool")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.pointerDown(ink, { pointerId: 2, button: 0, clientX: 60, clientY: 60 });
+    fireEvent.pointerMove(ink, { pointerId: 2, button: 0, clientX: 180, clientY: 120 });
+    fireEvent.pointerUp(ink, { pointerId: 2, button: 0, clientX: 180, clientY: 120 });
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+
+    // Drag the selection by (+80px, +40px) => (+0.2, +0.1)
+    fireEvent.pointerDown(ink, { pointerId: 3, button: 0, clientX: 120, clientY: 80 });
+    fireEvent.pointerMove(ink, { pointerId: 3, button: 0, clientX: 200, clientY: 120 });
+    fireEvent.pointerUp(ink, { pointerId: 3, button: 0, clientX: 200, clientY: 120 });
+
+    // First Escape clears the selection without leaving the Select tool
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByText("1 selected")).toBeNull();
+    expect(screen.getByLabelText("Select tool")).toHaveAttribute("aria-pressed", "true");
+
+    // Select again at the moved location and delete with Delete key
+    fireEvent.pointerDown(ink, { pointerId: 4, button: 0, clientX: 140, clientY: 100 });
+    fireEvent.pointerMove(ink, { pointerId: 4, button: 0, clientX: 260, clientY: 150 });
+    fireEvent.pointerUp(ink, { pointerId: 4, button: 0, clientX: 260, clientY: 150 });
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Delete" });
+    expect(screen.queryByText("1 selected")).toBeNull();
+
+    // Undo restores the moved stroke
+    fireEvent.click(screen.getByLabelText("Undo annotation"));
+    fireEvent.click(screen.getByLabelText("Close reader"));
+    await waitFor(() => expect(apiMock.putAnnotations).toHaveBeenCalled());
+    const saved = apiMock.putAnnotations.mock.calls.at(-1)![3].pages[1] as PDFAnnotationStroke[];
+    expect(saved).toHaveLength(1);
+    expect(saved[0]!.points[0]![0]).toBeCloseTo(0.4, 3);
+    expect(saved[0]!.points[0]![1]).toBeCloseTo(0.3, 3);
+    expect(saved[0]!.points.at(-1)![0]).toBeCloseTo(0.6, 3);
+    expect(saved[0]!.points.at(-1)![1]).toBeCloseTo(0.3, 3);
+  });
+
+  it("supports moving and removing selected marks in 3D Folio mode", async () => {
+    renderDesk();
+    await waitFor(() => expect(screen.getByLabelText("Select tool")).toBeEnabled());
+    const stroke: PDFAnnotationStroke = {
+      id: "s1",
+      tool: "pen",
+      color: "#1d4ed8",
+      width: 0.004,
+      opacity: 0.95,
+      points: [[0.2, 0.2], [0.4, 0.2]],
+    };
+    act(() => folioMock.onCommitStroke!(1, stroke));
+    fireEvent.click(screen.getByLabelText("Select tool"));
+    expect(folioMock.lastTool).toBe("select");
+
+    act(() => folioMock.onSelectionChange!({ page: 1, ids: new Set(["s1"]) }));
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+    expect(folioMock.lastSelection?.ids).toEqual(new Set(["s1"]));
+
+    act(() => folioMock.onMoveStrokes!(1, new Set(["s1"]), 0.1, 0.2, 0.75));
+    fireEvent.click(screen.getByLabelText("Remove selected"));
+    expect(folioMock.lastAnnotationsCount).toBe(0);
+    expect(screen.queryByText("1 selected")).toBeNull();
+
+    // Undo restores the moved stroke
+    fireEvent.click(screen.getByLabelText("Undo annotation"));
+    expect(folioMock.lastAnnotationsCount).toBe(1);
+    fireEvent.click(screen.getByLabelText("Close reader"));
+    await waitFor(() => expect(apiMock.putAnnotations).toHaveBeenCalled());
+    const saved = apiMock.putAnnotations.mock.calls.at(-1)![3].pages[1] as PDFAnnotationStroke[];
+    expect(saved[0]!.points).toEqual([[0.3, 0.4], [0.5, 0.4]]);
   });
 
   it("switches views without losing the current page, zoom or ink", async () => {

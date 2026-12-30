@@ -1,7 +1,12 @@
 import { MicrophonePicker, RoomCamera } from "./AudioControls";
+import { MusicPanel } from "./MusicPanel";
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeftRight, BookOpen, ChevronDown, ChevronRight, Headphones, Library, Mic, MicOff, Radio, Search, Users, Volume2, VolumeX, X } from "lucide-react";
+import {
+  ArrowLeftRight, BookOpen, ChevronDown, ChevronRight, CloudRain, Headphones,
+  Library, LoaderCircle, Mic, MicOff, Music2, Pause, Play, Radio, Search,
+  Square, Users, Volume2, VolumeX, X,
+} from "lucide-react";
 import { Avatar, BookCover } from "@/ui";
 import { ReaderDeskContext, type ReaderDesk } from "./deskTransition";
 import { stations } from "./roomAudio";
@@ -125,17 +130,85 @@ function Level({ label, value, set, disabled }: {
   );
 }
 
-function Mixer({ desk }: { desk: ReaderDesk }) {
-  const { audio, roster, members, userId, canJoin } = desk;
+function Mixer({ desk, onOpenMusic }: { desk: ReaderDesk; onOpenMusic?: () => void }) {
+  const { audio, music, ambience, roster, members, userId, canJoin } = desk;
   const peers = roster.filter(p => p.user_id !== userId && p.pose?.voice);
-  const station = audio.loop ? "Personal audio" : stations[audio.station];
+  const station = audio.loop
+    ? (audio.loop instanceof File ? "Shared audio" : "Linked audio")
+    : stations[audio.station];
+  const lastRadioVolume = useRef(audio.volume > 0 ? audio.volume : 0.5);
+  if (audio.volume > 0) lastRadioVolume.current = audio.volume;
+  const radioMuted = audio.volume <= 0;
+  const radioActive = Boolean(audio.loop) || audio.station !== "off";
   return (
     <div className="desk-mixer">
+      {music && (
+        <div className="desk-music-section">
+          <div className="desk-output">
+            <Music2 size={17} />
+            <span className="desk-caption">
+              <strong dir="auto">{music.currentTrack ? music.currentTrack.title : "Personal music"}</strong>
+              <small dir="auto">
+                {music.currentTrack
+                  ? `${music.currentTrack.artist || "Personal track"}${audio.silent ? " · Sound muted" : music.muted ? " · Muted" : music.isPlaying ? " · Playing" : " · Paused"}`
+                  : "Only you · Off"}
+              </small>
+            </span>
+            {music.currentTrack && (
+              <div className="desk-mini-controls">
+                <button type="button"
+                  aria-label={music.isPlaying ? "Pause personal music" : "Play personal music"}
+                  aria-pressed={music.isPlaying}
+                  onClick={music.togglePlay}>
+                  {music.isLoading ? <LoaderCircle size={15} className="animate-spin" aria-hidden="true" />
+                    : music.isPlaying ? <Pause size={15} aria-hidden="true" />
+                    : <Play size={15} aria-hidden="true" />}
+                </button>
+                <button type="button" aria-label="Stop personal music" title="Stop and clear track"
+                  onClick={music.stop}>
+                  <Square size={13} aria-hidden="true" />
+                </button>
+                <button type="button"
+                  aria-label={music.muted ? "Unmute personal music" : "Mute personal music"}
+                  aria-pressed={music.muted}
+                  onClick={music.toggleMute}>
+                  {music.muted ? <VolumeX size={15} aria-hidden="true" /> : <Volume2 size={15} aria-hidden="true" />}
+                </button>
+              </div>
+            )}
+          </div>
+          {music.currentTrack && (
+            <div className="desk-music-volume">
+              <Level label="Personal music volume" value={music.muted ? 0 : music.volume} set={music.setVolume} />
+            </div>
+          )}
+          {onOpenMusic && (
+            <button type="button" className="desk-browse-music" onClick={onOpenMusic}>
+              {music.currentTrack ? "Change personal music" : "Browse personal music"}
+            </button>
+          )}
+          {music.error && <p role="status">{music.error}</p>}
+        </div>
+      )}
       <div className="desk-output">
         <Radio size={17} />
-        <span className="desk-caption"><strong>Radio</strong><small>{station}</small></span>
+        <span className="desk-caption"><strong>Radio</strong><small>{station}{radioActive && radioMuted ? " · Muted" : ""}</small></span>
         <Level label="Radio volume" value={audio.volume} set={audio.setVolume} />
+        <button type="button" className="desk-icon-toggle"
+          aria-label={radioMuted ? "Unmute radio" : "Mute radio"}
+          aria-pressed={radioMuted}
+          title={radioMuted ? "Unmute radio" : "Mute radio"}
+          onClick={() => audio.setVolume(radioMuted ? lastRadioVolume.current : 0)}>
+          {radioMuted ? <VolumeX size={16} aria-hidden="true" /> : <Volume2 size={16} aria-hidden="true" />}
+        </button>
       </div>
+      {ambience?.playing && (
+        <div className="desk-output">
+          <CloudRain size={17} />
+          <span className="desk-caption"><strong>Ambience</strong><small>Rain, hearth &amp; pages · Only you</small></span>
+          <button type="button" className="desk-inline-btn" onClick={ambience.toggle}>Pause</button>
+        </div>
+      )}
       <div className="desk-output">
         <Users size={17} />
         <span className="desk-caption"><strong>Voices</strong><small>{audio.voiceId ? `${audio.connected} connected` : "Disconnected"}</small></span>
@@ -155,6 +228,9 @@ function Mixer({ desk }: { desk: ReaderDesk }) {
           <RoomCamera audio={audio} location="mixer" />
           <button type="button" onClick={audio.leave}>Leave voice</button>
         </> : <button type="button" disabled={!canJoin || audio.rights?.voice_blocked} onClick={audio.join}>Join voice</button>}
+        {audio.near && !audio.loop && audio.station !== "off" && (
+          <button type="button" onClick={() => void audio.tune("off")}>Turn radio off</button>
+        )}
       </div>
       {audio.loop && <button type="button" className="desk-stop" onClick={() => void audio.playLoop(null)}>
         {audio.loop instanceof File ? "Stop sharing audio" : "Stop personal audio"}
@@ -185,16 +261,64 @@ function Mixer({ desk }: { desk: ReaderDesk }) {
   );
 }
 
+function ReaderMusicDialog({ music, onDismiss }: {
+  music: NonNullable<ReaderDesk["music"]>;
+  onDismiss(): void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    const previous = document.activeElement;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
+  }, []);
+  return createPortal(
+    <dialog ref={ref} className="desk-popup desk-music-popup" aria-label="Personal music" aria-modal="true"
+      onCancel={onDismiss}
+      onPointerDown={e => { if (e.target === e.currentTarget) onDismiss(); }}
+      onKeyDown={e => {
+        e.stopPropagation();
+        if (e.key === "Escape") { e.preventDefault(); onDismiss(); }
+      }}>
+      <MusicPanel music={music} onClose={onDismiss} />
+    </dialog>,
+    document.body,
+  );
+}
+
 export function ReaderAudio() {
   const desk = useContext(ReaderDeskContext);
-  const [open, setOpen] = useState(false);
+  const [panel, setPanel] = useState<"closed" | "mixer" | "music">("closed");
   if (!desk) return null;
-  const { audio } = desk;
+  const { audio, music, ambience } = desk;
+  const musicPlaying = Boolean(music?.isPlaying && !music.muted && !audio.silent);
+  const anyPlaying = musicPlaying || Boolean(ambience?.playing && !audio.silent);
   return (
     <div className="desk-audio">
-      <button type="button" title="Room audio" aria-label="Room audio" aria-haspopup="dialog"
-        onClick={() => { audio.unlock(); setOpen(true); }}>
+      {music?.currentTrack && (
+        <button type="button"
+          className="desk-music-quick"
+          data-playing={music.isPlaying && !music.muted && !audio.silent}
+          aria-label={music.isPlaying ? "Pause personal music" : "Play personal music"}
+          aria-pressed={music.isPlaying}
+          title={`${music.isPlaying ? "Pause" : "Play"} ${music.currentTrack.title}`}
+          onClick={music.togglePlay}>
+          {music.isLoading ? <LoaderCircle size={15} className="animate-spin" aria-hidden="true" />
+            : music.isPlaying ? <Pause size={15} aria-hidden="true" />
+            : <Play size={15} aria-hidden="true" />}
+        </button>
+      )}
+      <button type="button"
+        className="desk-audio-trigger"
+        title={anyPlaying ? "Room & music audio (playing)" : "Room audio"}
+        aria-label={anyPlaying ? "Room audio, audio playing" : "Room audio"}
+        aria-haspopup="dialog"
+        onClick={() => { audio.unlock(); setPanel("mixer"); }}>
         {audio.silent ? <VolumeX size={17} /> : <Headphones size={17} />}
+        {anyPlaying && <span className="desk-audio-dot" aria-hidden="true" />}
       </button>
       {audio.voiceId && audio.rights?.mic!==false && <button type="button" data-live={audio.mic} disabled={audio.pending && !audio.mic}
         aria-label={audio.mic ? "Mute microphone" : "Unmute microphone"}
@@ -202,7 +326,14 @@ export function ReaderAudio() {
         {audio.mic ? <Mic size={16} /> : <MicOff size={16} />}
       </button>}
       {(audio.camera || audio.cameraPending) && <RoomCamera audio={audio} location="reader" />}
-      {open && <ReaderPopup title="Room audio" onDismiss={() => setOpen(false)}><Mixer desk={desk} /></ReaderPopup>}
+      {panel === "mixer" && (
+        <ReaderPopup title="Room audio" onDismiss={() => setPanel("closed")}>
+          <Mixer desk={desk} onOpenMusic={music ? () => setPanel("music") : undefined} />
+        </ReaderPopup>
+      )}
+      {panel === "music" && music && (
+        <ReaderMusicDialog music={music} onDismiss={() => setPanel("mixer")} />
+      )}
     </div>
   );
 }

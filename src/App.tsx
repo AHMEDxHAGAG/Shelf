@@ -37,6 +37,8 @@ import { BookLaunchOverlay } from "@/features/shelf/BookLaunchOverlay";
 import { LiveLibraryView, useRoomPresence } from "@/features/library";
 import { ReaderDeskContext } from "@/features/library/deskTransition";
 import { useRoomAudio } from "@/features/library/roomAudio";
+import { usePersonalMusic } from "@/features/library/usePersonalMusic";
+import { useAtmosphere } from "@/features/library/RoomAtmosphere";
 import { useContinueReading } from "@/features/shelf/continueReading";
 import {
   resolveReadingStatus,
@@ -878,6 +880,8 @@ function SpaceWorkspace({
     ? presence.voiceLeaseValid && presence.roster.some(p => p.user_id === profile.id && p.slot != null)
     : membership.room_slot != null);
   const audio = useRoomAudio(presence, profile.id, space.id, !lostAccess && !!hasSlot, !!space.community,membership.permissions);
+  const music = usePersonalMusic(profile.id, audio.silent);
+  const atmosphere = useAtmosphere(profile.id, audio.silent, Boolean(audio.voiceId));
   const canJoinVoice = presence.status === "live" && !!hasSlot;
   const [findOpenSignal, setFindOpenSignal] = useState(0);
   const [shelfTarget, setShelfTarget] = useState<import("@/features/library/layout").ShelfTarget>();
@@ -1202,7 +1206,10 @@ function SpaceWorkspace({
 
   const selectedBookNode = selectedBookId ? (
     <ReaderDeskContext.Provider value={{
-      audio, canJoin: canJoinVoice, userId: profile.id, roster: presence.roster,
+      audio,
+      music,
+      ambience: { playing: atmosphere.playing, toggle: () => void atmosphere.toggle() },
+      canJoin: canJoinVoice, userId: profile.id, roster: presence.roster,
       members: membersById, books: snapshot?.books ?? [], opening: openingReader, finishSwitch,
       switchBook: id => {
         if (id === selectedBookId || !snapshot?.books.some(book => book.id === id)) return;
@@ -1497,6 +1504,8 @@ function SpaceWorkspace({
           roomToolbar={roomToolbar}
           voiceOnly={fullPageBookDetail}
           audio={audio}
+          music={music}
+          atmosphere={atmosphere}
           canJoinVoice={canJoinVoice}
           readingBookId={inLibraryDesk ? selectedBookId : null}
           onStandUp={() => closeBook(false)}

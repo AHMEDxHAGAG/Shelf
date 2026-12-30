@@ -29,12 +29,14 @@ import {
   Hand,
   ListTree,
   MoreHorizontal,
+  MousePointer2,
   NotebookPen,
   Pen,
   Pencil,
   Redo2,
   Search,
   SlidersHorizontal,
+  Trash2,
   Type,
   Undo2,
   X,
@@ -88,6 +90,7 @@ import {
   type AnnotationHistory,
   type AnnotationTool,
 } from "./annotations";
+import { moveStrokesInPages, pruneSelection, type MarkSelection } from "./markSelection";
 import {
   createAnnotationPersistenceController,
   type AnnotationPersistenceController,
@@ -334,8 +337,9 @@ export default function PrivatePdfReaderModal({
 
   // Personal annotations, highlights & bookmarks
   const [tool, setTool] = useState<AnnotationTool>("read");
+  const [markSelection, setMarkSelection] = useState<MarkSelection | null>(null);
   const { sizes, resize } = useInkSizes();
-  const toolWidth = tool === "read" || tool === "text" ? 0 : sizes[tool] / 1000;
+  const toolWidth = tool === "read" || tool === "select" || tool === "text" ? 0 : sizes[tool] / 1000;
   const [inkColor, setInkColor] = useState<string>(TOOL_DEFAULTS.pen.color);
   const [annHistory, setAnnHistory] = useState<AnnotationHistory>(() => createAnnotationHistory());
   const [annPersist, setAnnPersist] = useState<AnnotationPersistenceState>({
@@ -958,13 +962,18 @@ export default function PrivatePdfReaderModal({
         else if (panel !== "none") {
           if (panel === "search") cancelSearch();
           setPanel("none");
+        } else if (tool === "select" && markSelection) {
+          setMarkSelection(null);
         } else if (tool !== "read") setTool("read");
         else if (!event.repeat) requestCloseRef.current();
         return;
       }
       if (bookMenuOpen || moreOpen) return;
       if (isEditableTarget(event.target)) return;
-      if (event.key === "8" && canEditAnnotations && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if ((event.key === "Delete" || event.key === "Backspace") && canEditAnnotations && tool === "select" && markSelection && markSelection.ids.size > 0 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        deleteSelectedMarks();
+      } else if (event.key === "8" && canEditAnnotations && !event.ctrlKey && !event.metaKey && !event.altKey) {
         event.preventDefault();
         selectTool("text");
       } else if (event.key === "ArrowRight" || event.key === "PageDown") {
@@ -987,7 +996,7 @@ export default function PrivatePdfReaderModal({
     };
     window.addEventListener("keydown", onWindowKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", onWindowKeyDown, { capture: true });
-  }, [canEditAnnotations, numPages, navigate, jumpToPage, bookMenuOpen, moreOpen, panel, tool, appearance.readingDirection]);
+  }, [canEditAnnotations, numPages, navigate, jumpToPage, bookMenuOpen, moreOpen, panel, tool, markSelection, appearance.readingDirection]);
 
   const handleDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Tab" || !dialogRef.current) return;
@@ -1016,7 +1025,7 @@ export default function PrivatePdfReaderModal({
     try { localStorage.setItem(VIEW_KEY, flat ? "3d" : "2d"); } catch { /* Session only. */ }
   }
 
-  const inkHandlers = useMemo<Required<Pick<FolioBookOptions, "onCommitStroke" | "onEraseStrokes">>>(() => ({
+  const inkHandlers = useMemo<Required<Pick<FolioBookOptions, "onCommitStroke" | "onEraseStrokes" | "onMoveStrokes">>>(() => ({
     onCommitStroke: (strokePage, stroke) => {
       applyAnnotationMutationRef.current?.((prev) => {
         const key = String(strokePage);
@@ -1033,6 +1042,13 @@ export default function PrivatePdfReaderModal({
     onEraseStrokes: (erased) => {
       applyAnnotationMutationRef.current?.((prev) => {
         const pages = eraseStrokesFromPages(prev.pages, erased);
+        if (pages === prev.pages) return prev;
+        return { ...prev, pages };
+      });
+    },
+    onMoveStrokes: (strokePage, ids, du, dv, aspect) => {
+      applyAnnotationMutationRef.current?.((prev) => {
+        const pages = moveStrokesInPages(prev.pages, strokePage, ids, du, dv, aspect);
         if (pages === prev.pages) return prev;
         return { ...prev, pages };
       });
@@ -1071,6 +1087,7 @@ export default function PrivatePdfReaderModal({
       },
       onTiltChange: (tiltDeg) => setAppearance((prev) => ({ ...prev, tiltDeg })),
       ...inkHandlers,
+      onSelectionChange: setMarkSelection,
       ...marks.handlers,
       onRenderError: (msg) => setRenderError(msg),
       onWebGLUnavailable: () => setWebglUnavailable(true),
@@ -1141,6 +1158,31 @@ export default function PrivatePdfReaderModal({
   useEffect(() => {
     folioViewRef.current?.setTool(canEditAnnotations ? tool : "read", inkColor, toolWidth);
   }, [tool, inkColor, toolWidth, canEditAnnotations, sceneReady]);
+
+  useEffect(() => {
+    folioViewRef.current?.setSelection(canEditAnnotations && tool === "select" ? markSelection : null);
+  }, [markSelection, tool, canEditAnnotations, sceneReady]);
+
+  useEffect(() => {
+    if (!markSelection) return;
+    if (!canEditAnnotations || tool !== "select" || !isOpenPage(markSelection.page)) {
+      setMarkSelection(null);
+      return;
+    }
+    const pruned = pruneSelection(markSelection, annHistory.present.pages);
+    if (pruned !== markSelection) setMarkSelection(pruned);
+  }, [markSelection, tool, canEditAnnotations, flat, page, left, right, annHistory.present.pages]);
+
+  const deleteSelectedMarks = () => {
+    if (!markSelection || markSelection.ids.size === 0) return;
+    const { page: selPage, ids } = markSelection;
+    applyAnnotationMutationRef.current?.((prev) => {
+      const pages = eraseStrokesFromPages(prev.pages, new Map([[selPage, ids]]));
+      if (pages === prev.pages) return prev;
+      return { ...prev, pages };
+    });
+    setMarkSelection(null);
+  };
 
   useEffect(() => {
     const view = folioViewRef.current;
@@ -1806,7 +1848,9 @@ export default function PrivatePdfReaderModal({
               direction={readingSign(appearance.readingDirection)} mood={appearance.paper}
               bookmarked={isCurrentPageBookmarked} onStep={navigate} onZoom={setZoom}
               strokes={marks.preview[page]} {...marks.handlers} tool={canEditAnnotations ? tool : "read"}
-              color={inkColor} toolWidth={toolWidth} onError={setRenderError} {...inkHandlers} />
+              color={inkColor} toolWidth={toolWidth} onError={setRenderError}
+              selection={canEditAnnotations && tool === "select" ? markSelection : null}
+              onSelectionChange={setMarkSelection} {...inkHandlers} />
           )}
           {flat && !error && !loading && hintVisible && tool === "read" && (
             <div className={`reader-hint pointer-events-none absolute top-3 left-1/2 max-w-[96%] -translate-x-1/2 truncate rounded-full px-3 py-1 text-[11px] whitespace-nowrap ${chrome.hint}`}>
@@ -1851,7 +1895,13 @@ export default function PrivatePdfReaderModal({
           {marks.editor}
           {!marks.typing && tool !== "read" && tool !== "eraser" && !loading && hintVisible && (
             <div className={`reader-hint pointer-events-none absolute top-3 left-1/2 max-w-[95%] -translate-x-1/2 rounded-full px-3 py-1 text-center text-[11px] ${chrome.hint}`}>
-              {tool === "text" ? "Tap to add or edit text · Drag a label to move" : tool === "highlighter" ? "Drag over text · Tap a highlight to edit" : "Tap for a dot · Drag to draw"}
+              {tool === "select"
+                ? "Drag to select · Drag selection to move · Delete to remove"
+                : tool === "text"
+                  ? "Tap to add or edit text · Drag a label to move"
+                  : tool === "highlighter"
+                    ? "Drag over text · Tap a highlight to edit"
+                    : "Tap for a dot · Drag to draw"}
             </div>
           )}
 
@@ -1862,9 +1912,41 @@ export default function PrivatePdfReaderModal({
               aria-label="In-book marking tools"
               className={`absolute bottom-[max(.75rem,env(safe-area-inset-bottom))] left-1/2 z-20 flex w-max max-w-[98%] -translate-x-1/2 flex-wrap items-center justify-center gap-1 [&>*]:shrink-0 rounded-3xl border px-2 py-1 shadow-[var(--shelf-shadow-popover)] backdrop-blur-md ${chrome.popover}`}
             >
+              {canEditAnnotations && tool === "select" && markSelection && markSelection.ids.size > 0 && (
+                <div
+                  role="group"
+                  aria-label="Selected marks"
+                  className={`absolute bottom-full left-1/2 mb-2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs shadow-[var(--shelf-shadow-popover)] backdrop-blur-md ${chrome.popover}`}
+                >
+                  <span className="px-1 whitespace-nowrap tabular-nums">
+                    {markSelection.ids.size} selected
+                  </span>
+                  <span className={`h-3.5 w-px ${chrome.divider}`} aria-hidden="true" />
+                  <button
+                    type="button"
+                    onClick={deleteSelectedMarks}
+                    aria-label="Remove selected"
+                    title="Remove selected (Delete)"
+                    className={`flex items-center gap-1 rounded-full px-2 py-1 whitespace-nowrap transition ${chrome.btnIdle}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Remove</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMarkSelection(null)}
+                    aria-label="Clear selection"
+                    title="Clear selection (Escape)"
+                    className={`rounded-full p-1 transition ${chrome.btnIdle}`}
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
               {(
                 [
                   ["read", Hand, "Hand tool"],
+                  ["select", MousePointer2, "Select tool"],
                   ["pen", Pen, "Pen tool"],
                   ["pencil", Pencil, "Pencil tool"],
                   ["highlighter", Highlighter, "Highlighter tool"],
@@ -1889,7 +1971,7 @@ export default function PrivatePdfReaderModal({
                 </button>
               ))}
 
-              {tool !== "read" && tool !== "text" && <InkSize key={tool} tool={tool} value={sizes[tool]} color={inkColor}
+              {tool !== "read" && tool !== "select" && tool !== "text" && <InkSize key={tool} tool={tool} value={sizes[tool]} color={inkColor}
                 onChange={size => resize(tool, size)} />}
 
               {tool === "pen" || tool === "pencil" || tool === "highlighter" ? (

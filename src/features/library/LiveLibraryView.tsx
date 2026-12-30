@@ -16,7 +16,7 @@ import type { RoomPose } from "./navigation";
 import type { useRoomAudio } from "./roomAudio";
 import { RoomMic, RoomSoundPanel, RadioDial } from "./AudioControls";
 import { MusicMiniPlayer, MusicPanel } from "./MusicPanel";
-import { usePersonalMusic } from "./usePersonalMusic";
+import { usePersonalMusic, type PersonalMusicController } from "./usePersonalMusic";
 import { EmptyState, LoadingState } from "@/ui/Feedback";
 import { ScanEye, Eye, Link2, Mic, MicOff, Music2, PenTool, Radio, Video } from "lucide-react";
 import {
@@ -144,6 +144,8 @@ export interface LiveLibraryViewProps {
   roomToolbar?: HTMLDivElement | null;
   voiceOnly?: boolean;
   audio: ReturnType<typeof useRoomAudio>;
+  music?: PersonalMusicController;
+  atmosphere?: ReturnType<typeof useAtmosphere>;
   canJoinVoice: boolean;
   readingBookId?: string | null;
   readingPanel?: ReactNode;
@@ -320,8 +322,10 @@ export function LiveLibraryView(props: LiveLibraryViewProps) {
   const isGuest = Boolean(guest);
   const [heldBook, setHeldBook] = useState<{ id: string; resume: { bookId: string; chapterId: string | null } | null }>();
   const { audio, canJoinVoice } = props;
-  const mood = useAtmosphere(currentUserId,audio.silent, Boolean(audio.voiceId));
-  const music = usePersonalMusic(currentUserId);
+  const localMood = useAtmosphere(currentUserId, audio.silent, Boolean(audio.voiceId), !props.atmosphere);
+  const localMusic = usePersonalMusic(currentUserId, audio.silent, !props.music);
+  const mood = props.atmosphere ?? localMood;
+  const music = props.music ?? localMusic;
   const { showToast } = useToast();
   const seenOnlineRef = useRef<{ spaceId: string; initialized: boolean; ids: Set<string> }>({
     spaceId: space.id,

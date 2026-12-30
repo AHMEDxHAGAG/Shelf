@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.21.0
+
+- Added a **Select** cursor tool to both the 3D Folio and 2D Flat book readers. Click, Shift-click, or drag a marquee box to select drawings, pencil strokes, highlights, text labels, and handwritten notes, drag the selection to move it rigidly within the page, or remove it with the **Remove** button or `Delete`/`Backspace` (with single-step Undo/Redo).
+- Added in-reader audio and music controls. Personal music and room ambience now stay accessible from the reading page via a quick Play/Pause button in the header, full volume/mute/stop/browse controls inside **Room audio**, a quick radio mute toggle, and a **Turn radio off** action when near the globe radio.
+- Muting **Room audio** now also silences personal music without overwriting your saved personal mute preference, and **Personal music** explains when room audio mute is active.
+
+No database migration is required after schema 0040.
+
 ## 0.20.0
 
 - Save private reading copies on a trusted device. Open downloaded books offline, keep page and annotation drafts, then reconnect with the same account to sync. Sign-out and account changes remove local copies. A disconnected device learns of remote revocations only after reconnecting.

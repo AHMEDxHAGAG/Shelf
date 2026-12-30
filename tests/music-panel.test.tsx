@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@t
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RoomSoundPanel, RadioDial } from "@/features/library/AudioControls";
 import { MusicMiniPlayer, MusicPanel } from "@/features/library/MusicPanel";
+import { ReaderAudio } from "@/features/library/ReaderTools";
+import { ReaderDeskContext, type ReaderDesk } from "@/features/library/deskTransition";
 import { MusicSearchError, resetMusicCatalogCache, type MusicTrack } from "@/features/library/musicCatalog";
 import { RoomControls } from "@/features/library/roomControls";
 import { usePersonalMusic } from "@/features/library/usePersonalMusic";
@@ -442,5 +444,170 @@ describe("MusicPanel UI, external YouTube Music link, and shortcut isolation", (
     fireEvent.click(screen.getByRole("button", { name: /Open personal music/i }));
     fireEvent.click(screen.getByRole("button", { name: /Search free personal music/i }));
     expect(onOpenMusic).toHaveBeenCalledTimes(2);
+  });
+
+  it("mutes personal music when room audio is silenced without losing personal mute preference", async () => {
+    const mockEl = makeMockAudio();
+    vi.stubGlobal("Audio", vi.fn(function () { return mockEl; }));
+
+    const { result, rerender } = renderHook(
+      ({ silent }: { silent: boolean }) => usePersonalMusic("u-music-silent", silent),
+      { initialProps: { silent: false } },
+    );
+
+    await act(async () => {
+      result.current.toggleTrack(sampleTrack);
+    });
+    expect(mockEl.muted).toBe(false);
+    expect(result.current.roomMuted).toBe(false);
+
+    rerender({ silent: true });
+    expect(mockEl.muted).toBe(true);
+    expect(result.current.muted).toBe(false);
+    expect(result.current.roomMuted).toBe(true);
+
+    rerender({ silent: false });
+    expect(mockEl.muted).toBe(false);
+
+    act(() => { result.current.toggleMute(); });
+    expect(mockEl.muted).toBe(true);
+    rerender({ silent: true });
+    rerender({ silent: false });
+    expect(mockEl.muted).toBe(true);
+  });
+
+  it("controls personal music, radio mute, and ambience directly inside the book reader", () => {
+    const originalShowModal = HTMLDialogElement.prototype.showModal;
+    const originalClose = HTMLDialogElement.prototype.close;
+    HTMLDialogElement.prototype.showModal = function showModal() {
+      this.setAttribute("open", "");
+    };
+    HTMLDialogElement.prototype.close = function close() {
+      this.removeAttribute("open");
+    };
+    try {
+    const setVolume = vi.fn();
+    const tune = vi.fn();
+    const togglePlay = vi.fn();
+    const stop = vi.fn();
+    const toggleMute = vi.fn();
+    const setMusicVolume = vi.fn();
+    const toggleAmbience = vi.fn();
+    const unlock = vi.fn();
+
+    const makeDesk = (volume: number): ReaderDesk => ({
+      audio: {
+        station: "lofi",
+        volume,
+        voices: 1,
+        silent: false,
+        mic: false,
+        connected: 0,
+        pending: false,
+        error: "",
+        voiceId: undefined,
+        loop: null,
+        near: true,
+        muted: new Set<string>(),
+        levels: new Map<string, number>(),
+        tune,
+        playLoop: vi.fn(),
+        setVolume,
+        setVoices: vi.fn(),
+        setLevel: vi.fn(),
+        setSilent: vi.fn(),
+        setDial: vi.fn(),
+        unlock,
+        join: vi.fn(),
+        leave: vi.fn(),
+        toggleMic: vi.fn(),
+        toggleUser: vi.fn(),
+        inputs: [],
+        input: "auto",
+        selectInput: vi.fn(),
+      } as unknown as ReaderDesk["audio"],
+      music: {
+        currentTrack: sampleTrack,
+        status: "playing",
+        isPlaying: true,
+        isLoading: false,
+        currentTime: 10,
+        duration: 199,
+        volume: 0.45,
+        muted: false,
+        roomMuted: false,
+        error: "",
+        toggleTrack: vi.fn(),
+        togglePlay,
+        seek: vi.fn(),
+        setVolume: setMusicVolume,
+        toggleMute,
+        stop,
+      },
+      ambience: { playing: true, toggle: toggleAmbience },
+      canJoin: true,
+      userId: "u1",
+      roster: [],
+      members: {},
+      books: [],
+      switchBook: vi.fn(),
+      opening: false,
+      finishSwitch: vi.fn(),
+    });
+
+    const { rerender } = render(
+      <ReaderDeskContext.Provider value={makeDesk(0.6)}>
+        <ReaderAudio />
+      </ReaderDeskContext.Provider>,
+    );
+
+    // Quick pause right in the reader header
+    fireEvent.click(screen.getByRole("button", { name: "Pause personal music" }));
+    expect(togglePlay).toHaveBeenCalledTimes(1);
+
+    // Open Room audio mixer inside the reader
+    fireEvent.click(screen.getByRole("button", { name: "Room audio, audio playing" }));
+    expect(unlock).toHaveBeenCalled();
+    expect(screen.getByText("Autumn Wind")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop personal music" }));
+    expect(stop).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Mute personal music" }));
+    expect(toggleMute).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByLabelText("Personal music volume"), { target: { value: "25" } });
+    expect(setMusicVolume).toHaveBeenCalledWith(0.25);
+
+    // Quick radio mute and unmute restoring previous volume
+    fireEvent.click(screen.getByRole("button", { name: "Mute radio" }));
+    expect(setVolume).toHaveBeenCalledWith(0);
+
+    rerender(
+      <ReaderDeskContext.Provider value={makeDesk(0)}>
+        <ReaderAudio />
+      </ReaderDeskContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Unmute radio" }));
+    expect(setVolume).toHaveBeenLastCalledWith(0.6);
+
+    // Turn radio off when near the globe radio
+    fireEvent.click(screen.getByRole("button", { name: "Turn radio off" }));
+    expect(tune).toHaveBeenCalledWith("off");
+
+    // Pause active ambience
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    expect(toggleAmbience).toHaveBeenCalledTimes(1);
+
+    // Open full MusicPanel inside the reader and return to mixer
+    fireEvent.click(screen.getByRole("button", { name: "Change personal music" }));
+    expect(screen.getByRole("dialog", { name: "Personal music" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close music panel" }));
+    expect(screen.getByRole("dialog", { name: "Room audio" })).toBeInTheDocument();
+    cleanup();
+    } finally {
+      HTMLDialogElement.prototype.showModal = originalShowModal;
+      HTMLDialogElement.prototype.close = originalClose;
+    }
   });
 });

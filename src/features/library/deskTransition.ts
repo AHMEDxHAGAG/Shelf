@@ -1,6 +1,7 @@
 import { createContext, type ReactNode } from "react";
 import type { components } from "@/api/generated/schema";
 import type { useRoomAudio } from "./roomAudio";
+import type { PersonalMusicController } from "./usePersonalMusic";
 import type { PresenceEntry } from "./useRoomPresence";
 import type { Texture, WebGLRenderer } from "three";
 
@@ -15,6 +16,8 @@ export interface DeskSurface {
 export const DeskControls = createContext<ReactNode>(null);
 export interface ReaderDesk {
   audio: ReturnType<typeof useRoomAudio>;
+  music?: PersonalMusicController;
+  ambience?: { playing: boolean; toggle: () => void };
   canJoin: boolean;
   userId: string;
   roster: PresenceEntry[];
