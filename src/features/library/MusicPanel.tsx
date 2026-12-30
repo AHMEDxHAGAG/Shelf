@@ -336,6 +336,12 @@ export function MusicPanel({ music, onClose, panelRef }: MusicPanelProps) {
               <span className="music-volume-pct tabular-nums">{volumePercent}%</span>
             </div>
 
+            {music.roomMuted && (
+              <p role="status" className="text-xs text-muted">
+                Room audio is muted — unmute it to hear playback.
+              </p>
+            )}
+
             {music.error && (
               <div className="music-inline-error" role="alert">
                 <AlertCircle size={14} className="shrink-0" aria-hidden="true" />

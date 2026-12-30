@@ -46,10 +46,12 @@ function playbackErrorMessage(element: HTMLAudioElement): string {
  * Strictly personal, local-only music playback.
  * Never connects to WebRTC/voice, room radio, or presence signaling, and never autoplays.
  */
-export function usePersonalMusic(uid: string) {
+export function usePersonalMusic(uid: string, silent = false, enabled = true) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const activeTrackIdRef = useRef<string | null>(null);
-  const [preferences, setPreferences] = useState<MusicPreferences>(() => readPreferences(uid));
+  const silentRef = useRef(silent);
+  silentRef.current = silent;
+  const [preferences, setPreferences] = useState<MusicPreferences>(() => (enabled ? readPreferences(uid) : DEFAULT_PREFERENCES));
   const [currentTrack, setCurrentTrack] = useState<MusicTrack | null>(null);
   const [status, setStatus] = useState<PersonalMusicStatus>("idle");
   const [currentTime, setCurrentTime] = useState(0);
@@ -57,23 +59,25 @@ export function usePersonalMusic(uid: string) {
   const [error, setError] = useState("");
 
   useEffect(() => {
+    if (!enabled) return;
     setPreferences(readPreferences(uid));
-  }, [uid]);
+  }, [uid, enabled]);
 
   useEffect(() => {
+    if (!enabled) return;
     try {
       localStorage.setItem(preferencesKey(uid), JSON.stringify(preferences));
     } catch {
       /* Storage may be unavailable. */
     }
-  }, [uid, preferences]);
+  }, [uid, preferences, enabled]);
 
   useEffect(() => {
     const el = audioRef.current;
     if (!el) return;
     el.volume = preferences.volume;
-    el.muted = preferences.muted;
-  }, [preferences.volume, preferences.muted]);
+    el.muted = preferences.muted || silent;
+  }, [preferences.volume, preferences.muted, silent]);
 
   const releaseElement = useCallback(() => {
     const el = audioRef.current;
@@ -94,7 +98,7 @@ export function usePersonalMusic(uid: string) {
     el.loop = false;
     el.autoplay = false;
     el.volume = preferences.volume;
-    el.muted = preferences.muted;
+    el.muted = preferences.muted || silentRef.current;
 
     el.addEventListener("loadstart", () => {
       if (activeTrackIdRef.current) setStatus("loading");
@@ -216,7 +220,7 @@ export function usePersonalMusic(uid: string) {
       setStatus("loading");
 
       el.volume = preferences.volume;
-      el.muted = preferences.muted;
+      el.muted = preferences.muted || silentRef.current;
       el.src = safeAudioUrl;
       void startPlayback(el, track.id);
     },
@@ -266,6 +270,7 @@ export function usePersonalMusic(uid: string) {
     duration,
     volume: preferences.volume,
     muted: preferences.muted,
+    roomMuted: silent,
     error,
     toggleTrack,
     togglePlay,

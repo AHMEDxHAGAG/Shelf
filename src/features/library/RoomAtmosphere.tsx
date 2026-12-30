@@ -43,11 +43,12 @@ function mixer() {
   });
   return { context, gains };
 }
-export function useAtmosphere(user: string, silent: boolean, voice: boolean) {
+export function useAtmosphere(user: string, silent: boolean, voice: boolean, enabled = true) {
   const key = "shelf.atmosphere." + user;
   function readPrefs() {
     let mood: Mood = moods[0],
       levels = [30, 18, 15];
+    if (!enabled) return { mood, levels };
     try {
       const saved = JSON.parse(localStorage.getItem(key) ?? "{}");
       if (moods.includes(saved.mood)) mood = saved.mood;
@@ -83,6 +84,7 @@ export function useAtmosphere(user: string, silent: boolean, voice: boolean) {
     [key],
   );
   useEffect(() => {
+    if (!enabled) return;
     try {
       localStorage.setItem(key, JSON.stringify(prefs));
     } catch {
@@ -96,7 +98,7 @@ export function useAtmosphere(user: string, silent: boolean, voice: boolean) {
         0.05,
       ),
     );
-  }, [key, prefs, silent, on, voice]);
+  }, [key, prefs, silent, on, voice, enabled]);
   async function toggle() {
     try {
       if (on) {
@@ -170,5 +172,5 @@ export function useAtmosphere(user: string, silent: boolean, voice: boolean) {
       </p>
     </details>
   );
-  return { mood: prefs.mood, controls };
+  return { mood: prefs.mood, controls, playing: on, toggle };
 }

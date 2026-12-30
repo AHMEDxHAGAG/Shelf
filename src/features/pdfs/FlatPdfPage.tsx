@@ -12,6 +12,11 @@ import {
   boundStrokePoints, generateStrokeId, hitTestStroke, MAX_STROKE_POINTS,
   renderStrokesOnCanvas, TOOL_DEFAULTS, type AnnotationTool,
 } from "./annotations";
+import {
+  clampMoveDelta, drawSelectionBox, expandHighlightGroup, hitTestBox,
+  moveStroke, normalizeRect, pointInRect, selectionVisualBounds,
+  type MarqueeBox, type MarkSelection,
+} from "./markSelection";
 import { sampleBookMetrics } from "./folioAnalysis";
 import { computeCappedScale, HIGH_CANVAS_DIM, HIGH_CANVAS_PIXELS, MAX_CANVAS_PIXELS, renderPageCanvas } from "./pageScale";
 
@@ -31,12 +36,35 @@ interface Props extends MarkHandlers {
   toolWidth: number;
   onCommitStroke(page: number, stroke: PDFAnnotationStroke): void;
   onEraseStrokes(erased: ReadonlyMap<number, ReadonlySet<string>>): void;
+  onMoveStrokes?(page: number, ids: ReadonlySet<string>, du: number, dv: number, aspect: number): void;
+  selection?: MarkSelection | null;
+  onSelectionChange?(selection: MarkSelection | null): void;
   onError(message: string | null): void;
 }
 
-type Gesture = { labelStart?: { x: number; y: number }; contact?: ReturnType<typeof inkContact>; pointer: number; stroke?: PDFAnnotationStroke; erased: Set<string> };
+type SelectDrag = {
+  ids: ReadonlySet<string>;
+  startU: number;
+  startV: number;
+  du: number;
+  dv: number;
+  startX: number;
+  startY: number;
+  moved: boolean;
+  aspect: number;
+};
 
-export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, direction, mood, bookmarked, onZoom, onStep, strokes, tool, color, toolWidth, onCommitStroke, onEraseStrokes, onError, onInkTap, onMoveLabel, onHighlight }: Props) {
+type Gesture = {
+  labelStart?: { x: number; y: number };
+  selectBox?: MarqueeBox & { startX: number; startY: number; shift: boolean };
+  selectDrag?: SelectDrag;
+  contact?: ReturnType<typeof inkContact>;
+  pointer: number;
+  stroke?: PDFAnnotationStroke;
+  erased: Set<string>;
+};
+
+export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, direction, mood, bookmarked, onZoom, onStep, strokes, tool, color, toolWidth, onCommitStroke, onEraseStrokes, onMoveStrokes, selection, onSelectionChange, onError, onInkTap, onMoveLabel, onHighlight }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const paper = useRef<HTMLDivElement>(null);
   const ink = useRef<HTMLCanvasElement>(null);
@@ -160,13 +188,50 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
     if (!ctx) return;
     ctx.clearRect(0, 0, el.width, el.height);
     const erased = gesture.current?.erased;
-    renderStrokesOnCanvas(ctx, el.width, el.height,
-      erased?.size ? strokes?.filter(s => !erased.has(s.id)) : strokes);
+    const dragged = gesture.current?.selectDrag?.ids;
+    const visible = erased?.size || dragged?.size
+      ? strokes?.filter(s => !erased?.has(s.id) && !dragged?.has(s.id))
+      : strokes;
+    renderStrokesOnCanvas(ctx, el.width, el.height, visible);
+  }
+
+  function paintSelectionPreview() {
+    const el = preview.current;
+    if (!el) return;
+    const ctx = el.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, el.width, el.height);
+    if (tool !== "select") return;
+    const aspect = el.width / Math.max(1, el.height);
+    const active = gesture.current;
+    if (active?.selectDrag) {
+      const { ids, du, dv } = active.selectDrag;
+      const moved = (strokes ?? [])
+        .filter(s => ids.has(s.id))
+        .map(s => moveStroke(s, du, dv, aspect));
+      if (moved.length) {
+        renderStrokesOnCanvas(ctx, el.width, el.height, moved);
+        const box = selectionVisualBounds(moved, aspect);
+        if (box) drawSelectionBox(ctx, el.width, el.height, box, "selection");
+      }
+      return;
+    }
+    if (selection?.page === page && selection.ids.size > 0) {
+      const selected = (strokes ?? []).filter(s => selection.ids.has(s.id));
+      const box = selectionVisualBounds(selected, aspect);
+      if (box) drawSelectionBox(ctx, el.width, el.height, box, "selection");
+    }
+    if (active?.selectBox) {
+      const b = active.selectBox;
+      drawSelectionBox(ctx, el.width, el.height, normalizeRect(b.startU, b.startV, b.curU, b.curV), "marquee");
+    }
   }
 
   useLayoutEffect(() => {
-    if (raster) paintSavedInk();
-  }, [raster, strokes]);
+    if (!raster) return;
+    paintSavedInk();
+    if (tool === "select" || !gesture.current?.stroke) paintSelectionPreview();
+  }, [raster, strokes, selection, tool, page]);
 
   // A separate live layer keeps drawing cost independent of saved stroke count.
   // Only clear the previous mark's bounds, even on a zoomed multi-megapixel page.
@@ -200,9 +265,11 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
   // Pointer samples can arrive much faster than the display refresh rate.
   const pendingPaint = useRef(0);
   useLayoutEffect(() => () => {
-    gesture.current?.contact?.stop();
-    if (gesture.current?.stroke && preview.current) paintPreview();
+    const active = gesture.current;
+    active?.contact?.stop();
     gesture.current = null;
+    if (active?.stroke && preview.current) paintPreview();
+    if ((active?.selectBox || active?.selectDrag) && preview.current) paintSelectionPreview();
     cancelAnimationFrame(pendingPaint.current);
     pendingPaint.current = 0;
   }, [page, tool]);
@@ -211,15 +278,56 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
     pendingPaint.current = requestAnimationFrame(() => {
       pendingPaint.current = 0;
       if (gesture.current !== active) return;
-      if (active.stroke) paintPreview(active.stroke);
+      if (active.selectBox || active.selectDrag) paintSelectionPreview();
+      else if (active.stroke) paintPreview(active.stroke);
       else paintSavedInk();
     });
   }
 
+  function updateSelectHover(e: PointerEvent<HTMLCanvasElement>) {
+    if (tool !== "select" || gesture.current) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const u = (e.clientX - rect.left) / rect.width;
+    const v = (e.clientY - rect.top) / rect.height;
+    const aspect = rect.width / rect.height;
+    const list = strokes ?? [];
+    if (selection?.page === page && selection.ids.size > 0) {
+      const box = selectionVisualBounds(list.filter(s => selection.ids.has(s.id)), aspect);
+      if (box && pointInRect(u, v, box, 8 / rect.width, 8 / rect.height)) {
+        e.currentTarget.style.cursor = "move";
+        return;
+      }
+    }
+    e.currentTarget.style.cursor = hitTestStroke(list, u, v, 0.012, undefined, aspect) ? "move" : "default";
+  }
+
   function sample(e: PointerEvent<HTMLCanvasElement>) {
     const active = gesture.current;
-    if (!active || active.labelStart || active.pointer !== e.pointerId) return;
+    if (!active) {
+      updateSelectHover(e);
+      return;
+    }
+    if (active.labelStart || active.pointer !== e.pointerId) return;
     const rect = e.currentTarget.getBoundingClientRect();
+    if (active.selectDrag) {
+      const u = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const v = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+      const selected = (strokes ?? []).filter(s => active.selectDrag!.ids.has(s.id));
+      const delta = clampMoveDelta(selected, u - active.selectDrag.startU, v - active.selectDrag.startV, active.selectDrag.aspect);
+      active.selectDrag.du = delta.du;
+      active.selectDrag.dv = delta.dv;
+      if (Math.hypot(e.clientX - active.selectDrag.startX, e.clientY - active.selectDrag.startY) > 3) {
+        active.selectDrag.moved = true;
+      }
+      queuePaint(active);
+      return;
+    }
+    if (active.selectBox) {
+      active.selectBox.curU = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      active.selectBox.curV = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+      queuePaint(active);
+      return;
+    }
     const samples = e.type === "pointermove" ? e.nativeEvent.getCoalescedEvents?.() : undefined;
     if (samples?.length) {
       for (const point of samples) addPoint(point, rect, active);
@@ -260,6 +368,67 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
       gesture.current = { pointer: e.pointerId, erased: new Set(), labelStart: { x: e.clientX, y: e.clientY } };
       return;
     }
+    if (tool === "select") {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const u = (e.clientX - rect.left) / rect.width;
+      const v = (e.clientY - rect.top) / rect.height;
+      if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return;
+      const aspect = rect.width / rect.height;
+      const list = strokes ?? [];
+      if (!e.shiftKey && selection?.page === page && selection.ids.size > 0) {
+        const box = selectionVisualBounds(list.filter(s => selection.ids.has(s.id)), aspect);
+        if (box && pointInRect(u, v, box, 8 / rect.width, 8 / rect.height)) {
+          gesture.current = {
+            pointer: e.pointerId,
+            erased: new Set(),
+            selectDrag: {
+              ids: selection.ids, startU: u, startV: v, du: 0, dv: 0,
+              startX: e.clientX, startY: e.clientY, moved: false, aspect,
+            },
+          };
+          e.currentTarget.style.cursor = "grabbing";
+          paintSavedInk();
+          paintSelectionPreview();
+          return;
+        }
+      }
+      const hitId = hitTestStroke(list, u, v, 0.012, undefined, aspect);
+      if (hitId) {
+        const groupIds = expandHighlightGroup(list, hitId);
+        if (e.shiftKey) {
+          const next = new Set(selection?.page === page ? selection.ids : []);
+          const allSelected = [...groupIds].every(id => next.has(id));
+          for (const id of groupIds) {
+            if (allSelected) next.delete(id);
+            else next.add(id);
+          }
+          onSelectionChange?.(next.size ? { page, ids: next } : null);
+          return;
+        }
+        gesture.current = {
+          pointer: e.pointerId,
+          erased: new Set(),
+          selectDrag: {
+            ids: groupIds, startU: u, startV: v, du: 0, dv: 0,
+            startX: e.clientX, startY: e.clientY, moved: false, aspect,
+          },
+        };
+        onSelectionChange?.({ page, ids: groupIds });
+        e.currentTarget.style.cursor = "grabbing";
+        paintSavedInk();
+        paintSelectionPreview();
+        return;
+      }
+      gesture.current = {
+        pointer: e.pointerId,
+        erased: new Set(),
+        selectBox: {
+          page, startU: u, startV: v, curU: u, curV: v,
+          startX: e.clientX, startY: e.clientY, shift: e.shiftKey,
+        },
+      };
+      return;
+    }
     bounds.current = { left: 1, top: 1, right: 0, bottom: 0 };
     gesture.current = { pointer: e.pointerId, erased: new Set(),
       stroke: tool === "eraser" ? undefined : { ...TOOL_DEFAULTS[tool], width: toolWidth, color, tool, id: generateStrokeId(), points: [] } };
@@ -276,6 +445,33 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
     cancelAnimationFrame(pendingPaint.current);
     pendingPaint.current = 0;
     gesture.current = null;
+    if (active.selectDrag) {
+      const d = active.selectDrag;
+      if (e.type === "pointerup" && d.moved && (d.du !== 0 || d.dv !== 0)) {
+        onMoveStrokes?.(page, d.ids, d.du, d.dv, d.aspect);
+      }
+      e.currentTarget.style.cursor = "move";
+      paintSavedInk();
+      paintSelectionPreview();
+      return;
+    }
+    if (active.selectBox) {
+      const b = active.selectBox;
+      if (e.type === "pointerup") {
+        const rect = e.currentTarget.getBoundingClientRect();
+        if (Math.hypot(e.clientX - b.startX, e.clientY - b.startY) > 4) {
+          const hits = hitTestBox(strokes ?? [], b.startU, b.startV, b.curU, b.curV, rect.width / rect.height);
+          const next = new Set(b.shift && selection?.page === page ? selection.ids : []);
+          for (const id of hits) next.add(id);
+          onSelectionChange?.(next.size ? { page, ids: next } : null);
+        } else if (!b.shift) {
+          onSelectionChange?.(null);
+        }
+      }
+      e.currentTarget.style.cursor = "default";
+      paintSelectionPreview();
+      return;
+    }
     if (active.labelStart) {
       if (e.type !== "pointerup") return;
       const { x, y } = active.labelStart;
@@ -327,7 +523,7 @@ export const FlatPdfPage = memo(function FlatPdfPage({ doc, cache, page, zoom, d
           {raster && <canvas ref={preview} width={raster.width} height={raster.height}
             className={`pointer-events-none absolute inset-0 z-10 h-full w-full ${inkBlend}`} />}
           {raster && <canvas ref={ink} width={raster.width} height={raster.height} aria-label={`PDF page ${page}`}
-            className={`absolute inset-0 h-full w-full ${inkBlend} ${tool === "read" ? "" : tool === "text" ? "touch-none cursor-text" : "touch-none cursor-crosshair"}`}
+            className={`absolute inset-0 h-full w-full ${inkBlend} ${tool === "read" ? "" : tool === "select" ? "touch-none cursor-default" : tool === "text" ? "touch-none cursor-text" : "touch-none cursor-crosshair"}`}
             onContextMenu={e => { if (tool !== "read") e.preventDefault(); }} onPointerDown={begin} onPointerMove={sample} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish} />}
         </div>
       </div>

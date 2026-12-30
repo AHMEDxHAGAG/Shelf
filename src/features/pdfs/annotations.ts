@@ -2,7 +2,7 @@ import { drawLabel, labelLayout } from "./textLabel";
 import { write } from "./folio/hand.js";
 import type { PDFAnnotationBookmark, PDFAnnotationStroke } from "./api";
 
-export type AnnotationTool = "read" | "text" | "pen" | "pencil" | "highlighter" | "eraser";
+export type AnnotationTool = "read" | "select" | "text" | "pen" | "pencil" | "highlighter" | "eraser";
 export type DrawingTool = "pen" | "pencil" | "highlighter";
 
 export interface AnnotationDocumentState {

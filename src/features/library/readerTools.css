@@ -13,9 +13,61 @@
 }
 .desk-current svg { flex: none; color: #ddbd85; }
 .desk-current:hover, .desk-audio button:hover, .desk-popup button:enabled:hover { background: #ffe8bb10; }
-.desk-audio { margin-inline-start: 5px; padding-inline-start: 6px; border-left: 1px solid #ffe8bb26; }
-.desk-audio button { justify-content: center; width: 33px; height: 32px; border-radius: 6px; }
-.desk-audio [data-live=true] { color: #bfe4bd; background: #83c98522; }
+.desk-audio { margin-inline-start: 5px; padding-inline-start: 6px; border-left: 1px solid #ffe8bb26; gap: 2px; }
+.desk-audio button { position: relative; justify-content: center; width: 33px; height: 32px; border-radius: 6px; }
+.desk-audio [data-live=true], .desk-audio .desk-music-quick[data-playing=true] { color: #bfe4bd; background: #83c98522; }
+.desk-audio-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #83c985;
+}
+.desk-music-section { padding-bottom: 10px; }
+.desk-music-section .desk-output { border-top: 0; }
+.desk-mini-controls { display: flex; align-items: center; gap: 2px; flex: none; }
+.desk-mini-controls button, .desk-icon-toggle {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  color: var(--secondary);
+  flex: none;
+}
+.desk-mini-controls button[aria-pressed=true], .desk-icon-toggle[aria-pressed=true] { color: var(--gold); }
+.desk-music-volume { display: flex; justify-content: flex-end; padding-inline-start: 27px; margin-top: -6px; }
+.desk-music-volume .desk-level { width: 100%; }
+.desk-browse-music {
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  font-size: 12px;
+  color: var(--gold);
+  text-align: center;
+}
+.desk-inline-btn {
+  padding: 6px 10px;
+  border: 1px solid var(--rule);
+  font-size: 12px;
+  color: var(--gold);
+  flex: none;
+}
+.desk-popup.desk-music-popup {
+  width: min(460px, calc(100vw - 24px));
+  overflow: hidden;
+}
+.desk-music-popup .library-sheet.music-sheet {
+  position: static;
+  width: 100%;
+  max-height: min(82dvh, 660px);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
 .desk-popup {
   --gold: #ebca90;
   --rule: #f7dec524;
