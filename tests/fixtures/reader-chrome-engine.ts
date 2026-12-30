@@ -9,5 +9,5 @@ export const FOLIO_VIEW_ANGLES = [
 export const pickDefaultCloth = () => "#5c1f22";
 export function createFolioBookView() {
   const noop = () => {};
-  return { setDocument: noop, setAnnotations: noop, setBookmarks: noop, setLighting: noop, setAppearance: noop, setTool: noop, setZoom: noop, goToPage: noop, turnBy: noop, resize: noop, resetView: noop, dispose: noop };
+  return { setDocument: noop, setAnnotations: noop, setBookmarks: noop, setLighting: noop, setAppearance: noop, setTool: noop, setSelection: noop, setZoom: noop, goToPage: noop, turnBy: noop, resize: noop, resetView: noop, dispose: noop };
 }
