@@ -97,6 +97,7 @@ type normalizedAnnotations struct {
 	Version   int64
 	Bookmarks []AnnotationBookmark
 	Pages     map[string][]AnnotationStroke
+	PagesJSON string
 }
 
 func inkLimit(message string) error {
@@ -163,6 +164,10 @@ func (in PutAnnotationsInput) validate(pageCount int) (normalizedAnnotations, er
 	}
 
 	pages := make(map[string][]AnnotationStroke)
+	// Reuse the per-page budget encoding for the database write. Keep empty
+	// pages out of this object so partial saves can delete them separately.
+	var pagesJSON strings.Builder
+	pagesJSON.WriteByte('{')
 	if len(in.Pages) > MaxAnnotatedPages {
 		return normalizedAnnotations{}, checkInkBudget(len(in.Pages), 0, 0)
 	} else {
@@ -259,6 +264,13 @@ func (in PutAnnotationsInput) validate(pageCount int) (normalizedAnnotations, er
 			if len(encoded) > MaxAnnotationPageBytes {
 				return normalizedAnnotations{}, inkLimit(fmt.Sprintf("Page %d exceeds 2 MiB of ink. Erase some marks on that page or use private notes.", pageNum))
 			}
+			if len(pages) > 0 {
+				pagesJSON.WriteByte(',')
+			}
+			// pageKey is already validated as a canonical positive decimal.
+			pagesJSON.WriteString(strconv.Quote(pageKey))
+			pagesJSON.WriteByte(':')
+			pagesJSON.Write(encoded)
 			pages[pageKey] = cleaned
 		}
 		if badPages {
@@ -269,7 +281,9 @@ func (in PutAnnotationsInput) validate(pageCount int) (normalizedAnnotations, er
 	if len(fields) > 0 {
 		return normalizedAnnotations{}, httpx.Invalid(fields...)
 	}
+	pagesJSON.WriteByte('}')
 	return normalizedAnnotations{
+		PagesJSON: pagesJSON.String(),
 		PDFID:     pdfID,
 		Version:   version,
 		Bookmarks: bookmarks,
@@ -451,10 +465,6 @@ func (s *pgStore) SaveAnnotations(ctx context.Context, spaceID, bookID, editionI
 		if err != nil {
 			return err
 		}
-		pagesJSON, err := json.Marshal(norm.Pages)
-		if err != nil {
-			return err
-		}
 
 		var savedVersion int64
 		var updatedAt time.Time
@@ -464,7 +474,7 @@ func (s *pgStore) SaveAnnotations(ctx context.Context, spaceID, bookID, editionI
 				VALUES ($1, $2, $3, 1, $4::jsonb, $5::jsonb, now())
 				ON CONFLICT (pdf_id, user_id) DO NOTHING
 				RETURNING version, updated_at`,
-				livePDFID, spaceID, sub, string(bookmarksJSON), string(pagesJSON)).
+				livePDFID, spaceID, sub, string(bookmarksJSON), norm.PagesJSON).
 				Scan(&savedVersion, &updatedAt)
 			if errors.Is(err, pgx.ErrNoRows) {
 				var currentVersion int64
@@ -501,7 +511,7 @@ func (s *pgStore) SaveAnnotations(ctx context.Context, spaceID, bookID, editionI
 				  (SELECT count(*) FROM jsonb_object_keys(pages)),
 				  (SELECT coalesce(sum(jsonb_array_length(value)),0) FROM jsonb_each(pages)),
 				  octet_length(pages::text)+octet_length(bookmarks::text)`,
-				livePDFID, sub, string(bookmarksJSON), string(pagesJSON), norm.Version,
+				livePDFID, sub, string(bookmarksJSON), norm.PagesJSON, norm.Version,
 				input.Partial && input.Bookmarks == nil, input.Partial, removed).
 				Scan(&savedVersion, &updatedAt, &pageTotal, &strokeTotal, &byteTotal)
 			if err == nil && input.Partial {

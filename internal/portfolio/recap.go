@@ -193,5 +193,6 @@ func (r routes) recapPNG(w http.ResponseWriter, req *http.Request) {
 	case <-req.Context().Done():
 		return
 	}
-	_ = png.Encode(w, card.render(format))
+	encoder := png.Encoder{CompressionLevel: png.BestSpeed}
+	_ = encoder.Encode(w, card.render(format))
 }

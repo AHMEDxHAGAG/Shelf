@@ -20,11 +20,11 @@ interface AggregateRequest {
   buffer: Uint8Array;
   receivedBytes: number;
   pendingSubranges: number;
-  done: boolean;
 }
 
 interface SubrangeJob {
-  req: AggregateRequest;
+  requests: AggregateRequest[];
+  key: string;
   start: number;
   end: number;
 }
@@ -56,6 +56,26 @@ export function createBoundedRangeScheduler(options: {
   const internalController = new AbortController();
   const combinedSignal = AbortSignal.any([signal, internalController.signal]);
   const queue: SubrangeJob[] = [];
+  // Share identical queued or running reads only within this document session.
+  // Completed reads are never cached here. A later request must recheck access.
+  const pending = new Map<string, SubrangeJob>();
+  const enqueue = (req: AggregateRequest, start: number, end: number, priority = false) => {
+    req.pendingSubranges += 1;
+    const key = `${start}:${end}`;
+    const existing = pending.get(key);
+    if (existing) {
+      existing.requests.push(req);
+      return;
+    }
+    const job = { key, start, end, requests: [req] };
+    pending.set(key, job);
+    if (priority) queue.unshift(job);
+    else queue.push(job);
+  };
+  combinedSignal.addEventListener("abort", () => {
+    pending.clear();
+    queue.length = 0;
+  }, { once: true });
   let inFlight = 0;
   let failed = false;
   let retryAt = 0;
@@ -92,7 +112,6 @@ export function createBoundedRangeScheduler(options: {
   const fail = (cause: unknown) => {
     if (failed || combinedSignal.aborted) return;
     failed = true;
-    queue.length = 0;
     internalController.abort();
     const error =
       cause instanceof Error
@@ -107,8 +126,8 @@ export function createBoundedRangeScheduler(options: {
       inFlight += 1;
       void fetchWithBackoff(job)
         .then((chunk) => {
-          inFlight -= 1;
-          if (failed || combinedSignal.aborted || job.req.done) return;
+          pending.delete(job.key);
+          if (failed || combinedSignal.aborted) return;
           if (
             chunk.start !== job.start ||
             chunk.end < chunk.start ||
@@ -119,38 +138,32 @@ export function createBoundedRangeScheduler(options: {
             return;
           }
 
-          const offset = chunk.start - job.req.originalBegin;
-          if (offset < 0 || offset + chunk.data.byteLength > job.req.buffer.byteLength) {
-            fail(new Error("Byte range exceeded requested PDF interval."));
-            return;
-          }
-
-          job.req.buffer.set(chunk.data, offset);
-          job.req.receivedBytes += chunk.data.byteLength;
-          job.req.pendingSubranges -= 1;
-
-          // If the server clamped the response smaller than requested, enqueue the remaining tail.
-          if (chunk.end < job.end) {
-            job.req.pendingSubranges += 1;
-            queue.unshift({ req: job.req, start: chunk.end + 1, end: job.end });
-          }
-
-          // PDF.js v6 PDFDataTransportStream expects exactly ONE onDataRange(originalBegin, bytes)
-          // per original requestDataRange(begin, end) call.
-          if (job.req.pendingSubranges === 0) {
-            if (job.req.receivedBytes !== job.req.buffer.byteLength) {
-              fail(new Error("Incomplete private PDF byte range assembled."));
+          for (const req of job.requests) {
+            if (failed || combinedSignal.aborted) return;
+            const offset = chunk.start - req.originalBegin;
+            if (offset < 0 || offset + chunk.data.byteLength > req.buffer.byteLength) {
+              fail(new Error("Byte range exceeded requested PDF interval."));
               return;
             }
-            job.req.done = true;
-            target.onDataRange(job.req.originalBegin, job.req.buffer);
-          }
+            req.buffer.set(chunk.data, offset);
+            req.receivedBytes += chunk.data.byteLength;
+            req.pendingSubranges -= 1;
+            if (chunk.end < job.end) enqueue(req, chunk.end + 1, job.end, true);
 
-          pump();
+            // PDF.js transfers ownership of each original request's buffer.
+            if (req.pendingSubranges === 0) {
+              if (req.receivedBytes !== req.buffer.byteLength) {
+                fail(new Error("Incomplete private PDF byte range assembled."));
+                return;
+              }
+              target.onDataRange(req.originalBegin, req.buffer);
+            }
+          }
         })
-        .catch((cause: unknown) => {
+        .catch(fail)
+        .finally(() => {
           inFlight -= 1;
-          fail(cause);
+          pump();
         });
     }
   };
@@ -169,19 +182,16 @@ export function createBoundedRangeScheduler(options: {
         buffer: new Uint8Array(totalLen),
         receivedBytes: 0,
         pendingSubranges: 0,
-        done: false,
       };
 
       for (let cursor = clampedStart; cursor < clampedEndExclusive; cursor += chunkLimit) {
         const subEnd = Math.min(clampedEndExclusive - 1, cursor + chunkLimit - 1);
-        req.pendingSubranges += 1;
-        queue.push({ req, start: cursor, end: subEnd });
+        enqueue(req, cursor, subEnd);
       }
       pump();
     },
     abort() {
       failed = true;
-      queue.length = 0;
       internalController.abort();
     },
   };

@@ -182,13 +182,16 @@ func validState(s string) bool {
 	return s == "browsing" || s == "reading"
 }
 
-func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer string) (Snapshot, error) {
+func queryRoster(ctx context.Context, tx pgx.Tx, spaceID uuid.UUID, viewer string) (Snapshot, error) {
 	var serverNow time.Time
 	var radio *Radio
-	if err := q.QueryRow(ctx, `SELECT now(), (SELECT jsonb_build_object('station',CASE WHEN station IN ('quiet','lofi') THEN station ELSE 'off' END,'tuned_at',tuned_at,'host_user',host_user,'host_voice',host_voice) FROM shelf.room_radio WHERE space_id=$1)`, spaceID).Scan(&serverNow, &radio); err != nil {
-		return Snapshot{}, err
-	}
-	rows, err := q.Query(ctx, `WITH radio_info AS (
+	// Keep all three reads in the caller's transaction and send them in one round trip.
+	var batch pgx.Batch
+	batch.Queue(`SELECT now(), (SELECT jsonb_build_object('station',CASE WHEN station IN ('quiet','lofi') THEN station ELSE 'off' END,'tuned_at',tuned_at,'host_user',host_user,'host_voice',host_voice) FROM shelf.room_radio WHERE space_id=$1)`, spaceID).QueryRow(func(row pgx.Row) error {
+		return row.Scan(&serverNow, &radio)
+	})
+	var entries []Entry
+	batch.Queue(`WITH radio_info AS (
 		SELECT host_user, host_voice
 		FROM shelf.room_radio
 		WHERE space_id=$1
@@ -251,38 +254,19 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 			THEN emote_at+interval '4 seconds' END,
 		no_bonks
 	FROM active WHERE priority=1
-	ORDER BY room_slot NULLS LAST, user_id`, spaceID, viewer)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
-		var e Entry
-		err := row.Scan(&e.UserID, &e.State, &e.Slot, &e.Pose, &e.Link, &e.Message, &e.MessageUntil, &e.TypingUntil, &e.Emote, &e.EmoteUntil, &e.NoBonks)
-		return e, err
+	ORDER BY room_slot NULLS LAST, user_id`, spaceID, viewer).Query(func(rows pgx.Rows) error {
+		var err error
+		entries, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
+			var e Entry
+			err := row.Scan(&e.UserID, &e.State, &e.Slot, &e.Pose, &e.Link, &e.Message, &e.MessageUntil, &e.TypingUntil, &e.Emote, &e.EmoteUntil, &e.NoBonks)
+			return e, err
+		})
+		return err
 	})
-	if err != nil {
-		return Snapshot{}, err
-	}
-	if entries == nil {
-		entries = []Entry{}
-	}
-	filterVisibleEmotes(entries, serverNow)
-	// Only expose a local station while its original membership and audio session are live.
-	if radio != nil && radio.HostVoice != "" {
-		for _, e := range entries {
-			if e.UserID == radio.HostUser && e.Pose != nil && e.Pose.Voice == radio.HostVoice {
-				radio.Station = "local"
-				break
-			}
-		}
-		if radio.Station != "local" {
-			radio.HostUser, radio.HostVoice = "", ""
-		}
-	}
 	// Only return book handoff envelopes addressed directly to the authenticated viewer
 	// from currently active members with live leases; hide offers for trashed/deleted books.
 	var handoffs []BookHandoff
-	if err := q.QueryRow(ctx, `SELECT COALESCE(jsonb_agg(h ORDER BY (h->>'sent_at')::timestamptz DESC), '[]'::jsonb)
+	batch.Queue(`SELECT COALESCE(jsonb_agg(h ORDER BY (h->>'sent_at')::timestamptz DESC), '[]'::jsonb)
 		FROM (
 			SELECT l.connections->('handoff:' || $2::text) AS h
 			FROM shelf.presence_leases l
@@ -304,8 +288,27 @@ func queryRoster(ctx context.Context, q db.Queryer, spaceID uuid.UUID, viewer st
 				)
 			ORDER BY (l.connections->('handoff:' || $2::text)->>'sent_at')::timestamptz DESC
 			LIMIT 16
-		) active_handoffs`, spaceID, viewer).Scan(&handoffs); err != nil {
+		) active_handoffs`, spaceID, viewer).QueryRow(func(row pgx.Row) error {
+		return row.Scan(&handoffs)
+	})
+	if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
 		return Snapshot{}, err
+	}
+	if entries == nil {
+		entries = []Entry{}
+	}
+	filterVisibleEmotes(entries, serverNow)
+	// Only expose a local station while its original membership and audio session are live.
+	if radio != nil && radio.HostVoice != "" {
+		for _, e := range entries {
+			if e.UserID == radio.HostUser && e.Pose != nil && e.Pose.Voice == radio.HostVoice {
+				radio.Station = "local"
+				break
+			}
+		}
+		if radio.Station != "local" {
+			radio.HostUser, radio.HostVoice = "", ""
+		}
 	}
 	if len(handoffs) == 0 {
 		handoffs = nil

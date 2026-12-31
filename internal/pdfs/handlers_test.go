@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -432,6 +433,31 @@ func TestAnnotationsValidationAndHandlers(t *testing.T) {
 	if norm.Pages["2"][0].Color != "#fde047" {
 		t.Fatalf("expected lowercase hex color, got %q", norm.Pages["2"][0].Color)
 	}
+
+	t.Run("stored page JSON matches normalized strokes and omits deletions", func(t *testing.T) {
+		in := validInput()
+		in.Partial = true
+		in.Pages["1"] = nil
+		stroke := in.Pages["2"][0]
+		stroke.ID = "  pencil  "
+		stroke.Tool = "pencil"
+		stroke.Note = "Quote \"a\"\n<&> β"
+		in.Pages["10"] = []AnnotationStroke{stroke}
+		for _, pages := range []map[string][]AnnotationStroke{in.Pages, {"1": {}}, nil} {
+			in.Pages = pages
+			norm, err := in.validate(10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stored map[string][]AnnotationStroke
+			if err := json.Unmarshal([]byte(norm.PagesJSON), &stored); err != nil {
+				t.Fatal(err)
+			}
+			if _, deleted := stored["1"]; deleted || !reflect.DeepEqual(stored, norm.Pages) {
+				t.Fatalf("unexpected storage payload %s", norm.PagesJSON)
+			}
+		}
+	})
 
 	t.Run("editable notes and highlight groups survive a partial save", func(t *testing.T) {
 		in := validInput()

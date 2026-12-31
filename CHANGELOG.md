@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.21.1
+
+- Reduced background requests when you're alone in a room or the shared whiteboard is idle. A new arrival can take about three seconds to appear. A first remote edit on a quiet board can take about five seconds to appear.
+- Batched room roster reads and sped up portfolio PNG exports while preserving the artwork and privacy checks.
+- Shared duplicate PDF reads within a single open reader and removed a second encoding pass when saving page annotations.
+
+No database migration is required after schema 0040.
+
 ## 0.21.0
 
 - Added a **Select** cursor tool to both the 3D Folio and 2D Flat book readers. Click, Shift-click, or drag a marquee box to select drawings, pencil strokes, highlights, text labels, and handwritten notes, drag the selection to move it rigidly within the page, or remove it with the **Remove** button or `Delete`/`Backspace` (with single-step Undo/Redo).
