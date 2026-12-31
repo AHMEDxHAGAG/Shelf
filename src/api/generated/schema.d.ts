@@ -5936,7 +5936,10 @@ export interface operations {
     };
     getPublicLibraryCover: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Request a smaller shelf preview where available. Omit for original artwork. */
+                size?: "shelf";
+            };
             header?: never;
             path: {
                 bookId: string;

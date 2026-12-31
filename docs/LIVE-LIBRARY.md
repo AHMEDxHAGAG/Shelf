@@ -25,8 +25,10 @@ mv public/library/room.next.glb public/library/room.glb
 
 The Blender poster uses offline Cycles lighting. The browser uses real-time physically based materials, a baked floor map, a cached shadow pass and three nearby lamps. This keeps movable objects interactive and avoids tracing indirect illumination every frame. The room only displays books in the shared catalog.
 
+Shelf covers load on the visible floor when their front faces enter the camera view. Distant public covers can request `?size=shelf` from the allowlisted cover endpoint. The service downsizes eligible large JPEGs to a maximum of 320 pixels on the longest side. The client requests original artwork before the preview fills 144 projected pixels or when the book is selected. It keeps the previous texture until the replacement arrives. The reader and carried book use original sources. Book pulls upload the changed instance matrices only.
+
 The build produces these files.
-- `public/library/room.glb` contains the optimized Winter Garden, including the movable Windsor chairs and desk props. Meshopt reduces the file to about 5.6 MB before HTTP compression.
+- `public/library/room.glb` contains the optimized Winter Garden, including the movable Windsor chairs and desk props. The shipped file is about 5.44 MB before HTTP compression. After Meshopt, the embedded JPEGs were entropy-optimized with jpegtran, keeping all decoded pixels and mesh buffers intact.
 - `public/library/floor-light.webp` holds soft shadows from static furniture. The runtime updates the shadow map when the room changes and uses moving contact shadows for readers.
 - `public/library/manifest.json` — Typed room spatial manifest (schema v1).
 - `public/library/poster.webp` — Clean empty-room Cycles fallback/loading poster (zero fake shelf books).

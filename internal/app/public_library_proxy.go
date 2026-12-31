@@ -6,6 +6,8 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/jpeg"
 	"io"
 	"log/slog"
 	"mime"
@@ -21,6 +23,7 @@ import (
 	"github.com/AHMEDxHAGAG/Shelf/internal/books"
 	"github.com/AHMEDxHAGAG/Shelf/internal/covers"
 	"github.com/AHMEDxHAGAG/Shelf/internal/httpx"
+	"golang.org/x/image/draw"
 )
 
 //go:embed public_library_allowlist.json
@@ -258,8 +261,8 @@ func writePublicProxyHeaders(w http.ResponseWriter, cacheControl string) {
 	w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
 }
 
-func (p *publicLibraryProxy) lookup(w http.ResponseWriter, r *http.Request) (publicAllowlistEntry, bool) {
-	if r.URL.RawQuery != "" {
+func (p *publicLibraryProxy) lookup(w http.ResponseWriter, r *http.Request, allowedQuery string) (publicAllowlistEntry, bool) {
+	if r.URL.RawQuery != "" && r.URL.RawQuery != allowedQuery {
 		httpx.WriteError(w, r, httpx.Malformed)
 		return publicAllowlistEntry{}, false
 	}
@@ -278,7 +281,7 @@ func (p *publicLibraryProxy) lookup(w http.ResponseWriter, r *http.Request) (pub
 
 func (p *publicLibraryProxy) streamHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		entry, ok := p.lookup(w, r)
+		entry, ok := p.lookup(w, r, "")
 		if !ok {
 			return
 		}
@@ -393,9 +396,46 @@ func (p *publicLibraryProxy) streamHandler() http.HandlerFunc {
 	}
 }
 
+// Downsample large JPEGs for distant shelf faces only. Leave small files,
+// other codecs and rotated images intact. Bound the extra memory per process
+// and serve the original if the resize slots are busy.
+var shelfResizeSlots = make(chan struct{}, 2)
+
+func shelfJPEG(body []byte) []byte {
+	if len(body) <= 48<<10 || bytes.Contains(body, []byte("Exif\x00\x00")) {
+		return body
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(body))
+	if err != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 4096 || cfg.Height > 4096 || cfg.Width*cfg.Height > 12_000_000 {
+		return body
+	}
+	const side = 320
+	longest := max(cfg.Width, cfg.Height)
+	if longest <= side {
+		return body
+	}
+	select {
+	case shelfResizeSlots <- struct{}{}:
+		defer func() { <-shelfResizeSlots }()
+	default:
+		return body
+	}
+	src, err := jpeg.Decode(bytes.NewReader(body))
+	if err != nil {
+		return body
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, max(1, cfg.Width*side/longest), max(1, cfg.Height*side/longest)))
+	draw.CatmullRom.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Src, nil)
+	var out bytes.Buffer
+	if jpeg.Encode(&out, dst, &jpeg.Options{Quality: 90}) != nil || out.Len() >= len(body) {
+		return body
+	}
+	return out.Bytes()
+}
+
 func (p *publicLibraryProxy) coverHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		entry, ok := p.lookup(w, r)
+		entry, ok := p.lookup(w, r, "size=shelf")
 		if !ok {
 			return
 		}
@@ -457,6 +497,9 @@ func (p *publicLibraryProxy) coverHandler() http.HandlerFunc {
 			return
 		}
 
+		if r.URL.RawQuery == "size=shelf" && contentType == "image/jpeg" {
+			body = shelfJPEG(body)
+		}
 		writePublicProxyHeaders(w, "public, max-age=86400, stale-while-revalidate=604800")
 		w.Header().Set("Content-Type", contentType)
 		w.Header().Set("Content-Length", strconv.Itoa(len(body)))

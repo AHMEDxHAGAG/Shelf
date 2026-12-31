@@ -1,10 +1,13 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/jpeg"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -58,7 +61,15 @@ func TestPublicLibraryAllowlistMatchesManifest(t *testing.T) {
 
 func TestPublicLibraryProxyStreamAndCover(t *testing.T) {
 	pdfBytes := []byte("%PDF-1.7\n0123456789abcdef\n%%EOF")
-	jpegBytes := []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00, 0x01, 0xFF, 0xD9}
+	cover := image.NewGray(image.Rect(0, 0, 600, 800))
+	for i := range cover.Pix {
+		cover.Pix[i] = byte(i*37 + i/600)
+	}
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, cover, &jpeg.Options{Quality: 95}); err != nil {
+		t.Fatal(err)
+	}
+	jpegBytes := encoded.Bytes()
 
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
@@ -89,6 +100,9 @@ func TestPublicLibraryProxyStreamAndCover(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("<html>blocked</html>"))
 		case "/cover.jpg":
+			if r.URL.RawQuery != "" {
+				t.Error("unexpected query forwarded")
+			}
 			w.Header().Set("Content-Type", "image/jpeg")
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write(jpegBytes)
@@ -184,6 +198,13 @@ func TestPublicLibraryProxyStreamAndCover(t *testing.T) {
 		t.Fatalf("cover fetch failed: code=%d ct=%q len=%d", rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
 	}
 
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/public/library/cover/test-pdf?size=shelf", nil))
+	thumbnail, err := jpeg.DecodeConfig(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil || thumbnail.Width != 240 || thumbnail.Height != 320 || rec.Body.Len() >= len(jpegBytes) {
+		t.Fatalf("unexpected shelf preview: %+v %v", thumbnail, err)
+	}
+
 	// 5. Rejects unknown bookId, query-string URL injection, and invalid Range.
 	for _, tc := range []struct {
 		target string
@@ -191,6 +212,8 @@ func TestPublicLibraryProxyStreamAndCover(t *testing.T) {
 		want   int
 	}{
 		{"/api/v1/public/library/stream/does-not-exist", "", http.StatusNotFound},
+		{"/api/v1/public/library/cover/test-pdf?size=shelf&url=anything", "", http.StatusBadRequest},
+		{"/api/v1/public/library/stream/test-pdf?size=shelf", "", http.StatusBadRequest},
 		{"/api/v1/public/library/cover/does-not-exist", "", http.StatusNotFound},
 		{"/api/v1/public/library/stream/test-pdf?url=https://169.254.169.254/latest", "", http.StatusBadRequest},
 		{"/api/v1/public/library/cover/test-pdf?url=https://evil.example/x.jpg", "", http.StatusBadRequest},
