@@ -37,8 +37,13 @@ export default defineConfig({
           assets.add(name);
           if (asset.type === "chunk") asset.imports.forEach(include);
         };
+        // Keep the navigation fallback available without installing the entire reader.
         for (const [name, asset] of Object.entries(bundle)) {
-          if ((asset.type === "chunk" && asset.isEntry) ||
+          if ((asset.type === "chunk" && asset.isEntry) || /^assets\/index-.*\.css$/.test(name)) include(name);
+        }
+        const core = [...assets].map(name => "/" + name);
+        for (const name of Object.keys(bundle)) {
+          if (
               /^assets\/(PrivatePdfReaderModal|FolioBookView|privateEpub|BoardEditor|pdf\.|index-)/.test(name) ||
               /^assets\/(roundRect-|file-open-|file-save-|directory-open-|vendor-excalidraw-)/.test(name) ||
               name.endsWith(".woff2") || name.startsWith("pdfjs/")) include(name);
@@ -48,14 +53,14 @@ export default defineConfig({
           if (statSync(join(root, name)).isFile()) assets.add(name);
         }
         const worker = readFileSync(new URL("scripts/offline-worker.js", import.meta.url), "utf8");
-        const version = createHash("sha256").update(worker);
+        const version = createHash("sha256").update(worker).update(JSON.stringify(core));
         const paths = [...assets].sort().map(name => {
           version.update(name).update(readFileSync(join(root, name)));
           return "/" + name.replaceAll("\\", "/");
         });
         const cache = "shelf-shell-" + version.digest("hex").slice(0, 16);
         writeFileSync(join(root, "sw.js"),
-          `const CACHE = ${JSON.stringify(cache)}, SHELL = ${JSON.stringify(paths)};\n` + worker);
+          `const CACHE = ${JSON.stringify(cache)}, CORE = ${JSON.stringify(core)}, SHELL = ${JSON.stringify(paths)};\n` + worker);
       },
     },
     {
@@ -159,6 +164,8 @@ export default defineConfig({
       output: {
         codeSplitting: {
           groups: [
+            // Shared dynamic imports must not pull the whiteboard into the entry chunk.
+            { name: "preload-helper", test: /preload-helper/, priority: 60 },
             { name: "vendor-react", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 30 },
             { name: "vendor-ui", test: /node_modules[\\/](lucide-react|motion|framer-motion)[\\/]/, priority: 25 },
             { name: "vendor-three-core", test: /node_modules[\\/]three[\\/]build[\\/]three\.core\.js/, priority: 24 },

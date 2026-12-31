@@ -331,6 +331,7 @@ export function loadBookCover(
   height: number,
   isCurrent: () => boolean,
   apply: (texture: THREE.Texture) => void,
+  preview?: string,
 ) {
   const url = placement.card.cover?.public_url;
   if (!url || typeof Image === "undefined") return;
@@ -344,7 +345,11 @@ export function loadBookCover(
     const texture = createHardcoverArtTexture(image, placement, anisotropy, height);
     if (texture) apply(texture);
   };
-  image.src = url;
+  if (preview) image.onerror = () => {
+    image.onerror = null;
+    if (isCurrent()) image.src = url;
+  };
+  image.src = preview ?? url;
 }
 
 function rowKey(p: BookPlacement) {
@@ -390,7 +395,15 @@ export class LibraryBookRenderer {
   private readonly cover = new THREE.Mesh(new THREE.PlaneGeometry(), this.coverMat);
   private coverKey?: string;
   private rowEnds = new Set<string>();
-  private readonly rowCovers = new Map<string, { key: string; mesh: CoverMesh }>();
+  private readonly rowCovers = new Map<string, {
+    key: string;
+    mesh: CoverMesh;
+    requested?: "preview" | "original";
+  }>();
+  private readonly coverClip = new THREE.Matrix4();
+  private readonly coverView = new THREE.Frustum();
+  private readonly coverBounds = new THREE.Sphere();
+  private readonly coverNormal = new THREE.Vector3();
   private coverRequestId = 0;
   private maxAnisotropy = 4;
   private readonly pagesGeo: THREE.BoxGeometry;
@@ -603,6 +616,12 @@ export class LibraryBookRenderer {
       this.coverMat.map.anisotropy = next;
       this.coverMat.map.needsUpdate = true;
     }
+    for (const { mesh } of this.rowCovers.values()) {
+      if (mesh.material.map) {
+        mesh.material.map.anisotropy = next;
+        mesh.material.map.needsUpdate = true;
+      }
+    }
     this.spineAtlasTexture.anisotropy = next;
     this.spineAtlasTexture.needsUpdate = true;
   }
@@ -656,9 +675,6 @@ export class LibraryBookRenderer {
     for (const id of dirtyIds) {
       if (!this.pulls.has(id)) this.pulls.set(id, 0);
     }
-    this.bodyMesh.instanceMatrix.needsUpdate = true;
-    this.pagesMesh.instanceMatrix.needsUpdate = true;
-    this.bandMesh.instanceMatrix.needsUpdate = true;
     this.updateHighlightRim();
     if (bayChanged || hoverChanged || focusChanged) {
       this.syncSpineOverlays();
@@ -678,6 +694,10 @@ export class LibraryBookRenderer {
       const value = THREE.MathUtils.damp(progress, target, 12, dt);
       this.pulls.set(id, reduced || Math.abs(value - target) < 0.001 ? target : value);
       this.updateSingleInstance(idx);
+      // A pull animates one book, not the entire 2,048-slot shelf.
+      this.bodyMesh.instanceMatrix.addUpdateRange(idx * 16, 16);
+      this.pagesMesh.instanceMatrix.addUpdateRange(idx * 16, 16);
+      this.bandMesh.instanceMatrix.addUpdateRange(idx * 16, 16);
       changed = true;
     }
     if (changed) {
@@ -774,11 +794,12 @@ export class LibraryBookRenderer {
     for (let i = 0; i < count; i += 1) {
       this.updateSingleInstance(i);
     }
-    this.bodyMesh.instanceMatrix.needsUpdate = true;
-    this.pagesMesh.instanceMatrix.needsUpdate = true;
-    this.bandMesh.instanceMatrix.needsUpdate = true;
-    if (this.bodyMesh.instanceColor) {
-      this.bodyMesh.instanceColor.needsUpdate = true;
+    for (const attr of [this.bodyMesh.instanceMatrix, this.pagesMesh.instanceMatrix,
+      this.bandMesh.instanceMatrix, this.bodyMesh.instanceColor]) {
+      if (!attr) continue;
+      attr.clearUpdateRanges();
+      if (count) attr.addUpdateRange(0, count * attr.itemSize);
+      attr.needsUpdate = true;
     }
     this.bodyMesh.computeBoundingSphere();
     this.updateHighlightRim();
@@ -825,7 +846,7 @@ export class LibraryBookRenderer {
     return JSON.stringify([p.bookId, p.card.cover?.public_url, p.card.title, p.card.author, p.depth, p.height, p.cloth, p.foil, p.ink]);
   }
 
-  private paintCover(mesh: CoverMesh, p: BookPlacement, height: number, isCurrent: () => boolean) {
+  private paintCover(mesh: CoverMesh, p: BookPlacement, height: number, isCurrent: () => boolean, preview?: string) {
     const material = mesh.material;
     const replace = (map: THREE.Texture) => {
       material.map?.dispose();
@@ -833,8 +854,12 @@ export class LibraryBookRenderer {
       material.needsUpdate = true;
       this.onChange?.();
     };
-    replace(createTypographicCoverTexture(p, this.maxAnisotropy, height));
-    loadBookCover(p, this.maxAnisotropy, height, isCurrent, replace);
+    // Keep the preview visible while upgrading. The shared hover mesh, in
+    // contrast, may still show the previous book and must be reset immediately.
+    if (mesh === this.cover || !material.map) {
+      replace(createTypographicCoverTexture(p, this.maxAnisotropy, height));
+    }
+    loadBookCover(p, this.maxAnisotropy, height, isCurrent, replace, preview);
   }
 
   private syncRowCovers() {
@@ -857,10 +882,51 @@ export class LibraryBookRenderer {
         entry = { key: this.artworkKey(p), mesh };
         this.rowCovers.set(id, entry);
         this.group.add(mesh);
-        this.paintCover(mesh, p, p.faceOut ? FACE_OUT_COVER_HEIGHT : ROW_COVER_HEIGHT, () => this.rowCovers.get(id)?.mesh === mesh);
       }
       entry.mesh.material.color.set(this.matchingIds && !this.matchingIds.has(id) ? 0x908478 : 0xffffff);
       entry.mesh.visible = this.activeRowCoverFloor === null || (p.center[1] > 2 ? "upper" : "lower") === this.activeRowCoverFloor;
+    }
+  }
+
+  // Row artwork is single-sided and never casts shadows. Skip both the draw
+  // and the texture allocation until the camera can actually see the face.
+  updateRowCovers(camera: THREE.PerspectiveCamera, bufferHeight: number) {
+    if (!this.rowCovers.size) return;
+    camera.updateWorldMatrix(true, false);
+    this.coverClip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this.coverView.setFromProjectionMatrix(this.coverClip, camera.coordinateSystem, camera.reversedDepth);
+    this.group.updateWorldMatrix(true, false);
+    for (const [id, entry] of this.rowCovers) {
+      const { mesh } = entry;
+      const p = this.getPlacement(id)!;
+      mesh.visible = false;
+      if (this.activeRowCoverFloor && (p.center[1] > 2 ? "upper" : "lower") !== this.activeRowCoverFloor) continue;
+      mesh.updateWorldMatrix(false, false);
+      const bounds = this.coverBounds;
+      bounds.center.setFromMatrixPosition(mesh.matrixWorld);
+      // A plane has zero depth. Its unit Z scale would overestimate distant artwork.
+      const matrix = mesh.matrixWorld.elements;
+      bounds.radius = .5 * Math.hypot(matrix[0], matrix[1], matrix[2], matrix[4], matrix[5], matrix[6]);
+      if (!this.coverView.intersectsSphere(bounds)) continue;
+      this.coverNormal.setFromMatrixColumn(mesh.matrixWorld, 2);
+      this.tempOffset.setFromMatrixPosition(camera.matrixWorld).sub(bounds.center);
+      if (this.tempOffset.dot(this.coverNormal) <= 0) continue;
+      mesh.visible = true;
+      if (entry.requested === "original") continue;
+
+      // Request the full source well before a 320px thumbnail would be magnified.
+      const depth = -bounds.center.applyMatrix4(camera.matrixWorldInverse).z - bounds.radius;
+      const pixels = bounds.radius * bufferHeight * camera.projectionMatrix.elements[5] / Math.max(.01, depth);
+      const url = p.card.cover?.public_url;
+      const proxy = "/api/v1/public/library/cover/" + id;
+      const preview = pixels < 144 && id !== this.hoveredBookId && id !== this.focusedBookId &&
+        /^open-[a-z0-9]+-[a-z0-9]+$/.test(id) && (url === proxy || url?.startsWith("https://"))
+        ? proxy + "?size=shelf" : undefined;
+      const requested = preview ? "preview" : "original";
+      if (entry.requested === requested) continue;
+      entry.requested = requested;
+      this.paintCover(mesh, p, p.faceOut ? FACE_OUT_COVER_HEIGHT : ROW_COVER_HEIGHT,
+        () => this.rowCovers.get(id) === entry && entry.requested === requested, preview);
     }
   }
 

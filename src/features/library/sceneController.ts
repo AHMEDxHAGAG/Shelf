@@ -1953,6 +1953,7 @@ export class LibrarySceneController {
         );
         this.lamps.update(this.activeCamera.position);
         this.scene.fog = this.fog;
+        this.bookRenderer.updateRowCovers(this.activeCamera, this.renderer.domElement.height);
         this.renderer.render(this.scene, this.activeCamera);
         // The hands and book have their own depth buffer so a nearby shelf cannot clip through them.
         if (this.carriedBook.visible) {

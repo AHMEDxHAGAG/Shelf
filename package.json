@@ -1,6 +1,6 @@
 {
   "name": "shelf",
-  "version": "0.21.1",
+  "version": "0.21.2",
   "private": true,
   "license": "GPL-3.0-only",
   "type": "module",

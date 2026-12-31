@@ -25,6 +25,38 @@ function same(a: Props, b: Props) {
   return a.userId === b.userId && a.spaceId === b.spaceId && a.bookId === b.bookId && a.pdf.id === b.pdf.id;
 }
 
+// The shell can be ready before the reader, worker, fonts and board editor.
+// Don't mark a private book available until the worker confirms all of them.
+async function prepareOfflineReader(signal: AbortSignal) {
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
+  const { port1, port2 } = new MessageChannel();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      deadline.throwIfAborted();
+      deadline.onabort = () => reject(deadline.reason);
+      port1.onmessage = event => event.data === true ? resolve() : reject();
+      navigator.serviceWorker.ready.then(registration => {
+        deadline.throwIfAborted();
+        // An older active worker may still serve the previous release.
+        // Prepare the version that will own the next offline launch.
+        const worker = registration.installing ?? registration.waiting ?? registration.active;
+        if (!worker) throw new Error("Offline worker unavailable");
+        const send = () => {
+          if (worker.state === "installing") return;
+          worker.removeEventListener("statechange", send);
+          if (worker.state === "redundant") return reject();
+          worker.postMessage("prepare-reader", [port2]);
+        };
+        worker.addEventListener("statechange", send, { signal: deadline });
+        send();
+      }).catch(reject);
+    });
+  } finally {
+    deadline.onabort = null;
+    port1.close();
+  }
+}
+
 export function SaveOffline(props: Props) {
   const { userId, spaceId, bookId, pdf } = props;
   const [saved, setSaved] = useState(false);
@@ -69,13 +101,7 @@ export function SaveOffline(props: Props) {
       }
       const signal = AbortSignal.any([controller.signal, sessionSignal()]);
       setProgress(0);
-      if (import.meta.env.PROD) {
-        if (!navigator.serviceWorker) throw new Error("Offline storage unavailable");
-        await Promise.race([
-          navigator.serviceWorker.ready,
-          new Promise((_, reject) => setTimeout(reject, 30000)),
-        ]);
-      }
+      if (import.meta.env.PROD) await prepareOfflineReader(signal);
       const { downloadEdition } = await import("./DriveOpen");
       const bytes = await downloadEdition(spaceId, bookId, pdf, signal, setProgress);
       const { fetchBoard } = await import("../notes/boardSync");
