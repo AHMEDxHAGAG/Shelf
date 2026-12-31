@@ -62,6 +62,30 @@ describe("tab/program switch resilience and speaker-default voice", () => {
     expect(del).not.toHaveBeenCalled();
   });
 
+  it("slows down only while alone, then resumes fast polls without delaying the heartbeat", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const members = [{ user_id: "me", state: "browsing", slot: 0 }];
+    const response = { data: { members, server_time: "now", lease_ttl_seconds: 45 } } as never;
+    const put = vi.spyOn(api, "PUT").mockResolvedValue(response);
+    const get = vi.spyOn(api, "GET").mockResolvedValue(response);
+    vi.spyOn(api, "DELETE").mockResolvedValue(response);
+    renderHook(() => useRoomPresence({ spaceId: "solo", userId: "me", enabled: true }));
+    const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    await tick(0);
+    await tick(3300);
+    expect(get).toHaveBeenCalledTimes(2);
+    await tick(2999);
+    expect(get).toHaveBeenCalledTimes(2);
+    members.push({ user_id: "visitor", state: "browsing", slot: 1 });
+    await tick(1);
+    expect(get).toHaveBeenCalledTimes(3);
+    await tick(1650);
+    expect(get).toHaveBeenCalledTimes(4);
+    await tick(7050);
+    expect(put).toHaveBeenCalledTimes(2);
+  });
+
   function cameraClient(getUserMedia: ReturnType<typeof vi.fn>) {
     vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
     vi.stubGlobal("RTCPeerConnection", class {});

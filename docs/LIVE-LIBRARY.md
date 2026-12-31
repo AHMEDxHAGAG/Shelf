@@ -79,16 +79,16 @@ Start, pause and resume a study session from the room or an open book. Select th
 
 Implemented in `internal/presence/presence.go` and `src/features/library/useRoomPresence.ts`:
 
-- **Endpoints** allow 180 requests per minute per authenticated member in each space. A separate limit of 6,000 requests per minute applies to each IP address.
+- **Endpoints** allow 360 requests per minute per authenticated member in each space. A separate limit of 6,000 requests per minute applies to each IP address.
   - `GET /api/v1/spaces/{spaceId}/presence`
   - `PUT /api/v1/spaces/{spaceId}/presence/{sessionId}` (`{ state: "browsing" | "reading", seq: <int64> }`)
   - `DELETE /api/v1/spaces/{spaceId}/presence/{sessionId}`
 - **Timing & Lifecycle**:
   - Lease TTL: **45 seconds** (`expires_at`).
-  - Client heartbeat: every **15 seconds** while visible, plus immediate `PUT` on join and on `browsing <-> reading` state changes.
-  - Roster polling: every **1.65 seconds** (with jitter) while visible.
-  - Hidden tab / `pagehide` / unmount: immediately pauses polling and sends best-effort `DELETE` (via `fetch(..., { keepalive: true })`) so departed members disappear promptly.
-  - Each return to visibility starts a fresh session ID. The server retains an expired marker for at least two minutes after release to ignore delayed requests, even when the first heartbeat arrives after release.
+  - The client renews the lease **15 seconds** after a publish and sends an immediate `PUT` on join and on reading state changes.
+  - Roster polls normally wait **1.65–2 seconds** after a response. After three quiet snapshots showing only the current member, the delay rises to **3–3.35 seconds**. Room activity and voice signaling restore normal polling. Each authorized snapshot batches radio, roster and viewer-specific handoff reads into one database round trip.
+  - Hidden tabs keep the heartbeat and pause roster reads unless voice signaling is active. Returning to the tab refreshes presence immediately. On `pagehide` or unmount, the client releases the lease with a best-effort `DELETE`.
+  - The visible shared whiteboard checks its revision every **1.4 seconds**. Four unchanged responses extend the delay to **5 seconds**. Edits and focus restore the faster interval.
   - Multi-tab aggregation: up to 8 concurrent `session_id` leases per `(space_id, user_id)`; if any live session is `"reading"`, the member's effective state is `"reading"`.
   - Monotonic `seq` prevents out-of-order network responses from reverting a newer state.
   - `membership_joined_at` binds leases to the active membership period so removed/rejoined members never inherit stale leases.

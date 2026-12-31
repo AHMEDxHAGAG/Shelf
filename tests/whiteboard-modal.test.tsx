@@ -106,6 +106,39 @@ describe("WhiteboardModal", () => {
     });
   });
 
+  it("backs off unchanged polls and wakes for a remote edit or focus", async () => {
+    vi.useFakeTimers();
+    const fetch = apiMocks.fetchSpaceWhiteboard;
+    const view = render(
+      <WhiteboardModal spaceId="quiet" spaceName="Quiet" currentUserId="reader"
+        initialCanDeleteAny={false} onClose={vi.fn()} onBoardUpdate={vi.fn()} />,
+    );
+    const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    try {
+      await tick(0);
+      fetch.mockResolvedValue({ unchanged: true, revision: "1" });
+      await tick(5600);
+      expect(fetch).toHaveBeenCalledTimes(5);
+      await tick(4999);
+      expect(fetch).toHaveBeenCalledTimes(5);
+      fetch.mockResolvedValueOnce({ revision: "2", elements: [], can_delete_any: false });
+      await tick(1);
+      expect(fetch).toHaveBeenCalledTimes(6);
+      await tick(1400);
+      expect(fetch).toHaveBeenCalledTimes(7);
+      expect(fetch).toHaveBeenLastCalledWith("quiet", "2", expect.any(AbortSignal));
+      await tick(4200);
+      fireEvent(window, new Event("focus"));
+      await tick(0);
+      expect(fetch).toHaveBeenCalledTimes(11);
+      await tick(1400);
+      expect(fetch).toHaveBeenCalledTimes(12);
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it("renders Excalidraw dialog with stylus pressure controls and closes on Escape / Done", async () => {
     const onClose = vi.fn();
     const onBoardUpdate = vi.fn();

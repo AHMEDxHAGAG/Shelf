@@ -47,6 +47,9 @@ export interface RoomPresenceValue {
 const HEARTBEAT_MS = 15_000;
 const ROSTER_POLL_BASE_MS = 1_650;
 const ROSTER_POLL_JITTER_MS = 350;
+// Leave room for jitter and network time inside a four-second emote lifetime.
+const SOLO_POLL_MS = 3_000;
+const SOLO_SNAPSHOTS = 3;
 const MAX_BACKOFF_MS = 30_000;
 const TYPING_REFRESH_MS = 2_000;
 
@@ -259,6 +262,8 @@ export function useRoomPresence({
       let pollTimer: number | undefined;
       let poseTimer: number | undefined;
       let pollFailures = 0;
+      let soloSnapshots = 0;
+      let waitingForSoloPoll = false;
       let lastPutAt = 0;
       let leaseUntil = 0;
       let acceptedPutCount = 0;
@@ -325,7 +330,23 @@ export function useRoomPresence({
         return true;
       }
 
+      function resumeFastPolls() {
+        soloSnapshots = 0;
+        if (waitingForSoloPoll) {
+          window.clearTimeout(pollTimer);
+          schedulePoll();
+        }
+      }
+
       function accept(data: PresenceSnapshot, broadcast = false) {
+        const onlyMember = data.members.length === 1 ? data.members[0] : undefined;
+        if (onlyMember && onlyMember.user_id === userId && !extras.current.voice &&
+            !onlyMember.link && !onlyMember.typing_until && !onlyMember.message && !onlyMember.emote &&
+            !data.handoffs?.length) {
+          if (broadcast) soloSnapshots += 1;
+        } else {
+          resumeFastPolls();
+        }
         setRadio(data.radio);
         setRoster(data.members);
         if (broadcast) setHandoffs(data.handoffs ?? []);
@@ -354,6 +375,7 @@ export function useRoomPresence({
       }
 
       function publish(message?: string, command?: Command, emote?: EmoteInput, optOutOverride?: boolean, typing?: boolean): Promise<boolean> {
+        if (extras.current.voice || message !== undefined || command || emote || typing) resumeFastPolls();
         const run = async () => {
           if (!current()) return false;
           if (Date.now() < putAfter) {
@@ -460,6 +482,7 @@ export function useRoomPresence({
       }
 
       function queuePose() {
+        resumeFastPolls();
         if (!current() || poseTimer !== undefined || Date.now() < putAfter) return;
         poseTimer = window.setTimeout(async () => {
           const sample = pose.current;
@@ -471,9 +494,12 @@ export function useRoomPresence({
 
       function schedulePoll() {
         if (!current()) return;
-        const base = Math.min(MAX_BACKOFF_MS, ROSTER_POLL_BASE_MS * 2 ** Math.min(pollFailures, 3));
+        waitingForSoloPoll = soloSnapshots >= SOLO_SNAPSHOTS && !extras.current.voice && !pollFailures;
+        const base = waitingForSoloPoll ? SOLO_POLL_MS :
+          Math.min(MAX_BACKOFF_MS, ROSTER_POLL_BASE_MS * 2 ** Math.min(pollFailures, 3));
         const delay = Math.max(pollAfter - Date.now(), base + Math.random() * ROSTER_POLL_JITTER_MS);
         pollTimer = window.setTimeout(async () => {
+          waitingForSoloPoll = false;
           if (!current()) return;
           // Pause rapid roster polling in hidden tabs unless voice signaling is active;
           // heartbeats still renew the lease so switching tabs/apps never disconnects you.
@@ -534,7 +560,7 @@ export function useRoomPresence({
       window.removeEventListener("pageshow", onVisibilityChange);
       onPageHide();
     };
-  }, [enabled, retryTick, spaceId]);
+  }, [enabled, retryTick, spaceId, userId]);
 
   const prevStateRef = useRef(myState);
   useEffect(() => {
