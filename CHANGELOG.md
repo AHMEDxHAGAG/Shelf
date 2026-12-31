@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.21.2
+
+- Sign-in and the library open without loading the whiteboard editor. Reader assets download when you save a book for offline use. Existing offline books keep the reader available during upgrades.
+- The 3D library loads shelf covers as they come into view and switches from distant previews to original artwork up close. Pulling out a book updates only its animation data on the GPU.
+- Repacked the room textures without changing decoded pixels, geometry, lighting or graphics settings.
+
+No database migration is required after schema 0040.
+
 ## 0.21.1
 
 - Reduced background requests when you're alone in a room or the shared whiteboard is idle. A new arrival can take about three seconds to appear. A first remote edit on a quiet board can take about five seconds to appear.

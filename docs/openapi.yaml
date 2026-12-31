@@ -936,6 +936,12 @@ paths:
           schema:
             type: string
             pattern: '^[a-z0-9][a-z0-9-]{0,120}$'
+        - name: size
+          in: query
+          description: Request a smaller shelf preview where available. Omit for original artwork.
+          schema:
+            type: string
+            enum: [shelf]
       responses:
         '200':
           description: Verified raster cover image.

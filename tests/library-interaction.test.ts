@@ -790,3 +790,46 @@ it("shows ephemeral typing bubbles above avatars with expiry and zero message co
     vi.useRealTimers();
   }
 });
+
+it("skips back-facing and offscreen row art, upgrades a visible preview and never demotes it", () => {
+  const id = "open-one-two";
+  const url = "https://example.org/cover.jpg";
+  const { placements } = buildLibraryCatalogLayout([
+    { id, title: "Book", author: "Author", cover: { id, public_url: url }, version: "1", readers: [] },
+  ], manifest);
+  const renderer = new LibraryBookRenderer();
+  const images = vi.spyOn(window, "Image");
+  try {
+    renderer.setPlacements(placements, null);
+    const mesh = renderer.group.getObjectByName("RowEndCover_" + id) as THREE.Mesh;
+    const camera = new THREE.PerspectiveCamera(55, 1, .01, 100);
+    const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(mesh.quaternion);
+    function view(distance: number, away = false) {
+      camera.position.copy(mesh.position).addScaledVector(normal, distance);
+      camera.lookAt(away ? camera.position.clone().add(normal) : mesh.position);
+      renderer.updateRowCovers(camera, 800);
+    }
+    view(-8);
+    expect(mesh.visible).toBe(false);
+    view(8, true);
+    expect(mesh.visible).toBe(false);
+    expect(images).not.toHaveBeenCalled();
+    view(8);
+    expect(mesh.visible).toBe(true);
+    expect(images.mock.results[0]?.value.src).toContain("/cover/open-one-two?size=shelf");
+    view(.75);
+    expect(images.mock.results[1]?.value.src).toBe(url);
+    view(8);
+    expect(images).toHaveBeenCalledTimes(2);
+    const old = images.mock.results[0]!.value;
+    old.onerror();
+    expect(old.src).toContain("?size=shelf");
+    renderer.pickTarget.instanceMatrix.clearUpdateRanges();
+    renderer.setHighlightState({ hoveredBookId: id, focusedBayId: null, focusedBookId: null });
+    renderer.animate(.04, false);
+    expect(renderer.pickTarget.instanceMatrix.updateRanges).toEqual([{ start: 0, count: 16 }]);
+  } finally {
+    images.mockRestore();
+    renderer.dispose();
+  }
+});
