@@ -35,7 +35,7 @@ type plate struct {
 
 func (p plate) fill(x, y, w, h, rgb int) {
 	s := p.scale
-	draw.Draw(p, image.Rect(x*s, y*s, (x+w)*s, (y+h)*s), image.NewUniform(ink(rgb)), image.Point{}, draw.Src)
+	draw.Draw(p.RGBA, image.Rect(x*s, y*s, (x+w)*s, (y+h)*s), image.NewUniform(ink(rgb)), image.Point{}, draw.Src)
 }
 
 func (p plate) label(text string, face *opentype.Font, size, x, baseline, width, rgb int) {
@@ -44,7 +44,7 @@ func (p plate) label(text string, face *opentype.Font, size, x, baseline, width,
 		return
 	}
 	defer f.Close()
-	d := font.Drawer{Dst: p, Src: image.NewUniform(ink(rgb)), Face: f, Dot: fixed.P(x*p.scale, baseline*p.scale)}
+	d := font.Drawer{Dst: p.RGBA, Src: image.NewUniform(ink(rgb)), Face: f, Dot: fixed.P(x*p.scale, baseline*p.scale)}
 	text = strings.Join(strings.Fields(text), " ")
 	runes := []rune(text)
 	if d.MeasureString(text).Ceil() > width*p.scale {
@@ -115,7 +115,7 @@ func (p plate) spine(x, y, w, h, index int, title string) {
 	}
 }
 
-func (c recap) render(format string) image.Image {
+func (c recap) render(format string) *image.RGBA {
 	height, scale := 630, 1
 	if format == "landscape" {
 		height, scale = 675, 2
@@ -161,5 +161,5 @@ func (c recap) render(format string) image.Image {
 	} else {
 		p.label("readonshelf.vercel.app/u/"+c.Handle, regular, 23, 76, current, 1048, gold)
 	}
-	return p
+	return p.RGBA
 }

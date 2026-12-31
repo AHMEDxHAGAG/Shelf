@@ -125,6 +125,33 @@ describe("createBoundedRangeScheduler", () => {
     expect(deliveries[0]!.chunk[requestedSize - 1]).toBe(backing[requestedEnd - 1]);
   });
 
+  it.each([1, 2])("shares queued or running chunks and clamped tails at concurrency %i", async (maxConcurrency) => {
+    const bytes = Uint8Array.from([0, 1, 2, 3, 4, 5, 6, 7]);
+    const fetchChunk = vi.fn(async ({ start, end }: { start: number; end: number }) => {
+      const last = start === 4 ? 5 : end;
+      return { start, end: last, data: bytes.slice(start, last + 1) };
+    });
+    const onDataRange = vi.fn((begin: number, data: Uint8Array) => ({
+      begin, bytes: Array.from(structuredClone(data, { transfer: [data.buffer] })),
+    }));
+    const onFatalError = vi.fn();
+    const scheduler = createBoundedRangeScheduler({
+      byteSize: 8, maxChunkBytes: 4, maxConcurrency, fetchChunk,
+      signal: new AbortController().signal, target: { onDataRange }, onFatalError,
+    });
+    scheduler.requestDataRange(0, 8);
+    scheduler.requestDataRange(4, 8);
+    await vi.waitFor(() => expect(onDataRange).toHaveBeenCalledTimes(2));
+    expect(fetchChunk.mock.calls.map(([p]) => p.start)).toEqual([0, 4, 6]);
+    expect(onDataRange).toHaveReturnedWith({ begin: 0, bytes: Array.from(bytes) });
+    expect(onDataRange).toHaveReturnedWith({ begin: 4, bytes: Array.from(bytes.slice(4)) });
+    // A fresh read must go to the server again, even for a completed interval.
+    scheduler.requestDataRange(0, 4);
+    await vi.waitFor(() => expect(onDataRange).toHaveBeenCalledTimes(3));
+    expect(fetchChunk).toHaveBeenCalledTimes(4);
+    expect(onFatalError).not.toHaveBeenCalled();
+  });
+
   it("handles overlapping range requests independently with one delivery each", async () => {
     const totalSize = 2 * 1024 * 1024;
     const deliveries = new Map<number, number>();

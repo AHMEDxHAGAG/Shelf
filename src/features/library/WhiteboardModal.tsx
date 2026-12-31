@@ -64,6 +64,8 @@ type SyncStatus = "loading" | "synced" | "syncing" | "offline";
 
 const PRESSURE_CURVES: readonly PressureCurve[] = ["soft", "natural", "firm"];
 const POLL_INTERVAL_MS = 1_400;
+const IDLE_POLL_INTERVAL_MS = 5_000;
+const UNCHANGED_POLLS_BEFORE_IDLE = 4;
 const SYNC_DEBOUNCE_MS = 280;
 const PREVIEW_DEBOUNCE_MS = 650;
 
@@ -137,6 +139,7 @@ export function WhiteboardModal({
     preIds: Set<string>;
   } | null>(null);
   const syncTimerRef = useRef<number | null>(null);
+  const resumePollingRef = useRef<(() => void) | null>(null);
   const previewTimerRef = useRef<number | null>(null);
   const onBoardUpdateRef = useRef(onBoardUpdate);
   onBoardUpdateRef.current = onBoardUpdate;
@@ -248,6 +251,7 @@ export function WhiteboardModal({
   const applyServerSnapshot = useCallback(
     (snapshot: WhiteboardSnapshot, replaceAll = false) => {
       if (!mountedRef.current || snapshot.unchanged) return;
+      resumePollingRef.current?.();
       serverRevisionRef.current = snapshot.revision;
       serverBgRef.current = snapshot.background_color || WHITEBOARD_BOARD_COLOR;
       serverRecordsRef.current = recordMapFromSnapshot(snapshot);
@@ -341,6 +345,7 @@ export function WhiteboardModal({
 
       if (upserts.length === 0 && !bgChanged) return;
 
+      resumePollingRef.current?.();
       setSyncStatus("syncing");
       try {
         const snapshot = await patchSpaceWhiteboard(spaceId, {
@@ -377,34 +382,62 @@ export function WhiteboardModal({
     const controller = new AbortController();
     let pollTimer: number | null = null;
     let cancelled = false;
+    let unchangedPolls = 0;
 
-    const schedulePoll = () => {
+    const schedulePoll = (immediate = false) => {
       if (cancelled) return;
+      const idle = unchangedPolls >= UNCHANGED_POLLS_BEFORE_IDLE;
       pollTimer = window.setTimeout(async () => {
+        pollTimer = null;
         if (cancelled) return;
         if (typeof document !== "undefined" && document.visibilityState === "hidden") {
           schedulePoll();
           return;
         }
         try {
+          const revision = serverRevisionRef.current;
           const snapshot = await fetchSpaceWhiteboard(
             spaceId,
-            serverRevisionRef.current ?? undefined,
+            revision ?? undefined,
             controller.signal,
           );
-          if (cancelled || !snapshot) return;
-          if (!snapshot.unchanged) {
+          // A PATCH or clear can complete while this GET is outstanding.
+          if (cancelled || revision !== serverRevisionRef.current) return;
+          if (!snapshot) {
+            unchangedPolls = 0;
+            return;
+          }
+          if (snapshot.unchanged) {
+            unchangedPolls += 1;
+          } else {
             if (snapshot.reset) showNotice("The board was cleared.");
             applyServerSnapshot(snapshot, snapshot.reset === true);
           }
           setSyncStatus("synced");
         } catch {
+          unchangedPolls = 0;
           if (!cancelled) setSyncStatus("offline");
         } finally {
           schedulePoll();
         }
-      }, POLL_INTERVAL_MS);
+      }, immediate ? 0 : idle ? IDLE_POLL_INTERVAL_MS : POLL_INTERVAL_MS);
     };
+
+    const resumePolling = (immediate = false) => {
+      const wasIdle = unchangedPolls >= UNCHANGED_POLLS_BEFORE_IDLE;
+      unchangedPolls = 0;
+      // A null timer means hydration or a poll is already in flight.
+      if (pollTimer !== null && (immediate || wasIdle)) {
+        window.clearTimeout(pollTimer);
+        schedulePoll(immediate);
+      }
+    };
+    resumePollingRef.current = resumePolling;
+    const refresh = () => {
+      if (document.visibilityState !== "hidden") resumePolling(true);
+    };
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
 
     void (async () => {
       try {
@@ -428,6 +461,9 @@ export function WhiteboardModal({
 
     return () => {
       cancelled = true;
+      resumePollingRef.current = null;
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
       mountedRef.current = false;
       controller.abort();
       if (pollTimer !== null) window.clearTimeout(pollTimer);
